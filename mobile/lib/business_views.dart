@@ -1,9 +1,14 @@
+import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:printing/printing.dart';
 
 import 'business.dart';
+import 'growth.dart';
+import 'benefits_views.dart';
+import 'ticket.dart';
 import 'team.dart';
 import 'invoice.dart';
 import 'stock_tools.dart';
@@ -11,6 +16,8 @@ import 'store.dart';
 import 'theme.dart';
 
 part 'purchases.dart';
+part 'growth_views.dart';
+part 'growth_insights.dart';
 part 'team_views.dart';
 part 'invoice_views.dart';
 part 'reconciliation.dart';
@@ -134,97 +141,148 @@ class BusinessMenu extends StatelessWidget {
         ],
       ),
     );
-    return ListView(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
-      children: [
-        Text('Mi negocio', style: bold(25)),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(db.actor, style: bold(16)),
-          subtitle: Text('${db.role} · Perfil demo', style: _subtle),
-          trailing: TextButton(
-            onPressed: () => _chooseOperator(context, db, save),
-            child: const Text('Cambiar operador'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Mi negocio', style: bold(25)),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(db.actor, style: bold(16)),
+            subtitle: Text('${db.role} · Perfil demo', style: _subtle),
+            trailing: TextButton(
+              onPressed: () => _chooseOperator(context, db, save),
+              child: const Text('Cambiar operador'),
+            ),
           ),
-        ),
-        if (db.isOwner)
-          section('Dirección', [
+          if (db.isOwner)
+            section('Dirección', [
+              entry(
+                Icons.store_mall_directory_outlined,
+                'Modo propietario',
+                requests > 0
+                    ? '$requests por autorizar'
+                    : 'Todas las sucursales',
+                _OwnerPage(db, save),
+              ),
+              entry(
+                Icons.people_outline,
+                'Equipo y permisos',
+                '${db.team.where((e) => e['active']).length} perfiles activos',
+                _TeamPage(db, save),
+              ),
+              entry(
+                Icons.history,
+                'Auditoría',
+                'Revisar movimientos',
+                _AuditPage(db),
+              ),
+            ]),
+          section('Pedidos y tienda', [
             entry(
-              Icons.store_mall_directory_outlined,
-              'Modo propietario',
-              requests > 0 ? '$requests por autorizar' : 'Todas las sucursales',
-              _OwnerPage(db, save),
+              Icons.shopping_bag_outlined,
+              pickupTitle,
+              'WhatsApp y tienda · ${db.awaitingPickup.length} abiertos',
+              _PickupPage(db, save),
+            ),
+            if (db.canManage)
+              entry(
+                Icons.storefront_outlined,
+                shopChannel,
+                db.storefront['open']
+                    ? 'Catálogo y enlace de compra'
+                    : 'Tienda en pausa',
+                _StoreSettings(db, save),
+              ),
+          ]),
+          if (db.canManage)
+            section('Planificación', [
+              entry(
+                Icons.insights_outlined,
+                forecastTitle,
+                'Proyección de compras',
+                _ForecastPage(db, save),
+              ),
+              entry(
+                Icons.question_answer_outlined,
+                'Asistente de negocio',
+                'Consulta ventas e inventario',
+                _AdvisorPage(db, save),
+              ),
+            ]),
+          section('Operación', [
+            entry(
+              Icons.bookmark_border,
+              'Apartados',
+              '${db.openLayaways.length} activos',
+              LayawaysPage(db, save: save),
             ),
             entry(
-              Icons.people_outline,
-              'Equipo y permisos',
-              '${db.team.where((e) => e['active']).length} perfiles activos',
-              _TeamPage(db, save),
+              Icons.description_outlined,
+              'Facturación',
+              '${db.invoices.length} emitidas · Demo',
+              _BillingPage(db, save),
+            ),
+            if (db.canManage) ...[
+              entry(
+                Icons.sell_outlined,
+                'Promociones',
+                '${db.activePromotions.length} activas',
+                PromotionsPage(db, save: save),
+              ),
+              entry(
+                Icons.local_shipping_outlined,
+                'Compras y proveedores',
+                pending == 1
+                    ? '1 pedido pendiente'
+                    : '$pending pedidos pendientes',
+                _Purchases(db, save),
+              ),
+              entry(
+                Icons.event_available_outlined,
+                'Lotes y mermas',
+                '${db.expiringLots.length} alertas de caducidad',
+                LotsPage(db, save: save),
+              ),
+            ],
+          ]),
+          section('Point Wallet', [
+            entry(
+              Icons.redeem_outlined,
+              'Recompensas',
+              'Consultar puntos y canjear regalos',
+              RewardPage(db, save: save),
             ),
             entry(
-              Icons.history,
-              'Auditoría',
-              'Revisar movimientos',
-              _AuditPage(db),
+              Icons.verified_outlined,
+              'Garantías',
+              'Verificar ticket y solicitudes',
+              WarrantyPage(db, save: save),
             ),
           ]),
-        section('Operación', [
-          entry(
-            Icons.bookmark_border,
-            'Apartados',
-            '${db.openLayaways.length} activos',
-            LayawaysPage(db, save: save),
+          if (db.canManage)
+            section('Finanzas', [
+              entry(
+                Icons.trending_up,
+                'Gastos y rentabilidad',
+                'Utilidad de hoy · ${money(db.profit().net)}',
+                _Finances(db, save),
+              ),
+              entry(
+                Icons.fact_check_outlined,
+                'Conciliación de pagos',
+                'Revisar por día y caja',
+                _Reconcile(db, save),
+              ),
+            ]),
+          const Text(
+            'Point · Datos de prueba en MXN',
+            style: _subtle,
+            textAlign: TextAlign.center,
           ),
-          entry(
-            Icons.description_outlined,
-            'Facturación',
-            '${db.invoices.length} emitidas · Demo',
-            _BillingPage(db, save),
-          ),
-          if (db.canManage) ...[
-            entry(
-              Icons.sell_outlined,
-              'Promociones',
-              '${db.activePromotions.length} activas',
-              PromotionsPage(db, save: save),
-            ),
-            entry(
-              Icons.local_shipping_outlined,
-              'Compras y proveedores',
-              pending == 1
-                  ? '1 pedido pendiente'
-                  : '$pending pedidos pendientes',
-              _Purchases(db, save),
-            ),
-            entry(
-              Icons.event_available_outlined,
-              'Lotes y mermas',
-              '${db.expiringLots.length} alertas de caducidad',
-              LotsPage(db, save: save),
-            ),
-          ],
-        ]),
-        if (db.canManage)
-          section('Finanzas', [
-            entry(
-              Icons.trending_up,
-              'Gastos y rentabilidad',
-              'Utilidad de hoy · ${money(db.profit().net)}',
-              _Finances(db, save),
-            ),
-            entry(
-              Icons.fact_check_outlined,
-              'Conciliación de pagos',
-              'Revisar por día y caja',
-              _Reconcile(db, save),
-            ),
-          ]),
-        const Text(
-          'Point · Datos de prueba en MXN',
-          style: _subtle,
-          textAlign: TextAlign.center,
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -247,13 +305,14 @@ class _Legend extends StatelessWidget {
 class _Finances extends StatefulWidget {
   final Store db;
   final VoidCallback save;
-  const _Finances(this.db, this.save);
+  final bool month;
+  const _Finances(this.db, this.save, {this.month = false});
   @override
   State<_Finances> createState() => _FinancesState();
 }
 
 class _FinancesState extends State<_Finances> {
-  bool month = false;
+  late bool month = widget.month;
 
   Future<void> add() async {
     final key = GlobalKey<FormState>();
@@ -394,6 +453,14 @@ class _FinancesState extends State<_Finances> {
                               child: SizedBox.expand(),
                             ),
                           ),
+                        if (profit.rewardsCost > 0)
+                          Expanded(
+                            flex: profit.rewardsCost,
+                            child: const ColoredBox(
+                              color: Color(0xff168277),
+                              child: SizedBox.expand(),
+                            ),
+                          ),
                         if (profit.spent > 0)
                           Expanded(
                             flex: profit.spent,
@@ -414,6 +481,8 @@ class _FinancesState extends State<_Finances> {
                     const _Legend('Costo', Color(0xffa7c0ff)),
                     if (profit.shrinkage > 0)
                       const _Legend('Mermas', Color(0xffcc635a)),
+                    if (profit.rewardsCost > 0)
+                      const _Legend('Canjes', Color(0xff168277)),
                     const _Legend('Gastos', Color(0xfff5ad4f)),
                   ],
                 ),
@@ -423,6 +492,8 @@ class _FinancesState extends State<_Finances> {
               _item('Costo de lo vendido', money(-profit.costs)),
               if (profit.shrinkage > 0)
                 _item('Mermas', money(-profit.shrinkage)),
+              if (profit.rewardsCost > 0)
+                _item('Costo de canjes', money(-profit.rewardsCost)),
               _item('Gastos operativos', money(-profit.spent)),
             ]),
             const SizedBox(height: 8),

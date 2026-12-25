@@ -28,11 +28,17 @@ bool validSupplierPhone(String raw) {
 }
 
 class Profit {
-  final int sales, costs, shrinkage;
+  final int sales, costs, shrinkage, rewardsCost;
   final List<RecordMap> expenses;
-  Profit(this.sales, this.costs, this.expenses, this.shrinkage);
+  Profit(
+    this.sales,
+    this.costs,
+    this.expenses,
+    this.shrinkage,
+    this.rewardsCost,
+  );
   int get spent => total(expenses);
-  int get net => sales - costs - spent - shrinkage;
+  int get net => sales - costs - spent - shrinkage - rewardsCost;
 }
 
 RecordMap purchaseLine(RecordMap product, int qty, int cost) => {
@@ -185,13 +191,13 @@ extension Business on Store {
   Profit profit({bool month = false}) {
     final now = today();
     final start = month ? DateTime(now.year, now.month) : now;
-    final end = DateTime(
-      now.year,
-      now.month,
-      now.day + 1,
-    ).millisecondsSinceEpoch;
+    return profitBetween(start, afterDays(1));
+  }
+
+  Profit profitBetween(DateTime start, DateTime end) {
     bool inRange(RecordMap item) =>
-        item['at'] >= start.millisecondsSinceEpoch && item['at'] < end;
+        item['at'] >= start.millisecondsSinceEpoch &&
+        item['at'] < end.millisecondsSinceEpoch;
     final baseline = {for (final p in products) p['id']: p['cost']};
     var sales = 0, costs = 0;
     for (final s in history.where(inRange)) {
@@ -208,6 +214,9 @@ extension Business on Store {
       costs,
       expenses.where(inRange).toList(),
       total(losses.where(inRange)),
+      redemptions
+          .where(inRange)
+          .fold<int>(0, (n, e) => n + (e['cost'] as int? ?? 0)),
     );
   }
 

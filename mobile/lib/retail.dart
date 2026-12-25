@@ -331,10 +331,7 @@ extension Retail on Store {
       amount,
       reservation: order,
     );
-    if (order['wallet'] != null) {
-      ticket['wallet'] = order['wallet'];
-      ticket['walletPending'] = 1;
-    }
+    _linkDelivery(ticket, order['wallet']);
     order['status'] = 'Liquidado';
     order['ticket'] = ticket['id'];
     order['paid'] = amount;

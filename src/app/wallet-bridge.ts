@@ -1,10 +1,10 @@
-import { credited, installationId, type Sale } from './model';
+import { credited, installationId, remaining, type Sale } from './model';
 import type { WalletLink, WalletTicket } from '../../wallet/src/types';
 
 const base = 'http://127.0.0.1:4203/mock/';
 const prefix = 'point.wallet.pending.';
 const inProgress = new Set<string>();
-async function request<T>(path: string, body: object): Promise<T> {
+export async function request<T>(path: string, body: object): Promise<T> {
   const response = await fetch(base + path, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -13,13 +13,16 @@ async function request<T>(path: string, body: object): Promise<T> {
   if (!response.ok) throw Error('Wallet sin conexión');
   return response.json();
 }
-export async function resolveWallet(value: string, branch: number) {
+export function merchantId(branch: number) {
   const key = 'point.wallet.shop';
   const installation = localStorage.getItem(key) ?? installationId();
   localStorage.setItem(key, installation);
+  return installation + '-' + branch;
+}
+export async function resolveWallet(value: string, branch: number) {
   const link = await request<WalletLink | null>('resolve', {
     value,
-    merchant: installation + '-' + branch,
+    merchant: merchantId(branch),
   });
   return link ? { token: link.token } : null;
 }
@@ -50,8 +53,17 @@ export function enqueue(s: Sale, shop: string) {
     exchangeOf,
     allowance,
     credited: credited(s),
+    rewardStep: s.rewardStep,
     returned: !!s.returned,
-    lines: s.lines.map(({ name, qty, price, regularPrice }) => ({ name, qty, price, regularPrice })),
+    lines: s.lines.map((l) => ({
+      name: l.name,
+      qty: l.qty,
+      price: l.price,
+      regularPrice: l.regularPrice,
+      ...(l.warrantyDays
+        ? { warrantyDays: l.warrantyDays, warrantyTerms: l.warrantyTerms, activeQty: remaining(s, l) }
+        : {}),
+    })),
   };
   localStorage.setItem(prefix + ref, JSON.stringify({ token: s.wallet.token, ticket }));
 }

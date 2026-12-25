@@ -1,0 +1,276 @@
+:host {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.perks {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(316px, 0.82fr) minmax(340px, 1.18fr);
+  align-items: start;
+}
+.spread,
+.entry,
+.actions,
+.tabs,
+.find {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.program,
+.activity {
+  padding: 24px;
+  min-width: 0;
+}
+.reward {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 24px 0;
+}
+.prize {
+  background: var(--bg);
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 116px;
+  flex: none;
+}
+.prize img {
+  width: 88px;
+  height: 88px;
+  object-fit: contain;
+}
+.prize pt-icon,
+.blank pt-icon {
+  font-size: 34px;
+  color: var(--blue);
+}
+h3 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  margin: 4px 0;
+}
+strong {
+  font-size: 26px;
+  letter-spacing: -0.035em;
+}
+.reward strong,
+.balance strong {
+  color: var(--blue);
+}
+.summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px 8px;
+  margin-bottom: 20px;
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  color: var(--secondary);
+}
+.summary b {
+  text-align: right;
+  color: var(--ink);
+}
+.wide {
+  width: 100%;
+  min-height: 44px;
+}
+p {
+  color: var(--muted);
+  margin: 0;
+  line-height: 1.52;
+}
+.program p {
+  font-size: 13px;
+  margin-block: 12px 0;
+}
+.notice-ok {
+  margin-top: 12px;
+  padding: 12px;
+  background: #e6f7ef;
+  border-radius: 10px;
+  color: var(--green);
+  font-weight: 600;
+}
+.numbers {
+  display: flex;
+  gap: 24px;
+  padding: 24px 0;
+  flex-wrap: wrap;
+}
+.numbers > div {
+  flex: 1;
+  min-width: 110px;
+}
+.entry {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+  width: 100%;
+  text-align: left;
+}
+.entry small {
+  margin-top: 4px;
+}
+.entry > div {
+  flex: 1;
+  min-width: 0;
+}
+.blank,
+.balance {
+  display: grid;
+  gap: 12px;
+  text-align: center;
+  justify-items: center;
+  padding: 44px 12px;
+  border-top: 1px solid var(--line);
+}
+.blank p {
+  max-width: 340px;
+}
+.blank b {
+  font-size: 16px;
+}
+.balance {
+  padding: 16px 0;
+}
+.balance progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--blue);
+}
+.balance strong {
+  font-size: 32px;
+}
+.tools,
+.find,
+.protection .entry {
+  padding: 16px 24px;
+}
+.tools,
+.find,
+.actions {
+  flex-wrap: wrap;
+}
+.tools {
+  border-bottom: 1px solid var(--line);
+}
+.tabs {
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.tabs button {
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: var(--secondary);
+  font-weight: 600;
+}
+.tabs [aria-pressed='true'] {
+  background: var(--pale);
+  color: var(--blue);
+}
+.tabs .count {
+  margin-left: 4px;
+}
+.find .search {
+  max-width: 336px;
+}
+.find p {
+  font-size: 13px;
+}
+button.entry:hover {
+  background: var(--bg);
+}
+.sheet {
+  display: grid;
+  gap: 16px;
+}
+.sheet h2 {
+  font-size: 20px;
+}
+.sheet p {
+  font-size: 14px;
+}
+textarea {
+  resize: vertical;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
+}
+textarea:focus-visible {
+  outline: 2px solid var(--blue);
+}
+.cover {
+  display: grid;
+  gap: 8px;
+  padding: 16px 0;
+  border-top: 1px dashed var(--border);
+}
+.cover .link {
+  justify-self: start;
+}
+@media (max-width: 940px) {
+  .perks {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 600px) {
+  .program,
+  .activity,
+  .tools,
+  .find,
+  .protection .entry {
+    padding: 16px;
+  }
+  .prize {
+    width: 80px;
+    height: 96px;
+  }
+  .prize img {
+    width: 68px;
+    height: 68px;
+  }
+  .reward {
+    gap: 12px;
+  }
+  .find .search {
+    max-width: 100%;
+  }
+  .actions {
+    width: 100%;
+    gap: 8px;
+  }
+  .tabs button {
+    font-size: 13px;
+    padding: 8px;
+  }
+  .entry {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .entry > div:first-child {
+    flex-basis: 100%;
+  }
+  .activity .entry > div:first-child {
+    flex-basis: 0;
+  }
+  .numbers {
+    gap: 12px;
+  }
+  .spread {
+    flex-wrap: wrap;
+  }
+  .sheet > .spread {
+    flex-wrap: nowrap;
+  }
+  .summary {
+    font-size: 13px;
+  }
+}

@@ -1,4 +1,32 @@
 @import '@fontsource-variable/dm-sans';
+.side .benefits-link {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 16px 20px;
+  font-weight: 650;
+  gap: 12px;
+}
+.benefits-link wi:first-child,
+.warranty-note b {
+  color: var(--blue);
+}
+.benefits-link wi:last-child {
+  margin-left: auto;
+  color: var(--grey);
+}
+.warranty-note {
+  font-size: 13px;
+  background: var(--bg);
+  padding: 12px 14px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.warranty-note small {
+  margin-top: 4px;
+}
+.earned {
+  color: #047356;
+}
 :root {
   --blue: #2656e4;
   --ink: #152039;

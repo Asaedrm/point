@@ -10,6 +10,7 @@ import 'store.dart';
 import 'team.dart';
 import 'invoice.dart';
 import 'business_views.dart';
+import 'benefits_views.dart';
 import 'theme.dart';
 import 'poster.dart';
 import 'ticket.dart';
@@ -209,6 +210,11 @@ class _HomeState extends State<Home> {
                       ? 'Envío a Wallet pendiente'
                       : 'Ticket enviado a Wallet',
                 ),
+              if (s['rewardStep'] != null)
+                Text(
+                  'Puntos del ticket · ${awardedPoints(s, db.credited(s))}',
+                  style: bold(14, blue),
+                ),
               Text('${date(s['at'])} · Caja 0${s['box'] + 1}'),
               if (s['layawayId'] != null)
                 Text(
@@ -228,6 +234,12 @@ class _HomeState extends State<Home> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text("${l['qty']} × ${l['name']}"),
+                  subtitle: l['warrantyDays'] == null
+                      ? null
+                      : Text(
+                          "Garantía · ${db.warrantyStatus(s, l)}\nHasta el ${warrantyDate(s, l)}",
+                          style: const TextStyle(color: muted),
+                        ),
                   trailing: Text(money(l['total'])),
                 ),
               const Divider(),
@@ -239,6 +251,21 @@ class _HomeState extends State<Home> {
                 icon: const Icon(Icons.qr_code),
                 label: const Text('Mostrar QR del ticket'),
               ),
+              if (rows(s['lines']).any((l) => l['warrantyDays'] != null))
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.verified_user_outlined),
+                  label: const Text('Ver garantías'),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            WarrantyPage(db, save: update, initialSale: s),
+                      ),
+                    );
+                  },
+                ),
               if (!returned || db.invoiceFor(s) != null)
                 OutlinedButton.icon(
                   icon: const Icon(Icons.description_outlined),

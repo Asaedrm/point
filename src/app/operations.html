@@ -101,7 +101,7 @@
         @if (report.revenue > 0 || report.spending > 0) {
           <div class="strip" aria-hidden="true">
             <i [style.flex-grow]="report.cost"></i>
-            <i [style.flex-grow]="report.spending + report.waste"></i>
+            <i [style.flex-grow]="report.spending + report.waste + report.rewards"></i>
             <i [style.flex-grow]="report.profit > 0 ? report.profit : 0"></i>
           </div>
         }
@@ -117,6 +117,11 @@
         @if (report.waste) {
           <div class="row">
             <span>Mermas al costo</span><b>{{ money(-report.waste) }}</b>
+          </div>
+        }
+        @if (report.rewards) {
+          <div class="row">
+            <span>Canjes al costo</span><b>{{ money(-report.rewards) }}</b>
           </div>
         }
         <div class="row">

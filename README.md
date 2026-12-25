@@ -17,10 +17,35 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 | `bun run test` | Pruebas de cálculos, stock, cajas y devoluciones |
 | `bun run test:fase2` | Prueba en Chrome de pausas, pagos mixtos, compras, rentabilidad y conciliación. Requiere la caja web en el puerto 4200 |
 | `bun run test:fase3` | Pruebas en Chrome de perfiles, permisos, lotes, promociones, apartados, auditoría, factura PDF y comunicación simulada con Tauri. Requiere la caja web en el puerto 4200 |
+| `bun run test:fase4` | Prueba en Chrome los seis módulos, el QR de garantía, la recuperación de un canje interrumpido y un pedido desde el navegador del comprador. Ejecuta primero `bun run start` |
 | `bun run test:browser` | Prueba de interfaz con Google Chrome. Requiere la web en el puerto 4200. Usa una sesión aislada |
 | `bun run test:ticket` | Lee el QR generado por la web y descarga el PDF desde otro navegador. Requiere Chrome, `bun run start` y una dirección IPv4 privada |
 | `bun run test:registro` | Comprueba la migración de ventas antiguas, el CSV, los cobros anónimos, la separación entre caja y Wallet y el cartel reutilizable. Requiere Chrome, `bun run start` y Wi-Fi. |
 | `bun run test:wallet` | Prueba con Chrome y datos temporales independientes. Requiere la caja en el puerto 4200 y Wallet compilada. |
+
+## Fase 4 · Ventas y fidelización
+
+Usa el perfil de propietario para ver todas las opciones. En la web y el escritorio pulsa **Buscar módulo** o usa ⌘ K o Ctrl K. En el teléfono abre **Más**. El cobro exprés sigue disponible sin identificar al cliente.
+
+### Probar un pedido desde otro teléfono
+
+1. Ejecuta `bun run start` en la Mac. Conecta el equipo del comprador a la misma red privada. Para usar Android como caja, deja activo el [enlace USB](mobile/README.md#point-wallet).
+2. Abre **Tienda en línea → Compartir tienda** en la caja. Escanea el QR con el teléfono del comprador. El catálogo muestra los productos que elegiste publicar. Vuelve a compartirlo para actualizar precios y existencias.
+3. Agrega artículos sin iniciar sesión. Abre **Ver pedido** y elige **Tienda en línea** o **WhatsApp**. El segundo canal muestra el mensaje de prueba. El envío se simula dentro de Point. Conserva el folio para la recogida.
+4. En la caja de origen, abre **Pedidos → Traer pedidos**. Inicia la preparación y marca el pedido como listo. El comprador puede consultar el avance en **Actualizar estado**. Si se interrumpe la conexión, pulsa **Traer pedidos** para reenviar los cambios.
+5. Verifica el precio y la disponibilidad antes de cobrar en efectivo al recoger. Crear el pedido no reserva unidades. El cobro descuenta el inventario y genera el ticket.
+
+### Probar puntos y garantías con una sola venta
+
+1. En **Garantías** configura 30 días de cobertura y las condiciones para Refresco Cola 600 ml. Vende cinco unidades a $20 y asigna al cobro el celular de prueba **55 1234 5678**.
+2. Abre **Puntos y garantías** en [Point Wallet](http://localhost:4203/). Con el programa inicial, $100 netos suman 10 puntos. En **Recompensas** consulta el saldo con el QR personal o el celular y confirma el canje. Se descuenta una unidad del regalo. Puedes cambiar el producto, la meta y el importe por punto para ventas futuras.
+3. En **Garantías** lee el QR del ticket de Wallet o del PDF. Registra una solicitud y revísala con el encargado. El ticket conserva las condiciones de la compra aunque cambies la política. Aceptar una garantía no mueve dinero. Las devoluciones se procesan en la venta original y ajustan la cobertura y los puntos.
+
+Cada instalación y sucursal lleva su propio programa. El comprador puede reunir varios tickets en la misma Wallet. La tienda consulta el saldo sin acceder al perfil del cliente.
+
+### Planificar una compra
+
+En **Reabastecimiento** elige 7, 14 o 30 días. La sugerencia usa el promedio diario de unidades vendidas netas de devoluciones de los últimos 14 días, descuenta existencias y compras pendientes y permite revisar las cantidades antes de crear una orden. El **Asistente IA** responde preguntas sobre ventas, inventario y reposición mediante reglas locales. La demo no envía mensajes a WhatsApp, solicitudes a proveedores ni datos a un modelo externo.
 
 ## Fase 3 · Control de la tienda
 

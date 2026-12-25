@@ -1,0 +1,632 @@
+@if (error && !modal) {
+  <p role="alert" class="error">{{ error }}</p>
+}
+@if (notice && !modal) {
+  <p class="notice" role="status">{{ notice }}</p>
+}
+@if (!authorized) {
+  <p class="empty">La cuenta actual no tiene acceso a esta sección.</p>
+} @else {
+  @switch (page) {
+    @case ('pedidos') {
+      <div class="row toolbar">
+        <div>
+          <b
+            >{{ activeOrders.length }}
+            {{ activeOrders.length === 1 ? 'pedido abierto' : 'pedidos abiertos' }}</b
+          ><small>Recogida en tienda · Efectivo al entregar</small>
+        </div>
+        <div class="actions">
+          <button class="btn" (click)="receive()" [disabled]="busy">
+            <pt-icon name="download" />Traer pedidos
+          </button>
+          <button class="primary" (click)="message()"><pt-icon name="plus" />Simular mensaje</button>
+        </div>
+      </div>
+      <section class="panel">
+        <div class="filters">
+          <label class="search"
+            ><pt-icon name="search" /><input
+              type="search"
+              placeholder="Folio o producto"
+              [(ngModel)]="query"
+              aria-label="Buscar pedido"
+          /></label>
+          <select aria-label="Canal" [(ngModel)]="channel">
+            <option value="">Todos los canales</option>
+            <option>WhatsApp</option>
+            <option>Tienda en línea</option>
+          </select>
+          <select aria-label="Estado del pedido" [(ngModel)]="status">
+            <option value="">Todos los estados</option>
+            @for (stage of states; track stage) {
+              <option>{{ stage }}</option>
+            }
+          </select>
+        </div>
+        @for (o of filteredOrders; track o.id) {
+          <button class="entry order" (click)="preview(o)">
+            <div>
+              <b>{{ code(o) }}</b><small>{{ o.at | date: 'd MMM, HH:mm' }}</small>
+            </div>
+            <div>
+              <b>{{ o.lines[0].name }}{{ o.lines.length > 1 ? ' + ' + (o.lines.length - 1) : '' }}</b>
+              <small>{{ o.channel }}{{ o.ticket ? ' · Ticket #' + o.ticket : '' }}</small>
+            </div>
+            <span
+              class="tag"
+              [class.neutral]="finished(o)"
+              [class.warn]="o.status === 'Nuevo' || o.status === 'En preparación'"
+              >{{ o.status }}</span
+            >
+            <b>{{ money(o.total) }}</b><pt-icon name="chevron-right" />
+          </button>
+        } @empty {
+          @if (orders.length) {
+            <p class="empty">No hay pedidos con estos filtros.</p>
+          } @else {
+            <div class="empty">
+              <pt-icon name="shopping-bag" />
+              <h2>Sin pedidos por recoger</h2>
+              <p>Simula un pedido de WhatsApp o trae los enviados desde tu tienda en línea.</p>
+              @if (meRole !== 'Cajero') {
+                <button class="link" (click)="navigate.emit('tienda')">
+                  Abrir tienda en línea<pt-icon name="arrow-right" />
+                </button>
+              }
+            </div>
+          }
+        }
+      </section>
+    }
+    @case ('tienda') {
+      <div class="row toolbar">
+        <div>
+          <b>{{ store.open ? 'Tienda abierta' : 'Tienda pausada' }}</b><small
+            >{{ online.length }} productos disponibles ·
+            {{ store.published ? 'Enlace activo' : 'Vista local' }}</small
+          >
+        </div>
+        <div class="actions">
+          <button class="link" (click)="navigate.emit('pedidos')">Ver pedidos</button>
+          <button class="btn" (click)="receive()" [disabled]="busy">Traer pedidos</button>
+          <button class="btn" (click)="configure()" [disabled]="busy">
+            <pt-icon name="settings" />Editar catálogo
+          </button>
+          <button class="primary" (click)="publish()" [disabled]="busy">
+            <pt-icon name="qr" />Compartir tienda
+          </button>
+        </div>
+      </div>
+      @if (store.open) {
+        <div class="market">
+          <section>
+            <div class="row storefront">
+              <div>
+                <small>Vista del comprador</small>
+                <h2>{{ b.name }}</h2>
+                <p>{{ store.pickup }}</p>
+              </div>
+              <label class="search"
+                ><pt-icon name="search" /><input
+                  type="search"
+                  aria-label="Buscar en tienda"
+                  placeholder="Buscar producto"
+                  [(ngModel)]="query"
+              /></label>
+            </div>
+            <div class="categories">
+              @for (c of categories; track c) {
+                <button class="btn" [class.active]="category === c" (click)="category = c">
+                  {{ c || 'Todos' }}
+                </button>
+              }
+            </div>
+            <div class="catalog">
+              @for (p of listings; track p.id) {
+                @let row = priced(b, p);
+                <button
+                  class="item panel"
+                  (click)="adjust(p.id, 1)"
+                  [attr.aria-label]="'Agregar ' + p.name"
+                >
+                  @if (p.image) {
+                    <img [src]="'products/' + p.image" alt="" loading="lazy" />
+                  } @else {
+                    <pt-icon name="package" />
+                  }
+                  @if (row.promotion) {
+                    <div class="offer-label">{{ row.promotion }}</div>
+                  }
+                  <b>{{ p.name }}</b>
+                  <div class="row">
+                    <span>{{ money(row.price) }}</span><pt-icon name="plus" />
+                  </div>
+                </button>
+              } @empty {
+                <p class="empty">
+                  {{
+                    online.length
+                      ? 'Sin productos que coincidan.'
+                      : 'No hay productos visibles con existencias.'
+                  }}
+                </p>
+              }
+            </div>
+          </section>
+          <section class="panel basket">
+            <div class="row">
+              <h2>Tu pedido</h2>
+              @if (draft.length) {
+                <button class="link" (click)="draft = []">Vaciar</button>
+              }
+            </div>
+            <ng-container *ngTemplateOutlet="cartLines" />
+            @if (!draft.length) {
+              <p class="empty">Selecciona un producto para agregarlo al pedido.</p>
+            }
+            <div class="row">
+              <b>Total</b><b class="total">{{ money(total) }}</b>
+            </div>
+            <button class="primary" [disabled]="!draft.length" (click)="show('Revisar compra')">
+              Revisar compra
+            </button>
+            <small>Simulación local · Sin cobro en línea</small>
+          </section>
+          @if (draft.length) {
+            <button class="primary sticky" (click)="show('Revisar compra')">
+              Ver pedido · {{ units }} uds. · {{ money(total) }}
+            </button>
+          }
+        </div>
+      } @else {
+        <section class="panel empty">
+          <pt-icon name="pause" />
+          <h2>Pedidos en pausa</h2>
+          <p>Abre la tienda desde Editar catálogo para recibir nuevas compras.</p>
+        </section>
+      }
+    }
+    @case ('reabastecimiento') {
+      <div class="row toolbar">
+        <div class="actions">
+          <select
+            aria-label="Cobertura deseada"
+            [ngModel]="horizon"
+            (ngModelChange)="horizon = $event; refresh()"
+          >
+            @for (d of [7, 14, 30]; track d) {
+              <option [ngValue]="d">Cubrir {{ d }} días</option>
+            }
+          </select>
+          <button class="link" (click)="navigate.emit('compras')">
+            Ver compras<pt-icon name="arrow-right" />
+          </button>
+        </div>
+        <button class="primary" (click)="propose()" [disabled]="!suggestions.length">
+          <pt-icon name="shopping-cart" />Revisar pedido
+        </button>
+      </div>
+      <section class="panel">
+        <div class="row head">
+          <div>
+            <h2>
+              {{ suggestions.length }}
+              {{ suggestions.length === 1 ? 'producto por reponer' : 'productos por reponer' }}
+            </h2>
+            <small>Según las ventas netas de los últimos 14 días</small>
+          </div>
+          <div class="budget">
+            <small>Compra estimada</small><strong>{{ money(estimated) }}</strong>
+          </div>
+        </div>
+        <details class="explain">
+          <summary>¿Cómo se calcula?</summary>
+          <p>
+            Multiplicamos la venta diaria promedio por {{ horizon }} días y redondeamos hacia arriba.
+            Restamos el stock vigente y las unidades de órdenes pendientes de recibir. Se usa el último
+            costo unitario.
+          </p>
+        </details>
+        <div class="forecast labels">
+          <span>Producto</span><span>Demanda</span><span>Disponibles</span><span>En camino</span
+          ><span>Sugerencia</span>
+        </div>
+        @for (r of rows; track r.p.id) {
+          <div class="forecast">
+            <div class="identity">
+              @if (r.p.image) {
+                <img [src]="'products/' + r.p.image" alt="" />
+              }
+              <div>
+                <b>{{ r.p.name }}</b><small
+                  >{{ r.sold / 14 | number: '1.0-1' }} uds. al día · {{ r.sold }} vendidas</small
+                >
+              </div>
+            </div>
+            <span><small>Demanda</small>{{ r.demand }}</span>
+            <span><small>Disponibles</small>{{ r.stock }}</span>
+            <span><small>En camino</small>{{ r.pending }}</span>
+            @if (r.suggested) {
+              <button
+                class="link"
+                (click)="propose(r)"
+                [attr.aria-label]="'Pedir ' + r.suggested + ' de ' + r.p.name"
+              >
+                Pedir {{ r.suggested }}<pt-icon name="arrow-right" />
+              </button>
+            } @else {
+              <small>Sin faltante</small>
+            }
+          </div>
+        } @empty {
+          <p class="empty">Registra productos y ventas para consultar el pronóstico.</p>
+        }
+      </section>
+    }
+    @case ('asistente') {
+      <div class="advisor">
+        <section class="panel dialog">
+          <div class="head row">
+            <div>
+              <h2>{{ b.name }}</h2>
+              <small>IA simulada · Datos locales</small>
+            </div>
+            @if (chat.length) {
+              <button class="link" (click)="chat = []; question = ''">Limpiar</button>
+            }
+          </div>
+          <div class="thread" #thread aria-live="polite">
+            @if (!chat.length) {
+              <h2>¿Qué quieres revisar?</h2>
+              <p>
+                Consulta ventas, utilidad, existencias o pedidos de esta sucursal. Las respuestas se
+                calculan con tus registros.
+              </p>
+              <div class="questions">
+                @for (q of prompts; track q) {
+                  <button class="btn" (click)="send(q)">{{ q }}<pt-icon name="arrow-up-right" /></button>
+                }
+              </div>
+            }
+            @for (m of chat; track m) {
+              <div class="bubble">{{ m.question }}</div>
+              <div class="answer">
+                <p>{{ m.answer.text }}</p>
+                @for (d of m.answer.details; track $index) {
+                  <div>{{ d }}</div>
+                }
+                @if (m.answer.link) {
+                  <button class="link" (click)="navigate.emit(m.answer.link)">
+                    {{ m.answer.action }}<pt-icon name="arrow-right" />
+                  </button>
+                }
+              </div>
+            }
+          </div>
+          <form class="actions composer" (ngSubmit)="send(question)">
+            <input
+              name="question"
+              aria-label="Pregunta al asistente"
+              [(ngModel)]="question"
+              maxlength="300"
+              autocomplete="off"
+              placeholder="¿Cuánto vendí hoy?"
+            />
+            <button class="primary" [disabled]="!question.trim()">Consultar</button>
+          </form>
+        </section>
+        <section class="panel">
+          <div class="head"><h2>Para revisar hoy</h2></div>
+          <button class="row entry prompt" (click)="send('¿Qué productos tienen stock bajo?')">
+            <span>Stock bajo</span><b>{{ lowCount }}</b>
+          </button>
+          <button class="row entry prompt" (click)="send('¿Qué pedidos están pendientes?')">
+            <span>Pedidos abiertos</span><b>{{ activeOrders.length }}</b>
+          </button>
+          <button class="row entry prompt" (click)="send('¿Qué debo comprar esta semana?')">
+            <span>Productos por reponer en 7 días</span><b>{{ suggestions.length }}</b>
+          </button>
+        </section>
+      </div>
+    }
+  }
+}
+<ng-template #cartLines>
+  <div class="chosen-lines">
+    @for (l of draft; track l.id) {
+      <div class="cart-line">
+        <div class="row">
+          <b>{{ l.name }}</b><span>{{ money(l.price * l.qty) }}</span>
+        </div>
+        <div class="row">
+          <div class="stepper">
+            <button
+              type="button"
+              (click)="adjust(l.id, -1)"
+              [attr.aria-label]="'Quitar uno de ' + l.name"
+            >
+              <pt-icon name="minus" />
+            </button>
+            {{ l.qty }}
+            <button
+              type="button"
+              (click)="adjust(l.id, 1)"
+              [attr.aria-label]="'Agregar uno de ' + l.name"
+            >
+              <pt-icon name="plus" />
+            </button>
+          </div>
+          <small>{{ money(l.price) }} c/u</small>
+          <button
+            type="button"
+            class="bare"
+            (click)="adjust(l.id, -l.qty)"
+            [attr.aria-label]="'Quitar ' + l.name"
+          >
+            <pt-icon name="trash-2" />
+          </button>
+        </div>
+      </div>
+    }
+  </div>
+  @if (savings(draft)) {
+    <span class="tag">Ahorras {{ money(savings(draft)) }}</span>
+  }
+</ng-template>
+
+<dialog
+  #popup
+  aria-labelledby="growth-title"
+  (cancel)="dismiss()"
+  [class.wider]="modal === 'Pedido a proveedor'"
+>
+  <div class="row dialog-title">
+    <h2 id="growth-title">{{ modal }} {{ modal === 'Pedido' ? code(selected) : '' }}</h2>
+    <button class="bare" aria-label="Cerrar" (click)="dismiss()"><pt-icon name="x" /></button>
+  </div>
+  @if (error && modal) {
+    <p class="error" role="alert">{{ error }}</p>
+  }
+  @if (notice === 'Copiado' && modal) {
+    <p class="notice" role="status">{{ notice }}</p>
+  }
+  @switch (modal) {
+    @case ('Mensaje de WhatsApp')
+    @case ('Revisar compra') {
+      @let whatsapp = modal === 'Mensaje de WhatsApp';
+      <div class="stack">
+        @if (whatsapp) {
+          <p class="message">
+            Hola, ¿me preparan esto para recoger?
+            @for (l of draft; track l.id) {
+              <span>{{ l.qty }} × {{ l.name }}</span>
+            }
+          </p>
+          <small>Mensaje simulado. Ajusta los productos y cantidades antes de confirmar.</small>
+          <div class="actions">
+            <select aria-label="Producto solicitado" [(ngModel)]="productId">
+              @for (p of options; track p.id) {
+                <option [ngValue]="p.id">{{ p.name }}</option>
+              }
+            </select>
+            <button class="btn" (click)="adjust(productId, 1)" [disabled]="!productId">Agregar</button>
+          </div>
+        } @else {
+          <div>
+            <b>{{ b.name }}</b>
+            <p>{{ store.pickup }}</p>
+          </div>
+        }
+        <ng-container *ngTemplateOutlet="cartLines" />
+        <div class="row">
+          <b>Total</b><b class="total">{{ money(total) }}</b>
+        </div>
+        <small
+          >Pago en efectivo al recoger. Se confirma el precio y la disponibilidad en mostrador.</small
+        >
+        <button
+          class="primary"
+          [disabled]="!draft.length"
+          (click)="place(whatsapp ? 'WhatsApp' : 'Tienda en línea')"
+        >
+          {{ whatsapp ? 'Crear pedido' : 'Simular compra' }}
+        </button>
+      </div>
+    }
+    @case ('Pedido enviado') {
+      <div class="stack">
+        <b class="total">{{ code(selected) }} · {{ money(selected.total) }}</b>
+        <p>Presenta el folio al recoger tu pedido en {{ b.name }}. La tienda ya puede prepararlo.</p>
+        <button class="primary" (click)="navigate.emit('pedidos')">Ver pedidos</button>
+        <button class="link" (click)="dismiss()">Volver a la tienda</button>
+      </div>
+    }
+    @case ('Pedido') {
+      @let o = selected;
+      <div class="stack">
+        <div class="row">
+          <div>
+            <b>{{ o.channel }}</b><small>{{ o.at | date: 'd MMM y, HH:mm' }}</small>
+          </div>
+          <span class="tag" [class.neutral]="finished(o)">{{ o.status }}</span>
+        </div>
+        <div class="receipt">
+          @for (l of o.lines; track l.id) {
+            <div class="row">
+              <span>{{ l.qty }} × {{ l.name }}</span
+              ><b>{{ money(l.qty * l.price) }}</b>
+            </div>
+          }
+          <div class="row total">
+            <b>Total</b><b>{{ money(o.total) }}</b>
+          </div>
+        </div>
+        @if (o.ticket) {
+          <b>Ticket #{{ o.ticket }} · Pagado en efectivo</b>
+        }
+        @if (o.channel === 'WhatsApp') {
+          <details>
+            <summary>Respuesta de WhatsApp</summary>
+            <p class="message">{{ response(o) }}</p>
+            <button class="link" (click)="copy(response(o))">Copiar respuesta</button>
+            <small>Simulación. No se envían mensajes.</small>
+          </details>
+        }
+        @if (!finished(o)) {
+          @let check = review(b, o);
+          @if (check.error) {
+            <p class="error">{{ check.error }}</p>
+          } @else if (check.changed) {
+            <p>
+              El total cambió a <b>{{ money(amount(check.lines)) }}</b>. Confírmalo con el comprador
+              antes de continuar.
+            </p>
+            <button class="primary" (click)="changePrice()">Actualizar precios</button>
+          } @else if (o.status === 'Listo') {
+            @if (till.open) {
+              <p>
+                Recibe {{ money(o.total) }} en efectivo. Al confirmar, se descontará el inventario y se
+                generará el ticket.
+              </p>
+              <button class="primary" (click)="advance('Entregado')" [disabled]="busy">
+                Cobrar y entregar · {{ money(o.total) }}
+              </button>
+            } @else {
+              <p class="error">Abre una caja para cobrar y entregar este pedido.</p>
+            }
+          } @else {
+            <button
+              class="primary"
+              [disabled]="busy"
+              (click)="advance(o.status === 'Nuevo' ? 'En preparación' : 'Listo')"
+            >
+              {{ o.status === 'Nuevo' ? 'Empezar preparación' : 'Marcar listo' }}
+            </button>
+          }
+          <button class="link danger" (click)="show('Cancelar pedido')" [disabled]="busy">
+            Cancelar pedido
+          </button>
+        }
+      </div>
+    }
+    @case ('Cancelar pedido') {
+      <div class="stack">
+        <p>
+          ¿Cancelar el pedido {{ code(selected) }} por {{ money(selected.total) }}? Las existencias
+          seguirán iguales.
+        </p>
+        <div class="row">
+          <button class="link" (click)="preview(selected)">Volver</button
+          ><button class="primary destructive" (click)="advance('Cancelado')">
+            Sí, cancelar pedido
+          </button>
+        </div>
+      </div>
+    }
+    @case ('Editar catálogo') {
+      <form (ngSubmit)="apply()" ngNativeValidate>
+        <label
+          >Estado de la tienda<select name="open" [(ngModel)]="open">
+            <option [ngValue]="true">Abierta</option>
+            <option [ngValue]="false">Pausada</option>
+          </select></label
+        >
+        <label
+          >Instrucciones de recogida<input name="pickup" maxlength="200" [(ngModel)]="pickup"
+        /></label>
+        <div>
+          <label
+            >Productos visibles<input
+              type="search"
+              name="search"
+              autocomplete="off"
+              placeholder="Producto o categoría"
+              [(ngModel)]="configQuery"
+              (keydown.enter)="$event.preventDefault()"
+          /></label>
+          <div class="choices">
+            @for (p of filtered(products, configQuery); track p.id) {
+              <label class="choice">
+                <input type="checkbox" [checked]="!hidden.has(p.id)" (change)="toggle(p.id)" />
+                <span
+                  >{{ p.name }}<small>{{ available(b, p) }} disponibles</small></span
+                >
+              </label>
+            } @empty {
+              <p class="empty">No hay productos.</p>
+            }
+          </div>
+        </div>
+        <small
+          >Se ocultan los agotados. Al guardar se vacía el pedido de prueba y se actualiza el enlace si
+          ya se compartió.</small
+        >
+        <button class="primary">Guardar catálogo</button>
+      </form>
+    }
+    @case ('Compartir tienda') {
+      <div class="stack sharing">
+        <img [src]="qr" alt="QR para abrir la tienda" />
+        <p>Escanea el QR desde un celular en la misma red que la caja.</p>
+        <a [href]="url" target="_blank" rel="noopener">{{ url }}</a>
+        <button class="primary" (click)="copy(url)">Copiar enlace</button>
+        <small>Al compartir se actualizan precios y existencias de la demo.</small>
+      </div>
+    }
+    @case ('Pedido a proveedor') {
+      @if (data.suppliers.length) {
+        <form (ngSubmit)="purchase()" ngNativeValidate>
+          <label
+            >Proveedor<select name="supplier" [(ngModel)]="supplier" required>
+              @for (s of data.suppliers; track s.name) {
+                <option [value]="s.name">{{ s.name }}</option>
+              }
+            </select></label
+          >
+          <small
+            >Ajusta el pedido para {{ horizon }} días. Una cantidad de cero excluye el producto.</small
+          >
+          <div class="proposal">
+            @for (r of proposal; track r.p.id) {
+              <div class="purchase">
+                <div>
+                  <b>{{ r.p.name }}</b><small>Sugerido · {{ r.suggested }} uds.</small>
+                </div>
+                <label
+                  >Unidades<input
+                    [name]="'quantity' + r.p.id"
+                    required
+                    type="number"
+                    min="0"
+                    [(ngModel)]="r.qty"
+                /></label>
+                <label
+                  >Costo unitario<input
+                    [name]="'price' + r.p.id"
+                    [required]="r.qty > 0"
+                    [disabled]="!r.qty"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    [(ngModel)]="r.cost"
+                /></label>
+              </div>
+            }
+          </div>
+          <div class="row footer">
+            <div>
+              <small>Total estimado</small><b class="total">{{ money(purchaseTotal) }}</b>
+            </div>
+            <button class="primary" [disabled]="!purchaseTotal">Crear pedido</button>
+          </div>
+        </form>
+      } @else {
+        <p>Registra un proveedor antes de enviar la sugerencia a Compras.</p>
+        <button class="link" (click)="navigate.emit('compras')">
+          Ir a Compras<pt-icon name="arrow-right" />
+        </button>
+      }
+    }
+  }
+</dialog>

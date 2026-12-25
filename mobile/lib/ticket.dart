@@ -29,6 +29,10 @@ Future<Uint8List> ticketPdf(
   final split = sale['method'] == 'Mixto';
   final payments = paymentsOf(sale);
   final discount = savings(rows(sale['lines']));
+  final points = sale['rewardStep'] == null
+      ? null
+      : awardedPoints(sale, returned ? sale['total'] : credited);
+  final hasWarranty = rows(sale['lines']).any((l) => l['warrantyDays'] != null);
   final normal = PdfFont.helvetica(doc), heavy = PdfFont.helveticaBold(doc);
   PdfColor color(int n) => PdfColor.fromInt(0xff000000 | n);
   const navy = 0x14223c, muted = 0x53647c, blue = 0x2354de, border = 0xdce4f1;
@@ -73,13 +77,24 @@ Future<Uint8List> ticketPdf(
   double used = 0;
   for (final line in rows(sale['lines'])) {
     final label = wrap(line['name'], 155);
+    final int active = returned ? 0 : line['activeQty'] ?? line['qty'];
+    final terms = <String>[
+      if (line['warrantyDays'] != null) ...[
+        active > 0
+            ? "Garantía · ${warrantyDuration(line)} · Hasta el ${warrantyDate(sale, line)} · $active ${active == 1 ? 'unidad' : 'unidades'}"
+            : 'Garantía · Producto devuelto',
+        ...wrap(line['warrantyTerms'], 355),
+      ],
+    ];
     final h =
-        18.0 + label.length * 13 + (line['regularPrice'] == null ? 0 : 13);
-    if (used + h > 300) {
+        18.0 +
+        (label.length + terms.length) * 13 +
+        (line['regularPrice'] == null ? 0 : 13);
+    if (used > 0 && used + h > 300) {
       groups.add([]);
       used = 0;
     }
-    groups.last.add({...line, 'label': label, 'height': h});
+    groups.last.add({...line, 'label': label, 'height': h, 'terms': terms});
     used += h;
   }
   for (var index = 0; index < groups.length; index++) {
@@ -92,6 +107,7 @@ Future<Uint8List> ticketPdf(
             ? 118 +
                   (split ? 16 * payments.length : 0) +
                   (discount > 0 ? 18 : 0) +
+                  (points != null ? 18 : 0) +
                   (credited > 0 ? 24 : 0) +
                   (reference != null ? 118 : 0)
             : 42);
@@ -183,11 +199,31 @@ Future<Uint8List> ticketPdf(
           345,
         );
       }
+      final terms = row['terms'] as List<String>;
+      for (final (i, details) in terms.indexed) {
+        final offset =
+            labels.length + (row['regularPrice'] == null ? 0 : 1) + i;
+        text(
+          details,
+          26,
+          y + 19 + offset * 13,
+          9,
+          i == 0,
+          i == 0 ? blue : muted,
+          false,
+          360,
+        );
+      }
       y += row['height'] as double;
       rule(y);
     }
     y += 14;
     if (last) {
+      if (points != null) {
+        text('Point Wallet · Puntos del ticket', 26, y, 10, true, blue);
+        text(points.toString(), 394, y, 11, true, blue, true);
+        y += 18;
+      }
       if (discount > 0) {
         text('Ahorro en promociones', 26, y, 10, true, blue);
         text(money(discount), 394, y, 11, true, blue, true);
@@ -296,7 +332,18 @@ Future<Uint8List> ticketPdf(
           }
         }
         c.fillPath();
-        text('Cambios y devoluciones', 138, y + 39, 14, true);
+        text(
+          hasWarranty
+              ? 'Cambios, devoluciones y garantías'
+              : 'Cambios y devoluciones',
+          138,
+          y + 39,
+          14,
+          true,
+          navy,
+          false,
+          254,
+        );
         text(
           'Muestra este QR en la tienda para localizar',
           138,
@@ -306,7 +353,9 @@ Future<Uint8List> ticketPdf(
           muted,
         );
         text(
-          'tu compra y cambiar o devolver productos.',
+          hasWarranty
+              ? 'tu compra y revisar la cobertura.'
+              : 'tu compra y cambiar o devolver productos.',
           138,
           y + 71,
           10,
@@ -427,7 +476,13 @@ Future<void> showTicket(BuildContext context, Store db, RecordMap sale) async {
     useSafeArea: true,
     isScrollControlled: true,
     builder: (_) => _ShareTicket(
-      sale,
+      {
+        ...sale,
+        'lines': [
+          for (final item in rows(sale['lines']))
+            {...item, 'activeQty': db.remaining(sale, item)},
+        ],
+      },
       db.shop['name'],
       db.returned(sale),
       ref,

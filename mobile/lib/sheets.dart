@@ -7,6 +7,7 @@ import 'stock_tools.dart';
 import 'team.dart';
 import 'poster.dart';
 import 'scan_view.dart';
+import 'warranty_fields.dart';
 
 class ProductEditor extends StatefulWidget {
   final Store db;
@@ -20,6 +21,7 @@ class ProductEditor extends StatefulWidget {
 class _ProductEditorState extends State<ProductEditor> {
   final key = GlobalKey<FormState>();
   late final RecordMap data;
+  late final warranty = WarrantyDraft(widget.product);
   late final TextEditingController barcode;
   final codeKey = GlobalKey<FormFieldState<String>>();
   @override
@@ -160,6 +162,7 @@ class _ProductEditorState extends State<ProductEditor> {
     final int stock = data.remove('stock');
     p.addAll(data);
     if (widget.product == null) db.products.insert(0, p);
+    warranty.apply(db, p);
     if (stock != p['stock']) {
       db.change(
         p,
@@ -198,6 +201,7 @@ class _ProductEditorState extends State<ProductEditor> {
           field('cost', 'Costo', number: true, price: true),
           field('stock', 'Stock actual', number: true),
           field('min', 'Stock mínimo', number: true),
+          WarrantyFields(warranty),
           const SizedBox(height: 20),
           FilledButton(onPressed: save, child: const Text('Guardar producto')),
         ],
@@ -612,7 +616,26 @@ class _PaymentState extends State<Payment> {
                       ),
                     ValueListenableBuilder(
                       valueListenable: db.walletUpdates,
-                      builder: (_, _, _) => buyer(db),
+                      builder: (_, _, _) {
+                        if (db.wallet == null || !db.rewards['enabled']) {
+                          return buyer(db);
+                        }
+                        final points = amount ~/ (db.rewards['step'] as int);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            buyer(db),
+                            if (points > 0)
+                              Text(
+                                '${rewardPoints(points)} en esta compra',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xff2859eb),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
                     ),
                     const SizedBox(height: 6),
                     TenderPicker(method, (next) => selectTender(draft, next)),

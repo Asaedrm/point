@@ -24,6 +24,9 @@ import {
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { isTauri } from '@tauri-apps/api/core';
+import { Growth } from './growth';
+import { Benefits } from './benefits';
+import { coverage } from './benefits-model';
 import { PhoneReader, ScanResult, TicketEdit } from './phone-reader';
 import { isWalletCode, type WalletLink } from '../../wallet/src/types';
 import { enqueue, flush, pending, resolveWallet, signupUrl, walletSignup } from './wallet-bridge';
@@ -75,6 +78,7 @@ const pages = [
   ['inicio', 'Resumen', 'layout-dashboard', 'Operación'],
   ['vender', 'Punto de venta', 'shopping-cart'],
   ['ventas', 'Historial de ventas', 'receipt-text'],
+  ['pedidos', 'Pedidos', 'pickup'],
   ['apartados', 'Apartados', 'clock-3'],
   ['facturas', 'Facturación', 'document'],
   ['cajas', 'Cajas', 'wallet'],
@@ -82,8 +86,13 @@ const pages = [
   ['lotes', 'Lotes y mermas', 'calendar-range'],
   ['promociones', 'Promociones', 'discount'],
   ['compras', 'Compras', 'shopping-bag'],
+  ['reabastecimiento', 'Reabastecimiento', 'supply'],
   ['movimientos', 'Movimientos', 'arrow-left-right'],
-  ['finanzas', 'Finanzas', 'chart-no-axes-combined', 'Negocio'],
+  ['tienda', 'Tienda en línea', 'online', 'Canales y beneficios'],
+  ['recompensas', 'Recompensas', 'gift'],
+  ['garantias', 'Garantías', 'shield'],
+  ['asistente', 'Asistente IA', 'assistant', 'Negocio'],
+  ['finanzas', 'Finanzas', 'chart-no-axes-combined'],
   ['conciliacion', 'Conciliación', 'calculator'],
   ['sucursales', 'Sucursales', 'store'],
   ['propietario', 'Modo propietario', 'owner'],
@@ -111,6 +120,8 @@ const blank = (): Product => ({
     Icon,
     Dashboard,
     Operations,
+    Growth,
+    Benefits,
     Management,
     PaymentPanel,
     PhoneReader,
@@ -238,11 +249,58 @@ export class App {
   get pages() {
     return pages.filter((p) => this.can(p[0]));
   }
+  readonly shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+  get moduleResults() {
+    const aliases: Record<string, string> = {
+      pedidos: 'whatsapp mensajes entrega recoger',
+      tienda: 'catalogo en linea compartir enlace',
+      reabastecimiento: 'pronostico prediccion stock proveedor surtir',
+      garantias: 'cobertura reclamos',
+      recompensas: 'wallet puntos regalo canje',
+      asistente: 'preguntar chat inteligencia artificial',
+      ventas: 'tickets devoluciones cambios',
+      lotes: 'caducidad vencimiento merma',
+      facturas: 'facturacion',
+      finanzas: 'gastos utilidad rentabilidad',
+      equipo: 'permisos empleados',
+    };
+    const q = normalized(this.name);
+    return this.pages.filter(([id, name]) =>
+      normalized(name + ' ' + id + ' ' + (aliases[id] ?? '')).includes(q),
+    );
+  }
+  openModule(id: string) {
+    if (id === this.page) this.close();
+    else this.go(id);
+  }
   can(page: string) {
     return allowed(this.me.role, page);
   }
   get pendingRequests() {
     return this.state.requests.filter((r) => r.status === 'Pendiente').length;
+  }
+  get pendingOrders() {
+    return (
+      this.shop.customerOrders?.filter((o) => o.status !== 'Cancelado' && o.status !== 'Entregado')
+        .length ?? 0
+    );
+  }
+  get pendingClaims() {
+    return this.shop.claims?.filter((c) => c.status === 'En revisión').length ?? 0;
+  }
+  coverage = coverage;
+  warrantyTicket?: number;
+  warranty(s: Sale) {
+    this.go('garantias');
+    this.warrantyTicket = s.id;
+  }
+  orderPaid(s: Sale) {
+    if (this.storageError || !this.shop.sales.includes(s)) return;
+    this.sendToWallet(s);
+    this.ticket(s);
+  }
+  rewardPoints(s: Sale) {
+    return s.wallet && s.rewardStep ? Math.floor((s.total - credited(s)) / s.rewardStep) : 0;
   }
   get expiring() {
     const soon = dateKey(new Date(day(7)));
@@ -522,7 +580,8 @@ export class App {
   readonly amount = amount;
   readonly inspectHold = inspectHold;
   readonly paymentsOf = paymentsOf;
-  readonly registerCurrent = () => localStorage.getItem(KEY) === this.savedSnapshot;
+  readonly registerCurrent = (state = this.state) =>
+    state === this.state && localStorage.getItem(KEY) === this.savedSnapshot;
   get operationPage() {
     if (this.page === 'compras') return 'Compras';
     if (this.page === 'finanzas') return 'Finanzas';
@@ -690,6 +749,7 @@ export class App {
   }
   go(page: string, filter = '') {
     this.invoiceTicket = undefined;
+    this.warrantyTicket = undefined;
     if (!this.can(page)) page = this.me.role === 'Cajero' ? 'vender' : 'inicio';
     this.reservationStatus = 'Activo';
     if (page === 'vender') this.priceCart();
@@ -708,6 +768,9 @@ export class App {
     window.scrollTo(0, 0);
     if (location.hash !== '#' + page) location.hash = page;
     document.title = this.title + ' · Point';
+    requestAnimationFrame(() =>
+      document.querySelector('aside nav a.selected')?.scrollIntoView({ block: 'nearest' }),
+    );
     if (page === 'vender') this.focusScan();
   }
   focusScan() {
@@ -783,6 +846,15 @@ export class App {
     this.done(this.box.name + ' seleccionada');
   }
   @HostListener('window:keydown', ['$event']) key(e: KeyboardEvent) {
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      e.key.toLowerCase() === 'k' &&
+      !document.querySelector('dialog[open]')
+    ) {
+      e.preventDefault();
+      this.open('Buscar módulo');
+      return;
+    }
     if (this.modal || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey)
       return;
     if (e.key === 'F2') {
@@ -1246,6 +1318,7 @@ export class App {
         case 'Archivar producto':
           if (
             this.product.stock ||
+            this.shop.pendingGift?.productId === this.product.id ||
             this.activeReservations.some((r) => r.lines.some((l) => l.id === this.product.id)) ||
             Object.entries(this.carts).some(
               ([key, c]) =>

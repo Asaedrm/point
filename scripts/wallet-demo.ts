@@ -2,7 +2,15 @@
 import { networkInterfaces } from 'node:os';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isWalletCode, gross, type WalletTicket, type Profile } from '../wallet/src/types';
+import {
+  isWalletCode,
+  gross,
+  balances,
+  type WalletTicket,
+  type Profile,
+  type Redemption,
+} from '../wallet/src/types';
+import { marketDemo } from './market-demo';
 import { validPayments } from '../src/app/payments';
 import { phoneKey } from '../src/app/model';
 
@@ -19,6 +27,7 @@ const address = hosts[0]?.address;
 const port = Number(process.env.POINT_WALLET_PORT || 4203);
 const publicUrl = 'http://' + (address || 'localhost') + ':' + port + '/';
 const file = process.env.POINT_WALLET_FILE || '.tools/wallet-demo.json';
+const market = marketDemo(file + '.stores', publicUrl);
 mkdirSync('.tools', { recursive: true });
 const random = () => crypto.randomUUID().replaceAll('-', '');
 type Account = {
@@ -27,6 +36,8 @@ type Account = {
   session: string;
   bindings: Record<string, string>;
   tickets: WalletTicket[];
+  scopes?: Record<string, string>;
+  redemptions?: Redemption[];
 };
 function account(phone: string, name: string, demo = false): Account {
   return {
@@ -44,7 +55,12 @@ function save() {
   renameSync(file + '.tmp', file);
 }
 if (!existsSync(file)) save();
-const snapshot = ({ profile, tickets, session }: Account) => ({ profile, tickets, session });
+const snapshot = ({ profile, tickets, session, redemptions }: Account) => ({
+  profile,
+  tickets,
+  session,
+  redemptions,
+});
 function cleanTicket(t: WalletTicket): WalletTicket {
   const str = (v: unknown) => typeof v === 'string' && v.trim() && v.length <= 100;
   const num = (v: number) => Number.isSafeInteger(v) && v >= 0;
@@ -76,10 +92,24 @@ function cleanTicket(t: WalletTicket): WalletTicket {
     ...(num(t.layawayId!) && t.layawayId && num(t.deposit!) && t.deposit && t.deposit < gross(t)
       ? { layawayId: t.layawayId, deposit: t.deposit }
       : {}),
-    lines: t.lines.map(({ name, qty, price, regularPrice }) => ({
+    ...(num(t.rewardStep!) && t.rewardStep && t.rewardStep <= 99999999
+      ? { rewardStep: t.rewardStep }
+      : {}),
+    lines: t.lines.map(({ name, qty, price, regularPrice, activeQty, warrantyDays, warrantyTerms }) => ({
       name,
       qty,
       price,
+      ...(num(warrantyDays!) &&
+      warrantyDays &&
+      warrantyDays <= 1095 &&
+      typeof warrantyTerms === 'string' &&
+      warrantyTerms.length <= 160
+        ? {
+            warrantyDays,
+            warrantyTerms,
+            activeQty: t.returned ? 0 : num(activeQty!) && activeQty! <= qty ? activeQty : qty,
+          }
+        : {}),
       ...(num(regularPrice!) && regularPrice! > price && num(regularPrice! * qty)
         ? { regularPrice }
         : {}),
@@ -136,6 +166,17 @@ async function respond(req: Request) {
   if (req.method !== 'POST') return json(null, 405);
   try {
     const body = await req.json();
+    if (
+      [
+        '/mock/publish',
+        '/mock/orders',
+        '/mock/order-status',
+        '/mock/store',
+        '/mock/place',
+        '/mock/track',
+      ].includes(path)
+    )
+      return json(market(path, body));
     if (path === '/mock/info') return json({ url: publicUrl });
     if (path === '/mock/demo') return json(snapshot(accounts[0]));
     if (path === '/mock/login') {
@@ -183,13 +224,49 @@ async function respond(req: Request) {
       save();
       return json({ token });
     }
-    if (path === '/mock/deliver') {
+    if (['/mock/deliver', '/mock/balance', '/mock/redeem'].includes(path)) {
       const binding = String(body.token);
       const owner = accounts.find((a) => Object.values(a.bindings).includes(binding));
       if (!owner) return json(null, 404);
+      const merchant = Object.keys(owner.bindings)
+        .find((k) => owner.bindings[k] === binding)!
+        .split('-')
+        .slice(0, 2)
+        .join('-');
+      const scopes = (owner.scopes ??= {});
+      const group = (scopes[merchant] ??= random());
+      if (path !== '/mock/deliver') {
+        const redeemed = (owner.redemptions ??= []);
+        const points = Math.max(0, balances(owner.tickets, redeemed).get(group)?.points ?? 0);
+        if (path === '/mock/balance') return json({ points });
+        const { id, points: cost, product, shop } = body;
+        if (
+          !/^[0-9a-f]{32}$/.test(id) ||
+          !Number.isSafeInteger(cost) ||
+          cost < 1 ||
+          cost > 999999 ||
+          typeof product !== 'string' ||
+          product.length > 100 ||
+          typeof shop !== 'string' ||
+          shop.length > 100
+        )
+          throw Error();
+        const prior = redeemed.find((r) => r.id === id);
+        if (prior)
+          return json({
+            ok: prior.group === group && prior.points === cost && prior.product === product,
+            points,
+          });
+        if (cost > points) return json({ ok: false, points });
+        redeemed.unshift({ id, group, points: cost, product, shop, at: Date.now() });
+        save();
+        return json({ ok: true, points: points - cost });
+      }
       const ticket = cleanTicket(body.ticket);
+      ticket.group = group;
       const previous = owner.tickets.find((t) => t.ref === ticket.ref);
       if (previous) {
+        if (previous.group && previous.group !== group) throw Error();
         if (ticket.credited >= previous.credited) Object.assign(previous, ticket);
       } else owner.tickets.unshift(ticket);
       save();

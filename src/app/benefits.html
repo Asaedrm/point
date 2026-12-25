@@ -1,0 +1,382 @@
+@if (error && !modal) {
+  <p class="error" role="alert">{{ error }}</p>
+}
+@if (page === 'recompensas') {
+  <div class="perks">
+    <section class="panel program">
+      <div class="spread">
+        <h2>Point Wallet</h2>
+        @if (manage) {
+          <button class="link" (click)="configure()" [disabled]="!!shop.pendingGift">Configurar</button>
+        }
+      </div>
+      <div class="reward">
+        <div class="prize">
+          @if (gift?.image) {
+            <img [src]="'products/' + gift?.image" alt="" />
+          } @else {
+            <pt-icon name="gift" />
+          }
+        </div>
+        <div>
+          <small>{{ program.active ? 'Regalo de la sucursal' : 'Programa pausado' }}</small>
+          <h3>{{ gift?.name || 'Selecciona un producto' }}</h3>
+          <strong>{{ program.threshold }} pts</strong>
+        </div>
+      </div>
+      <div class="summary">
+        <span>Acumulación</span><b>1 punto por {{ money(program.step) }}</b> <span>Disponibilidad</span
+        ><b [class.danger]="!stock">{{ stock }} {{ stock === 1 ? 'unidad' : 'unidades' }}</b>
+      </div>
+      @if (shop.pendingGift; as pending) {
+        <p>Falta confirmar el canje de {{ pending.product }}. La unidad sigue reservada.</p>
+        <button class="primary wide" (click)="redeem()" [disabled]="busy">
+          {{ busy ? 'Verificando…' : 'Verificar canje' }}
+        </button>
+      } @else {
+        <button class="primary wide" (click)="info = ''; show('Consultar puntos')">
+          <pt-icon name="qr" />Consultar y canjear
+        </button>
+        <p>El cliente muestra su QR o indica su celular. Solo verás el saldo de esta sucursal.</p>
+      }
+      @if (info) {
+        <div class="notice-ok" role="status">{{ info }}</div>
+      }
+    </section>
+    <section class="panel activity">
+      <div class="spread">
+        <h2>Canjes realizados</h2>
+        <small>{{ given.length }} en total</small>
+      </div>
+      <div class="numbers">
+        <div>
+          <small>Puntos generados</small><strong>{{ totalPoints | number }}</strong>
+        </div>
+        <div>
+          <small>Puntos canjeados</small><strong>{{ spent | number }}</strong>
+        </div>
+      </div>
+      @for (g of given; track g.id) {
+        <div class="entry">
+          <div>
+            <b>{{ g.product }}</b
+            ><small>{{ g.at | date: 'd MMM y · HH:mm' }}</small>
+          </div>
+          <b>{{ g.points }} pts</b>
+        </div>
+      } @empty {
+        <div class="blank">
+          <pt-icon name="gift" /><b>Aún no hay canjes</b>
+          <p>Las compras con Wallet suman puntos. Las devoluciones ajustan el saldo.</p>
+        </div>
+      }
+    </section>
+  </div>
+} @else {
+  <section class="panel protection">
+    <div class="spread tools">
+      <div class="tabs">
+        @for (tab of sections; track tab) {
+          @if (tab !== 'Productos' || manage) {
+            <button [attr.aria-pressed]="section === tab" (click)="changeSection(tab)">
+              {{ tab }}
+              @if (tab === 'Solicitudes' && openClaims) {
+                <span class="count">{{ openClaims }}</span>
+              }
+            </button>
+          }
+        }
+      </div>
+      <div class="actions">
+        <button class="btn" (click)="show('Escanear garantía')"><pt-icon name="qr" />Leer ticket</button>
+        @if (manage) {
+          <button class="primary" (click)="editPolicy()" [disabled]="!products.length">
+            <pt-icon name="plus" />Nueva garantía
+          </button>
+        }
+      </div>
+    </div>
+    <div class="find">
+      <label class="search"
+        ><pt-icon name="search" /><input
+          type="search"
+          aria-label="Buscar garantía"
+          [placeholder]="section === 'Productos' ? 'Buscar producto' : 'Folio o producto'"
+          [(ngModel)]="query"
+      /></label>
+      <p>
+        {{
+          section === 'Coberturas'
+            ? 'El QR del ticket permite comprobar la vigencia.'
+            : section === 'Productos'
+              ? 'Las condiciones se fijan al vender.'
+              : 'Los cambios y devoluciones se realizan en caja.'
+        }}
+      </p>
+    </div>
+    @switch (section) {
+      @case ('Coberturas') {
+        @for (s of records; track s.id) {
+          <button class="entry" (click)="inspect(s)">
+            <div>
+              <b>Ticket #{{ s.id }}</b
+              ><small>{{ s.at | date: 'dd MMM y' }} · {{ s.box }}</small>
+            </div>
+            <div>
+              <b>{{ coverage(s)[0].line.name }}</b>
+              <small
+                >{{ coverage(s).length }}
+                {{
+                  coverage(s).length === 1 ? 'producto con garantía' : 'productos con garantía'
+                }}</small
+              >
+            </div>
+            <pt-icon name="chevron-right" />
+          </button>
+        } @empty {
+          <div class="blank">
+            <pt-icon name="shield" /><b>{{
+              query ? 'Sin coincidencias' : 'Sin tickets con garantía'
+            }}</b>
+            @if (!query) {
+              <p>
+                {{
+                  manage
+                    ? 'Configura los días de cobertura de un producto. Al venderlo, su garantía aparecerá en el ticket y en Wallet.'
+                    : 'Aquí podrás consultar las ventas que incluyen garantía.'
+                }}
+              </p>
+            }
+          </div>
+        }
+      }
+      @case ('Solicitudes') {
+        @for (c of claims; track c.id) {
+          <button class="entry" (click)="review(c)">
+            <div>
+              <b>G{{ c.id }} · #{{ c.ticket }}</b
+              ><small>{{ c.at | date: 'dd MMM y' }}</small>
+            </div>
+            <div>
+              <b>{{ c.name }}</b
+              ><small>{{ c.reason }}</small>
+            </div>
+            <span class="tag" [class.warn]="!c.closed" [class.loss]="c.status === 'Rechazada'">{{
+              c.status
+            }}</span>
+          </button>
+        } @empty {
+          <div class="blank">
+            <b>{{ query ? 'Sin coincidencias' : 'Sin solicitudes' }}</b>
+            <p>Abre un ticket con cobertura vigente para iniciar la revisión.</p>
+          </div>
+        }
+      }
+      @case ('Productos') {
+        @for (p of policies; track p.productId) {
+          <button class="entry" (click)="editPolicy(p)">
+            <div>
+              <b>{{ name(p.productId) }}</b
+              ><small>{{ p.terms }}</small>
+            </div>
+            <b>{{ p.days }} días</b><pt-icon name="chevron-right" />
+          </button>
+        } @empty {
+          <div class="blank">
+            <b>{{ query ? 'Sin coincidencias' : 'Aún no hay productos cubiertos' }}</b>
+          </div>
+        }
+      }
+    }
+  </section>
+}
+<dialog #popup (cancel)="busy ? $event.preventDefault() : dismiss()" [attr.aria-label]="modal">
+  <div class="sheet">
+    <div class="spread">
+      <h2>{{ modal }}</h2>
+      <button type="button" class="bare" aria-label="Cerrar" (click)="dismiss()" [disabled]="busy">
+        <pt-icon name="x" />
+      </button>
+    </div>
+    @switch (modal) {
+      @case ('Programa de puntos') {
+        <form (ngSubmit)="saveProgram()" ngNativeValidate>
+          <label
+            >Estado<select name="active" [(ngModel)]="active">
+              <option [ngValue]="true">Activo</option>
+              <option [ngValue]="false">Pausado</option>
+            </select></label
+          >
+          <label
+            >Pesos por cada punto<input
+              name="step"
+              data-focus
+              required
+              type="number"
+              min=".01"
+              max="999999.99"
+              step=".01"
+              [(ngModel)]="reward"
+          /></label>
+          <label
+            >Producto de regalo<select name="gift" required [(ngModel)]="productId">
+              @for (p of products; track p.id) {
+                <option [ngValue]="p.id">{{ p.name }}</option>
+              }
+            </select></label
+          >
+          <label
+            >Puntos para canjear<input
+              type="number"
+              min="1"
+              max="999999"
+              name="target"
+              required
+              [(ngModel)]="target"
+          /></label>
+          <small
+            >Los puntos ya acumulados se conservan. Los cambios aplican a las próximas compras.</small
+          >
+          <button class="primary">Guardar programa</button>
+        </form>
+      }
+      @case ('Consultar puntos') {
+        @if (busy) {
+          <p role="status">Consultando Wallet…</p>
+        } @else {
+          <pt-return-scan [wallet]="true" (scanned)="identify($event)" />
+        }
+      }
+      @case ('Saldo de puntos') {
+        <div class="balance">
+          <small>{{ shop.name }}</small
+          ><strong>{{ points }} pts</strong
+          ><progress [value]="points" [max]="program.threshold" aria-label="Avance al regalo"></progress>
+          <b>{{ gift?.name }} · {{ program.threshold }} pts</b>
+        </div>
+        @if (!program.active) {
+          <p>Programa pausado.</p>
+        } @else if (!stock) {
+          <p>Sin existencias para canjear.</p>
+        } @else if (points < program.threshold) {
+          <p>Faltan {{ program.threshold - points }} puntos para este regalo.</p>
+        } @else {
+          <p>
+            Se descontarán {{ program.threshold }} puntos y una unidad del inventario. Confirma con el
+            cliente antes de continuar.
+          </p>
+          <button class="primary" (click)="redeem()" [disabled]="busy">
+            {{ busy ? 'Registrando…' : 'Confirmar canje' }}
+          </button>
+        }
+        <button class="btn" (click)="dismiss()" [disabled]="busy">Cerrar consulta</button>
+      }
+      @case ('Nueva garantía')
+      @case ('Editar garantía') {
+        <form (ngSubmit)="applyPolicy()" ngNativeValidate>
+          <label
+            >Producto<select name="product" [(ngModel)]="policy.productId" [disabled]="edit" required>
+              @for (p of products; track p.id) {
+                <option [ngValue]="p.id">{{ p.name }}</option>
+              }
+            </select></label
+          >
+          <label
+            >Días de cobertura<input
+              type="number"
+              data-focus
+              required
+              name="days"
+              min="1"
+              max="1095"
+              [(ngModel)]="policy.days"
+          /></label>
+          <label
+            >Condiciones<textarea
+              required
+              rows="3"
+              name="terms"
+              [(ngModel)]="policy.terms"
+              maxlength="160"
+            ></textarea>
+          </label>
+          <small
+            >Se incluyen en el PDF del ticket y se guardan en Wallet si el comprador la utiliza.</small
+          >
+          <button class="primary">Guardar garantía</button>
+          @if (edit) {
+            <button type="button" class="link danger" (click)="show('Desactivar garantía')">
+              Desactivar garantía
+            </button>
+          }
+        </form>
+      }
+      @case ('Desactivar garantía') {
+        <p>
+          Las compras anteriores conservan su cobertura. Las nuevas ventas de
+          {{ name(policy.productId) }} dejarán de incluirla.
+        </p>
+        <button class="primary destructive" (click)="retire()">Confirmar desactivación</button>
+      }
+      @case ('Escanear garantía') {
+        <pt-return-scan (scanned)="scan($event)" />
+      }
+      @case ('Garantías del ticket') {
+        @if (selected; as s) {
+          <b>#{{ s.id }} · {{ s.at | date: 'd MMM y' }}</b>
+          @for (c of coverage(s); track c.line.id) {
+            <div class="cover">
+              <div class="spread">
+                <b>{{ c.line.name }}</b
+                ><span class="tag" [class.neutral]="c.status !== 'Vigente'">{{ c.status }}</span>
+              </div>
+              <small>{{ c.qty }} uds. · Hasta el {{ c.end | date: 'd MMMM y' }}</small>
+              <p>{{ c.line.warrantyTerms }}</p>
+              @if (pending(c.line.id); as active) {
+                <button class="link" (click)="review(active)">Revisar solicitud G{{ active.id }}</button>
+              } @else if (c.status === 'Vigente') {
+                <button class="link" (click)="start(c.line.id)">Solicitar garantía</button>
+              }
+            </div>
+          }
+        }
+      }
+      @case ('Solicitar garantía') {
+        <b>{{ name(lineId) }} · Ticket #{{ selected?.id }}</b>
+        <label
+          >Motivo<select [(ngModel)]="reason">
+            @for (r of reasons; track r) {
+              <option>{{ r }}</option>
+            }
+          </select></label
+        >
+        <p>La solicitud quedará pendiente de revisión por el encargado.</p>
+        <button class="primary" (click)="submitClaim()">Registrar solicitud</button>
+      }
+      @case ('Revisar solicitud') {
+        @if (currentClaim; as c) {
+          <b>G{{ c.id }} · {{ c.name }}</b>
+          <p>Ticket #{{ c.ticket }} · {{ c.at | date: 'd MMM y' }}<br />{{ c.reason }}</p>
+          @if (!c.closed && manage) {
+            <p>
+              Esta decisión quedará en auditoría. Si corresponde un cambio o una devolución, regístralo
+              en caja.
+            </p>
+            <button class="primary" (click)="resolve(true)">Aceptar garantía</button>
+            <button class="btn danger" (click)="resolve(false)">Rechazar garantía</button>
+          } @else {
+            <p>
+              {{ c.status }}
+              @if (c.closed) {
+                · {{ c.closed | date: 'dd MMM y' }}
+              }
+            </p>
+          }
+        }
+      }
+    }
+    @if (error) {
+      <p role="alert" class="error">{{ error }}</p>
+    }
+  </div>
+</dialog>

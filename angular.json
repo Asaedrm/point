@@ -68,6 +68,11 @@
               {
                 "glob": "**/*",
                 "input": "wallet/public"
+              },
+              {
+                "glob": "**/*.png",
+                "input": "mobile/assets/products",
+                "output": "products"
               }
             ],
             "styles": ["wallet/src/styles.css"],

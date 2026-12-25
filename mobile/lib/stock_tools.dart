@@ -103,7 +103,7 @@ Widget _datePicker(
   },
 );
 
-Future<RecordMap?> _chooseProduct(BuildContext context, Store db) {
+Future<RecordMap?> chooseStockProduct(BuildContext context, Store db) {
   var query = '';
   return showModalBottomSheet<RecordMap>(
     context: context,
@@ -199,7 +199,7 @@ class _PromotionsPageState extends State<PromotionsPage> {
   Future<void> edit([RecordMap? offer]) async {
     final product = offer != null
         ? db.find(offer['product'])
-        : await _chooseProduct(context, db);
+        : await chooseStockProduct(context, db);
     if (product == null || !mounted) return;
     var name = offer?['defaultName'] == true ? '' : offer?['name'] ?? '',
         percent = offer?['percent']?.toString() ?? '10',

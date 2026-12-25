@@ -1,4 +1,6 @@
 import type { Layaway } from './layaways';
+import type { GrowthFields } from './growth-model';
+import { stamp, type BenefitsFields } from './benefits-model';
 import {
   teamDefaults,
   priced,
@@ -29,6 +31,8 @@ export type Line = Pick<Product, 'id' | 'price' | 'name'> & {
   regularPrice?: number;
   promotion?: string;
   allocations?: Allocation[];
+  warrantyDays?: number;
+  warrantyTerms?: string;
 };
 export const installationId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(
@@ -65,6 +69,7 @@ export function assignReference(b: Branch, s: Sale) {
       .toUpperCase());
 }
 export type Sale = {
+  rewardStep?: number;
   layawayId?: number;
   deposit?: number;
   payments?: Payments;
@@ -89,6 +94,8 @@ export type Change = { at: number; name: string; qty: number; reason: string };
 export type Till = { name: string; open: boolean; float: number; cash: number };
 export type Paused = { id: number; box: string; at: number; lines: Line[]; wallet?: WalletLink };
 export type Branch = OperationsData &
+  GrowthFields &
+  BenefitsFields &
   StockFields & {
     layaways?: Layaway[];
     paused?: Paused[];
@@ -285,6 +292,7 @@ export function checkout(
     total,
     received,
   };
+  stamp(b, sale);
   assignReference(b, sale);
   sale.lines.forEach((l, i) => {
     const lots = pickLots(b, products[i]!, l.qty);
@@ -358,6 +366,16 @@ export function refund(b: Branch, s: Sale, box: Till, requested?: Map<number, nu
   s.refunds = [...(s.refunds ?? []), event];
   (b.refunds ??= {})[s.id] = s.refunds;
   if (complete) s.returned = b.returns[s.id] = event.at;
+  for (const c of b.claims ?? []) {
+    if (
+      c.ticket === s.id &&
+      c.status === 'En revisión' &&
+      !s.lines.some((l) => l.id === c.productId && remaining(s, l))
+    ) {
+      c.status = 'Producto devuelto';
+      c.closed = event.at;
+    }
+  }
   return event;
 }
 // Validate the entire replacement before returning any units. The two movements

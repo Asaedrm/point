@@ -173,13 +173,15 @@ export function financials(b: Branch, sales: Sale[], data: Ledger, month: boolea
   const waste = (b.waste ?? [])
     .filter((w) => w.at >= from && w.at < end)
     .reduce((v, w) => v + w.qty * w.cost, 0);
-  const profit = revenue - cost - spending - waste;
+  const rewards = (b.gifts ?? []).reduce((n, g) => n + (g.at >= from && g.at < end ? g.cost : 0), 0);
+  const profit = revenue - cost - spending - waste - rewards;
   return {
     revenue,
     cost,
     expenses,
     spending,
     waste,
+    rewards,
     profit,
     count,
     margin: revenue ? (100 * profit) / revenue : null,

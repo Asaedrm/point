@@ -18,6 +18,12 @@
           [title]="p[1]"
         >
           <pt-icon [name]="p[2]" /><span>{{ p[1] }}</span>
+          @if (p[0] === 'pedidos' && pendingOrders) {
+            <span class="count">{{ pendingOrders }}</span>
+          }
+          @if (p[0] === 'garantias' && pendingClaims) {
+            <span class="count">{{ pendingClaims }}</span>
+          }
           @if (p[0] === 'vender') {
             <kbd>F2</kbd>
           }
@@ -66,6 +72,9 @@
       <button class="context" (click)="open('Seleccionar sucursal')">
         <pt-icon name="store" /><span>{{ shop.name }}</span
         ><pt-icon name="chevron-down" />
+      </button>
+      <button class="jump" type="button" (click)="open('Buscar módulo')" aria-label="Buscar módulo">
+        <pt-icon name="search" />Buscar módulo <kbd>{{ shortcut }}</kbd>
       </button>
       <button class="context box-btn" (click)="open('Seleccionar caja')">
         <i [class.closed]="!box.open"></i><span>{{ box.name }}</span
@@ -133,7 +142,7 @@
                   [scan]="fromPhone"
                   [edit]="editFromPhone"
                 />
-              } @else if (desktop) {
+              } @else if (desktop && can('cajas')) {
                 <button class="btn" (click)="toggle(box)">Abrir caja</button>
               }
               <button class="link" (click)="go('ventas')">
@@ -141,6 +150,12 @@
               </button>
             }
             @case ('equipo')
+            @case ('pedidos')
+            @case ('reabastecimiento')
+            @case ('tienda')
+            @case ('recompensas')
+            @case ('garantias')
+            @case ('asistente')
             @case ('facturas')
             @case ('auditoria')
             @case ('lotes')
@@ -176,6 +191,30 @@
         </div>
       </div>
       @switch (page) {
+        @case ('recompensas')
+        @case ('garantias') {
+          <point-benefits
+            [state]="state"
+            [page]="page"
+            [ticket]="warrantyTicket"
+            [current]="registerCurrent"
+            (saved)="saveOperation($event)"
+          />
+        }
+        @case ('pedidos')
+        @case ('reabastecimiento')
+        @case ('tienda')
+        @case ('asistente') {
+          <point-growth
+            [state]="state"
+            [history]="history"
+            [page]="page"
+            [current]="registerCurrent"
+            (saved)="saveOperation($event)"
+            (navigate)="go($event)"
+            (paid)="orderPaid($event)"
+          />
+        }
         @case ('equipo')
         @case ('facturas')
         @case ('auditoria')
@@ -765,6 +804,29 @@
     </div>
     <form (ngSubmit)="submit()" ngNativeValidate>
       @switch (modal) {
+        @case ('Buscar módulo') {
+          <input
+            type="search"
+            name="module"
+            aria-label="Buscar por tarea"
+            placeholder="Pedidos, puntos, gastos…"
+            data-focus
+            autocomplete="off"
+            [(ngModel)]="name"
+            (keydown.enter)="
+              $event.preventDefault(); moduleResults.length && openModule(moduleResults[0][0])
+            "
+          />
+          <div class="jump-results">
+            @for (item of moduleResults; track item[0]) {
+              <button type="button" class="option" (click)="openModule(item[0])">
+                <pt-icon [name]="item[2]" />{{ item[1] }}<pt-icon name="arrow-right" />
+              </button>
+            } @empty {
+              <p class="empty">No hay módulos que coincidan con esa búsqueda.</p>
+            }
+          </div>
+        }
         @case ('Cambiar operador') {
           <p>Elige un perfil de prueba para explorar sus permisos. Este cambio es local.</p>
           @for (e of state.team; track e.id) {
@@ -1435,6 +1497,16 @@
                     <b>Saldo de la compra</b><b>{{ money(s.total - credited(s)) }}</b>
                   </div>
                 </section>
+              }
+              @if (rewardPoints(s)) {
+                <div class="row promo-note">
+                  <span>Point Wallet</span><b>+{{ rewardPoints(s) }} pts</b>
+                </div>
+              }
+              @if (coverage(s).length) {
+                <button type="button" class="link" (click)="warranty(s)">
+                  <pt-icon name="shield" />Ver garantías
+                </button>
               }
               <small>Comprobante de demostración</small>
               <button type="button" class="primary" (click)="share(s)">

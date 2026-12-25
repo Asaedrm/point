@@ -1,0 +1,499 @@
+import { CommonModule } from '@angular/common';
+import {
+  Component,
+  ChangeDetectorRef,
+  ElementRef,
+  EventEmitter,
+  Input,
+  Output,
+  ViewChild,
+  inject,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Icon } from './icon';
+import { type Product, type Sale, type Line, type initial, amount, money, normalized } from './model';
+import { allowed, operator, logEvent, available, priced, savings, offer } from './phase3';
+import { type Ledger, ledger } from './operations-model';
+import { orderCode } from '../../wallet/src/market';
+import { publishShop, fetchOrders, markOrder } from './storefront-bridge';
+import {
+  type Channel,
+  type CustomerOrder,
+  type Stage,
+  type Recommendation,
+  catalog,
+  createOrder,
+  finished,
+  forecast,
+  importOrders,
+  move,
+  publicCatalog,
+  replenish,
+  reprice,
+  reviewOrder,
+  settings,
+  states,
+} from './growth-model';
+import { type Answer, ask, prompts } from './growth-assistant';
+
+type Modal =
+  | 'Mensaje de WhatsApp'
+  | 'Pedido'
+  | 'Cancelar pedido'
+  | 'Revisar compra'
+  | 'Pedido enviado'
+  | 'Editar catálogo'
+  | 'Compartir tienda'
+  | 'Pedido a proveedor';
+
+@Component({
+  selector: 'point-growth',
+  imports: [CommonModule, FormsModule, Icon],
+  templateUrl: './growth.html',
+  styleUrl: './growth.css',
+})
+export class Growth {
+  @Input({ required: true }) state!: ReturnType<typeof initial>;
+  @Input({ required: true }) history!: Sale[];
+  @Input({ required: true }) page!: string;
+  @Input() current: (state?: ReturnType<typeof initial>) => boolean = () => true;
+  @Output() saved = new EventEmitter<string>();
+  @Output() navigate = new EventEmitter<string>();
+  @Output() paid = new EventEmitter<Sale>();
+  @ViewChild('popup') popup?: ElementRef<HTMLDialogElement>;
+  @ViewChild('thread') thread?: ElementRef<HTMLElement>;
+  private cd = inject(ChangeDetectorRef);
+  readonly money = money;
+  readonly amount = amount;
+  readonly available = available;
+  readonly priced = priced;
+  readonly offer = offer;
+  readonly savings = savings;
+  readonly states = states;
+  readonly finished = finished;
+  readonly review = reviewOrder;
+  readonly prompts = prompts;
+  modal: Modal | '' = '';
+  error = '';
+  notice = '';
+  query = '';
+  status = '';
+  channel = '';
+  selected!: CustomerOrder;
+  draft: Line[] = [];
+  productId = 0;
+  category = '';
+  online: Product[] = [];
+  categories: string[] = [];
+  hidden = new Set<number>();
+  open = true;
+  pickup = '';
+  configQuery = '';
+  qr = '';
+  url = '';
+  busy = false;
+  private active = -1;
+  private view = '';
+  private version = 0;
+  horizon = 7;
+  data!: Ledger;
+  supplier = '';
+  rows: Recommendation[] = [];
+  proposal: Recommendation[] = [];
+  question = '';
+  chat: { question: string; answer: Answer }[] = [];
+
+  get b() {
+    return this.state.branches[this.state.active];
+  }
+  get till() {
+    return this.b.boxes[this.state.till];
+  }
+  get meRole() {
+    return operator(this.state).role;
+  }
+  get authorized() {
+    return allowed(this.meRole, this.page);
+  }
+  get lowCount() {
+    return this.products.filter((p) => available(this.b, p) <= p.min).length;
+  }
+  get store() {
+    return settings(this.b);
+  }
+  get orders() {
+    return this.b.customerOrders ?? [];
+  }
+  get activeOrders() {
+    return this.orders.filter((o) => !finished(o));
+  }
+  get products() {
+    return this.b.products.filter((p) => !p.archived);
+  }
+  get options() {
+    return this.products.filter((p) => available(this.b, p) > 0);
+  }
+  get total() {
+    return amount(this.draft);
+  }
+  get units() {
+    return this.draft.reduce((sum, l) => sum + l.qty, 0);
+  }
+  get filteredOrders() {
+    const q = normalized(this.query);
+    return this.orders.filter(
+      (o) =>
+        (!this.status || o.status === this.status) &&
+        (!this.channel || this.channel === o.channel) &&
+        (!q ||
+          normalized(
+            this.code(o) + ' ' + o.channel + ' ' + o.lines.map((l) => l.name).join(' '),
+          ).includes(q)),
+    );
+  }
+  filtered(products: Product[], query: string) {
+    const q = normalized(query);
+    return !q
+      ? products
+      : products.filter((p) => normalized(p.name + ' ' + p.code + ' ' + p.category).includes(q));
+  }
+  get listings() {
+    return this.filtered(this.online, this.query).filter(
+      (p) => !this.category || this.category === p.category,
+    );
+  }
+  get suggestions() {
+    return this.rows.filter((r) => r.suggested > 0);
+  }
+  get estimated() {
+    return this.suggestions.reduce((v, r) => v + r.suggested * r.p.cost, 0);
+  }
+  get purchaseTotal() {
+    return this.proposal.reduce((v, r) => v + r.qty * Math.round(r.cost * 100), 0);
+  }
+
+  ngOnChanges() {
+    if (this.view !== this.page || this.active !== this.state.active) {
+      this.active = this.state.active;
+      this.view = this.page;
+      this.version++;
+      this.busy = false;
+      this.dismiss();
+      this.draft = [];
+      this.chat = [];
+      this.horizon = 7;
+      this.query = this.category = this.notice = this.channel = this.status = this.question = '';
+      this.url = this.qr = '';
+    }
+    this.refresh();
+  }
+  ngOnDestroy() {
+    this.version++;
+    this.dismiss();
+  }
+  refresh() {
+    if (!this.authorized) return;
+    if (this.page === 'tienda') {
+      this.online = catalog(this.b);
+      this.categories = ['', ...new Set(this.online.map((p) => p.category))];
+      if (!this.categories.includes(this.category)) this.category = '';
+    }
+    if (['reabastecimiento', 'asistente'].includes(this.page)) {
+      this.data = ledger(this.b, this.history.find((s) => s.id === 9000)?.at ?? this.state.anchor);
+      this.rows = forecast(this.b, this.history, this.data, this.horizon);
+    }
+  }
+  show(modal: Modal) {
+    this.modal = modal;
+    this.error = '';
+    if (this.notice === 'Copiado') this.notice = '';
+    const node = this.popup!.nativeElement;
+    if (!node.open) node.showModal();
+    setTimeout(() => {
+      node.scrollTop = 0;
+      node.querySelector<HTMLElement>('[data-focus]')?.focus();
+    });
+  }
+  dismiss() {
+    this.popup?.nativeElement.close();
+    if (this.notice === 'Copiado') this.notice = '';
+    if (this.modal === 'Mensaje de WhatsApp') this.draft = [];
+    this.modal = this.error = '';
+  }
+  private save(action: string, update: () => string) {
+    try {
+      if (!this.authorized || !this.current())
+        throw Error('La sesión cambió. Actualiza la página antes de continuar.');
+      const detail = update();
+      logEvent(this.state, action, detail);
+      this.error = this.notice = '';
+      this.saved.emit(action);
+      if (!this.current(this.state)) {
+        this.dismiss();
+        throw Error('No se pudo guardar el cambio. Revisa el almacenamiento antes de reintentar.');
+      }
+      this.refresh();
+      return true;
+    } catch (e) {
+      this.error = (e as Error).message;
+      return false;
+    }
+  }
+
+  code(o: CustomerOrder) {
+    return o.externalId ? orderCode(o.externalId) : 'P' + o.id;
+  }
+  response(o: CustomerOrder) {
+    const text = {
+      Nuevo: 'Recibimos tu pedido.',
+      'En preparación': 'Estamos preparando tu pedido.',
+      Listo: 'Tu pedido está listo para recoger.',
+      Entregado: 'Gracias por tu compra.',
+      Cancelado: 'Tu pedido se canceló.',
+    }[o.status];
+    return (
+      this.b.name +
+      ' · ' +
+      this.code(o) +
+      '\n' +
+      text +
+      '\n' +
+      o.lines.map((l) => l.qty + ' × ' + l.name).join('\n') +
+      '\nTotal ' +
+      money(o.total) +
+      (finished(o) ? '' : ' · Pago en efectivo al recoger.')
+    );
+  }
+  async copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      this.notice = 'Copiado';
+    } catch {
+      this.error = 'No se pudo copiar. Selecciona el texto y cópialo manualmente.';
+    }
+    this.cd.markForCheck();
+  }
+  preview(o: CustomerOrder) {
+    this.selected = o;
+    this.notice = '';
+    this.show('Pedido');
+  }
+  message() {
+    this.draft = [];
+    const [a, c] = this.options;
+    if (a) this.adjust(a.id, Math.min(2, available(this.b, a)));
+    if (c) this.adjust(c.id, 1);
+    this.productId = a?.id ?? 0;
+    this.show('Mensaje de WhatsApp');
+  }
+  adjust(id: number, delta: number) {
+    const p = this.product(id);
+    if (!p) return;
+    const index = this.draft.findIndex((l) => l.id === id);
+    const qty = (this.draft[index]?.qty ?? 0) + delta;
+    this.error = '';
+    if (qty > available(this.b, p)) {
+      this.error = 'Ya alcanzaste las unidades disponibles de ' + p.name + '.';
+      return;
+    }
+    if (qty <= 0) {
+      if (index >= 0) this.draft.splice(index, 1);
+      return;
+    }
+    const row = priced(this.b, p, qty);
+    if (index < 0) this.draft.push(row);
+    else this.draft[index] = row;
+  }
+  product(id: number) {
+    return this.b.products.find((p) => p.id === id && !p.archived);
+  }
+  place(channel: Channel) {
+    if (
+      !this.save('Pedido registrado', () => {
+        this.selected = createOrder(this.b, channel, this.draft);
+        return channel + ' · ' + this.code(this.selected) + ' · ' + money(this.selected.total);
+      })
+    )
+      return;
+    this.query = this.status = this.channel = '';
+    this.draft = [];
+    this.show(channel === 'WhatsApp' ? 'Pedido' : 'Pedido enviado');
+  }
+  changePrice() {
+    this.save('Precio actualizado', () => {
+      reprice(this.b, this.selected);
+      return this.code(this.selected) + ' · ' + money(this.selected.total);
+    });
+  }
+  advance(stage: Stage) {
+    let receipt: Sale | undefined;
+    const o = this.selected;
+    const ok = this.save('Pedido ' + stage.toLowerCase(), () => {
+      receipt = move(this.b, this.till, o, stage);
+      return (
+        this.code(o) +
+        ' · ' +
+        o.channel +
+        (receipt ? ' · Ticket #' + receipt.id + ' · ' + money(o.total) : '')
+      );
+    });
+    if (!ok) return;
+    this.dismiss();
+    if (o.externalId) void this.sendStatus(o);
+    if (receipt) this.paid.emit(receipt);
+  }
+  private async sendStatus(o: CustomerOrder) {
+    const v = this.version;
+    this.busy = true;
+    try {
+      await markOrder(this.active, o.externalId!, o.status);
+    } catch {
+      if (v === this.version)
+        this.notice =
+          'Cambio guardado en esta caja. Pulsa Traer pedidos para volver a enviar el estado.';
+    } finally {
+      if (v === this.version) {
+        this.busy = false;
+        this.cd.markForCheck();
+      }
+    }
+  }
+
+  configure() {
+    this.open = this.store.open;
+    this.pickup = this.store.pickup;
+    this.hidden = new Set(this.store.hidden);
+    this.configQuery = '';
+    this.show('Editar catálogo');
+  }
+  toggle(id: number) {
+    if (this.hidden.has(id)) this.hidden.delete(id);
+    else this.hidden.add(id);
+  }
+  apply() {
+    const ok = this.save('Catálogo actualizado', () => {
+      if (this.open && this.products.every((p) => this.hidden.has(p.id)))
+        throw Error('Elige al menos un producto o pausa la tienda.');
+      this.b.storefront = {
+        ...this.store,
+        hidden: [...this.hidden],
+        open: this.open,
+        pickup: this.pickup.trim().slice(0, 200),
+      };
+      return this.open
+        ? 'Tienda abierta · ' + catalog(this.b).length + ' disponibles'
+        : 'Tienda pausada';
+    });
+    if (ok) {
+      this.dismiss();
+      this.draft = [];
+      if (this.store.published) void this.publish(false);
+    }
+  }
+  async publish(share = true) {
+    if (this.busy || !this.authorized || this.page !== 'tienda') return;
+    const v = this.version;
+    this.notice = this.error = '';
+    this.busy = true;
+    try {
+      if (!this.current()) throw Error();
+      const payload = publicCatalog(this.b);
+      if (payload.products.length > 500) {
+        this.error = 'La demo admite hasta 500 productos publicados.';
+        return;
+      }
+      const { url } = await publishShop(this.active, payload);
+      if (v !== this.version) return;
+      if (
+        !this.save('Tienda sincronizada', () => {
+          this.b.storefront = { ...this.store, published: true };
+          return this.store.open ? 'Catálogo publicado' : 'Tienda pausada';
+        })
+      )
+        return;
+      this.url = url;
+      if (share) {
+        const qr = await (await import('qrcode')).default.toDataURL(url, { width: 500, margin: 3 });
+        if (v !== this.version || this.modal) return;
+        this.qr = qr;
+        this.show('Compartir tienda');
+      }
+    } catch {
+      if (v === this.version)
+        this.error =
+          'No se actualizó el enlace. Inicia la demo de Point Wallet y vuelve a publicar. La vista local sigue disponible.';
+    } finally {
+      if (v === this.version) {
+        this.busy = false;
+        this.cd.markForCheck();
+      }
+    }
+  }
+  async receive() {
+    if (this.busy) return;
+    const v = this.version;
+    this.notice = this.error = '';
+    this.busy = true;
+    try {
+      const incoming = await fetchOrders(this.active);
+      if (v !== this.version) return;
+      if (!this.current()) throw Error();
+      const known = new Map(this.orders.map((o) => [o.externalId, o]));
+      const fresh = incoming.filter(
+        (r) => !known.has(r.id) && r.status !== 'Cancelado' && r.status !== 'Entregado',
+      );
+      if (
+        fresh.length &&
+        !this.save('Pedidos recibidos', () => importOrders(this.b, fresh) + ' pedidos en línea')
+      )
+        return;
+      if (fresh.length) this.status = this.channel = this.query = '';
+      const changed = incoming.filter((r) => known.has(r.id) && r.status !== known.get(r.id)?.status);
+      for (const r of changed) {
+        if (v !== this.version) return;
+        await markOrder(this.active, r.id, known.get(r.id)!.status);
+      }
+      if (v !== this.version) return;
+      this.notice = fresh.length
+        ? fresh.length === 1
+          ? '1 pedido nuevo.'
+          : fresh.length + ' pedidos nuevos.'
+        : 'La bandeja está al día.';
+    } catch {
+      if (v === this.version)
+        this.error =
+          'No se completó la sincronización. Comprueba el enlace y la conexión con la demo de Point Wallet.';
+    } finally {
+      if (v === this.version) {
+        this.busy = false;
+        this.cd.markForCheck();
+      }
+    }
+  }
+
+  propose(single?: Recommendation) {
+    this.supplier = this.data.suppliers[0]?.name ?? '';
+    this.proposal = (single ? [single] : this.suggestions).map((r) => ({ ...r }));
+    this.show('Pedido a proveedor');
+  }
+  purchase() {
+    const ok = this.save('Pedido creado en Compras', () => {
+      const record = replenish(this.b, this.data, this.supplier, this.proposal);
+      return '#' + record.id + ' · ' + record.supplier + ' · ' + money(record.total);
+    });
+    if (ok) {
+      this.dismiss();
+      this.navigate.emit('compras');
+    }
+  }
+  send(input: string) {
+    const question = input.trim();
+    if (!question || !this.authorized) return;
+    this.chat.push({ question, answer: ask(this.state, this.history, question) });
+    this.question = '';
+    setTimeout(() => {
+      const node = this.thread?.nativeElement;
+      if (node) node.scrollTop = node.scrollHeight;
+    });
+  }
+}

@@ -1,6 +1,7 @@
 import { amount, assignReference, change, type Branch, type Line, type Sale, type Till } from './model';
 import { available, dateKey, pickLots, priced, restoreLots } from './phase3';
 import type { WalletLink } from '../../wallet/src/types';
+import { stamp } from './benefits-model';
 
 type Payment = { at: number; box: string; amount: number };
 export type Layaway = {
@@ -136,6 +137,7 @@ export function settle(
     deposit: r.paid,
   };
   if (r.wallet) s.wallet = { token: r.wallet.token };
+  stamp(b, s);
   assignReference(b, s);
   payment(box, r, value);
   r.ticket = s.id;

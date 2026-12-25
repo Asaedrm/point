@@ -2,6 +2,14 @@
 
 Cliente Flutter para Android e iOS. Comparte los recursos del catálogo con Angular. La persistencia de cada instalación es independiente.
 
+## Fase 4
+
+Abre **Más** con el perfil de propietario. En **Tienda en línea** selecciona los productos y comparte el QR del catálogo. En **Pedidos** puedes simular un mensaje de WhatsApp o pulsar **Traer pedidos** para recibir las solicitudes de otro navegador. Confirma el efectivo al entregar.
+
+En **Garantías → Productos** elige la cobertura antes de vender. En **Ticket** escanea el QR del comprobante o busca el folio. Para probar los puntos, vincula una venta de $100 a la Wallet de prueba y abre **Recompensas**. El cobro exprés también funciona sin Wallet.
+
+En **Planificación** encontrarás **Reabastecimiento** y **Asistente de negocio**. Las recomendaciones se calculan en el teléfono. Consulta el [recorrido completo](../README.md#fase-4--ventas-y-fidelización) para probar cada módulo con datos ficticios.
+
 ## Fase 3
 
 En **Más** puedes cambiar de operador, revisar **Modo propietario**, configurar **Equipo y permisos** y consultar **Auditoría**. El menú se adapta a cada perfil. Para probar las autorizaciones usa a Sofía Cruz en caja y a Ana Martínez para aprobar en el mismo teléfono. Son perfiles locales de demostración.

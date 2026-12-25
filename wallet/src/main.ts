@@ -12,7 +12,7 @@ import { FormsModule } from '@angular/forms';
 import QR from 'qrcode';
 import { WalletIcon } from './icon';
 import { samples, brands } from './fixtures';
-import { gross, net, type WalletData, type WalletTicket } from './types';
+import { gross, net, balances, earned, expires, type WalletData, type WalletTicket } from './types';
 import { money, normalized, phoneKey } from '../../src/app/model';
 import { receipt, makePdf, pdfUrl } from '../../src/app/ticket-pdf';
 
@@ -63,6 +63,10 @@ class Wallet {
   originalTotal = gross;
   net = net;
   gross = gross;
+  earned = earned;
+  hasProtection = (t: WalletTicket) => t.lines.some((l) => l.warrantyDays && l.activeQty);
+  expires = expires;
+  active = (end: number) => end >= Date.now();
   brands = brands;
   tickets: WalletTicket[] = [];
   private toastTimer = 0;
@@ -389,12 +393,20 @@ class Wallet {
       }));
   }
   get warranties() {
-    return this.tickets.filter((t) => t.warranty && t.warranty > Date.now() && !t.returned);
+    return this.tickets
+      .filter((t) => !t.returned)
+      .flatMap((t) => {
+        if (t.warranty && t.warranty > Date.now())
+          return [{ ticket: t, name: t.lines[0].name, end: t.warranty }];
+        return t.lines
+          .filter((l) => l.warrantyDays && l.activeQty)
+          .map((l) => ({ ticket: t, name: l.name, end: expires(t.at, l.warrantyDays!) }))
+          .filter((w) => this.active(w.end));
+      })
+      .sort((a, b) => a.end - b.end);
   }
   get points() {
-    const map = new Map<string, number>();
-    for (const t of this.tickets) if (t.points) map.set(t.shop, (map.get(t.shop) ?? 0) + t.points);
-    return Array.from(map.entries());
+    return Array.from(balances(this.tickets, this.data?.redemptions).values());
   }
   async detail(t: WalletTicket) {
     this.selected = t;
@@ -429,6 +441,12 @@ class Wallet {
       );
       r.credited = t.credited;
       r.paid = !t.returned;
+      if (earned(t)) r.points = earned(t);
+      if (r.warranties) {
+        r.warranties = r.warranties
+          .map((w) => ({ ...w, qty: t.returned ? 0 : (t.lines[w.index].activeQty ?? w.qty) }))
+          .filter((w) => w.qty > 0);
+      }
       const url = pdfUrl(await makePdf({ ...r, printedName: this.profile?.name })),
         a = document.createElement('a');
       a.href = url;
@@ -443,6 +461,15 @@ class Wallet {
     }
   }
 }
-bootstrapApplication(Wallet).catch(console.error);
+const isStore = () => location.hash.startsWith('#tienda/');
+const storeMode = isStore();
+if (storeMode) {
+  void import('./storefront')
+    .then(({ StorefrontPage }) => bootstrapApplication(StorefrontPage))
+    .catch(console.error);
+} else bootstrapApplication(Wallet).catch(console.error);
+window.addEventListener('hashchange', () => {
+  if (storeMode || isStore()) location.reload();
+});
 if ('serviceWorker' in navigator && window.isSecureContext)
   navigator.serviceWorker.register('/sw.js').catch(() => {});

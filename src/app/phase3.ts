@@ -71,7 +71,10 @@ export function operator(state: State): Employee {
 }
 export function allowed(role: Role, page: string) {
   if (role === 'Propietario') return true;
-  if (role === 'Cajero') return ['vender', 'ventas', 'facturas', 'apartados'].includes(page);
+  if (role === 'Cajero')
+    return ['vender', 'ventas', 'facturas', 'apartados', 'pedidos', 'recompensas', 'garantias'].includes(
+      page,
+    );
   return !['ajustes', 'sucursales', 'propietario', 'equipo', 'auditoria'].includes(page);
 }
 export function logEvent(state: State, action: string, detail: string) {

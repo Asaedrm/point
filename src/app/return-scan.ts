@@ -18,7 +18,7 @@ import { isWalletCode } from '../../wallet/src/types';
       <p>Escanea el QR personal con el lector de caja o busca el celular del cliente.</p>
     } @else {
       <p>
-        Busca el QR de cambios y devoluciones al pie del PDF del cliente. Usa el lector de la caja o la
+        Escanea el QR del ticket en Wallet o al pie del PDF del cliente. Usa el lector de la caja o la
         cámara de este equipo.
       </p>
     }
@@ -95,7 +95,7 @@ export class ReturnScan {
     if (this.wallet && !isWalletCode(code) && !phoneKey(code))
       this.error = 'Revisa el celular o usa el QR personal de Point Wallet.';
     else if (!this.wallet && !isReceiptCode(code))
-      this.error = 'Usa el QR de devoluciones que está dentro del PDF.';
+      this.error = 'Usa el QR del ticket en Wallet o al pie del PDF.';
     else {
       this.error = '';
       if (this.wallet) this.stop();

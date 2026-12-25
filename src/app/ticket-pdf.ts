@@ -1,12 +1,27 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import type { Sale } from './model';
 import { savings } from './phase3';
+import { expires } from '../../wallet/src/types';
 
 // Include only the information printed on the customer's copy.
 export function receipt(s: Sale, branch: string) {
   const saved = savings(s.lines);
+  const warranties = s.lines.flatMap((l, index) => {
+    if (!l.warrantyDays || !l.warrantyTerms) return [];
+    const qty = s.returned
+      ? 0
+      : l.qty -
+        (s.refunds ?? []).reduce((n, r) => n + (r.lines.find((x) => x.id === l.id)?.qty ?? 0), 0);
+    return qty ? [{ index, qty, until: expires(s.at, l.warrantyDays), terms: l.warrantyTerms }] : [];
+  });
+  const points =
+    s.wallet && s.rewardStep && !s.returned
+      ? Math.floor((s.total - (s.refunds ?? []).reduce((n, r) => n + r.total, 0)) / s.rewardStep)
+      : 0;
   return {
     number: s.id,
+    ...(points ? { points } : {}),
+    ...(warranties.length ? { warranties } : {}),
     ...(saved ? { savings: saved } : {}),
     ...(s.layawayId && s.deposit ? { layawayId: s.layawayId, deposit: s.deposit } : {}),
     exchangeOf: s.exchangeOf,
@@ -48,6 +63,7 @@ export async function makePdf(r: Receipt) {
   const clean = (s: string) => s.replace(/[^\x20-\x7e\xa0-\xff]/gu, ' ');
   const total = sum(r);
   const parts = Object.entries(r.payments ?? {});
+  if (r.points) parts.push(['Point Wallet', r.points]);
   if (r.savings) parts.push(['Ahorro en promociones', r.savings]);
   if (r.layawayId && r.deposit)
     parts.push(['Apartado A' + r.layawayId + '   ·   Abonos previos', r.deposit]);
@@ -81,13 +97,28 @@ export async function makePdf(r: Receipt) {
     }
     return [...parts, line];
   }
-  type Row = { label: string[]; qty: number; unit: number; height: number };
+  type Row = { label: string[]; qty: number; unit: number; height: number; notes: string[] };
   const pages: { rows: Row[]; height: number }[] = [{ rows: [], height: 0 }];
-  for (const [name, qty, unit] of r.items) {
+  for (const [idx, [name, qty, unit]] of r.items.entries()) {
     const label = wrap(name, 155);
-    const height = 18 + label.length * 13;
+    const w = r.warranties?.find((g) => g.index === idx);
+    const notes = w
+      ? [
+          'Garantía · ' +
+            w.qty +
+            (w.qty === 1 ? ' ud.' : ' uds.') +
+            ' hasta el ' +
+            new Date(w.until).toLocaleDateString('es-MX', {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+            }),
+          ...wrap(w.terms, 365),
+        ]
+      : [];
+    const height = 18 + label.length * 13 + notes.length * 12;
     if (pages.at(-1)!.height + height > 300) pages.push({ rows: [], height: 0 });
-    pages.at(-1)!.rows.push({ label, qty, unit, height });
+    pages.at(-1)!.rows.push({ label, qty, unit, height, notes });
     pages.at(-1)!.height += height;
   }
   for (const [index, group] of pages.entries()) {
@@ -152,6 +183,18 @@ export async function makePdf(r: Receipt) {
     let y = 143 + offset;
     for (const row of group.rows) {
       row.label.forEach((l, i) => text(l, 26, y + 19 + i * 13, 11, bold));
+      row.notes.forEach((l, i) =>
+        text(
+          l,
+          26,
+          y + 19 + row.label.length * 13 + i * 12,
+          9,
+          i === 0 ? bold : normal,
+          i === 0 ? blue : muted,
+          false,
+          365,
+        ),
+      );
       text(String(row.qty), 219, y + 19, 10.5, normal, muted, true, 33);
       text(price(row.unit), 301, y + 19, 10.5, normal, muted, true, 77);
       text(price(row.qty * row.unit), 394, y + 19, 11, bold, navy, true, 88);
@@ -170,7 +213,15 @@ export async function makePdf(r: Receipt) {
       for (const [method, value] of parts) {
         y += 17;
         text(method, 26, y, 10, normal, muted);
-        text(price(value), 394, y, 10, bold, navy, true);
+        text(
+          method === 'Point Wallet' ? '+' + value + ' pts' : price(value),
+          394,
+          y,
+          10,
+          bold,
+          navy,
+          true,
+        );
       }
       if (r.exchangeOf && r.allowance !== undefined) {
         const delta = total - r.allowance;
@@ -212,9 +263,27 @@ export async function makePdf(r: Receipt) {
       if (qr) {
         for (let i = 0; i < 46; i++) rect(26 + i * 8, y, 4, 0.8);
         page.drawImage(qr, { x: 24, y: height - y - 111, width: 100, height: 100 });
-        text('Cambios y devoluciones', 138, y + 39, 14, bold);
+        text(
+          r.warranties?.length ? 'Garantías, cambios y devoluciones' : 'Cambios y devoluciones',
+          138,
+          y + 39,
+          14,
+          bold,
+          navy,
+          false,
+          250,
+        );
         text('Muestra este QR en la tienda para localizar', 138, y + 57, 10, normal, muted);
-        text('tu compra y cambiar o devolver productos.', 138, y + 71, 10, normal, muted);
+        text(
+          r.warranties?.length
+            ? 'tu compra y revisar tu cobertura.'
+            : 'tu compra y cambiar o devolver productos.',
+          138,
+          y + 71,
+          10,
+          normal,
+          muted,
+        );
         text('Gracias por tu compra', 138, y + 91, 10, bold, blue);
       }
     } else {

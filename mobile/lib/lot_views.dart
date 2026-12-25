@@ -13,7 +13,7 @@ class _LotsPageState extends State<LotsPage> {
   bool losses = false;
 
   Future<void> assign() async {
-    final p = await _chooseProduct(context, db);
+    final p = await chooseStockProduct(context, db);
     if (!mounted || p == null) return;
     final int free = p['stock'] - db.tracked(p);
     if (free <= 0) {
@@ -71,7 +71,7 @@ class _LotsPageState extends State<LotsPage> {
 
   Future<void> loss([RecordMap? lot]) async {
     final p = lot == null
-        ? await _chooseProduct(context, db)
+        ? await chooseStockProduct(context, db)
         : db.find(lot['product']);
     if (!mounted || p == null) return;
     final from = db.lots

@@ -43,6 +43,22 @@ export function decodeTicket(hash: string): Receipt {
         Array.isArray(l) && l.length === 3 && text(l[0]) && integer(l[1]) && l[1] > 0 && integer(l[2]),
     ) ||
     !integer(sum(r)) ||
+    (r.points !== undefined && !integer(r.points)) ||
+    (r.warranties !== undefined &&
+      (!Array.isArray(r.warranties) ||
+        r.warranties.length > r.items.length ||
+        !r.warranties.every(
+          (w) =>
+            integer(w.index) &&
+            w.index < r.items.length &&
+            integer(w.qty) &&
+            w.qty > 0 &&
+            w.qty <= r.items[w.index][1] &&
+            integer(w.until) &&
+            w.until < 8640000000000000 &&
+            typeof w.terms === 'string' &&
+            w.terms.length <= 160,
+        ))) ||
     (r.savings !== undefined && !integer(r.savings)) ||
     ((r.layawayId !== undefined || r.deposit !== undefined) &&
       (!integer(r.layawayId!) ||

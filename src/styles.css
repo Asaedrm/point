@@ -368,6 +368,44 @@ header pt-icon {
 .box-btn {
   margin-left: auto;
 }
+.jump {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 8px 0 12px;
+  border-radius: 10px;
+  color: var(--secondary);
+  font-size: 13px;
+  background: var(--bg);
+}
+.jump:hover {
+  background: var(--pale);
+  color: var(--blue);
+}
+.jump kbd {
+  padding-inline: 4px;
+  margin-left: 24px;
+}
+.jump-results {
+  max-height: 52dvh;
+  overflow-y: auto;
+  padding: 4px;
+  display: grid;
+  gap: 4px;
+}
+.jump-results .option {
+  min-height: 44px;
+  justify-content: flex-start;
+}
+.jump-results .option pt-icon:last-child {
+  margin-left: auto;
+}
+@media (max-width: 1000px) {
+  .jump {
+    display: none;
+  }
+}
 .box-btn i,
 .bell i,
 .pay-row i {

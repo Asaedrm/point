@@ -11,6 +11,7 @@ import 'wallet.dart';
 import 'team.dart';
 
 part 'retail.dart';
+part 'benefits.dart';
 
 typedef RecordMap = Map<String, dynamic>;
 const methods = ['Efectivo', 'Tarjeta', 'Transferencia', 'NFC'];
@@ -67,7 +68,12 @@ RecordMap line(RecordMap p, int qty) => {
   'id': p['id'],
   'name': p['name'],
   'price': p['price'],
-  for (final key in ['regularPrice', 'promotion'])
+  for (final key in [
+    'regularPrice',
+    'promotion',
+    'warrantyDays',
+    'warrantyTerms',
+  ])
     if (p[key] != null) key: p[key],
   if (p['cost'] != null) 'cost': p['cost'],
   'qty': qty,
@@ -142,22 +148,21 @@ class Store {
   final walletUpdates = ValueNotifier(0);
   final WalletApi walletApi;
   RecordMap? wallet;
-  Future<RecordMap?> resolveWallet(String value) async {
+  Future<String> merchantId() async {
     const storage = 'point.wallet.shop';
+    final location = branch;
     var id = prefs.getString(storage);
     if (id == null) {
-      final random = Random.secure();
-      id = List.generate(
-        16,
-        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-      ).join();
+      id = _randomId();
       await prefs.setString(storage, id);
     }
-    return walletApi.post('resolve', {
-      'value': value,
-      'merchant': '$id-$branch',
-    });
+    return '$id-$location';
   }
+
+  Future<RecordMap?> resolveWallet(String value) async => walletApi.post(
+    'resolve',
+    {'value': value, 'merchant': await merchantId()},
+  );
 
   void chooseWallet(RecordMap? link) {
     wallet = link == null ? null : {'token': link['token']};
@@ -165,6 +170,7 @@ class Store {
   }
 
   bool _syncing = false;
+  bool _redeeming = false;
   // A sale revision is cleared only after that exact version reaches Wallet.
   Future<void> syncWallet() async {
     if (_syncing) return;
@@ -176,9 +182,15 @@ class Store {
           if (revision == null) continue;
           final id = s['id'].toString();
           final returned = (shop['returns'] as List).contains(s['id']);
-          final credited = returned
-              ? s['total']
-              : total(rows(shop['refunds']?[id] ?? []));
+          final events = rows(shop['refunds']?[id] ?? []);
+          final credited = returned ? s['total'] : total(events);
+          final returnedQty = <int, int>{};
+          for (final event in events) {
+            for (final item in rows(event['lines'])) {
+              returnedQty[item['id']] =
+                  (returnedQty[item['id']] ?? 0) + (item['qty'] as int);
+            }
+          }
           final result = await walletApi.post('deliver', {
             'token': s['wallet']['token'],
             'ticket': {
@@ -195,6 +207,7 @@ class Store {
                 'exchangeOf',
                 'deposit',
                 'layawayId',
+                'rewardStep',
               ])
                 if (s[field] != null) field: s[field],
               'lines': [
@@ -205,8 +218,13 @@ class Store {
                       'qty',
                       'price',
                       'regularPrice',
+                      'warrantyDays',
+                      'warrantyTerms',
                     ])
                       if (l[field] != null) field: l[field],
+                    'activeQty': returned
+                        ? 0
+                        : l['qty'] - (returnedQty[l['id']] ?? 0),
                   },
               ],
               'credited': credited,
@@ -417,13 +435,40 @@ class Store {
       'Venta',
       "#${ticket['id']} · $method · ${money(ticket['total'])}",
     );
-    if (wallet != null) {
-      ticket['wallet'] = wallet;
-      ticket['walletPending'] = 1;
-    }
+    _linkDelivery(ticket, wallet);
     chooseWallet(null);
     cart.clear();
     return ticket;
+  }
+
+  void _linkDelivery(RecordMap ticket, RecordMap? link) {
+    if (link == null) return;
+    ticket['wallet'] = {'token': link['token']};
+    ticket['walletPending'] = 1;
+    if (rewards['enabled']) ticket['rewardStep'] = rewards['step'];
+  }
+
+  // A remote order has its own contents and optional delivery route, independent
+  // of the in-progress counter sale. Recheck every line before touching stock.
+  RecordMap sellOrder(List<RecordMap> items, {RecordMap? delivery}) {
+    final seen = <int>{};
+    final lines = <RecordMap>[];
+    for (final proposed in items) {
+      final id = proposed['id'], qty = proposed['qty'];
+      if (id is! int || !seen.add(id) || qty is! int || qty < 1) {
+        throw StateError('Revisa los productos y cantidades del pedido.');
+      }
+      final p = find(id);
+      final current = quote(p, qty);
+      if (current['price'] != proposed['price'] || qty > available(p)) {
+        throw StateError('Revisa los precios y existencias del pedido.');
+      }
+      lines.add(current);
+    }
+    final amount = total(lines);
+    final sale = _post(lines, {'Efectivo': amount}, amount);
+    _linkDelivery(sale, delivery);
+    return sale;
   }
 
   RecordMap _post(
@@ -492,10 +537,7 @@ class Store {
       delta < 0 ? _subtract(applied, _allocate(applied, -delta)) : applied,
       price,
     );
-    if (sale['wallet'] != null) {
-      ticket['wallet'] = sale['wallet'];
-      ticket['walletPending'] = 1;
-    }
+    _linkDelivery(ticket, sale['wallet']);
     ticket['exchangeOf'] = sale['id'];
     ticket['allowance'] = event['total'];
     event['replacement'] = ticket['id'];
@@ -612,6 +654,12 @@ class Store {
     }
     for (final l in selected) {
       final original = rows(s['lines']).firstWhere((x) => x['id'] == l['id']);
+      final claim = activeClaim(s, original);
+      if (claim != null && remaining(s, original) == 0) {
+        claim['status'] = 'Devuelto';
+        claim['closed'] = event['at'];
+        logAction('Garantía cerrada', "G${claim['id']} · Producto devuelto");
+      }
       _restore(
         original,
         returnedBefore[l['id']]!,
