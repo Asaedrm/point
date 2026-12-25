@@ -1,2 +1,157 @@
-# point
-# point
+# Point
+
+Punto de venta en español para probar el trabajo de una tienda con varias cajas y sucursales. Esta fase es exclusivamente frontend. Las ventas, los clientes y los pagos son de demostración. Los importes están en MXN y se calculan en centavos.
+
+## Arranque
+
+Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y el CLI de Angular con Node 22.19 y Bun. El escritorio usa la misma interfaz empaquetada por Tauri 2. Flutter tiene su propio proyecto en [mobile](mobile/README.md).
+
+| Comando | Resultado |
+| --- | --- |
+| `bun run start` | [Caja web](http://localhost:4200) y [Point Wallet](http://localhost:4203) con datos compartidos de demostración |
+| `bun run wallet` | Solo Wallet y el servicio de datos ficticios para probar con Tauri o Flutter |
+| `bun run build` | Caja en `dist/point/browser` y PWA en `dist/wallet/browser`, con manifiesto y caché sin conexión |
+| `bun run desktop` | Tauri en desarrollo con servidor independiente en el puerto 4201. Requiere Rust y las herramientas nativas de compilación del sistema |
+| `bun run desktop:build` | Aplicación macOS y ZIP firmado para uso local en `src-tauri/target/release/bundle/macos/` |
+| `bun run mobile` | Flutter en un teléfono o simulador disponible |
+| `bun run test` | Pruebas de cálculos, stock, cajas y devoluciones |
+| `bun run test:fase2` | Prueba en Chrome de pausas, pagos mixtos, compras, rentabilidad y conciliación. Requiere la caja web en el puerto 4200 |
+| `bun run test:fase3` | Pruebas en Chrome de perfiles, permisos, lotes, promociones, apartados, auditoría, factura PDF y comunicación simulada con Tauri. Requiere la caja web en el puerto 4200 |
+| `bun run test:browser` | Prueba de interfaz con Google Chrome. Requiere la web en el puerto 4200. Usa una sesión aislada |
+| `bun run test:ticket` | Lee el QR generado por la web y descarga el PDF desde otro navegador. Requiere Chrome, `bun run start` y una dirección IPv4 privada |
+| `bun run test:registro` | Comprueba la migración de ventas antiguas, el CSV, los cobros anónimos, la separación entre caja y Wallet y el cartel reutilizable. Requiere Chrome, `bun run start` y Wi-Fi. |
+| `bun run test:wallet` | Prueba con Chrome y datos temporales independientes. Requiere la caja en el puerto 4200 y Wallet compilada. |
+
+## Fase 3 · Control de la tienda
+
+En web y escritorio usa el menú lateral. En Android e iOS abre **Más**. Los datos de cada instalación se guardan en el dispositivo. Cada perfil de prueba comparte los movimientos de sus sucursales con los demás perfiles de esa instalación. El cambio de perfil y las autorizaciones son simulaciones locales sin autenticación real.
+
+### Prueba de caja en dos minutos
+
+1. En [Promociones](http://localhost:4200/#promociones) crea una oferta de 25 % para **Refresco Cola 600 ml** desde dos unidades, vigente hoy. Escanea dos veces `7501000000012` en **Vender**. Con los precios de la demo el total baja de $40 a $30. Quita una unidad y comprueba que vuelve a $20. Si coinciden ofertas, se aplica el mayor descuento válido.
+2. Vuelve a agregar la segunda unidad. Si deseas recibir el ticket en Wallet, vincúlala antes de reservar. Pulsa **Apartar** en el ticket, o **Cobrar → Apartar** en Flutter, elige la fecha de entrega e ingresa $5. El apartado conserva el precio y retira las unidades de la venta. **Pausar** conserva el carrito con el stock disponible para otros compradores.
+3. En [Apartados](http://localhost:4200/#apartados) localiza el folio, abona $10 y liquida los $15 restantes. Cada abono se concilia en la caja y el día que lo recibió. El ticket se genera al entregar y muestra el ahorro y los abonos. Los anticipos, abonos y cancelaciones se simulan en efectivo. Cancelar requiere un encargado o propietario y reintegra las existencias y lo pagado.
+4. Abre el ticket en **Historial → Facturar ticket** o elige una compra en [Facturación](http://localhost:4200/#facturas). Usa datos ficticios. El primer PDF muestra el receptor. El registro comercial guarda solo folio, ticket, fecha e importe. Las copias posteriores omiten los datos del receptor. En macOS el PDF se guarda en Descargas. La factura de demostración carece de validez fiscal y no se timbra ante el SAT.
+
+### Supervisión y existencias
+
+- En [Equipo](http://localhost:4200/#equipo) crea o desactiva perfiles. Pulsa tu nombre al pie del menú o **Más → Cambiar operador** en móvil. Ana Martínez es propietaria, Omar Luna es encargado y Sofía Cruz es cajera.
+- Con Sofía solicita una devolución o cambio. Cambia a Ana y abre [Modo propietario](http://localhost:4200/#propietario) para comparar sucursales, revisar alertas y resolver la solicitud. Regresa a Sofía y abre el mismo ticket en la misma sucursal y caja. La autorización se consume al confirmar. Revisa los movimientos en [Auditoría](http://localhost:4200/#auditoria).
+- En [Lotes y mermas](http://localhost:4200/#lotes) asigna unidades del stock existente a un lote. Point avisa cuando faltan siete días o menos, utiliza primero los lotes con vencimiento más próximo y bloquea las unidades vencidas. Para un apartado exige vigencia hasta la entrega. Registrar una merma descuenta unidades y refleja el costo en **Finanzas**.
+
+## Fase 2 · Operación comercial
+
+Las simulaciones se ejecutan en el dispositivo. Cada instalación tiene su propio historial por sucursal. La terminal, el lector NFC y los depósitos SPEI se prueban con controles de aprobación, rechazo y reintento sin mover dinero ni pedir datos bancarios.
+
+### Probar en caja
+
+1. Agrega un refresco de $20 y una leche de $28.50. **Cobrar → Confirmar cobro** acepta el efectivo exacto. También puedes elegir un billete para ver el cambio.
+2. Para dividir los $48.50, elige **Dividir pago** en web o escritorio, o **Mixto** en Flutter. Ingresa $20 en efectivo y pulsa **Resto** junto a Tarjeta. La terminal simulada recibe $28.50. También puedes combinar transferencia y NFC. Si ingresaste primero el efectivo y falta dinero, usa el atajo para combinarlo.
+3. Prueba **Simular rechazo → Reintentar → Simular aprobación**. Para SPEI prueba **Sin depósito**, reintenta y elige **Simular depósito**. Puedes cancelar y corregir los importes. Los pasos parciales solo existen mientras se simula el cobro. El inventario y los totales cambian una vez que se aprueban todas las partes.
+4. Revisa el desglose en el ticket y su PDF. Si elegiste Point Wallet, el comprador también lo encontrará en su cuenta. El CSV de ventas incluye los importes netos por método.
+5. Pulsa **Pausar** para atender a otra persona. En web y escritorio, **F3** pausa el ticket o abre las ventas en pausa si el actual está vacío. En Flutter el botón cambia a **Retomar** cuando el ticket se vacía. Los folios son locales a la sucursal. Al retomar se revisan precios y existencias. Los productos en pausa siguen disponibles para otros compradores.
+
+### Administrar la tienda
+
+En móvil, abre **Más** para entrar a los tres módulos. En web y macOS están en el menú lateral.
+
+- [Compras](http://localhost:4200/#compras) permite registrar proveedores y armar pedidos de varios artículos. La demo incluye un pedido de 24 leches. Recibirlo actualiza el stock, los movimientos y el costo unitario una sola vez. Cancelarlo conserva las existencias.
+- [Finanzas](http://localhost:4200/#finanzas) muestra las ventas netas, costo de mercancía vendida, gastos y utilidad estimada de hoy o del mes. Los gastos se registran por concepto y categoría, sin retirar dinero del cajón. Se guarda el costo vigente al vender. Los tickets anteriores a la actualización usan el costo disponible al migrar.
+- [Conciliación](http://localhost:4200/#conciliacion) compara los cobros menos las devoluciones por día y caja. **Importar reporte demo** carga los movimientos electrónicos. Cuando hay una venta de tarjeta de ejemplo elegible, el reporte simula un abono pendiente e indica el ticket. Marca el abono como recibido o deja la diferencia abierta. Captura el efectivo neto, excluyendo el fondo de caja, y guarda la revisión. El ejercicio excluye comisiones bancarias.
+
+En devoluciones mixtas, la demo aplica primero el saldo en efectivo y después tarjeta, transferencia y NFC hasta cubrir el reembolso. En cambios mixtos se reutiliza el importe acreditado y se cobra en efectivo cualquier diferencia a favor de la tienda. En Finanzas las devoluciones ajustan la venta original. En Conciliación cuentan en la fecha y caja de cada movimiento.
+
+## Point Wallet
+
+1. Inicia `bun run start`. Abre [Point Wallet](http://localhost:4203/) para explorar la cuenta pública de Valeria Torres, **55 1234 5678**, con PIN de ejemplo **123456**. Para probar tu propia cuenta, entra en [Crear mi Wallet](http://localhost:4203/#registro) con un celular ficticio, elige otro PIN de seis dígitos y escribe tu nombre. Solo se pide el nombre en el primer registro.
+2. En [Punto de venta](http://localhost:4200/#vender), agrega un producto y escanea el QR personal con un lector 2D. También puedes abrir **Point Wallet** para buscar por celular, activar la cámara o subir una captura. En Tauri puedes leer el QR desde el celular vinculado con **Lector PC**. Al cobrar, **Asignar por celular** busca el número en Wallet. El PIN se introduce únicamente en el dispositivo del comprador.
+3. La caja indica **Wallet vinculada**. Confirma el pago. En Wallet aparecerá el ticket en unos segundos. Pulsa el ticket para obtener el PDF a tu nombre o presentar el QR de cambios y devoluciones en la caja de origen. Los tickets ilustrativos de Valeria solo sirven para explorar.
+4. Repite la compra en **Sucursal Norte** con el mismo número. Wallet reúne ambas compras. La caja recibe una referencia de entrega diferente por vinculación. Las devoluciones y los cambios conservan la ruta de entrega de la venta original. Si falla el envío, la caja guarda una copia pendiente y reintenta sin duplicar el ticket.
+5. Para invitar al comprador, abre **Configuración → Point Wallet** o **Punto de venta → Point Wallet → Crear Point Wallet**. El QR abre Wallet en el navegador del comprador. Cada comercio puede mostrar o imprimir el mismo QR muchas veces.
+
+En Chrome abre **Cuenta → Instalar Point Wallet** desde localhost o HTTPS. En Android conectado a la Mac ejecuta `adb reverse tcp:4203 tcp:4203` y abre [localhost:4203](http://localhost:4203/) desde el teléfono. Al desconectar el cable se pierde ese enlace. La dirección HTTP de la red local indicada por Bun permite probar la versión web. La PWA guarda la última sesión, el QR y los tickets en ese navegador. Al cerrar sesión se borra la copia local y se cierran las otras pestañas del mismo perfil.
+
+**Alcance de la demo.** El proceso local de Bun en el puerto 4203 simula cuentas, entrega y consultas compartidas. Guarda los datos ficticios en `.tools/wallet-demo.json`, fuera de Git. Usa una red de confianza y datos de prueba. El PIN forma parte de la simulación. No hay verificación real de propiedad del número, recuperación de cuenta, SMS, notificaciones push ni un servicio de producción. La PWA consulta la demo mientras está visible. Puntos y garantías son ejemplos. Los datos operativos de las cajas permanecen separados.
+
+Los catálogos iniciales parten de [20 artículos](mobile/assets/catalog.json) con ilustraciones locales. La primera ejecución crea Sucursal Centro y Sucursal Norte con dos cajas por sucursal. La primera caja está abierta y la segunda cerrada. La fecha del historial se fija al primer inicio para que los tickets sigan siendo los mismos al recargar.
+
+## Venta exprés desde el teléfono
+
+1. Abre las [etiquetas de prueba](public/codigos.html) en otra pantalla o imprímelas. En el celular, entra en **Vender → Venta exprés** y permite usar la cámara.
+2. Centra una etiqueta por vez. El último producto aparece arriba del ticket. Para varias unidades del mismo artículo, usa **+**. También puedes retirar el código del visor y volver a presentarlo después de 1,3 segundos. Usa **−** o la papelera para corregir cantidades.
+3. Prueba con **Refresco Cola** y **Leche entera**. Pulsa **Cobrar** con el total de $48.50, elige $50 en efectivo y confirma. El cambio será de $1.50. El stock se descuenta al confirmar y se abre el siguiente ticket.
+4. **Crear** permite dar de alta un código desconocido. **Catálogo** ofrece búsqueda y selección manual, también sin permiso de cámara. Puedes alternar entre ambos modos sin perder los artículos.
+
+## Usar el celular como lector de la caja
+
+1. Conecta ambos equipos a la misma red local. El teléfono puede usar Wi-Fi y la computadora puede estar por cable. No necesitas USB. Usa una red que permita comunicación entre equipos.
+2. En **Point de escritorio** (Tauri), abre una caja y entra en **Punto de venta → Vincular celular**. Si hay varias interfaces de red, selecciona la dirección de la red del teléfono. Permite el acceso a la red local de Point si lo solicita el sistema.
+3. En el teléfono, abre **Point → Lector PC** desde Resumen o Vender y apunta al QR con la cámara de Point. Este método funciona aunque la cámara del sistema indique que no encuentra una app para abrir el código. El QR es de un solo uso y caduca en dos minutos. Comprueba el nombre de la sucursal y la caja antes de leer productos.
+4. Escanea un producto. El teléfono muestra el nombre, la cantidad en el ticket y el total confirmado por la caja. **Sumar otra unidad** repite la lectura. Cobra en la computadora. Si se pierde la conexión, revisa el ticket antes de repetir una lectura.
+5. Para terminar, toca **Desconectar** en el teléfono o **Celular conectado → Desconectar celular** en la computadora. Cambiar de caja o salir de Punto de venta en el escritorio también corta el enlace.
+
+La app de escritorio abre una conexión TLS local temporal para un solo teléfono. El QR contiene la dirección de la caja, la huella del certificado temporal y una clave de un solo uso. No compartas el QR. El celular envía códigos, sin transmitir imágenes. La caja aplica su propio catálogo, precios y existencias. El ticket móvil permanece independiente. Este enlace requiere la aplicación de escritorio y no está disponible en la web abierta en un navegador.
+
+## Registrar productos con la cámara
+
+- En el teléfono, abre **Inventario → + Producto**. Toca el lector junto a **Código de barras** y centra una sola etiqueta. La lectura rellena el campo, conserva los ceros iniciales y deja los demás datos intactos. También funciona al editar. Prueba con la [etiqueta para un alta](public/alta.html).
+- En la aplicación de escritorio, abre **Inventario → Nuevo producto → Escanear con celular**. Vincula desde **Lector PC** y escanea la etiqueta. Puedes volver a escanear antes de guardar. El enlace de inventario se cierra al salir del formulario.
+
+## Corregir el ticket antes de cobrar
+
+- **Web y escritorio**. Usa el signo menos para restar una unidad, la papelera para eliminar la línea o **Quitar varios** para marcar productos completos y retirarlos en una operación. Durante la selección se bloquean nuevas lecturas y el cobro.
+- **Celular**. Desliza una línea a la izquierda para quitarla. **Quitar** permite seleccionar líneas completas o ajustar el número de unidades que quieres retirar. En Catálogo, abre primero el ticket usando el botón con el número de unidades.
+- **Lector vinculado**. Pulsa **Quitar productos** para ver el ticket de la PC. Confirma las cantidades que quieres retirar. Si la PC modificó el ticket mientras decidías, vuelve a abrir la selección para ver los cambios. El stock se actualiza al cobrar.
+
+## Entregar un ticket digital
+
+Después de cobrar, pulsa **Ticket** en el aviso del celular o **Mostrar QR del ticket** en la computadora. También puedes abrir la venta en **Historial**. El comprador apunta la cámara normal de su teléfono y abre el enlace para descargar el PDF. No requiere Point ni una cuenta. El PDF muestra sucursal, caja, fecha, estado, productos, cantidades, precios, total en MXN y forma de pago. En efectivo incluye importe recibido y cambio.
+
+- **Android, iOS y Tauri**. El QR contiene un enlace HTTP temporal con una ruta aleatoria. Muestra un solo PDF en la red local durante tres minutos o hasta cerrar el QR. Mantén Point abierto y espera a que el comprador termine de descargarlo. Si hay varias redes elige la dirección del Wi-Fi compartido. Usa una red de confianza con comunicación entre equipos. El enlace del PDF es independiente del QR cifrado de vinculación.
+- **Web**. El visor genera el PDF en el navegador del comprador. Los datos de la copia están comprimidos en el fragmento del enlace. El PDF compartido por la caja omite nombre, número y referencia de Wallet. Quien conserve el QR puede volver a crear esa copia. La web ofrece descarga directa si el ticket es demasiado largo para el QR. En desarrollo, `bun run start` sirve los archivos estáticos del visor en una dirección privada de la Mac y comunica la dirección a la caja por el puerto local 4202. Reinicia el comando si cambia la red. Si la web se aloja en una URL pública, el QR utiliza esa URL y el comprador puede usar sus datos móviles.
+
+## Privacidad y cobro opcional
+
+La caja vende sin pedir datos. Usa **Quitar** para desvincular una Wallet y **Omitir** para descartar un número desconocido. La caja enmascara el número durante la captura y lo descarta tras la vinculación o al salir del cobro. Los datos de registro se introducen en Wallet. El comercio conserva las ventas, importes, movimientos y devoluciones. El historial admite búsquedas por ticket y producto. El CSV de ventas y las copias públicas de tickets omiten los datos personales.
+
+Al cargar una instalación anterior, Point retira el directorio local y los campos de identificación personal de las ventas de demostración guardadas. Conserva tickets, artículos, existencias e importes. Los perfiles locales antiguos no se convierten en cuentas Wallet. Los archivos exportados y los PDF descargados anteriormente permanecen intactos.
+
+## Cartel para mostrador
+
+- Web y escritorio. Entra en **Configuración → Point Wallet → Imprimir QR**. Revisa la vista previa y elige **Imprimir cartel**.
+- Android e iOS. Desde **Resumen** o **Vender**, toca el icono QR de Point Wallet y luego **Imprimir o compartir cartel**.
+- El cartel dirige al comprador a Wallet en el puerto 4203 de la Mac. Mantén la demo activa y utiliza el mismo Wi-Fi. Imprime un cartel nuevo si cambia la IP o si tenías un cartel nativo anterior. Los antiguos carteles de la caja web redirigen a Wallet mientras siga disponible la misma dirección del visor web.
+
+## Cambios y devoluciones con el QR del comprobante
+
+El QR de la pantalla de cobro sirve para descargar el PDF. El QR **Cambios y devoluciones** de la última página del PDF identifica la compra y sigue funcionando después de que expira la descarga. Los tickets antiguos se pueden volver a generar desde Historial para añadirlo.
+
+1. Abre la caja en la sucursal y el equipo donde se registró la venta. El comprador puede mostrar el PDF en su teléfono.
+2. En Flutter, usa **Historial → Devolver o cambiar con QR** o la cámara de **Venta exprés**. En la computadora, entra a **Devolución o cambio** en Punto de venta o Historial. Puedes usar una cámara, una imagen del QR o un lector 2D que envíe Enter. Si el celular ya está vinculado por **Lector PC**, apunta al QR en Punto de venta y continúa la operación en la computadora. También se puede abrir una venta desde el historial con **Devolver o cambiar**.
+3. Comprueba la compra y elige **Devolución** o **Cambio**. Selecciona **Todo** o **Por producto**. En la selección individual, marca las líneas y usa los botones de cantidad. Al volver a abrir una compra con devolución parcial, **Lo pendiente** selecciona solo las unidades disponibles.
+4. Para un cambio, pulsa **Escanear producto nuevo**. Lee una o varias etiquetas con la cámara en móvil, el lector USB o el teléfono vinculado en escritorio. También puedes buscar por nombre. Ajusta cantidades, quita artículos y comprueba si toca cobrar, devolver o entregar sin diferencia. Al confirmar se genera un ticket relacionado, con su propio QR y el desglose correspondiente al cambio.
+5. Para una devolución, comprueba el importe y confirma. La devolución se valora al precio original de cada unidad y se registra con su fecha y caja. Point repone las unidades elegidas. En web y escritorio, si se pagó en efectivo se descuenta ese importe de la caja que procesa la devolución. El resumen de ventas y los productos más vendidos reflejan el neto en la fecha de la venta original. El dinero y los pagos son simulados.
+
+En un cambio, el valor a favor se calcula al precio original y lo nuevo al precio vigente. Por ejemplo, un refresco de $20.00 por una leche de $28.50 deja $8.50 por cobrar. Por unas papas de $18.00 se devuelven $2.00. En efectivo la caja registra solo el efecto neto. Los productos nuevos se registran en la fecha del cambio. La selección se mantiene separada de una venta en curso.
+
+El código solo contiene una referencia aleatoria que Point compara con el historial local, sin datos del cliente ni importes. La copia descargada no cambia al devolver un artículo. Una nueva copia conserva la referencia y refleja la devolución. Conservar o fotografiar un código no autoriza un reembolso automático. Una vez devueltas todas las unidades, no se permite volver a confirmar esa compra. El prototipo no sincroniza historiales entre instalaciones.
+
+## Prueba de caja con teclado o lector USB/Bluetooth
+
+1. Entra a **Punto de venta** con F2. En móvil, abre **Vender → Catálogo** y selecciona el buscador.
+2. Lee `7501000000012` dos veces. También puedes escribir el código y pulsar Enter después de cada lectura. El lector debe emular un teclado USB o Bluetooth y enviar Enter al final.
+3. El ticket debe mostrar dos refrescos por $40.00. En web y escritorio, F4 abre el cobro. En móvil, pulsa **Cobrar**. Indica $50.00 en efectivo para obtener $10.00 de cambio.
+4. Descarga el PDF y escanea su QR de devoluciones. Devuelve una unidad, verifica que el saldo sea $20.00 y vuelve a escanear. Solo quedará una unidad para devolver. Al confirmar, el stock debe volver al valor inicial.
+5. En inventario, sube el stock de leche de 4 a 15. La alerta desaparece al superar su mínimo de 10. En web y escritorio también puedes transferir existencias a otra sucursal y registrar un cierre de caja.
+
+## Alcance
+
+- El resumen usa la fecha local. La semana empieza el lunes. Los productos destacados se ordenan por unidades vendidas. Se excluyen las ventas devueltas. La web compara días, semanas y meses hasta el día equivalente del periodo anterior.
+- La web y el escritorio incluyen entradas, salidas, conteo físico, traspasos, archivo y recuperación de productos, entrega a Wallet, altas de cajas y sucursales, arqueo, historial, tickets virtuales y exportación CSV de inventario y ventas. El registro de movimientos se inicia con los cambios del usuario. El stock inicial ya incorpora el historial de muestra.
+- En Flutter se puede vender, enviar tickets a Wallet, consultar tickets, cambiar y devolver productos, revisar el resumen y las alertas, crear y editar productos, contar existencias, consultar movimientos y seleccionar o abrir y cerrar las cajas de ejemplo. El menú Más reúne compras, gastos y conciliación. Las altas de sucursales y cajas se gestionan en web y escritorio.
+- Los cambios se guardan localmente por origen en la web y Tauri, y en las preferencias de la aplicación Flutter. El ticket activo se conserva en memoria. Las ventas en pausa se guardan al cerrar y volver a abrir la app. La caja carece de sincronización de inventarios entre equipos, control de concurrencia, cuentas reales, cobro bancario y emisión fiscal. Wallet reúne las copias de los tickets vinculados en la demo local. Usa datos ficticios.
+- **Configuración → Restablecer demo** reinicia la aplicación web o de escritorio actual. En móvil se restablece borrando los datos de la aplicación.
+
+## Diseño
+
+La interfaz usa DM Sans y los iconos [Lucide](public/lucide-license.txt). El azul identifica acciones y selección. Las alertas de stock se distinguen con texto, cantidad y color. Las guías de revisión utilizadas fueron [Unslop de Damir Sokolovsky (@heydamir)](https://github.com/heydamir/unslop) y [Unslop Anything de Erkam Yaman](https://github.com/erkamyaman/unslop-anything).

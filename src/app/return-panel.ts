@@ -1,0 +1,623 @@
+import { priced, available } from './phase3';
+import { allocate, netPayments } from './payments';
+import {
+  Component,
+  ElementRef,
+  ViewChild,
+  HostListener,
+  Input,
+  Output,
+  EventEmitter,
+} from '@angular/core';
+import { DatePipe } from '@angular/common';
+import {
+  Sale,
+  Branch,
+  Line,
+  Till,
+  remaining,
+  credited,
+  money,
+  Refund,
+  amount,
+  normalized,
+  Product,
+  settlement,
+} from './model';
+
+@Component({
+  selector: 'pt-return-panel',
+  imports: [DatePipe],
+  template: `
+    @if (success || sale.returned) {
+      <div class="completed">
+        <svg viewBox="0 0 48 48" aria-hidden="true">
+          <circle cx="24" cy="24" r="24" fill="#e4f8ef" />
+          <path
+            d="M13 24l7 7 15-15"
+            fill="none"
+            stroke="#087853"
+            stroke-width="3"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          />
+        </svg>
+        <h2>
+          {{
+            success?.replacement
+              ? 'Cambio registrado'
+              : success
+                ? 'Devolución registrada'
+                : hasExchange
+                  ? 'Ticket ya procesado'
+                  : 'Ticket ya devuelto'
+          }}
+        </h2>
+        <p>Ticket #{{ sale.id }} · {{ sale.method }}</p>
+        @if (success?.replacement) {
+          <p>{{ settlement(success!.difference!) }}</p>
+          <strong>{{ money(absolute(success!.difference!)) }}</strong>
+        } @else {
+          <strong>{{ money(success?.total ?? sale.total) }}</strong>
+        }
+        @if (success && sale.method === 'Mixto') {
+          <p>{{ breakdown(success.total, success.difference, success) }}</p>
+        }
+        @if (success) {
+          <p>
+            {{ units }} {{ units === 1 ? 'unidad reintegrada' : 'unidades reintegradas' }} al inventario.
+          </p>
+          @if (success.replacement) {
+            <p>Entrega {{ newSummary }}</p>
+          }
+          <small>{{ box.name }} · Operación simulada</small>
+          @if (!sale.returned) {
+            <p>Saldo de la compra · {{ money(sale.total - credited(sale)) }}</p>
+          }
+        } @else {
+          <p>Ya se devolvieron todas las unidades de esta compra.</p>
+        }
+      </div>
+      @for (r of sale.refunds; track $index) {
+        @if (r.replacement) {
+          <button class="btn" type="button" (click)="view.emit(r.replacement)">
+            Ver ticket del cambio #{{ r.replacement }}
+          </button>
+        }
+      }
+      <button type="button" class="primary" (click)="finish.emit()">Listo</button>
+    } @else {
+      <section>
+        <div class="row">
+          <h2>Ticket #{{ sale.id }}</h2>
+          <b>{{ money(sale.total) }}</b>
+        </div>
+        <small>{{ sale.at | date: 'dd/MM/yyyy · HH:mm' }} · {{ sale.box }}</small>
+        <small>{{ shop.name }} · {{ sale.method }}</small>
+        @if (credited(sale)) {
+          <p class="prior">Devuelto anteriormente · {{ money(credited(sale)) }}</p>
+        }
+      </section>
+      @if (!scanning) {
+        @for (r of sale.refunds; track $index) {
+          @if (r.replacement) {
+            <button class="link" type="button" (click)="view.emit(r.replacement)">
+              Ver ticket del cambio #{{ r.replacement }}
+            </button>
+          }
+        }
+        <div class="choices mode">
+          <button type="button" [attr.aria-pressed]="!swapping" (click)="swapping = false">
+            Devolución
+          </button>
+          <button type="button" [attr.aria-pressed]="swapping" (click)="swapping = true">Cambio</button>
+        </div>
+        <h3>{{ swapping ? '¿Qué productos trae el cliente?' : '¿Qué quiere devolver?' }}</h3>
+        <div class="choices">
+          <button type="button" [attr.aria-pressed]="all" (click)="choose(true)">
+            {{ credited(sale) ? 'Lo pendiente' : 'Todo' }}
+          </button>
+          <button type="button" [attr.aria-pressed]="!all" (click)="choose(false)">Por producto</button>
+        </div>
+        <div class="refund-lines">
+          @for (l of sale.lines; track l.id) {
+            <div class="item-return" [class.on]="count(l)" [class.disabled]="!left(sale, l)">
+              <label>
+                <input
+                  type="checkbox"
+                  [disabled]="!left(sale, l)"
+                  [checked]="count(l) > 0"
+                  (change)="set(l, count(l) ? 0 : 1)"
+                />
+                @if (image(l)) {
+                  <img [src]="'products/' + image(l)" alt="" />
+                }
+                <span class="name"
+                  ><b>{{ l.name }}</b
+                  ><small>{{ l.qty }} × {{ money(l.price) }}</small>
+                  @if (left(sale, l) !== l.qty) {
+                    <small class="prior">{{
+                      left(sale, l)
+                        ? 'Devueltas · ' + (l.qty - left(sale, l)) + ' de ' + l.qty
+                        : 'Ya devuelto'
+                    }}</small>
+                  }
+                </span>
+                <b>{{ money(l.price * (count(l) || left(sale, l))) }}</b>
+              </label>
+              @if (left(sale, l) > 1 && count(l)) {
+                <div class="row tools">
+                  <small>{{ count(l) }} de {{ left(sale, l) }} uds.</small>
+                  <div class="stepper">
+                    <button type="button" aria-label="Restar unidad" (click)="set(l, count(l) - 1)">
+                      −
+                    </button>
+                    <b>{{ count(l) }}</b>
+                    <button
+                      type="button"
+                      aria-label="Sumar unidad"
+                      [disabled]="count(l) >= left(sale, l)"
+                      (click)="set(l, count(l) + 1)"
+                    >
+                      +
+                    </button>
+                  </div>
+                  @if (count(l) < left(sale, l)) {
+                    <button type="button" class="link" (click)="set(l, left(sale, l))">Todas</button>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+        <small
+          >Se aplican los precios originales. Solo las unidades elegidas vuelven al inventario.</small
+        >
+      } @else {
+        <div class="row">
+          <b>Devuelve · {{ units }} {{ units === 1 ? 'ud.' : 'uds.' }}</b
+          ><button type="button" class="link" (click)="scanning = false">Editar selección</button>
+        </div>
+        <small>{{ summary }}</small>
+        <label
+          >Producto nuevo
+          <input
+            #reader
+            type="search"
+            placeholder="Escanea un código o escribe el nombre"
+            autocomplete="off"
+            [value]="query"
+            (input)="query = reader.value; warning = ''"
+            (keydown.enter)="$event.preventDefault(); addCode(reader.value)"
+          />
+        </label>
+        @if (warning) {
+          <p class="error" role="alert">{{ warning }}</p>
+        }
+        @if (query) {
+          <div class="refund-lines">
+            @for (p of matches; track p.id) {
+              <button class="option row" type="button" (click)="addCode(p.code)">
+                {{ p.name }} · {{ available(shop, p) }} uds.<b>{{ money(p.price) }}</b>
+              </button>
+            } @empty {
+              <small class="pad">No hay coincidencias</small>
+            }
+          </div>
+        }
+        @if (next.length) {
+          <div class="refund-lines">
+            @for (l of next; track l.id) {
+              <div class="item-return pad">
+                <div class="row">
+                  <b>{{ l.name }}</b><b>{{ money(l.price * l.qty) }}</b>
+                </div>
+                <div class="row">
+                  <small>{{ money(l.price) }} c/u</small>
+                  <div class="stepper">
+                    <button type="button" aria-label="Restar nuevo" (click)="removeOne(l)">−</button
+                    ><b>{{ l.qty }}</b>
+                    <button type="button" aria-label="Sumar nuevo" (click)="addCode(codeFor(l))">
+                      +
+                    </button>
+                  </div>
+                  <button type="button" class="link danger" (click)="removeOne(l, true)">Quitar</button>
+                </div>
+              </div>
+            }
+          </div>
+        } @else {
+          <small>Usa el lector de barras, el celular vinculado o el buscador.</small>
+        }
+      }
+      <footer>
+        @if (!box.open) {
+          <p role="alert" class="error">Abre la caja para confirmar.</p>
+        }
+        @if (scanning) {
+          <div class="row">
+            <small>Productos nuevos</small><b>{{ money(newTotal) }}</b>
+          </div>
+          <div class="row">
+            <small>Valor de lo devuelto</small><b>− {{ money(total) }}</b>
+          </div>
+          @if (next.length) {
+            <div class="row balance" aria-live="polite">
+              <b>{{ settlement(difference) }} · {{ sale.method }}</b
+              ><strong>{{ money(absolute(difference)) }}</strong>
+            </div>
+          }
+          @if (sale.method === 'Mixto' && difference && next.length) {
+            <p class="return-parts">{{ breakdown(total, difference) }}</p>
+          }
+          <button
+            type="button"
+            class="primary"
+            [disabled]="!box.open || !next.length || !units"
+            (click)="confirm.emit({ picked, next })"
+          >
+            Confirmar cambio
+          </button>
+        } @else if (swapping) {
+          <div class="row">
+            <span>Valor a favor</span><strong>{{ money(total) }}</strong>
+          </div>
+          <button type="button" class="primary" [disabled]="!box.open || !units" (click)="start()">
+            Escanear producto nuevo
+          </button>
+        } @else {
+          <div class="row">
+            <span>Reembolso · {{ sale.method }}</span
+            ><strong>{{ money(total) }}</strong>
+          </div>
+          @if (sale.method === 'Mixto' && total) {
+            <p class="return-parts">{{ breakdown(total) }}</p>
+          }
+          <button
+            type="button"
+            class="primary"
+            [disabled]="!units || !box.open"
+            (click)="confirm.emit({ picked })"
+          >
+            {{
+              units
+                ? 'Confirmar devolución · ' + units + (units === 1 ? ' ud.' : ' uds.')
+                : 'Selecciona productos'
+            }}
+          </button>
+        }
+      </footer>
+    }
+  `,
+  styles: [
+    `
+      :host {
+        display: grid;
+        gap: 12px;
+        min-width: 0;
+      }
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h2 {
+        font-size: 19px;
+      }
+      h3 {
+        font-size: 16px;
+        margin-top: 4px;
+      }
+      section {
+        padding: 15px;
+        background: var(--bg);
+        border-radius: 12px;
+      }
+      section .row {
+        margin-bottom: 4px;
+      }
+      small {
+        font-size: 13px;
+        display: block;
+        line-height: 1.45;
+      }
+      .prior {
+        color: var(--green);
+        margin-top: 4px;
+        font-weight: 550;
+      }
+      .choices {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        border-radius: 11px;
+        padding: 4px;
+        background: #edf1f8;
+      }
+      .choices button {
+        min-height: 38px;
+        font-weight: 600;
+        color: var(--secondary);
+      }
+      .choices [aria-pressed='true'] {
+        background: white;
+        color: var(--blue);
+        box-shadow: 0 1px 4px #1222501a;
+        border-radius: 8px;
+      }
+      .mode [aria-pressed='true'] {
+        color: white;
+        background: var(--blue);
+      }
+      .pad {
+        padding: 12px;
+      }
+      .pad .row + .row {
+        margin-top: 8px;
+      }
+      .balance {
+        color: var(--blue);
+      }
+      .refund-lines {
+        overflow-y: auto;
+        max-height: clamp(125px, 32vh, 340px);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+      }
+      .item-return:not(:last-child) {
+        border-bottom: 1px solid var(--line);
+      }
+      .item-return label {
+        display: flex;
+        cursor: pointer;
+        align-items: center;
+        gap: 10px;
+        padding: 12px;
+        font-size: 14px;
+      }
+      .item-return input {
+        width: 18px;
+        height: 18px;
+        min-height: 0;
+        flex: none;
+        accent-color: var(--blue);
+      }
+      .item-return img {
+        width: 32px;
+        height: 42px;
+        object-fit: contain;
+      }
+      .item-return .name {
+        flex: 1;
+        overflow-wrap: anywhere;
+      }
+      .item-return .name small {
+        font-weight: 400;
+        margin-top: 3px;
+      }
+      .item-return.on {
+        background: #f3f7ff;
+      }
+      .item-return.on label > b {
+        color: var(--blue);
+      }
+      .item-return.disabled label {
+        color: var(--muted);
+        cursor: default;
+      }
+      .tools {
+        padding: 0 12px 12px;
+        justify-content: flex-end;
+        gap: 10px;
+      }
+      .stepper {
+        background: white;
+        font-size: 16px;
+      }
+      .tools small {
+        margin-right: auto;
+      }
+      footer {
+        position: sticky;
+        bottom: -24px;
+        background: white;
+        border-top: 1px solid var(--border);
+        padding: 14px 0 16px;
+        margin-bottom: -16px;
+      }
+      .return-parts {
+        margin: 0 0 12px;
+      }
+      footer .primary {
+        width: 100%;
+      }
+      footer .row {
+        margin-bottom: 12px;
+      }
+      strong {
+        font-size: 23px;
+      }
+      .completed {
+        text-align: center;
+        padding: 10px 6px;
+      }
+      .completed svg {
+        width: 56px;
+        margin-bottom: 12px;
+      }
+      .completed strong {
+        display: block;
+        font-size: 34px;
+        margin: 16px 0;
+      }
+      .completed p {
+        margin: 8px 0;
+      }
+      @media (max-width: 460px) {
+        .item-return img {
+          display: none;
+        }
+        .item-return label {
+          padding: 10px;
+        }
+        .item-return label > b {
+          font-size: 13px;
+        }
+      }
+    `,
+  ],
+})
+export class ReturnPanel {
+  @Input({ required: true }) sale!: Sale;
+  @Input({ required: true }) shop!: Branch;
+  @Input({ required: true }) box!: Till;
+  @Input() success?: Refund;
+  @Output() confirm = new EventEmitter<{ picked: Map<number, number>; next?: Line[] }>();
+  @Output() view = new EventEmitter<number>();
+  @ViewChild('reader') reader?: ElementRef<HTMLInputElement>;
+  swapping = false;
+  scanning = false;
+  next: Line[] = [];
+  warning = '';
+  query = '';
+  settlement = settlement;
+  absolute = Math.abs;
+  private buffer = '';
+  private last = 0;
+  reset() {
+    this.swapping = this.scanning = this.all = false;
+    this.next = [];
+    this.picked.clear();
+    this.buffer = this.query = this.warning = '';
+  }
+  get hasExchange() {
+    return this.sale.refunds?.some((r) => r.replacement);
+  }
+  get summary() {
+    return this.sale.lines
+      .filter((l) => this.count(l))
+      .map((l) => this.count(l) + ' × ' + l.name)
+      .join(' · ');
+  }
+  get newSummary() {
+    return this.next.map((l) => l.qty + ' × ' + l.name).join(' · ');
+  }
+  get newTotal() {
+    return amount(this.next);
+  }
+  breakdown(total: number, difference?: number, event?: Refund) {
+    if (difference === 0) return '';
+    if (difference && difference > 0) return 'Cobrar en efectivo · ' + money(difference);
+    const parts = allocate(event?.payments ?? netPayments(this.sale), difference ? -difference : total);
+    return Object.entries(parts)
+      .map(([m, v]) => m + ' ' + money(v))
+      .join(' · ');
+  }
+  get difference() {
+    return this.newTotal - this.total;
+  }
+  available = available;
+  get matches() {
+    return this.shop.products
+      .filter((p) => !p.archived && normalized(p.name + ' ' + p.code).includes(normalized(this.query)))
+      .slice(0, 8);
+  }
+  start() {
+    this.scanning = true;
+    this.buffer = this.warning = this.query = '';
+    setTimeout(() => this.reader?.nativeElement.focus());
+  }
+  @HostListener('window:keydown', ['$event']) key(e: KeyboardEvent) {
+    if (
+      !this.scanning ||
+      this.success ||
+      e.target === this.reader?.nativeElement ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey
+    )
+      return;
+    if (e.timeStamp - this.last > 180) this.buffer = '';
+    this.last = e.timeStamp;
+    if (e.key === 'Enter' && this.buffer) {
+      e.preventDefault();
+      this.addCode(this.buffer);
+      this.buffer = '';
+    } else if (e.key.length === 1) this.buffer += e.key;
+  }
+  codeFor(l: Line) {
+    return this.shop.products.find((p) => p.id === l.id)!.code;
+  }
+  addCode(raw: string) {
+    const code = raw.trim();
+    const other = /^0\d{12}$/.test(code) ? code.slice(1) : /^\d{12}$/.test(code) ? '0' + code : '';
+    const active = (p: Product) => !p.archived;
+    const p =
+      this.shop.products.find((p) => active(p) && p.code === code) ??
+      this.shop.products.find((p) => active(p) && other && p.code === other);
+    const existing = this.next.find((l) => l.id === p?.id);
+    this.query = '';
+    if (this.reader) this.reader.nativeElement.value = '';
+    this.reader?.nativeElement.focus();
+    if (!p || (existing?.qty ?? 0) >= available(this.shop, p)) {
+      this.warning = p
+        ? 'Sin stock suficiente para ' + p.name
+        : 'Código no registrado. Prueba con el nombre.';
+      return { ok: false, message: this.warning };
+    }
+    this.warning = '';
+    if (existing) this.next[this.next.indexOf(existing)] = priced(this.shop, p, existing.qty + 1);
+    else this.next.unshift(priced(this.shop, p));
+    return {
+      ok: true,
+      message: p.name,
+      exchange: true,
+      quantity: (existing?.qty ?? 0) + 1,
+      total: settlement(this.difference) + ' ' + money(Math.abs(this.difference)),
+    };
+  }
+  removeOne(l: Line, all = false) {
+    if (all || l.qty === 1) this.next = this.next.filter((v) => v !== l);
+    else
+      this.next[this.next.indexOf(l)] = priced(
+        this.shop,
+        this.shop.products.find((p) => p.id === l.id)!,
+        l.qty - 1,
+      );
+    this.warning = '';
+    this.reader?.nativeElement.focus();
+  }
+
+  @Output() finish = new EventEmitter<void>();
+  money = money;
+  credited = credited;
+  left = remaining;
+  picked = new Map<number, number>();
+  all = false;
+  image(l: Line) {
+    return this.shop.products.find((p) => p.id === l.id)?.image;
+  }
+  count(l: Line) {
+    return this.picked.get(l.id) ?? 0;
+  }
+  choose(all: boolean) {
+    if (all === this.all) return;
+    this.all = all;
+    this.picked.clear();
+    if (all)
+      for (const l of this.sale.lines) {
+        const left = remaining(this.sale, l);
+        if (left) this.picked.set(l.id, left);
+      }
+  }
+  set(l: Line, n: number) {
+    this.all = false;
+    if (n <= 0) this.picked.delete(l.id);
+    else if (n <= remaining(this.sale, l)) this.picked.set(l.id, n);
+  }
+  get total() {
+    return this.sale.lines.reduce((a, l) => a + this.count(l) * l.price, 0);
+  }
+  get units() {
+    return [...this.picked.values()].reduce((a, n) => a + n, 0);
+  }
+}

@@ -1,0 +1,9 @@
+// Optional for development machines that already have a compatible Android NDK.
+gradle.beforeProject { project ->
+    project.afterEvaluate {
+        def version = project.findProperty('pointNdkVersion')
+        if (version && project.extensions.findByName('android') != null) {
+            project.android.ndkVersion = version
+        }
+    }
+}

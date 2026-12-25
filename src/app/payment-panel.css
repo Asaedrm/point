@@ -1,0 +1,143 @@
+:host {
+  display: grid;
+  min-width: 0;
+  gap: 13px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.methods {
+  grid-template-columns: 1fr 1fr 1.45fr 0.82fr;
+}
+.methods button {
+  height: 62px;
+  min-width: 0;
+}
+.methods pt-icon {
+  font-size: 20px;
+}
+.notes {
+  display: flex;
+  gap: 6px;
+}
+.notes .btn {
+  height: 36px;
+  flex: 1;
+  padding-inline: 4px;
+  font-size: 13px;
+}
+.destination {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 16px;
+}
+.destination pt-icon {
+  color: var(--blue);
+  font-size: 26px;
+}
+.destination p {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.splits {
+  display: grid;
+  gap: 10px;
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(110px, 1.4fr) minmax(86px, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+.split label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.split .link {
+  min-height: 42px;
+}
+.partial {
+  position: relative;
+}
+.partial span {
+  position: absolute;
+  inset: 11px auto auto 12px;
+  color: var(--muted);
+}
+.partial input {
+  padding-left: 26px;
+  padding-right: 8px;
+  appearance: textfield;
+}
+.partial input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.balance {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.complete,
+.balance pt-icon {
+  color: var(--green);
+}
+.terminal {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 16px 10px;
+}
+.terminal strong {
+  font-size: 36px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.terminal pt-icon {
+  font-size: 56px;
+  margin: 16px 0;
+}
+.waiting {
+  color: var(--blue);
+}
+.terminal p {
+  max-width: 280px;
+}
+.terminal small {
+  margin-top: 10px;
+}
+@media (max-width: 410px) {
+  .methods {
+    grid-template-columns: 1fr 1fr;
+  }
+  .methods button {
+    flex-direction: row;
+    height: 44px;
+  }
+  .split label pt-icon {
+    display: none;
+  }
+  .split {
+    gap: 6px;
+    grid-template-columns: minmax(92px, 1fr) minmax(82px, 1fr) auto;
+  }
+}
+
+.reader {
+  width: 154px;
+  max-width: 100%;
+  margin-block: 6px;
+}
+@media (max-height: 700px) {
+  :host {
+    gap: 9px;
+  }
+  .terminal {
+    padding-block: 6px;
+    gap: 8px;
+  }
+  .reader {
+    width: 118px;
+  }
+}

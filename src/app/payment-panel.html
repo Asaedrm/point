@@ -1,0 +1,198 @@
+@if (draft.stage === 'edit') {
+  <div class="row">
+    <b>Forma de pago</b>
+    <button
+      type="button"
+      class="link"
+      [attr.aria-pressed]="draft.mixed"
+      (click)="select(draft.mixed ? 'Efectivo' : 'Mixto')"
+    >
+      <pt-icon [name]="draft.mixed ? 'undo-2' : 'split'" />
+      {{ draft.mixed ? 'Un solo método' : 'Dividir pago' }}
+    </button>
+  </div>
+  @if (draft.mixed) {
+    <div class="splits">
+      @for (m of methods; track m; let i = $index) {
+        <div class="split">
+          <label [for]="'part' + i"><pt-icon [name]="icons[m]" />{{ m }}</label>
+          <div class="partial">
+            <span>$</span>
+            <input
+              type="number"
+              min="0"
+              step=".01"
+              inputmode="decimal"
+              placeholder="0.00"
+              [id]="'part' + i"
+              [attr.data-focus]="i ? null : ''"
+              [(ngModel)]="draft.parts[m]"
+            />
+          </div>
+          <button
+            type="button"
+            class="link"
+            [attr.aria-label]="'Resto en ' + m"
+            [disabled]="draft.delta >= 0"
+            (click)="draft.fillRemainder(m)"
+          >
+            Resto
+          </button>
+        </div>
+      }
+    </div>
+    <div aria-live="polite" class="row balance">
+      @if (draft.delta < 0) {
+        Falta asignar <b>{{ money(-draft.delta) }}</b>
+      } @else if (draft.delta > 0 && !draft.ready) {
+        <span class="danger">Revisa los importes. Solo se da cambio en efectivo.</span>
+      } @else if (!draft.ready) {
+        <span>Usa al menos dos métodos.</span>
+      } @else if (draft.delta > 0) {
+        Cambio en efectivo <b>{{ money(draft.delta) }}</b>
+      } @else {
+        <b class="complete">Importe cubierto</b><pt-icon name="check" />
+      }
+    </div>
+  } @else {
+    <div class="methods">
+      @for (m of methods; track m) {
+        <button
+          type="button"
+          class="btn"
+          [class.active]="draft.method === m"
+          [attr.aria-pressed]="draft.method === m"
+          (click)="select(m)"
+        >
+          <pt-icon [name]="icons[m]" />{{ m }}
+        </button>
+      }
+    </div>
+    @if (draft.method === 'Efectivo') {
+      <label
+        >Efectivo recibido
+        <input
+          data-focus
+          type="number"
+          name="tender"
+          step=".01"
+          inputmode="decimal"
+          [min]="draft.total / 100"
+          [(ngModel)]="draft.tender"
+          [placeholder]="'Exacto · ' + money(draft.total)"
+        />
+      </label>
+      <div class="notes">
+        <button type="button" class="btn" (click)="draft.tender = null">Exacto</button>
+        @for (note of cashOptions; track note) {
+          <button type="button" class="btn" (click)="draft.tender = note / 100">
+            &#36;{{ note / 100 }}
+          </button>
+        }
+      </div>
+      <div class="row" aria-live="polite">
+        {{ draft.delta < 0 ? 'Faltan' : 'Cambio'
+        }}<b>{{ money(draft.delta < 0 ? -draft.delta : draft.delta) }}</b>
+      </div>
+      @if (draft.delta < 0 && draft.received > 0) {
+        <button type="button" class="link" (click)="coverWithCard()">
+          Completar con tarjeta <pt-icon name="arrow-right" />
+        </button>
+      }
+    } @else {
+      <section class="destination">
+        <pt-icon [name]="icons[draft.method]" />
+        <div>
+          <b>{{ labels[draft.method] }}</b>
+          <p>
+            @switch (draft.method) {
+              @case ('Tarjeta') {
+                Se enviará el importe a la terminal de {{ box }}.
+              }
+              @case ('NFC') {
+                Simula el cobro con un celular como lector NFC.
+              }
+              @default {
+                Referencia {{ draft.reference }}
+              }
+            }
+          </p>
+        </div>
+      </section>
+    }
+  }
+  <small>Simulación · {{ box }} · Sin cargos reales</small>
+  <button class="primary" type="submit" [disabled]="!draft.ready || disabled">Confirmar cobro</button>
+} @else {
+  @let channel = draft.current;
+  <section class="terminal" aria-live="polite">
+    @if (draft.channels.length > 1) {
+      <small>Pago {{ draft.index + 1 }} de {{ draft.channels.length }}</small>
+    }
+    <b>{{ labels[channel] }}</b>
+    <strong>{{ money(draft.applied[channel]) }}</strong>
+    @if (draft.stage === 'rejected') {
+      <pt-icon class="danger" name="triangle-alert" />
+      <h2>{{ channel === 'Transferencia' ? 'Depósito sin confirmar' : 'Pago rechazado' }}</h2>
+      <p>La venta sigue abierta. Puedes reintentar o cambiar el método de pago.</p>
+    } @else {
+      @if (channel === 'Transferencia') {
+        <pt-icon class="waiting" name="landmark" />
+      } @else {
+        <svg class="reader" viewBox="0 0 184 108" aria-hidden="true">
+          @if (channel === 'Tarjeta') {
+            <rect x="95" y="7" width="66" height="97" rx="10" fill="#182137" />
+            <rect x="101" y="13" width="54" height="58" rx="5" fill="#e4eeff" />
+            <path
+              stroke="#8197bd"
+              stroke-width="5"
+              stroke-linecap="round"
+              d="M106 81h7m11 0h7m11 0h7m-43 10h7m11 0h7"
+            />
+            <path stroke="#20b8a3" stroke-width="5" stroke-linecap="round" d="M142 91h7" />
+          } @else {
+            <rect x="98" y="5" width="60" height="99" rx="11" fill="#182137" />
+            <rect x="102" y="9" width="52" height="91" rx="7" fill="#e4eeff" />
+            <path d="M121 14h14" stroke="#182137" stroke-linecap="round" stroke-width="4" />
+            <path d="M118 95h20" stroke="#657da6" stroke-linecap="round" stroke-width="2" />
+          }
+          <g fill="none" stroke="#2859eb" stroke-width="2.6" stroke-linecap="round">
+            <path d="M121 37q3 5 0 10m6-14q5 9 0 18m6-22q8 13 0 26" />
+          </g>
+          <g transform="rotate(-12 65 60)">
+            <rect x="14" y="33" width="91" height="56" rx="7" fill="#2859eb" />
+            <path d="M14 45h91v11H14z" fill="#183ca6" />
+            <rect x="24" y="67" width="15" height="10" rx="2" fill="#ffce76" />
+            <path
+              d="M75 72h16"
+              stroke="white"
+              stroke-width="3"
+              stroke-dasharray="1 4"
+              stroke-linecap="round"
+            />
+          </g>
+        </svg>
+      }
+      <h2>{{ channel === 'Transferencia' ? draft.reference : 'Esperando autorización' }}</h2>
+      <p>{{ prompts[channel] }}</p>
+    }
+    @for (done of draft.channels.slice(0, draft.index); track done) {
+      <small class="complete">{{ done }} · {{ money(draft.applied[done]) }} aprobado</small>
+    }
+    <small>Simulación · {{ box }} · Sin cargos reales</small>
+  </section>
+  @if (draft.stage === 'rejected') {
+    <button type="submit" class="primary">Reintentar</button>
+    <button type="button" class="btn" (click)="cancelPayment.emit()">Cambiar método</button>
+  } @else {
+    <button class="primary" type="button" (click)="respond.emit(true)">
+      {{ channel === 'Transferencia' ? 'Simular depósito' : 'Simular aprobación' }}
+    </button>
+    <div class="row">
+      <button type="button" class="btn" (click)="cancelPayment.emit()">Cancelar cobro</button>
+      <button type="button" class="link" (click)="respond.emit(false)">
+        {{ channel === 'Transferencia' ? 'Sin depósito' : 'Simular rechazo' }}
+      </button>
+    </div>
+  }
+}

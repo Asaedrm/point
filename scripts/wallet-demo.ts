@@ -1,0 +1,206 @@
+// Local fixture shared by the frontend demos. No SMS, production authentication or cloud service.
+import { networkInterfaces } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { isWalletCode, gross, type WalletTicket, type Profile } from '../wallet/src/types';
+import { validPayments } from '../src/app/payments';
+import { phoneKey } from '../src/app/model';
+
+const hosts = Object.entries(networkInterfaces())
+  .sort(([a], [b]) => Number(b === 'en0') - Number(a === 'en0'))
+  .flatMap(([, list]) => list ?? [])
+  .filter(
+    (i) =>
+      i.family === 'IPv4' &&
+      !i.internal &&
+      /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address),
+  );
+const address = hosts[0]?.address;
+const port = Number(process.env.POINT_WALLET_PORT || 4203);
+const publicUrl = 'http://' + (address || 'localhost') + ':' + port + '/';
+const file = process.env.POINT_WALLET_FILE || '.tools/wallet-demo.json';
+mkdirSync('.tools', { recursive: true });
+const random = () => crypto.randomUUID().replaceAll('-', '');
+type Account = {
+  profile: Profile;
+  pinHash?: string;
+  session: string;
+  bindings: Record<string, string>;
+  tickets: WalletTicket[];
+};
+function account(phone: string, name: string, demo = false): Account {
+  return {
+    profile: { name, phone, code: 'PW1' + random().slice(0, 20).toUpperCase(), demo },
+    session: random(),
+    bindings: {},
+    tickets: [],
+  };
+}
+const accounts: Account[] = existsSync(file)
+  ? JSON.parse(readFileSync(file, 'utf8'))
+  : [account('525512345678', 'Valeria Torres', true)];
+function save() {
+  writeFileSync(file + '.tmp', JSON.stringify(accounts), { mode: 0o600 });
+  renameSync(file + '.tmp', file);
+}
+if (!existsSync(file)) save();
+const snapshot = ({ profile, tickets, session }: Account) => ({ profile, tickets, session });
+function cleanTicket(t: WalletTicket): WalletTicket {
+  const str = (v: unknown) => typeof v === 'string' && v.trim() && v.length <= 100;
+  const num = (v: number) => Number.isSafeInteger(v) && v >= 0;
+  if (
+    !t ||
+    !/^PT1[A-F0-9]{32}$/.test(t.ref) ||
+    !num(t.id) ||
+    !num(t.at) ||
+    t.at > 8640000000000000 ||
+    ![t.shop, t.box, t.method].every(str) ||
+    !num(t.credited) ||
+    !Array.isArray(t.lines) ||
+    !t.lines.length ||
+    t.lines.length > 500 ||
+    !t.lines.every((l) => str(l.name) && num(l.price) && num(l.qty) && l.qty > 0) ||
+    !num(gross(t)) ||
+    t.credited > gross(t)
+  )
+    throw Error();
+  return {
+    ref: t.ref,
+    id: t.id,
+    at: t.at,
+    shop: t.shop,
+    box: t.box,
+    method: t.method,
+    ...(t.payments && validPayments(t.payments, gross(t)) ? { payments: t.payments } : {}),
+    received: num(t.received!) ? t.received : undefined,
+    ...(num(t.layawayId!) && t.layawayId && num(t.deposit!) && t.deposit && t.deposit < gross(t)
+      ? { layawayId: t.layawayId, deposit: t.deposit }
+      : {}),
+    lines: t.lines.map(({ name, qty, price, regularPrice }) => ({
+      name,
+      qty,
+      price,
+      ...(num(regularPrice!) && regularPrice! > price && num(regularPrice! * qty)
+        ? { regularPrice }
+        : {}),
+    })),
+    credited: t.credited,
+    returned: t.returned === true,
+    ...(num(t.exchangeOf!) && num(t.allowance!)
+      ? { exchangeOf: t.exchangeOf, allowance: t.allowance }
+      : {}),
+  };
+}
+const root = resolve('dist/wallet/browser');
+const origins = [
+  'http://localhost:4200',
+  'http://127.0.0.1:4200',
+  'http://localhost:4201',
+  'http://127.0.0.1:4201',
+  'tauri://localhost',
+  'http://tauri.localhost',
+  'https://tauri.localhost',
+  publicUrl.slice(0, -1),
+  'http://localhost:' + port,
+  'http://127.0.0.1:' + port,
+];
+async function respond(req: Request) {
+  const path = new URL(req.url).pathname;
+  if (!path.startsWith('/mock/')) {
+    const name = resolve(root, '.' + (path === '/' ? '/index.html' : path));
+    const data = Bun.file(name);
+    if (!name.startsWith(root + '/') || !(await data.exists()) || !['GET', 'HEAD'].includes(req.method))
+      return new Response('No encontrado', { status: 404 });
+    return new Response(data, {
+      headers: { 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' },
+    });
+  }
+  const origin = req.headers.get('origin');
+  if (origin && !origins.includes(origin)) return new Response(null, { status: 403 });
+  // The POS accepts a delivery token. Profile and purchase history are Wallet-only.
+  if (
+    ['/mock/demo', '/mock/read', '/mock/login'].includes(path) &&
+    (!origin ||
+      ![publicUrl.slice(0, -1), 'http://localhost:' + port, 'http://127.0.0.1:' + port].includes(origin))
+  )
+    return new Response(null, { status: 403 });
+  const headers = {
+    'Access-Control-Allow-Origin': origin ?? 'null',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Cache-Control': 'no-store',
+    Vary: 'Origin',
+  };
+  const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+  if (req.method !== 'POST') return json(null, 405);
+  try {
+    const body = await req.json();
+    if (path === '/mock/info') return json({ url: publicUrl });
+    if (path === '/mock/demo') return json(snapshot(accounts[0]));
+    if (path === '/mock/login') {
+      const phone = phoneKey(body.phone);
+      const pin = body.pin;
+      if (!phone || typeof pin !== 'string' || !/^\d{6}$/.test(pin)) return json({ invalidPin: true });
+      let a = accounts.find((a) => a.profile.phone === phone);
+      if (a) {
+        const valid = a.profile.demo
+          ? pin === '123456'
+          : a.pinHash && (await Bun.password.verify(pin, a.pinHash));
+        if (!valid) return json({ invalidPin: true });
+      } else {
+        if (pin === '123456') return json({ reservedPin: true });
+        const name = String(body.name ?? '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!name || name.length > 50) return json({ needsName: true });
+        const pinHash = await Bun.password.hash(pin);
+        if (accounts.some((a) => a.profile.phone === phone)) return json({ invalidPin: true });
+        a = account(phone, name);
+        a.pinHash = pinHash;
+        accounts.push(a);
+        save();
+      }
+      return json(snapshot(a));
+    }
+    if (path === '/mock/read') {
+      const a = accounts.find((a) => a.session === body.session);
+      return a ? json(snapshot(a)) : json(null, 401);
+    }
+    // Use a fresh route for every cart so separate purchases do not share a shopper ID.
+    if (path === '/mock/resolve') {
+      const value = String(body.value).trim(),
+        merchant = body.merchant;
+      if (!/^[0-9a-f]{32}-\d{1,6}$/.test(merchant)) return json(null, 400);
+      const a = accounts.find((a) =>
+        isWalletCode(value)
+          ? a.profile.code === value.toUpperCase()
+          : a.profile.phone === phoneKey(value),
+      );
+      if (!a) return json(null);
+      const token = random();
+      a.bindings[merchant + '-' + random()] = token;
+      save();
+      return json({ token });
+    }
+    if (path === '/mock/deliver') {
+      const binding = String(body.token);
+      const owner = accounts.find((a) => Object.values(a.bindings).includes(binding));
+      if (!owner) return json(null, 404);
+      const ticket = cleanTicket(body.ticket);
+      const previous = owner.tickets.find((t) => t.ref === ticket.ref);
+      if (previous) {
+        if (ticket.credited >= previous.credited) Object.assign(previous, ticket);
+      } else owner.tickets.unshift(ticket);
+      save();
+      return json({ ok: true });
+    }
+    return json(null, 404);
+  } catch {
+    return json({ error: 'Datos de demostración no válidos.' }, 400);
+  }
+}
+for (const hostname of ['127.0.0.1', ...(address ? [address] : [])]) {
+  Bun.serve({ hostname, port, maxRequestBodySize: 256 * 1024, fetch: respond });
+}
+console.log('Point Wallet · http://localhost:' + port + ' · ' + publicUrl);

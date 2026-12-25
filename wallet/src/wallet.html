@@ -1,0 +1,375 @@
+<header class="bar">
+  <div class="frame">
+    <button class="logo" (click)="go('inicio')">
+      <img src="/icon-192.png" alt="" />Point <span>Wallet</span>
+    </button>
+    @if (profile) {
+    <nav>
+      @for (link of tabs; track link[0]) {
+      <button [class.active]="tab === link[0]" (click)="go(link[0])">
+        <wi [name]="link[2]" />{{ link[1] }}
+      </button>
+      }
+    </nav>
+    <div class="user">
+      @if (profile.demo) {
+      <button class="join" (click)="login()">Crear mi Wallet</button>
+      }
+      <button class="avatar" (click)="go('cuenta')" aria-label="Mi cuenta">{{ initials }}</button>
+    </div>
+    }
+  </div>
+</header>
+<main class="frame">
+  @if (offline) {
+  <p class="offline">Sin conexión · Se muestran los tickets guardados en este dispositivo.</p>
+  } @if (profile; as user) { @if (tab === 'inicio') {
+  <div class="heading">
+    <h1>Hola, {{ first }}</h1>
+    @if (user.demo) {
+    <button class="demo" (click)="login()">Cuenta demo</button>
+    } @else {
+    <button aria-label="Actualizar" (click)="refresh(true)"><wi name="sync" /></button>
+    }
+  </div>
+  <div class="home">
+    <section class="side">
+      <button class="pass" (click)="show('qr')" aria-label="Mostrar mi QR en caja">
+        <svg class="waves" viewBox="0 0 440 240" preserveAspectRatio="none" aria-hidden="true">
+          @for ( n of [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+          23, 24, ]; track n ) {
+          <path
+            [attr.transform]="'translate(' + n * 6 + ' ' + n * 3 + ')'"
+            d="M-105 154 C86 470 125 -50 300 150 S495 15 480 -120"
+            fill="none"
+            stroke="#b3f7ff"
+            stroke-width="1.1"
+          />
+          }
+        </svg>
+        <span class="pass-content">
+          <span class="brand"><wi name="point" />Point</span>
+          <span class="id"><b>{{ user.name }}</b><span>{{ formattedPhone }}</span></span>
+          <span class="expand">Mostrar mi QR <wi name="expand" /></span>
+        </span>
+        @if (personalQR) {
+        <img [src]="personalQR" alt="QR personal de Point Wallet" />
+        }
+      </button>
+      <article class="paper spend" (click)="go('gastos')">
+        <div class="spread">
+          <h2>Gasto de {{ monthName.split(' ')[0] }}</h2>
+          <button aria-label="Ver desglose" class="link"><wi name="arrow" /></button>
+        </div>
+        <div class="spend-line">
+          <strong>{{ money(spending) }}</strong
+          ><small>{{ monthly.length }} {{ monthly.length === 1 ? 'ticket' : 'tickets' }}</small>
+        </div>
+        <div class="track">
+          @for (c of breakdown; track c.name) {
+          <i [style.background]="c.color" [style.width.%]="c.share"></i>
+          }
+        </div>
+        <div class="legend">
+          @for (c of breakdown.slice(0, 3); track c.name) {
+          <span><i [style.background]="c.color"></i>{{ c.name }}</span>
+          }
+        </div>
+      </article>
+    </section>
+    <section class="paper list">
+      <div class="spread title">
+        <h2>Últimos tickets</h2>
+        <button class="link" (click)="go('tickets')">Ver todos <wi name="right" /></button>
+      </div>
+      @for (t of tickets.slice(0, 5); track t.ref) {
+      <ng-container [ngTemplateOutlet]="row" [ngTemplateOutletContext]="{ $implicit: t }" />
+      } @empty {
+      <div class="empty">
+        <wi name="tickets" />
+        <h2>Tu primer ticket aparecerá aquí</h2>
+        <p>En una tienda con Point, muestra tu QR o da tu número antes de pagar.</p>
+        <button class="primary" (click)="show('qr')">Ver mi QR</button>
+      </div>
+      }
+    </section>
+  </div>
+  } @if (tab === 'tickets') {
+  <div class="heading">
+    <h1>Mis tickets</h1>
+    <button aria-label="Actualizar tickets" (click)="refresh(true)"><wi name="sync" /></button>
+  </div>
+  <div class="paper list tickets">
+    <label class="search"
+      ><wi name="search" /><input
+        type="search"
+        placeholder="Tienda, producto o folio"
+        aria-label="Buscar tickets"
+        [(ngModel)]="search"
+    /></label>
+    <div class="filters">
+      @for (c of categories; track c) {
+      <button [class.active]="filter === c" (click)="filter = c">{{ c }}</button>
+      }
+    </div>
+    @for (t of visible; track t.ref) {
+    <ng-container [ngTemplateOutlet]="row" [ngTemplateOutletContext]="{ $implicit: t }" />
+    } @empty {
+    <div class="empty">
+      <wi name="tickets" />
+      <h2>{{ tickets.length ? 'Sin coincidencias' : 'Aún no hay compras' }}</h2>
+      @if (tickets.length) {
+      <button class="link" (click)="filter = 'Todas'; search = ''">Limpiar filtros</button>
+      } @else {
+      <p>Presenta tu QR en caja para recibir tu ticket.</p>
+      }
+    </div>
+    }
+  </div>
+  } @if (tab === 'gastos') {
+  <div class="heading"><h1>Mis gastos</h1></div>
+  <section class="paper stats">
+    <div class="spread picker">
+      <button aria-label="Mes anterior" (click)="month = month - 1"><wi name="left" /></button
+      ><b>{{ monthName }}</b
+      ><button aria-label="Mes siguiente" [disabled]="month >= 0" (click)="month = month + 1">
+        <wi name="right" />
+      </button>
+    </div>
+    <div class="amount">{{ money(spending) }}</div>
+    <p>{{ monthly.length }} tickets · Se descuentan devoluciones</p>
+    <div class="track">
+      @for (c of breakdown; track c.name) {
+      <i [style.background]="c.color" [style.width.%]="c.share"></i>
+      }
+    </div>
+    @for (c of breakdown; track c.name) {
+    <div class="spread line">
+      <span><i [style.background]="c.color"></i>{{ c.name }}</span
+      ><small>{{ c.share.toFixed(0) }} %</small><b>{{ money(c.value) }}</b>
+    </div>
+    } @empty {
+    <p class="empty">Todavía no hay gastos este mes.</p>
+    }
+  </section>
+  <section class="paper list below">
+    <div class="title"><h2>Compras del mes</h2></div>
+    @for (t of monthly; track t.ref) {
+    <ng-container [ngTemplateOutlet]="row" [ngTemplateOutletContext]="{ $implicit: t }" />
+    }
+  </section>
+  } @if (tab === 'cuenta') {
+  <div class="heading"><h1>Mi cuenta</h1></div>
+  <section class="paper profile">
+    <div class="profile-id">
+      <div class="avatar">{{ initials }}</div>
+      <div>
+        <h2>{{ user.name }}</h2>
+        <p>{{ formattedPhone }} · {{ user.demo ? 'Cuenta demo' : 'Cuenta Point' }}</p>
+      </div>
+    </div>
+    @if (user.demo) {
+    <button class="primary wide" (click)="login()">Crear cuenta o ingresar</button>
+    }
+    <button class="option" (click)="show('qr')">
+      <wi name="qr" />Mi QR personal<wi name="right" />
+    </button>
+    <button class="option" (click)="show('benefits')">
+      <wi name="gift" />Puntos y garantías<wi name="right" />
+    </button>
+    @if (!installed) {
+    <button class="option" (click)="install()">
+      <wi name="download" />Instalar Point Wallet<wi name="right" />
+    </button>
+    } @if (!user.demo) {
+    <button class="option" (click)="login()">
+      <wi name="profile" />Cambiar de cuenta<wi name="right" />
+    </button>
+    }
+    <button class="option exit" (click)="logout()">Cerrar sesión</button>
+  </section>
+  <p class="note">
+    En caja solo se confirma la entrega. Tu nombre y tu historial se consultan en Wallet. Usa datos
+    ficticios en esta demo.
+  </p>
+  } } @else if (loaded) {
+  <section class="welcome">
+    <img src="/icon-192.png" alt="" />
+    <h1>Tus tickets, a tu nombre</h1>
+    <p>Regístrate una vez y recibe las compras de todas las tiendas que usan Point.</p>
+    <button class="primary wide" (click)="login()">Crear cuenta o ingresar</button>
+    <button class="link" [disabled]="busy" (click)="demo()">Explorar con datos de prueba</button>
+  </section>
+  }
+</main>
+<ng-template #row let-t>
+  <button class="ticket-row" (click)="detail(t)">
+    <span
+      class="mark"
+      [style.background]="brands[t.brand || 'point'].bg"
+      [style.color]="brands[t.brand || 'point'].ink"
+      ><wi [name]="brands[t.brand || 'point'].icon"
+    /></span>
+    <span class="meta"
+      ><b>{{ t.shop }}</b
+      ><small
+        >{{ when(t.at) }} · {{ t.returned ? 'Devuelto' : t.credited ? 'Parcial' : t.method }}</small
+      ></span
+    >
+    <b>{{ money(net(t)) }}</b><wi name="right" />
+  </button>
+</ng-template>
+@if (notice && !modal) {
+<div class="toast" role="status">{{ notice }}</div>
+}
+<dialog #sheet (cancel)="close()" (click)="backdrop($event)" aria-label="Point Wallet">
+  <div class="inner">
+    <button class="close" aria-label="Cerrar" (click)="close()"><wi name="close" /></button>
+    @switch (modal) { @case ('qr') {
+    <div class="center">
+      <h2>Mi QR personal</h2>
+      <p>Muéstralo en caja antes de pagar.</p>
+      <img class="qr" [src]="personalQR" alt="Mi QR para la caja" />
+      <h2>{{ profile?.name }}</h2>
+      <p>{{ formattedPhone }}</p>
+      <a class="primary wide" [href]="personalQR" download="Point-Wallet-QR.png"
+        ><wi name="download" />Guardar QR</a
+      >
+      <small>Este código recibe tickets. No autoriza pagos.</small>
+    </div>
+    } @case ('login') {
+    <form (submit)="$event.preventDefault(); submit()">
+      <img class="app-icon" src="/icon-192.png" alt="" />
+      @if (step === 0) {
+      <h2>Tu cuenta Point</h2>
+      <p>Usa el mismo celular en todas las tiendas. Si ya tienes cuenta, recuperaremos tus tickets.</p>
+      <label
+        >Celular<input
+          type="tel"
+          autocomplete="tel"
+          name="phone"
+          placeholder="10 dígitos en México"
+          [(ngModel)]="phone"
+          maxlength="24"
+          required
+      /></label>
+      } @else if (step === 1) {
+      <h2>Tu PIN de Wallet</h2>
+      <p>
+        {{ phone }} ·
+        <button type="button" class="link" (click)="step = 0; pin = ''; error = ''">Editar</button>
+      </p>
+      <label
+        >{{ demoNumber ? 'PIN de la cuenta demo' : 'Ingresa tu PIN o elige uno al registrarte' }}<input
+          type="password"
+          autocomplete="off"
+          inputmode="numeric"
+          name="pin"
+          [(ngModel)]="pin"
+          maxlength="6"
+          placeholder="6 dígitos"
+          required
+      /></label>
+      @if (demoNumber) {
+      <button type="button" class="fill-pin" (click)="pin = '123456'">Usar PIN de ejemplo 123456</button>
+      } @else {
+      <p>Guarda tu PIN para volver a entrar. No lo compartas en caja.</p>
+      } } @else {
+      <h2>¿Cómo te llamas?</h2>
+      <p>Tu nombre aparecerá en las copias de tus tickets que descargues desde Wallet.</p>
+      <label
+        >Nombre<input
+          type="text"
+          name="name"
+          autocomplete="name"
+          maxlength="50"
+          [(ngModel)]="name"
+          placeholder="Nombre y apellido"
+          required
+      /></label>
+      }
+      <button class="primary wide" [disabled]="busy">
+        {{ busy ? 'Un momento…' : step === 2 ? 'Crear mi cuenta' : step === 1 ? 'Verificar' : 'Continuar'
+        }}
+      </button>
+      <small>Demo local sin SMS. Usa datos ficticios y un PIN de prueba.</small>
+    </form>
+    } @case ('ticket') { @if (selected; as t) {
+    <div class="center">
+      <h2>{{ t.shop }}</h2>
+      <p>{{ date(t.at) }} · {{ t.box }} · #{{ t.id }}</p>
+      <div class="amount">{{ money(net(t)) }}</div>
+      <small
+        >{{ t.method }} · {{ t.returned ? 'Devuelto' : t.credited ? 'Devolución parcial' : 'Pagado'
+        }}</small
+      >
+    </div>
+    <div class="receipt">
+      @for (l of t.lines; track $index) {
+      <div class="spread">
+        <span>{{ l.qty }} × {{ l.name }}</span><b>{{ money(l.qty * l.price) }}</b>
+      </div>
+      } @if (saving(t)) {
+      <div class="spread"><span>Ahorraste en promociones</span><b>{{money(saving(t))}}</b></div>
+      } @if (t.layawayId && t.deposit) {
+      <b>Apartado A{{t.layawayId}}</b>
+      <div class="spread"><span>Abonos previos</span><b>{{money(t.deposit)}}</b></div>
+      <div class="spread"><span>Liquidación</span><b>{{money(originalTotal(t)-t.deposit)}}</b></div>
+      } @if (t.method === 'Mixto' && t.payments) {
+      <b>Pago original</b>
+      @for (entry of paymentEntries(t); track entry[0]) {
+      <div class="spread"><span>{{entry[0]}}</span><b>{{money(entry[1])}}</b></div>
+      } } @if (t.credited) {
+      <div class="spread"><span>Devuelto</span><b>−{{ money(t.credited) }}</b></div>
+      } @if (t.exchangeOf) {
+      <p>Cambio del ticket #{{ t.exchangeOf }} · Crédito {{ money(t.allowance!) }}</p>
+      } @if (t.warranty) {
+      <p>Garantía hasta el {{ date(t.warranty) }}</p>
+      } @if (t.points) {
+      <p>+{{ t.points }} puntos en {{ t.shop }}</p>
+      }
+    </div>
+    @if (refQR) {
+    <div class="center">
+      <img class="return-qr" [src]="refQR" alt="QR de cambios y devoluciones" /><b
+        >Cambios y devoluciones</b
+      >
+      <p>Presenta este QR en la tienda de compra.</p>
+    </div>
+    } @if (t.sample) {
+    <small>Ticket de ejemplo · Sin devolución en caja</small>
+    }
+    <button class="primary wide" [disabled]="busy" (click)="download(t)">
+      <wi name="download" />Descargar PDF
+    </button>
+    } } @case ('benefits') {
+    <h2>Puntos por tienda</h2>
+    @for (p of points; track p[0]) {
+    <div class="spread line"><span>{{ p[0] }}</span><b>{{ p[1] }} pts</b></div>
+    } @empty {
+    <p>Aún no tienes puntos.</p>
+    }
+    <h2 class="below">Garantías activas</h2>
+    @for (t of warranties; track t.ref) {
+    <button class="option" (click)="detail(t)">
+      <wi name="shield" /><span
+        >{{ t.lines[0].name }}<small>Hasta el {{ date(t.warranty!) }}</small></span
+      ><wi name="right" />
+    </button>
+    } @empty {
+    <p>No hay garantías registradas.</p>
+    } } @case ('install') {
+    <h2>Instalar Point Wallet</h2>
+    <p>
+      En Android, abre el menú de Chrome y elige «Instalar aplicación» o «Agregar a pantalla principal».
+    </p>
+    <p>En iPhone, abre Compartir en Safari y elige «Agregar a inicio».</p>
+    <small
+      >La instalación requiere HTTPS o localhost. En una dirección HTTP de red local puedes usar la
+      versión web.</small
+    >
+    } } @if (error) {
+    <p role="alert">{{ error }}</p>
+    }
+  </div>
+</dialog>

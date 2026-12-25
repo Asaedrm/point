@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Point",
+  "version": "0.1.0",
+  "identifier": "com.point.tienda",
+  "build": {
+    "beforeDevCommand": "bun run ng serve point --port 4201",
+    "devUrl": "http://localhost:4201",
+    "beforeBuildCommand": "bun run ng build point",
+    "frontendDist": "../dist/point/browser"
+  },
+  "app": {
+    "windows": [{ "title": "Point", "width": 1360, "height": 900, "minWidth": 720, "minHeight": 600 }]
+  },
+  "bundle": { "active": true, "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"] }
+}

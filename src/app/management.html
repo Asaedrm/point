@@ -1,0 +1,638 @@
+@if (error && !modal) {
+  <p class="error" role="alert">{{ error }}</p>
+}
+@if (!allowed) {
+  <p class="empty">La cuenta actual no tiene acceso a esta sección.</p>
+} @else {
+  @switch (page) {
+    @case ('equipo') {
+      <div class="row toolbar">
+        <p>{{ state.team.length }} cuentas · Todas las sucursales</p>
+        <button class="primary" (click)="editEmployee()"><pt-icon name="plus" />Nuevo empleado</button>
+      </div>
+      <div class="columns">
+        <section class="panel">
+          <div class="head"><h2>Personas del equipo</h2></div>
+          @for (e of state.team; track e.id) {
+            <div class="entry row">
+              <div>
+                <b>{{ e.name }}</b><small>{{ e.role }}</small>
+              </div>
+              <div class="actions">
+                @if (e.id === me.id) {
+                  <span class="tag">Tu cuenta</span>
+                } @else if (!e.active) {
+                  <span class="tag neutral">Sin acceso</span>
+                } @else {
+                  <button
+                    class="link"
+                    (click)="switchUser.emit(e.id)"
+                    [attr.aria-label]="'Usar cuenta de ' + e.name"
+                  >
+                    Usar cuenta
+                  </button>
+                }
+                <button class="bare" (click)="editEmployee(e)" [attr.aria-label]="'Editar a ' + e.name">
+                  <pt-icon name="pencil" />
+                </button>
+              </div>
+            </div>
+          }
+        </section>
+        <section class="panel">
+          <div class="head"><h2>Permisos por rol</h2></div>
+          <div class="entry">
+            <b>Propietario</b>
+            <p>Administra el equipo, autoriza devoluciones y revisa todas las sucursales.</p>
+          </div>
+          <div class="entry">
+            <b>Encargado</b>
+            <p>Supervisa cajas, inventario, promociones, compras y finanzas.</p>
+          </div>
+          <div class="entry">
+            <b>Cajero</b>
+            <p>
+              Vende, consulta tickets, genera facturas demo y gestiona apartados. Solicita autorización
+              para cambios y devoluciones.
+            </p>
+          </div>
+        </section>
+      </div>
+    }
+    @case ('auditoria') {
+      <section class="panel">
+        <div class="filters">
+          <label class="search"
+            ><pt-icon name="search" /><input
+              type="search"
+              aria-label="Buscar actividad"
+              placeholder="Persona, sucursal o ticket"
+              [(ngModel)]="query"
+          /></label>
+          <input type="date" aria-label="Fecha del movimiento" [(ngModel)]="date" [max]="today" />
+          <select aria-label="Tipo de actividad" [(ngModel)]="filter">
+            <option value="">Toda la actividad</option>
+            @for (a of actions; track a) {
+              <option [value]="a">{{ a }}</option>
+            }
+          </select>
+          @if (filter || query || date) {
+            <button class="link" (click)="filter = query = date = ''">Limpiar</button>
+          }
+        </div>
+        @let list = events;
+        @for (e of list.slice(0, limit); track e) {
+          <div class="entry audit">
+            <small>{{ e.at | date: 'd MMM y, HH:mm' }}</small>
+            <div>
+              <b>{{ e.action }}</b>
+              <p>{{ e.detail }}</p>
+            </div>
+            <div>
+              {{ e.actor }}<small>{{ e.branch }} · {{ e.box }}</small>
+            </div>
+          </div>
+        } @empty {
+          <p class="empty">
+            {{
+              state.audit.length
+                ? 'No hay movimientos con estos filtros.'
+                : 'Las acciones del equipo aparecerán aquí.'
+            }}
+          </p>
+        }
+        @if (list.length > limit) {
+          <button class="link more" (click)="limit = limit + 40">Ver más actividad</button>
+        }
+      </section>
+    }
+    @case ('propietario') {
+      <section class="panel overview">
+        <div>
+          <small>Ventas de hoy</small><strong>{{ money(report.total) }}</strong
+          ><small>{{ report.count }} {{ report.count === 1 ? 'ticket' : 'tickets' }}</small>
+        </div>
+        <div>
+          <small>Esta semana</small><strong>{{ money(report.week) }}</strong>
+        </div>
+        <div>
+          <small>Este mes</small><strong>{{ money(report.month) }}</strong>
+        </div>
+        <div>
+          <small>Cajas abiertas</small><strong>{{ report.open }}</strong
+          ><small
+            >{{ report.branches.length }}
+            {{ report.branches.length === 1 ? 'sucursal' : 'sucursales' }}</small
+          >
+        </div>
+      </section>
+      <div class="columns owner">
+        <section class="panel">
+          <div class="head row">
+            <h2>Ventas por sucursal</h2>
+            <span class="sub">Hoy</span>
+          </div>
+          @for (s of report.branches; track s.name) {
+            <div class="entry">
+              <div class="row">
+                <b>{{ s.name }}</b><b>{{ money(s.total) }}</b>
+              </div>
+              <div class="track">
+                <i [style.width.%]="report.total ? (s.total * 100) / report.total : 0"></i>
+              </div>
+              <small
+                >{{ s.count }} {{ s.count === 1 ? 'ticket' : 'tickets' }} · {{ s.open }}
+                {{ s.open === 1 ? 'caja abierta' : 'cajas abiertas' }} · {{ s.pending }}
+                {{ s.pending === 1 ? 'pedido pendiente' : 'pedidos pendientes' }}</small
+              >
+              <div class="actions flags">
+                @if (s.low) {
+                  <span class="tag warn">{{ s.low }} con stock bajo</span>
+                }
+                @if (s.expired) {
+                  <span class="tag loss"
+                    >{{ s.expired }} {{ s.expired === 1 ? 'lote vencido' : 'lotes vencidos' }}</span
+                  >
+                }
+                @if (s.expiring) {
+                  <span class="tag warn"
+                    >{{ s.expiring }} {{ s.expiring === 1 ? 'lote' : 'lotes' }} por vencer</span
+                  >
+                }
+                @if (s.due) {
+                  <span class="tag warn"
+                    >{{ s.due }} {{ s.due === 1 ? 'apartado' : 'apartados' }} por atender</span
+                  >
+                }
+              </div>
+            </div>
+          }
+          <div class="row entry">
+            <button class="link" (click)="navigate.emit('apartados')">
+              Ver apartados<pt-icon name="arrow-right" />
+            </button>
+            <button class="link" (click)="navigate.emit('auditoria')">
+              Ver auditoría<pt-icon name="arrow-right" />
+            </button>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="head">
+            <h2>
+              Autorizaciones
+              @if (requests.length) {
+                <span class="count">{{ requests.length }}</span>
+              }
+            </h2>
+            <small>Cambios y devoluciones</small>
+          </div>
+          @for (r of requests; track r.id) {
+            <div class="entry row">
+              <div>
+                <b>Ticket #{{ r.ticket }}</b>
+                <p>{{ r.actor }} · {{ r.branch }}</p>
+                <small>{{ r.box }} · {{ r.at | date: 'd MMM, HH:mm' }}</small>
+              </div>
+              <button class="btn" (click)="review(r)">Revisar</button>
+            </div>
+          } @empty {
+            <p class="empty">Sin solicitudes pendientes.</p>
+          }
+        </section>
+      </div>
+    }
+    @case ('promociones') {
+      <div class="toolbar row">
+        <label class="search"
+          ><pt-icon name="search" /><input
+            type="search"
+            [(ngModel)]="query"
+            placeholder="Buscar promoción o producto"
+            aria-label="Buscar promoción"
+        /></label>
+        <button class="primary" (click)="editPromotion()"><pt-icon name="plus" />Nueva promoción</button>
+      </div>
+      <section class="panel">
+        <div class="head">
+          <h2>Descuentos automáticos</h2>
+          <small>Si coinciden varias promociones, se aplica el mayor descuento al producto.</small>
+        </div>
+        @for (p of promotions; track p.id) {
+          <div class="entry promo">
+            <b class="percent">{{ p.percent }} %</b>
+            <div>
+              <b>{{ p.name }}</b>
+              <p>
+                {{ product(p.productId)?.name }} · Desde {{ p.min }}
+                {{ p.min === 1 ? 'unidad' : 'unidades' }}
+              </p>
+              <small
+                >{{ p.start + 'T00:00' | date: 'd MMM y' }} –
+                {{ p.end + 'T00:00' | date: 'd MMM y' }}</small
+              >
+            </div>
+            @let status = promoState(p);
+            <span class="tag" [class.neutral]="status !== 'Activa'">{{ status }}</span>
+            <div class="actions">
+              <button class="link" (click)="togglePromo(p)">
+                {{ p.active ? 'Pausar' : 'Activar' }}
+              </button>
+              <button class="bare" [attr.aria-label]="'Editar ' + p.name" (click)="editPromotion(p)">
+                <pt-icon name="pencil" />
+              </button>
+            </div>
+          </div>
+        } @empty {
+          <p class="empty">
+            {{
+              query
+                ? 'No hay coincidencias.'
+                : 'Elige un producto y define el descuento que se aplicará en caja.'
+            }}
+          </p>
+        }
+      </section>
+    }
+    @case ('lotes') {
+      <div class="row toolbar">
+        <div>
+          <b>{{ expiring }} {{ expiring === 1 ? 'lote' : 'lotes' }} por revisar</b
+          ><small>Caducidad vencida o en los próximos 7 días</small>
+        </div>
+        <div class="actions">
+          <button class="btn" (click)="editStock(true)">Registrar merma</button>
+          <button class="primary" (click)="editStock(false)">
+            <pt-icon name="plus" />Registrar lote
+          </button>
+        </div>
+      </div>
+      <div class="columns">
+        <section class="panel">
+          <div class="head">
+            <h2>Existencias por lote</h2>
+            <small>La caja prioriza los lotes próximos a vencer y bloquea los vencidos.</small>
+          </div>
+          @for (l of lots; track l.id) {
+            <div class="entry batch">
+              <div>
+                <b>{{ product(l.productId)?.name }}</b><small>{{ l.code }} · {{ l.qty }} uds.</small>
+              </div>
+              <div>
+                @if (l.expiry < today) {
+                  <span class="tag loss">Vencido</span>
+                } @else if (l.expiry <= soon) {
+                  <span class="tag warn">{{ l.expiry === today ? 'Vence hoy' : 'Por vencer' }}</span>
+                } @else {
+                  <span class="sub">Caducidad</span>
+                }
+                <small>{{ l.expiry + 'T00:00' | date: 'd MMM y' }}</small>
+              </div>
+              <button
+                class="link"
+                (click)="editStock(true, l)"
+                [attr.aria-label]="'Registrar merma de ' + l.code"
+              >
+                Merma
+              </button>
+            </div>
+          } @empty {
+            <p class="empty">Asigna un lote a las unidades que ya tienes en inventario.</p>
+          }
+        </section>
+        <section class="panel">
+          <div class="head">
+            <h2>Historial de mermas</h2>
+            <small>{{ money(losses) }} de costo acumulado</small>
+          </div>
+          @for (w of b.waste ?? []; track w) {
+            <div class="entry row">
+              <div>
+                <b>{{ w.name }}</b>
+                <p>{{ w.lot }} · {{ w.qty }} uds.</p>
+                <small>{{ w.reason }} · {{ w.at | date: 'd MMM, HH:mm' }}</small>
+              </div>
+              <b>{{ money(w.qty * w.cost) }}</b>
+            </div>
+          } @empty {
+            <p class="empty">Sin mermas en esta sucursal.</p>
+          }
+        </section>
+      </div>
+    }
+    @case ('facturas') {
+      <section class="panel">
+        <div class="head">
+          <h2>Facturación de prueba</h2>
+          <small>PDF de demostración sin validez fiscal. Usa solo datos ficticios.</small>
+        </div>
+        <div class="filters">
+          <label class="search"
+            ><pt-icon name="search" /><input
+              type="search"
+              placeholder="Ticket, caja o folio"
+              aria-label="Buscar ticket o folio"
+              [(ngModel)]="query"
+          /></label>
+          <select aria-label="Estado de facturación" [(ngModel)]="filter">
+            <option value="">Todos los tickets</option>
+            <option value="available">Sin factura</option>
+            <option value="issued">Facturados</option>
+          </select>
+        </div>
+        @let tickets = candidates;
+        @for (s of tickets.slice(0, limit); track s.id) {
+          @let inv = invoiceFor(s);
+          <div class="entry bill">
+            <div>
+              <b>Ticket #{{ s.id }}</b
+              ><small>{{ s.at | date: 'd MMM y, HH:mm' }} · {{ s.box }}</small>
+            </div>
+            <div>
+              {{ s.method }}
+              @if (inv) {
+                <small>DEMO-{{ inv.id }}</small>
+              }
+            </div>
+            <b>{{ money(inv?.total ?? s.total - credited(s)) }}</b>
+            <button class="btn" (click)="bill(s)">{{ inv ? 'Ver factura' : 'Facturar' }}</button>
+          </div>
+        } @empty {
+          <p class="empty">No hay tickets disponibles con estos filtros.</p>
+        }
+        @if (tickets.length > limit) {
+          <button class="link more" (click)="limit = limit + 40">Ver más tickets</button>
+        }
+      </section>
+    }
+  }
+}
+
+<dialog #popup aria-labelledby="management-title" (cancel)="dismiss()">
+  <div class="row dialog-title">
+    <h2 id="management-title">{{ modal }}</h2>
+    <button class="bare" aria-label="Cerrar" (click)="dismiss()"><pt-icon name="x" /></button>
+  </div>
+  @if (error && modal) {
+    <p class="error" role="alert">{{ error }}</p>
+  }
+  @switch (modal) {
+    @case ('Nuevo empleado')
+    @case ('Editar empleado') {
+      <form (ngSubmit)="updateEmployee()" ngNativeValidate>
+        <label
+          >Nombre<input required data-focus name="employee" maxlength="60" [(ngModel)]="employee.name"
+        /></label>
+        <label
+          >Rol<select name="role" [(ngModel)]="employee.role" [disabled]="employee.id === me.id">
+            @for (role of roles; track role) {
+              <option [value]="role">{{ role }}</option>
+            }
+          </select></label
+        >
+        @if (employee.id && employee.id !== me.id) {
+          <label
+            >Acceso<select name="active" [(ngModel)]="employee.active">
+              <option [ngValue]="true">Activo</option>
+              <option [ngValue]="false">Desactivado</option>
+            </select></label
+          >
+        }
+        <button class="primary">Guardar empleado</button>
+      </form>
+    }
+    @case ('Revisar solicitud') {
+      <section class="receipt">
+        <b>Devolución o cambio · Ticket #{{ request.ticket }}</b>
+        <p>{{ request.actor }} · {{ request.branch }} · {{ request.box }}</p>
+        <small>{{ request.at | date: 'd MMM y, HH:mm' }}</small>
+        @if (requestedSale; as ticket) {
+          @for (l of ticket.lines; track l.id) {
+            @let qty = remaining(ticket, l);
+            @if (qty > 0) {
+              <div class="row">
+                <span>{{ qty }} × {{ l.name }}</span
+                ><b>{{ money(qty * l.price) }}</b>
+              </div>
+            }
+          }
+          <div class="row">
+            <b>Saldo disponible</b><b>{{ money(ticket.total - credited(ticket)) }}</b>
+          </div>
+        } @else {
+          <small>El ticket ya no está disponible.</small>
+        }
+      </section>
+      <p class="note">El permiso es para una sola operación. Se completa en la caja que lo solicitó.</p>
+      <div class="row">
+        <button class="btn danger" (click)="resolve(false)">Rechazar</button
+        ><button
+          class="primary"
+          [disabled]="!requestedSale || !!requestedSale.returned"
+          (click)="resolve(true)"
+        >
+          Aprobar
+        </button>
+      </div>
+    }
+    @case ('Nueva promoción')
+    @case ('Editar promoción') {
+      @if (products.length) {
+        <form (ngSubmit)="updatePromo(promotion)" ngNativeValidate>
+          <label
+            >Nombre de la promoción<input
+              required
+              data-focus
+              name="promo"
+              [(ngModel)]="promotion.name"
+              maxlength="60"
+              placeholder="Ej. Ahorro por volumen"
+          /></label>
+          <label
+            >Producto<select name="product" [(ngModel)]="promotion.productId" required>
+              @for (p of products; track p.id) {
+                <option [ngValue]="p.id">{{ p.name }}</option>
+              }
+            </select></label
+          >
+          <div class="pair">
+            <label
+              >Descuento (%)<input
+                required
+                name="percent"
+                type="number"
+                min="1"
+                max="99"
+                [(ngModel)]="promotion.percent"
+            /></label>
+            <label
+              >Mínimo de unidades<input
+                required
+                name="min"
+                type="number"
+                min="1"
+                [(ngModel)]="promotion.min"
+            /></label>
+          </div>
+          <div class="pair">
+            <label
+              >Inicio<input type="date" required name="start" [(ngModel)]="promotion.start"
+            /></label>
+            <label
+              >Fin<input
+                type="date"
+                required
+                name="end"
+                [min]="promotion.start"
+                [(ngModel)]="promotion.end"
+            /></label>
+          </div>
+          <div class="row preview">
+            <span>Precio por unidad</span><b>{{ money(preview) }}</b>
+          </div>
+          <button class="primary">Guardar promoción</button>
+        </form>
+      } @else {
+        <button class="link" (click)="navigate.emit('inventario')">
+          Agrega productos al inventario<pt-icon name="arrow-right" />
+        </button>
+      }
+    }
+    @case ('Registrar lote')
+    @case ('Registrar merma') {
+      @let loss = modal === 'Registrar merma';
+      @if (products.length) {
+        <form (ngSubmit)="updateStock()" ngNativeValidate>
+          <label
+            >Producto<select
+              name="product"
+              [ngModel]="productId"
+              (ngModelChange)="pick($event)"
+              required
+            >
+              @for (p of products; track p.id) {
+                <option [ngValue]="p.id">{{ p.name }}</option>
+              }
+            </select></label
+          >
+          @if (loss) {
+            <label
+              >Origen<select name="lot" [(ngModel)]="lotId">
+                <option [ngValue]="0">Sin lote · {{ available(productId) }} uds.</option>
+                @for (l of batchOptions; track l.id) {
+                  <option [ngValue]="l.id">{{ l.code }} · {{ l.qty }} uds.</option>
+                }
+              </select></label
+            >
+            <label
+              >Motivo<select name="reason" [(ngModel)]="reason">
+                @for (r of reasons; track r) {
+                  <option [value]="r">{{ r }}</option>
+                }
+              </select></label
+            >
+          } @else {
+            <label
+              >Código de lote<input
+                name="code"
+                required
+                maxlength="45"
+                data-focus
+                [(ngModel)]="code"
+                placeholder="Ej. L-1804"
+            /></label>
+            <label>Caducidad<input type="date" name="expiry" [(ngModel)]="expiry" required /></label>
+          }
+          <label
+            >Unidades<input required name="qty" type="number" min="1" [max]="capacity" [(ngModel)]="qty"
+          /></label>
+          <small
+            >{{ capacity }} unidades {{ loss ? 'disponibles' : 'sin asignar' }}.
+            {{
+              loss ? 'Se descontarán del inventario.' : 'Las existencias totales se mantienen.'
+            }}</small
+          >
+          @if (loss) {
+            <div class="row preview">
+              <span>Costo de la merma</span><b>{{ money(lossCost) }}</b>
+            </div>
+          }
+          <button class="primary" [disabled]="!capacity">
+            {{ loss ? 'Confirmar merma' : 'Guardar lote' }}
+          </button>
+        </form>
+      } @else {
+        <button class="link" (click)="navigate.emit('inventario')">
+          Agrega productos al inventario<pt-icon name="arrow-right" />
+        </button>
+      }
+    }
+    @case ('Generar factura demo') {
+      <form (ngSubmit)="issue()" autocomplete="off" ngNativeValidate>
+        <div class="row preview">
+          <span>Ticket #{{ sale.id }}</span
+          ><b>{{ money(sale.total - credited(sale)) }}</b>
+        </div>
+        <small
+          >Usa datos ficticios. Se incluyen solo en el primer PDF. La tienda conserva el folio, el
+          ticket, la fecha y el importe.</small
+        >
+        <label
+          >Nombre o razón social<input
+            required
+            data-focus
+            name="demoName"
+            maxlength="90"
+            [(ngModel)]="fiscal.name"
+        /></label>
+        <div class="pair">
+          <label>RFC<input required name="demoRFC" maxlength="13" [(ngModel)]="fiscal.rfc" /></label>
+          <label
+            >Código postal<input
+              required
+              inputmode="numeric"
+              pattern="[0-9]{5}"
+              name="zip"
+              maxlength="5"
+              [(ngModel)]="fiscal.zip"
+          /></label>
+        </div>
+        <label
+          >Régimen<select name="regime" [(ngModel)]="fiscal.regime">
+            <option value="616">616 · Sin obligaciones fiscales</option>
+            <option value="601">601 · Personas morales</option>
+            <option value="612">612 · Actividad empresarial</option>
+            <option value="626">626 · Régimen simplificado</option>
+          </select></label
+        >
+        <label
+          >Uso<select name="use" [(ngModel)]="fiscal.use">
+            <option value="S01">S01 · Sin efectos fiscales</option>
+            <option value="G03">G03 · Gastos en general</option>
+            <option value="G01">G01 · Adquisición de mercancías</option>
+          </select></label
+        >
+        <button class="primary">Generar y descargar PDF</button>
+      </form>
+    }
+    @case ('Factura demo') {
+      @if (invoice; as inv) {
+        <section class="receipt">
+          <div class="row">
+            <b>DEMO-{{ inv.id }} · Ticket #{{ inv.ticket }}</b
+            ><b>{{ money(inv.total) }}</b>
+          </div>
+          <small>{{ b.name }} · {{ inv.at | date: 'd MMM y, HH:mm' }}</small>
+        </section>
+        <p class="note">
+          Documento de prueba sin validez fiscal. Las copias se generan sin datos del receptor.
+        </p>
+        @if (savedFile) {
+          <small role="status">Guardado en Descargas · {{ savedFile }}</small>
+        }
+        <button class="primary wide" (click)="download()" [disabled]="busy">
+          <pt-icon name="download" />{{ busy ? 'Preparando PDF…' : 'Descargar copia' }}
+        </button>
+      }
+    }
+  }
+</dialog>

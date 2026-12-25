@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="604" viewBox="0 0 432 604">
+  <rect width="432" height="604" fill="#ffffff"/>
+  <rect x="1" y="1" width="430" height="602" rx="20" fill="none" stroke="#d3def4" stroke-width="1.5"/>
+  <path d="M27 44L40 37L53 44L40 51Z" fill="#aec5ff"/>
+  <path d="M27 38L40 31L53 38L40 45Z" fill="#698fff"/>
+  <path d="M27 32L40 25L53 32L40 39Z" fill="#2454dc"/>
+  <g fill="#15223c" font-family="Helvetica,Arial,sans-serif">
+    <text x="59" y="46" font-size="21" font-weight="bold">Point Wallet</text>
+    <text x="404" y="43" text-anchor="end" font-weight="bold" font-size="__SIZE__">__SHOP__</text>
+    <path d="M28 68H404" fill="none" stroke="#d3def4"/>
+    <g text-anchor="middle">
+      <text x="216" y="115" font-size="41" font-weight="bold">Tus tickets,</text>
+      <text x="216" y="157" font-size="41" font-weight="bold" fill="#2355de">a tu nombre</text>
+      <text x="216" y="188" font-size="15" fill="#435673">Escanea para crear o abrir tu Wallet.</text>
+      <path d="M118 214H104Q91 214 91 227V241 M314 214H328Q341 214 341 227V241 M91 437V451Q91 464 104 464H118 M341 437V451Q341 464 328 464H314" stroke="#2355de" stroke-width="4" stroke-linecap="round" fill="none"/>
+      <g transform="translate(116 239)"><path fill="#081324" transform="scale(__SCALE__)" d="__MODULES__"/></g>
+      <text x="216" y="503" font-weight="bold" font-size="17">Muestra tu QR o da tu número al pagar.</text>
+      <text x="216" y="526" fill="#435673" font-size="14">Recibe tus tickets en tu cuenta privada.</text>
+      <rect x="22" y="548" width="388" height="37" rx="10" fill="#eef4ff"/>
+      <text x="226" y="571" font-size="12" font-weight="bold" fill="#204ac0">Usa el Wi-Fi de la tienda · Sin instalar apps</text>
+    </g>
+  </g>
+  <path d="M63 563Q71 556 79 563 M66 566Q71 561 76 566 M69 569Q71 567 73 569" fill="none" stroke="#2355de" stroke-width="1.9" stroke-linecap="round"/>
+  <circle cx="71" cy="572" r="1.2" fill="#2355de"/>
+</svg>

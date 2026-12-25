@@ -1,0 +1,222 @@
+[
+  {
+    "id": 1,
+    "name": "Refresco Cola 600 ml",
+    "category": "Bebidas",
+    "price": 2000,
+    "cost": 1400,
+    "stock": 62,
+    "min": 15,
+    "code": "7501000000012",
+    "image": "1.png"
+  },
+  {
+    "id": 2,
+    "name": "Leche entera 1 L",
+    "category": "Lácteos",
+    "price": 2850,
+    "cost": 1995,
+    "stock": 4,
+    "min": 10,
+    "code": "7501000000029",
+    "image": "2.png"
+  },
+  {
+    "id": 3,
+    "name": "Papas clásicas 45 g",
+    "category": "Botanas",
+    "price": 1800,
+    "cost": 1260,
+    "stock": 38,
+    "min": 10,
+    "code": "7501000000036",
+    "image": "3.png"
+  },
+  {
+    "id": 4,
+    "name": "Agua natural 1 L",
+    "category": "Bebidas",
+    "price": 1600,
+    "cost": 1120,
+    "stock": 74,
+    "min": 20,
+    "code": "7501000000043",
+    "image": "4.png"
+  },
+  {
+    "id": 5,
+    "name": "Pan blanco 620 g",
+    "category": "Panadería",
+    "price": 4690,
+    "cost": 3283,
+    "stock": 3,
+    "min": 8,
+    "code": "7501000000050",
+    "image": "5.png"
+  },
+  {
+    "id": 6,
+    "name": "Huevo blanco 12 pzas",
+    "category": "Abarrotes",
+    "price": 4200,
+    "cost": 2940,
+    "stock": 26,
+    "min": 10,
+    "code": "7501000000067",
+    "image": "6.png"
+  },
+  {
+    "id": 7,
+    "name": "Arroz extra 1 kg",
+    "category": "Abarrotes",
+    "price": 3450,
+    "cost": 2415,
+    "stock": 2,
+    "min": 10,
+    "code": "7501000000074",
+    "image": "7.png"
+  },
+  {
+    "id": 8,
+    "name": "Café soluble 120 g",
+    "category": "Abarrotes",
+    "price": 8900,
+    "cost": 6230,
+    "stock": 19,
+    "min": 5,
+    "code": "7501000000081",
+    "image": "8.png"
+  },
+  {
+    "id": 9,
+    "name": "Aceite vegetal 1 L",
+    "category": "Abarrotes",
+    "price": 4600,
+    "cost": 3220,
+    "stock": 1,
+    "min": 6,
+    "code": "7501000000098",
+    "image": "9.png"
+  },
+  {
+    "id": 10,
+    "name": "Galletas de chocolate",
+    "category": "Botanas",
+    "price": 1950,
+    "cost": 1365,
+    "stock": 34,
+    "min": 12,
+    "code": "7501000000104",
+    "image": "10.png"
+  },
+  {
+    "id": 11,
+    "name": "Jugo de naranja 1 L",
+    "category": "Bebidas",
+    "price": 3200,
+    "cost": 2240,
+    "stock": 18,
+    "min": 8,
+    "code": "7501000000111",
+    "image": "11.png"
+  },
+  {
+    "id": 12,
+    "name": "Sal de mesa 1 kg",
+    "category": "Abarrotes",
+    "price": 1950,
+    "cost": 1365,
+    "stock": 11,
+    "min": 5,
+    "code": "7501000000128",
+    "image": "12.png"
+  },
+  {
+    "id": 13,
+    "name": "Frijol negro 900 g",
+    "category": "Abarrotes",
+    "price": 3800,
+    "cost": 2660,
+    "stock": 5,
+    "min": 8,
+    "code": "7501000000135",
+    "image": "13.png"
+  },
+  {
+    "id": 14,
+    "name": "Yogur natural 1 L",
+    "category": "Lácteos",
+    "price": 4300,
+    "cost": 3010,
+    "stock": 14,
+    "min": 6,
+    "code": "7501000000142",
+    "image": "14.png"
+  },
+  {
+    "id": 15,
+    "name": "Azúcar estándar 1 kg",
+    "category": "Abarrotes",
+    "price": 3300,
+    "cost": 2310,
+    "stock": 27,
+    "min": 12,
+    "code": "7501000000159",
+    "image": "15.png"
+  },
+  {
+    "id": 16,
+    "name": "Cereal de maíz 500 g",
+    "category": "Abarrotes",
+    "price": 7300,
+    "cost": 5110,
+    "stock": 13,
+    "min": 6,
+    "code": "7501000000166",
+    "image": "16.png"
+  },
+  {
+    "id": 17,
+    "name": "Harina de trigo 1 kg",
+    "category": "Abarrotes",
+    "price": 2890,
+    "cost": 2023,
+    "stock": 21,
+    "min": 8,
+    "code": "7501000000173",
+    "image": "17.png"
+  },
+  {
+    "id": 18,
+    "name": "Chocolate en barra",
+    "category": "Botanas",
+    "price": 2450,
+    "cost": 1715,
+    "stock": 22,
+    "min": 10,
+    "code": "7501000000180",
+    "image": "18.png"
+  },
+  {
+    "id": 19,
+    "name": "Té verde 600 ml",
+    "category": "Bebidas",
+    "price": 2100,
+    "cost": 1470,
+    "stock": 42,
+    "min": 10,
+    "code": "7501000000197",
+    "image": "19.png"
+  },
+  {
+    "id": 20,
+    "name": "Crema 250 ml",
+    "category": "Lácteos",
+    "price": 2650,
+    "cost": 1855,
+    "stock": 18,
+    "min": 6,
+    "code": "7501000000203",
+    "image": "20.png"
+  }
+]

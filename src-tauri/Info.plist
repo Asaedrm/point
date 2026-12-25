@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Point usa la cámara para leer el QR de devoluciones del ticket.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Point recibe los códigos de barras del celular que vinculas a la caja en tu red local.</string>
+</dict>
+</plist>

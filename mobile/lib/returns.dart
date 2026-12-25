@@ -1,0 +1,871 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'scan_view.dart';
+import 'store.dart';
+import 'team.dart';
+import 'ticket.dart';
+
+const _blue = Color(0xff2859eb),
+    _ink = Color(0xff182137),
+    _muted = Color(0xff59687e),
+    _green = Color(0xff087853);
+const _title = TextStyle(
+  fontSize: 16,
+  color: _ink,
+  fontWeight: FontWeight.w700,
+);
+const _small = TextStyle(fontSize: 13, color: _muted);
+
+class Returns extends StatefulWidget {
+  final Store db;
+  final RecordMap? sale;
+  final String? code;
+  const Returns(this.db, {super.key, this.sale, this.code});
+  @override
+  State<Returns> createState() => _ReturnsState();
+}
+
+class _ReturnsState extends State<Returns> {
+  Store get db => widget.db;
+  RecordMap? sale;
+  String? warning;
+  final picked = <int, int>{};
+  bool all = false, saving = false;
+  RecordMap? completed;
+  bool swapping = false, scanning = false;
+  final next = <int, int>{};
+  int get newValue =>
+      total(next.entries.map((e) => db.quote(db.find(e.key), e.value)));
+  int get difference => newValue - value;
+  void addProduct(String code) {
+    if (saving || !scanning || completed != null) return;
+    final p = db.lookup(code.trim());
+    setState(() {
+      if (p == null) {
+        warning = 'Código no registrado. Busca el producto por nombre.';
+        return;
+      }
+      final n = next[p['id']] ?? 0;
+      if (n >= db.available(p)) {
+        warning = "Sin stock suficiente para ${p['name']}";
+        return;
+      }
+      warning = null;
+      next.remove(p['id']);
+      next[p['id']] = n + 1;
+      HapticFeedback.selectionClick();
+    });
+  }
+
+  Future<void> search() async {
+    var filter = '';
+    final p = await showModalBottomSheet<RecordMap>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, redraw) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            MediaQuery.viewInsetsOf(ctx).bottom + 8,
+          ),
+          child: SizedBox(
+            height: MediaQuery.sizeOf(ctx).height * .48,
+            child: Column(
+              children: [
+                TextField(
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: 'Nombre o código',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (v) =>
+                      redraw(() => filter = v.toLowerCase().trim()),
+                ),
+                Expanded(
+                  child: ListView(
+                    children: [
+                      for (final product in db.products.where(
+                        (p) => "${p['name']} ${p['code']}"
+                            .toLowerCase()
+                            .contains(filter),
+                      ))
+                        ListTile(
+                          title: Text(product['name']),
+                          subtitle: Text(
+                            "${db.available(product)} disponibles",
+                          ),
+                          trailing: Text(
+                            money(
+                              db.quote(
+                                product,
+                                (next[product['id']] ?? 0) + 1,
+                              )['price'],
+                            ),
+                          ),
+                          onTap: () => Navigator.pop(ctx, product),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted && p != null) addProduct(p['code']);
+  }
+
+  Widget replacementLink(RecordMap event) {
+    final ticket = db.history.firstWhere(
+      (s) => s['id'] == event['replacement'],
+    );
+    return OutlinedButton.icon(
+      onPressed: () => showTicket(context, db, ticket),
+      icon: const Icon(Icons.qr_code),
+      label: Text("Ticket del cambio #${ticket['id']}"),
+    );
+  }
+
+  Widget replacement(RecordMap s) => Column(
+    children: [
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    "Devuelve · $units ${units == 1 ? 'ud.' : 'uds.'}",
+                    style: _title,
+                  ),
+                ),
+                TextButton(
+                  onPressed: saving
+                      ? null
+                      : () => setState(() {
+                          scanning = false;
+                          warning = null;
+                        }),
+                  child: const Text('Editar selección'),
+                ),
+              ],
+            ),
+            Text(
+              lines
+                  .where((l) => picked.containsKey(l['id']))
+                  .map((l) => "${picked[l['id']]} × ${l['name']}")
+                  .join(' · '),
+              style: _small,
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 190,
+              child: ScanView(
+                key: const ValueKey('replacement'),
+                blocked: saving,
+                hint: 'Escanea el producto nuevo',
+                onRead: addProduct,
+              ),
+            ),
+            TextButton.icon(
+              onPressed: saving ? null : search,
+              icon: const Icon(Icons.search),
+              label: const Text('Buscar producto'),
+            ),
+            for (final id in next.keys.toList().reversed)
+              Material(
+                color: Colors.white,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 8, 4),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              db.find(id)['name'],
+                              style: _title.copyWith(fontSize: 14),
+                            ),
+                          ),
+                          Text(
+                            money(db.quote(db.find(id), next[id]!)['total']),
+                            style: _title,
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              "${money(db.quote(db.find(id), next[id]!)['price'])} c/u",
+                              style: _small,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Restar nuevo',
+                            onPressed: saving
+                                ? null
+                                : () => setState(() {
+                                    if (next[id] == 1) {
+                                      next.remove(id);
+                                    } else {
+                                      next[id] = next[id]! - 1;
+                                    }
+                                    warning = null;
+                                  }),
+                            icon: const Icon(Icons.remove),
+                          ),
+                          Text('${next[id]}', style: _title),
+                          IconButton(
+                            tooltip: 'Sumar nuevo',
+                            onPressed: saving
+                                ? null
+                                : () => addProduct(db.find(id)['code']),
+                            icon: const Icon(Icons.add),
+                          ),
+                          IconButton(
+                            tooltip: 'Quitar nuevo',
+                            onPressed: saving
+                                ? null
+                                : () => setState(() {
+                                    next.remove(id);
+                                    warning = null;
+                                  }),
+                            icon: const Icon(Icons.delete_outline),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      Material(
+        color: Colors.white,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (warning != null)
+                Text(
+                  warning!,
+                  style: const TextStyle(color: Color(0xff9d321f)),
+                ),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Productos nuevos', style: _small),
+                  ),
+                  Text(money(newValue)),
+                ],
+              ),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Valor de lo devuelto', style: _small),
+                  ),
+                  Text('− ${money(value)}'),
+                ],
+              ),
+              const Divider(),
+              if (next.isNotEmpty)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        "${settlement(difference)} · ${s['method'] == 'Mixto' && difference > 0 ? 'Efectivo' : s['method']}",
+                        style: _title.copyWith(fontSize: 15),
+                      ),
+                    ),
+                    Text(
+                      money(difference.abs()),
+                      style: _title.copyWith(fontSize: 22, color: _blue),
+                    ),
+                  ],
+                ),
+              if (s['method'] == 'Mixto' &&
+                  next.isNotEmpty &&
+                  difference < 0 &&
+                  !saving)
+                Text(
+                  paymentSummary(db.refundPayments(s, -difference)),
+                  style: _small,
+                ),
+              const SizedBox(height: 6),
+              FilledButton(
+                onPressed: saving || next.isEmpty || !db.open ? null : confirm,
+                child: Text(saving ? 'Guardando…' : 'Confirmar cambio'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+  @override
+  void initState() {
+    super.initState();
+    sale = widget.sale;
+    if (widget.code != null) lookup(widget.code!);
+  }
+
+  void lookup(String code) {
+    sale = db.lookupReceipt(code);
+    warning = sale != null
+        ? null
+        : !isReceipt(code)
+        ? 'Escanea el QR de cambios y devoluciones al pie del PDF.'
+        : 'Compra no encontrada en esta sucursal. Usa el equipo donde se cobró o Lector PC si se vendió en la computadora.';
+    if (sale != null) HapticFeedback.selectionClick();
+  }
+
+  List<RecordMap> get lines => rows(sale!['lines']);
+  int left(RecordMap l) => db.remaining(sale!, l);
+  int get value => lines.fold<int>(
+    0,
+    (total, l) => total + (picked[l['id']] ?? 0) * (l['price'] as int),
+  );
+  int get units => picked.values.fold(0, (n, q) => n + q);
+  void choose(bool everything) {
+    setState(() {
+      if (everything == all) return;
+      all = everything;
+      picked.clear();
+      if (all) {
+        for (final l in lines) {
+          if (left(l) > 0) picked[l['id']] = left(l);
+        }
+      }
+    });
+  }
+
+  void setCount(RecordMap l, int qty) {
+    if (qty < 0 || qty > left(l)) return;
+    setState(() {
+      all = false;
+      if (qty == 0) {
+        picked.remove(l['id']);
+      } else {
+        picked[l['id']] = qty;
+      }
+    });
+  }
+
+  Future<void> confirm() async {
+    if (saving || completed != null || picked.isEmpty || !db.open) return;
+    final snapshot = jsonEncode(db.state);
+    setState(() {
+      saving = true;
+      warning = null;
+    });
+    try {
+      final result = swapping
+          ? db.exchange(sale!, picked, next)
+          : db.refund(sale!, picked);
+      if (!await db.save()) throw StateError('Sin almacenamiento');
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      setState(() => completed = result);
+    } catch (_) {
+      db.state
+        ..clear()
+        ..addAll(jsonDecode(snapshot) as RecordMap);
+      if (!mounted) return;
+      setState(() {
+        sale = db.history.firstWhere((s) => s['id'] == sale!['id']);
+        warning =
+            'No se pudo guardar. Revisa las cantidades y vuelve a intentarlo.';
+      });
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Widget approval(RecordMap ticket) {
+    final state = db.approvalFor(ticket)?['status'];
+    final pending = state == 'Pendiente';
+    return ListView(
+      padding: const EdgeInsets.all(22),
+      children: [
+        const Icon(Icons.lock_outline, size: 40, color: _blue),
+        const SizedBox(height: 12),
+        Text(
+          "Ticket #${ticket['id']}",
+          style: _title,
+          textAlign: TextAlign.center,
+        ),
+        Text(
+          "Saldo · ${money(ticket['total'] - db.credited(ticket))}",
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 16),
+        Text(
+          pending ? 'Autorización pendiente' : 'Se requiere autorización',
+          style: _title,
+        ),
+        const SizedBox(height: 6),
+        Text(
+          pending
+              ? 'El propietario puede aprobar esta operación en su panel. Cuando lo haga, vuelve a abrir el ticket.'
+              : 'Solicita permiso al propietario para realizar una devolución o un cambio en este ticket.',
+          style: _small,
+        ),
+        if (state == 'Rechazada')
+          const Text('La última solicitud se rechazó.', style: _small),
+        const SizedBox(height: 18),
+        if (warning != null)
+          Text(warning!, style: const TextStyle(color: Color(0xff9d321f))),
+        if (!pending)
+          FilledButton(
+            onPressed: saving
+                ? null
+                : () async {
+                    final snapshot = jsonEncode(db.state);
+                    setState(() => saving = true);
+                    try {
+                      db.requestRefund(ticket);
+                      if (!await db.save()) {
+                        throw StateError('Sin almacenamiento');
+                      }
+                    } catch (_) {
+                      db.state
+                        ..clear()
+                        ..addAll(jsonDecode(snapshot) as RecordMap);
+                      sale = db.history.firstWhere(
+                        (s) => s['id'] == ticket['id'],
+                      );
+                      warning = 'No se pudo guardar la solicitud.';
+                    } finally {
+                      if (mounted) setState(() => saving = false);
+                    }
+                  },
+            child: const Text('Solicitar autorización'),
+          ),
+        TextButton(
+          onPressed: saving ? null : () => Navigator.pop(context),
+          child: const Text('Volver'),
+        ),
+      ],
+    );
+  }
+
+  Widget scanner() => ListView(
+    padding: const EdgeInsets.all(18),
+    children: [
+      Text(
+        'Escanea el ticket',
+        style: Theme.of(context).textTheme.headlineSmall,
+      ),
+      const SizedBox(height: 8),
+      const Text(
+        'Centra el QR de cambios y devoluciones del PDF del cliente. También puedes leerlo desde otra pantalla.',
+      ),
+      const SizedBox(height: 18),
+      SizedBox(
+        height: 335,
+        child: ScanView(
+          qr: true,
+          hint: 'QR de cambios y devoluciones',
+          onRead: (code) {
+            if (sale == null) setState(() => lookup(code));
+          },
+        ),
+      ),
+      if (warning != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: Text(
+            warning!,
+            style: const TextStyle(color: Color(0xffac4218)),
+          ),
+        ),
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Volver'),
+      ),
+    ],
+  );
+
+  Widget finish(RecordMap s) {
+    final done = completed;
+    final int? delta = done?['difference'];
+    final hasExchange = db.refunds(s).any((e) => e['replacement'] != null);
+    final amount = delta?.abs() ?? done?['total'] ?? s['total'];
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(26),
+        child: Column(
+          children: [
+            const Icon(Icons.check_circle_rounded, color: _green, size: 62),
+            const SizedBox(height: 14),
+            Text(
+              delta != null
+                  ? 'Cambio registrado'
+                  : done == null
+                  ? hasExchange
+                        ? 'Ticket ya procesado'
+                        : 'Ticket ya devuelto'
+                  : 'Devolución registrada',
+              style: Theme.of(context).textTheme.headlineSmall,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text("Ticket #${s['id']} · ${s['method']}", style: _small),
+            const SizedBox(height: 16),
+            if (delta != null) Text(settlement(delta), style: _title),
+            Text(
+              money(amount),
+              style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              done == null
+                  ? 'Todas las unidades ya se devolvieron.'
+                  : units == 1
+                  ? 'Se reintegró una unidad al inventario.'
+                  : 'Se reintegraron $units unidades al inventario.',
+              textAlign: TextAlign.center,
+            ),
+            if (done != null) ...[
+              const SizedBox(height: 8),
+              if (s['method'] == 'Mixto' && delta != 0)
+                Text(
+                  paymentSummary(
+                    delta == null
+                        ? paymentsOf(done)
+                        : Map<String, int>.from(done['settlement']),
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              if (delta != null)
+                Text(
+                  "Entrega ${next.entries.map((e) => "${e.value} × ${db.find(e.key)['name']}").join(' · ')}",
+                  textAlign: TextAlign.center,
+                ),
+              Text('Operación simulada · ${db.till}', style: _small),
+              if (!db.returned(s))
+                Text(
+                  "Saldo de la compra · ${money(s['total'] - db.credited(s))}",
+                  style: _small,
+                ),
+            ],
+            for (final e in db.refunds(s))
+              if (e['replacement'] != null) replacementLink(e),
+            const SizedBox(height: 30),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Listo'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget item(RecordMap l) {
+    final int max = left(l), n = picked[l['id']] ?? 0;
+    final p = db.find(l['id']);
+    final prev = l['qty'] - max;
+    final selected = n > 0;
+    void toggle() => setCount(l, selected ? 0 : 1);
+    return Material(
+      color: selected ? const Color(0xfff2f6ff) : Colors.white,
+      child: InkWell(
+        onTap: max == 0 || saving ? null : toggle,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(4, 12, 16, 12),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Checkbox(
+                    value: selected,
+                    onChanged: max == 0 || saving ? null : (_) => toggle(),
+                  ),
+                  if (p['image'] != '') ...[
+                    Image.asset(
+                      "assets/products/${p['image']}",
+                      width: 34,
+                      height: 42,
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l['name'],
+                          style: _title.copyWith(
+                            fontSize: 14,
+                            color: max == 0 ? _muted : _ink,
+                          ),
+                        ),
+                        Text(
+                          "${l['qty']} × ${money(l['price'])}",
+                          style: _small,
+                        ),
+                        if (prev > 0)
+                          Text(
+                            max == 0
+                                ? 'Ya devuelto'
+                                : "Devueltas · $prev de ${l['qty']}",
+                            style: _small.copyWith(color: _green),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    money((selected ? n : max) * l['price']),
+                    style: _title.copyWith(
+                      fontSize: 14,
+                      color: selected ? _blue : _muted,
+                    ),
+                  ),
+                ],
+              ),
+              if (max > 1 && selected)
+                Padding(
+                  padding: const EdgeInsets.only(left: 14, top: 8),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text('$n de $max uds.', style: _small)),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          children: [
+                            IconButton(
+                              tooltip: 'Restar unidad',
+                              onPressed: saving
+                                  ? null
+                                  : () => setCount(l, n - 1),
+                              icon: const Icon(Icons.remove, size: 19),
+                            ),
+                            Text('$n', style: _title),
+                            IconButton(
+                              tooltip: 'Sumar unidad',
+                              onPressed: saving || n >= max
+                                  ? null
+                                  : () => setCount(l, n + 1),
+                              icon: const Icon(Icons.add, size: 19),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (n < max)
+                        TextButton(
+                          onPressed: saving ? null : () => setCount(l, max),
+                          child: const Text('Todas'),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget details(RecordMap s) {
+    final original = money(s['total']), prior = db.credited(s);
+    final when = DateFormat('dd/MM/yyyy · HH:mm')
+        .format(DateTime.fromMillisecondsSinceEpoch(s['at']));
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      "Ticket #${s['id']}",
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                  Text(original, style: _title),
+                ],
+              ),
+              const SizedBox(height: 5),
+              Text("$when · Caja 0${s['box'] + 1}", style: _small),
+              Text("${db.shop['name']} · ${s['method']}", style: _small),
+              if (prior > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    'Devuelto anteriormente · ${money(prior)}',
+                    style: _title.copyWith(color: _green, fontSize: 14),
+                  ),
+                ),
+              for (final e in db.refunds(s))
+                if (e['replacement'] != null) replacementLink(e),
+              const SizedBox(height: 14),
+              SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: false, label: Text('Devolución')),
+                  ButtonSegment(value: true, label: Text('Cambio')),
+                ],
+                selected: {swapping},
+                onSelectionChanged: saving
+                    ? null
+                    : (v) => setState(() {
+                        swapping = v.first;
+                        warning = null;
+                      }),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                swapping
+                    ? '¿Qué productos trae el cliente?'
+                    : '¿Qué quiere devolver?',
+                style: _title,
+              ),
+              const SizedBox(height: 10),
+              SegmentedButton<bool>(
+                segments: [
+                  ButtonSegment(
+                    value: true,
+                    label: Text(prior > 0 ? 'Lo pendiente' : 'Todo'),
+                  ),
+                  const ButtonSegment(
+                    value: false,
+                    label: Text('Por producto'),
+                  ),
+                ],
+                selected: {all},
+                onSelectionChanged: saving
+                    ? null
+                    : (mode) => choose(mode.first),
+              ),
+              const SizedBox(height: 14),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Column(
+                  children: [
+                    for (final l in lines) ...[
+                      item(l),
+                      if (l != lines.last)
+                        const Divider(height: 1, color: Color(0xffdee6f3)),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Se aplican los precios originales. Solo las unidades elegidas vuelven al inventario.',
+                style: _small,
+              ),
+            ],
+          ),
+        ),
+        Material(
+          color: Colors.white,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!db.open || warning != null)
+                  Text(
+                    warning ?? 'Abre la caja para confirmar.',
+                    style: const TextStyle(color: Color(0xff9d321f)),
+                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        swapping
+                            ? "Valor a favor"
+                            : "Reembolso · ${s['method']}",
+                        style: _small,
+                      ),
+                    ),
+                    Text(money(value), style: _title.copyWith(fontSize: 22)),
+                  ],
+                ),
+                if (s['method'] == 'Mixto' && !swapping && units > 0 && !saving)
+                  Text(
+                    paymentSummary(db.refundPayments(s, value)),
+                    style: _small,
+                  ),
+                const SizedBox(height: 8),
+                FilledButton(
+                  onPressed: !saving && units > 0 && db.open
+                      ? (swapping
+                            ? () => setState(() => scanning = true)
+                            : confirm)
+                      : null,
+                  child: Text(
+                    saving
+                        ? 'Guardando…'
+                        : swapping
+                        ? 'Escanear producto nuevo'
+                        : units == 0
+                        ? 'Selecciona productos'
+                        : units == 1
+                        ? 'Confirmar devolución · 1 ud.'
+                        : 'Confirmar devolución · $units uds.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = sale;
+    return PopScope(
+      canPop: !saving && (!scanning || completed != null),
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && scanning && !saving) {
+          setState(() {
+            scanning = false;
+            warning = null;
+          });
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(scanning ? 'Cambio de productos' : 'Devolución o cambio'),
+        ),
+        body: SafeArea(
+          child: s == null
+              ? scanner()
+              : completed != null || db.returned(s)
+              ? finish(s)
+              : (!saving || picked.isEmpty) && !db.canRefund(s)
+              ? approval(s)
+              : scanning
+              ? replacement(s)
+              : details(s),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,693 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+
+import 'store.dart';
+import 'payments.dart';
+import 'stock_tools.dart';
+import 'team.dart';
+import 'poster.dart';
+import 'scan_view.dart';
+
+class ProductEditor extends StatefulWidget {
+  final Store db;
+  final RecordMap? product;
+  final String? code;
+  const ProductEditor(this.db, this.product, {super.key, this.code});
+  @override
+  State<ProductEditor> createState() => _ProductEditorState();
+}
+
+class _ProductEditorState extends State<ProductEditor> {
+  final key = GlobalKey<FormState>();
+  late final RecordMap data;
+  late final TextEditingController barcode;
+  final codeKey = GlobalKey<FormFieldState<String>>();
+  @override
+  void initState() {
+    super.initState();
+    data = {if (widget.code != null) 'code': widget.code, ...?widget.product};
+    barcode = TextEditingController(text: data['code']);
+  }
+
+  @override
+  void dispose() {
+    barcode.dispose();
+    super.dispose();
+  }
+
+  Future<void> capture() async {
+    FocusScope.of(context).unfocus();
+    var finished = false;
+    final code = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => Scaffold(
+          appBar: AppBar(title: const Text('Escanear producto')),
+          body: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: SizedBox(
+                  height: 320,
+                  child: ScanView(
+                    onRead: (code) {
+                      if (finished) return;
+                      finished = true;
+                      HapticFeedback.mediumImpact();
+                      Navigator.pop(ctx, code);
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || code == null) return;
+    barcode.text = code;
+    codeKey.currentState?.validate();
+  }
+
+  Widget field(
+    String name,
+    String label, {
+    bool number = false,
+    bool price = false,
+  }) {
+    final value = data[name];
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: TextFormField(
+        key: name == 'code' ? codeKey : null,
+        controller: name == 'code' ? barcode : null,
+        initialValue: name == 'code'
+            ? null
+            : value == null
+            ? ''
+            : price
+            ? (value / 100).toStringAsFixed(2)
+            : value.toString(),
+        keyboardType: number
+            ? TextInputType.numberWithOptions(decimal: price)
+            : TextInputType.text,
+        decoration: InputDecoration(
+          labelText: label,
+          suffixIcon: name == 'code'
+              ? IconButton(
+                  tooltip: 'Escanear código de barras',
+                  onPressed: capture,
+                  icon: const Icon(
+                    Icons.barcode_reader,
+                    color: Color(0xff2859eb),
+                  ),
+                )
+              : null,
+        ),
+        validator: (text) {
+          final v = text?.trim() ?? '';
+          if (v.isEmpty) return 'Campo obligatorio';
+          if (name == 'code' &&
+              (v.length > 40 || v.contains(RegExp(r'[\x00-\x1f]')))) {
+            return 'Máximo 40 caracteres imprimibles';
+          }
+          if (name == 'code') {
+            final existing = widget.db.lookup(v);
+            if (existing != null && existing['id'] != data['id']) {
+              return "Código ya registrado en ${existing['name']}";
+            }
+          }
+          if (number &&
+              !(price
+                      ? RegExp(r'^\d{1,9}([.,]\d{1,2})?$')
+                      : RegExp(r'^\d{1,9}$'))
+                  .hasMatch(v)) {
+            return 'Revisa la cantidad';
+          }
+          if (name == 'price' && asCents(v) == 0) return 'Precio mayor a cero';
+          if (name == 'stock' && widget.product != null) {
+            final db = widget.db, p = widget.product!;
+            final count = int.parse(v);
+            if (count < db.tracked(p)) {
+              return 'Hay ${db.tracked(p)} uds. en lotes. Registra la merma primero.';
+            }
+            if (count - (p['stock'] - db.available(p)) <
+                (db.cart[p['id']] ?? 0)) {
+              return 'Hay más unidades en el ticket';
+            }
+          }
+          return null;
+        },
+        onSaved: (v) => data[name] = number
+            ? (price ? asCents(v!) : int.parse(v!))
+            : v!.trim(),
+      ),
+    );
+  }
+
+  void save() {
+    if (!key.currentState!.validate()) return;
+    key.currentState!.save();
+    final db = widget.db;
+    db.requireManagement();
+    final p =
+        widget.product ??
+        <String, dynamic>{
+          'id': db.products.length + 1,
+          'image': '',
+          'stock': 0,
+        };
+    final int stock = data.remove('stock');
+    p.addAll(data);
+    if (widget.product == null) db.products.insert(0, p);
+    if (stock != p['stock']) {
+      db.change(
+        p,
+        stock - p['stock'] as int,
+        widget.product == null ? 'Stock inicial' : 'Conteo',
+      );
+    }
+    db.logAction(
+      widget.product == null ? 'Alta de producto' : 'Edición de producto',
+      "${p['name']} · ${money(p['price'])} · ${p['stock']} uds.",
+    );
+    Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: EdgeInsets.fromLTRB(
+      20,
+      20,
+      20,
+      MediaQuery.viewInsetsOf(context).bottom + 28,
+    ),
+    child: Form(
+      key: key,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            widget.product == null ? 'Nuevo producto' : 'Editar producto',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          field('name', 'Nombre'),
+          field('code', 'Código de barras'),
+          field('category', 'Categoría'),
+          field('price', 'Precio', number: true, price: true),
+          field('cost', 'Costo', number: true, price: true),
+          field('stock', 'Stock actual', number: true),
+          field('min', 'Stock mínimo', number: true),
+          const SizedBox(height: 20),
+          FilledButton(onPressed: save, child: const Text('Guardar producto')),
+        ],
+      ),
+    ),
+  );
+}
+
+class Payment extends StatefulWidget {
+  final Store db;
+  const Payment(this.db, {super.key});
+  @override
+  State<Payment> createState() => _PaymentState();
+}
+
+class _PaymentState extends State<Payment> {
+  final inputs = {
+    for (final method in methods) method: TextEditingController(),
+  };
+  final cash = TextEditingController();
+  String? failure;
+  String method = methods.first;
+  bool confirmed = false;
+  final phone = TextEditingController();
+  bool entering = false,
+      looking = false,
+      offline = false,
+      missingWallet = false;
+  int attempt = 0;
+  bool get invalidPhone => entering && phone.text.trim().isNotEmpty;
+  Future<void> lookupBuyer(String raw) async {
+    final id = ++attempt;
+    final db = widget.db;
+    setState(() {
+      offline = missingWallet = false;
+      looking = phoneKey(raw).isNotEmpty;
+    });
+    if (!looking) return;
+    try {
+      final link = await db.resolveWallet(raw);
+      if (!mounted ||
+          id != attempt ||
+          ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      if (link == null) {
+        missingWallet = true;
+        return;
+      }
+      db.chooseWallet(link);
+      phone.clear();
+      entering = false;
+      FocusScope.of(context).unfocus();
+    } catch (_) {
+      if (mounted && id == attempt) offline = true;
+    } finally {
+      if (mounted && id == attempt) setState(() => looking = false);
+    }
+  }
+
+  void resetBuyer({bool open = false}) {
+    attempt++;
+    widget.db.chooseWallet(null);
+    setState(() {
+      phone.clear();
+      entering = open;
+      offline = looking = missingWallet = false;
+    });
+  }
+
+  void invite() {
+    resetBuyer();
+    FocusScope.of(context).unfocus();
+    showWalletSignup(context, widget.db);
+  }
+
+  Widget buyer(Store db) {
+    if (db.wallet != null) {
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(
+          Icons.account_balance_wallet_outlined,
+          color: Color(0xff2859eb),
+        ),
+        title: const Text('Wallet vinculada'),
+        subtitle: const Text('El ticket llegará a Point Wallet'),
+        trailing: IconButton(
+          tooltip: 'Quitar Wallet',
+          icon: const Icon(Icons.close),
+          onPressed: resetBuyer,
+        ),
+      );
+    }
+    if (!entering) {
+      return Row(
+        children: [
+          Expanded(
+            child: TextButton.icon(
+              onPressed: () => resetBuyer(open: true),
+              icon: const Icon(Icons.account_balance_wallet_outlined, size: 19),
+              label: const Text('Asignar por celular'),
+            ),
+          ),
+          Text('Opcional', style: Theme.of(context).textTheme.bodySmall),
+          IconButton(
+            tooltip: 'Registro en Point Wallet',
+            icon: const Icon(Icons.qr_code),
+            onPressed: invite,
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const Key('wallet-phone'),
+                controller: phone,
+                keyboardType: TextInputType.phone,
+                obscureText: true,
+                autofocus: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofillHints: null,
+                maxLength: 24,
+                decoration: const InputDecoration(
+                  labelText: 'Celular de Wallet',
+                  counterText: '',
+                  hintText: '10 dígitos',
+                ),
+                onChanged: lookupBuyer,
+              ),
+            ),
+            TextButton(onPressed: resetBuyer, child: const Text('Omitir')),
+          ],
+        ),
+        if (looking)
+          const Text('Buscando Point Wallet…')
+        else if (offline)
+          TextButton(
+            onPressed: () => lookupBuyer(phone.text),
+            child: const Text('Wallet sin conexión · Reintentar'),
+          )
+        else if (missingWallet) ...[
+          const Text('Sin Wallet vinculada. Revisa el número o pulsa Omitir.'),
+          TextButton.icon(
+            onPressed: invite,
+            icon: const Icon(Icons.qr_code),
+            label: const Text('Crear Point Wallet'),
+          ),
+        ] else if (invalidPhone)
+          const Text('Completa el número o pulsa Omitir.')
+        else
+          const Text(
+            'Solo se usa para enviar el ticket. La caja no guarda el número.',
+            style: TextStyle(fontSize: 13),
+          ),
+      ],
+    );
+  }
+
+  @override
+  void dispose() {
+    phone.dispose();
+    cash.dispose();
+    for (final c in inputs.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> submit(PaymentDraft draft) async {
+    if (confirmed || draft.issue != null || widget.db.cart.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    final db = widget.db;
+    setState(() {
+      confirmed = true;
+      failure = null;
+    });
+    if (draft.electronic > 0) {
+      final accepted = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (_) => SimulatedCharge(db, draft.applied),
+      );
+      if (!mounted) return;
+      if (accepted != true) {
+        setState(() => confirmed = false);
+        return;
+      }
+    }
+    try {
+      final ticket = db.sell(
+        draft.method,
+        draft.received,
+        payments: draft.applied,
+      );
+      Navigator.pop(context, ticket);
+    } on StateError catch (error) {
+      setState(() {
+        confirmed = false;
+        failure = error.message;
+      });
+    }
+  }
+
+  Future<void> reserve(PaymentDraft draft) async {
+    if (confirmed) return;
+    FocusScope.of(context).unfocus();
+    setState(() => confirmed = true);
+    final order = await startLayaway(context, widget.db, draft.cash);
+    if (!mounted) return;
+    if (order == null) {
+      setState(() => confirmed = false);
+    } else {
+      Navigator.pop(context, <String, dynamic>{'layaway': order});
+    }
+  }
+
+  Widget amountField(PaymentDraft draft, String tender) {
+    final split = method == 'Mixto';
+    final controller = split ? inputs[tender]! : cash;
+    final rest = draft.restFor(tender);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: TextField(
+        key: ValueKey('$method-$tender'),
+        controller: controller,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        textInputAction: split && tender != methods.last
+            ? TextInputAction.next
+            : TextInputAction.done,
+        onChanged: (_) => setState(() => failure = null),
+        decoration: InputDecoration(
+          labelText: split
+              ? tender == 'Transferencia'
+                    ? 'Transferencia SPEI'
+                    : tender
+              : 'Efectivo recibido',
+          hintText: split ? '0.00' : 'Exacto · ${money(draft.total)}',
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          prefixIcon: split ? Icon(tenderIcons[tender], size: 21) : null,
+          prefixText: split ? r'$ ' : null,
+          errorText: draft.errors.contains(tender) ? 'Revisa el importe' : null,
+          suffixIcon:
+              split &&
+                  rest > 0 &&
+                  rest < draft.total &&
+                  draft.amounts[tender] == null &&
+                  draft.errors.isEmpty
+              ? TextButton(
+                  onPressed: () {
+                    FocusScope.of(context).unfocus();
+                    setState(
+                      () => controller.text = (rest / 100).toStringAsFixed(2),
+                    );
+                  },
+                  child: const Text('Resto'),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  Widget bills(PaymentDraft draft) {
+    final amount = draft.total;
+    final compact = MediaQuery.sizeOf(context).width < 355;
+    final suggestions = <int>{
+      for (final step in [5000, 10000, 20000, 50000, 100000])
+        (amount ~/ step + 1) * step,
+    }.take(3);
+    return Wrap(
+      spacing: 6,
+      children: [
+        for (final value in [amount, ...suggestions])
+          ActionChip(
+            labelPadding: compact
+                ? const EdgeInsets.symmetric(horizontal: 3)
+                : null,
+            label: Text(value == amount ? 'Exacto' : '\$${value ~/ 100}'),
+            onPressed: () {
+              FocusScope.of(context).unfocus();
+              setState(
+                () => cash.text = value == amount
+                    ? ''
+                    : (value / 100).toStringAsFixed(2),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  void selectTender(PaymentDraft draft, String next) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      if (method == 'Efectivo' &&
+          next == 'Mixto' &&
+          draft.cash > 0 &&
+          draft.change < 0) {
+        inputs['Efectivo']!.text = cash.text;
+      }
+      method = next;
+      failure = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final db = widget.db, items = db.lines;
+    final amount = total(items), discount = savings(items);
+    final draft = PaymentDraft(amount, method, {
+      if (method == 'Efectivo') 'Efectivo': cash.text,
+      if (method == 'Mixto')
+        for (final e in inputs.entries) e.key: e.value.text,
+    });
+    final missing = db.cart.entries
+        .where((e) => e.value > db.available(db.find(e.key)))
+        .firstOrNull;
+    final warning = !db.open
+        ? 'Abre la caja para cobrar.'
+        : missing != null
+        ? "Revisa el stock de ${db.find(missing.key)['name']} antes de cobrar."
+        : failure ?? draft.issue;
+    final instruction = switch (method) {
+      'Tarjeta' => 'Mercado Pago Point · ${db.till}',
+      'Transferencia' => 'La venta se completa al confirmar el depósito.',
+      'NFC' => 'Cobra sin contacto desde este celular.',
+      'Mixto' => 'Escribe una parte y usa Resto para completar el total.',
+      _ => '',
+    };
+    final submitText = switch (method) {
+      'Tarjeta' => 'Enviar a terminal',
+      'NFC' => 'Cobrar con NFC',
+      'Transferencia' => 'Verificar transferencia',
+      _ => 'Confirmar cobro',
+    };
+    final disabled =
+        confirmed ||
+        invalidPhone ||
+        looking ||
+        offline ||
+        warning != null ||
+        db.cart.isEmpty;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          18,
+          8,
+          18,
+          MediaQuery.viewInsetsOf(context).bottom + 14,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Total a cobrar',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed:
+                              confirmed ||
+                                  !db.open ||
+                                  missing != null ||
+                                  looking ||
+                                  invalidPhone ||
+                                  amount < 2
+                              ? null
+                              : () => reserve(draft),
+                          child: const Text('Apartar'),
+                        ),
+                        IconButton(
+                          tooltip: 'Volver al ticket',
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      money(amount),
+                      style: const TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (discount > 0)
+                      Text(
+                        'Ahorro aplicado · ${money(discount)}',
+                        style: const TextStyle(
+                          color: Color(0xff087853),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ValueListenableBuilder(
+                      valueListenable: db.walletUpdates,
+                      builder: (_, _, _) => buyer(db),
+                    ),
+                    const SizedBox(height: 6),
+                    TenderPicker(method, (next) => selectTender(draft, next)),
+                    if (method == 'Efectivo') ...[
+                      amountField(draft, method),
+                      const SizedBox(height: 6),
+                      bills(draft),
+                    ] else ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        instruction,
+                        style: const TextStyle(color: Color(0xff59687e)),
+                      ),
+                      if (method == 'Mixto')
+                        for (final m in methods) amountField(draft, m),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const Divider(),
+            if (method == 'Efectivo' &&
+                draft.cash > 0 &&
+                draft.change < 0 &&
+                missing == null &&
+                failure == null &&
+                db.open)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Faltan ${money(-draft.change)}',
+                      style: const TextStyle(
+                        color: Color(0xff944710),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => selectTender(draft, 'Mixto'),
+                    child: const Text('Combinar'),
+                  ),
+                ],
+              )
+            else if (warning != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  warning,
+                  style: const TextStyle(
+                    color: Color(0xff944710),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              )
+            else if (draft.cash > 0)
+              Text(
+                'Cambio ${money(draft.change)}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 17,
+                ),
+              ),
+            Text(
+              'Cobro simulado · ${db.till}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: disabled ? null : () => submit(draft),
+              child: Text(submitText),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,1362 @@
+import {
+  allowed,
+  approvalFor,
+  available,
+  dateKey,
+  logEvent,
+  offer,
+  operator,
+  priced,
+  requestApproval,
+  savings,
+  untracked,
+} from './phase3';
+import { Management } from './management';
+import { expiredReservation, reserve, settle, type Layaway } from './layaways';
+import {
+  Component,
+  ElementRef,
+  HostListener,
+  ViewChild,
+  ChangeDetectorRef,
+  inject,
+} from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { isTauri } from '@tauri-apps/api/core';
+import { PhoneReader, ScanResult, TicketEdit } from './phone-reader';
+import { isWalletCode, type WalletLink } from '../../wallet/src/types';
+import { enqueue, flush, pending, resolveWallet, signupUrl, walletSignup } from './wallet-bridge';
+import { PaymentPanel } from './payment-panel';
+import { PaymentDraft } from './payment-draft';
+import { Operations } from './operations';
+import { Icon } from './icon';
+import { Dashboard } from './dashboard';
+import { ReturnPanel } from './return-panel';
+import { ReturnScan } from './return-scan';
+import { posterImage, printPoster } from './poster';
+import { TicketShare } from './ticket-share';
+import {
+  readRegister,
+  hold,
+  inspectHold,
+  Paused,
+  paymentsOf,
+  netPayments,
+  phoneKey,
+  isReceiptCode,
+  remaining,
+  credited,
+  saleStatus,
+  assignReference,
+  Refund,
+  Product,
+  Line,
+  Sale,
+  Till,
+  sampleSales,
+  methods,
+  checkout,
+  change,
+  refund,
+  exchange,
+  settlement,
+  amount,
+  money,
+  branch,
+  normalized,
+  cents,
+  overview,
+  day,
+} from './model';
+
+const KEY = 'point.demo.1';
+const pages = [
+  ['inicio', 'Resumen', 'layout-dashboard', 'Operación'],
+  ['vender', 'Punto de venta', 'shopping-cart'],
+  ['ventas', 'Historial de ventas', 'receipt-text'],
+  ['apartados', 'Apartados', 'clock-3'],
+  ['facturas', 'Facturación', 'document'],
+  ['cajas', 'Cajas', 'wallet'],
+  ['inventario', 'Inventario', 'package', 'Productos'],
+  ['lotes', 'Lotes y mermas', 'calendar-range'],
+  ['promociones', 'Promociones', 'discount'],
+  ['compras', 'Compras', 'shopping-bag'],
+  ['movimientos', 'Movimientos', 'arrow-left-right'],
+  ['finanzas', 'Finanzas', 'chart-no-axes-combined', 'Negocio'],
+  ['conciliacion', 'Conciliación', 'calculator'],
+  ['sucursales', 'Sucursales', 'store'],
+  ['propietario', 'Modo propietario', 'owner'],
+  ['equipo', 'Equipo', 'users'],
+  ['auditoria', 'Auditoría', 'audit'],
+  ['ajustes', 'Configuración', 'settings'],
+];
+const blank = (): Product => ({
+  id: 0,
+  name: '',
+  category: '',
+  code: '',
+  price: 0,
+  cost: 0,
+  min: 5,
+  stock: 0,
+  image: '',
+});
+@Component({
+  selector: 'point-app',
+  templateUrl: './app.html',
+  imports: [
+    CommonModule,
+    FormsModule,
+    Icon,
+    Dashboard,
+    Operations,
+    Management,
+    PaymentPanel,
+    PhoneReader,
+    TicketShare,
+    ReturnPanel,
+    ReturnScan,
+  ],
+})
+export class App {
+  @ViewChild('dialog') dialog!: ElementRef<HTMLDialogElement>;
+  @ViewChild('scanner') scanner?: ElementRef<HTMLInputElement>;
+  cd = inject(ChangeDetectorRef);
+  readonly desktop = isTauri();
+  private cartVersion = 0;
+  choosing = false;
+  picked = new Set<number>();
+  readonly captureCode = (code: string): ScanResult => {
+    if (!['Nuevo producto', 'Editar producto'].includes(this.modal))
+      return { ok: false, message: 'El formulario ya se cerró.' };
+    const other = this.matchCode(this.shop.products, code);
+    if (other && other.id !== this.product.id) {
+      this.error = 'Código ya registrado en ' + other.name;
+      this.cd.markForCheck();
+      return { ok: false, inventory: true, message: this.error };
+    }
+    this.product.code = code;
+    this.error = '';
+    this.cd.markForCheck();
+    return { ok: true, inventory: true, message: 'Código capturado · ' + code };
+  };
+  readonly editFromPhone = (request: TicketEdit): ScanResult => {
+    if (this.page !== 'vender' || this.modal || this.drawer || this.choosing || !this.box.open)
+      return { ok: false, message: 'La caja está ocupada. Vuelve a intentarlo.' };
+    if (request.type === 'ticket')
+      return {
+        ok: true,
+        message: 'Ticket actual',
+        lines: this.cart.map(({ id, name, price, qty }) => ({ id, name, price, qty })),
+        version: this.cartVersion,
+        total: money(this.total),
+      };
+    const invalid = {
+      ok: false,
+      message: 'El ticket cambió. Revisa los productos y vuelve a intentarlo.',
+    };
+    if (
+      request.version !== this.cartVersion ||
+      !Array.isArray(request.items) ||
+      !request.items.length ||
+      request.items.length > this.cart.length
+    )
+      return invalid;
+    const changes = new Map<number, number>();
+    for (const pair of request.items) {
+      if (!Array.isArray(pair) || pair.length !== 2) return invalid;
+      const [id, n] = pair;
+      const l = this.cart.find((l) => l.id === id);
+      if (!l || changes.has(id) || !Number.isSafeInteger(n) || n < 1 || n > l.qty) return invalid;
+      changes.set(id, n);
+    }
+    this.subtract(changes);
+    this.cd.markForCheck();
+    return { ok: true, message: 'Ticket actualizado', total: money(this.total), quantity: this.units };
+  };
+  @ViewChild(ReturnPanel) panel?: ReturnPanel;
+  settlement = settlement;
+  absolute = Math.abs;
+  replacement(id: number) {
+    const s = this.history.find((t) => t.id === id);
+    if (s) this.ticket(s);
+  }
+  readonly fromPhone = (code: string): ScanResult | Promise<ScanResult> => {
+    if (
+      isWalletCode(code) &&
+      this.page === 'vender' &&
+      this.box.open &&
+      !this.drawer &&
+      !this.choosing &&
+      ['', 'Point Wallet', 'Cobrar venta'].includes(this.modal) &&
+      (this.modal !== 'Cobrar venta' || this.payment.stage === 'edit')
+    )
+      return this.findWallet(code);
+    if (this.modal === 'Devolución' && this.box.open && !this.success && this.panel?.scanning) {
+      const result = this.panel.addCode(code);
+      this.cd.markForCheck();
+      return result;
+    }
+    if (
+      this.modal === 'Escanear ticket' &&
+      this.page === 'vender' &&
+      this.box.open &&
+      isReceiptCode(code)
+    ) {
+      return this.lookupReturn(code);
+    }
+    if (this.modal || this.drawer || this.choosing || this.page !== 'vender' || !this.box.open)
+      return {
+        ok: false,
+        message: 'La caja está ocupada o cerrada. Vuelve a escanear cuando esté disponible.',
+      };
+    if (isReceiptCode(code)) return this.lookupReturn(code);
+    const p = this.lookupCode(code);
+    if (!p) return { ok: false, message: 'Código no registrado en esta sucursal' };
+    if (!this.add(p)) return { ok: false, message: 'Sin stock suficiente para ' + p.name };
+    this.query = this.category = '';
+    this.cd.markForCheck();
+    return {
+      ok: true,
+      message: p.name,
+      quantity: this.cart.find((l) => l.id === p.id)!.qty,
+      total: money(this.total),
+    };
+  };
+  get me() {
+    return operator(this.state);
+  }
+  get initials() {
+    return this.me.name
+      .split(' ')
+      .slice(0, 2)
+      .map((n) => n[0])
+      .join('')
+      .toUpperCase();
+  }
+  get pages() {
+    return pages.filter((p) => this.can(p[0]));
+  }
+  can(page: string) {
+    return allowed(this.me.role, page);
+  }
+  get pendingRequests() {
+    return this.state.requests.filter((r) => r.status === 'Pendiente').length;
+  }
+  get expiring() {
+    const soon = dateKey(new Date(day(7)));
+    return (this.shop.lots ?? []).filter((l) => l.qty > 0 && l.expiry <= soon);
+  }
+  get alerts() {
+    return this.low.length + this.expiring.length + (this.can('propietario') ? this.pendingRequests : 0);
+  }
+  invoiceTicket?: number;
+  invoice(s: Sale) {
+    this.go('facturas');
+    this.invoiceTicket = s.id;
+  }
+  switchUser(id: number) {
+    const target = this.state.team.find((e) => e.active && e.id === id);
+    if (!target || id === this.me.id) return;
+    const openCart = Object.entries(this.carts).find(([, lines]) => lines.length);
+    if (openCart) {
+      const [branch, till] = openCart[0].split('-').map(Number);
+      const b = this.state.branches[branch];
+      const message =
+        'Pausa o termina la venta de ' +
+        b.name +
+        ' · ' +
+        b.boxes[till].name +
+        ' antes de cambiar de operador.';
+      if (this.modal) this.error = message;
+      else this.toast(message);
+      return;
+    }
+    if (!this.registerCurrent()) {
+      this.error = 'Actualiza la página antes de cambiar de operador.';
+      return;
+    }
+    logEvent(this.state, 'Cambio de operador', target.name + ' · ' + target.role);
+    this.state.operator = id;
+    if (!this.commit()) return;
+    this.go(
+      target.role === 'Cajero' ? 'vender' : target.role === 'Propietario' ? 'propietario' : 'inicio',
+    );
+    this.toast(target.name + ' · ' + target.role);
+  }
+  approvalFor = approvalFor;
+  available = available;
+  priced = priced;
+  offer = offer;
+  savings = savings;
+  cents = cents;
+  dateKey = dateKey;
+  expiredReservation = expiredReservation;
+  untracked = untracked;
+  get canRefund() {
+    return (
+      this.me.role !== 'Cajero' ||
+      (!!this.selected && approvalFor(this.state, this.selected.id)?.status === 'Aprobada')
+    );
+  }
+  requestRefund() {
+    if (!this.selected || !this.registerCurrent()) {
+      this.error = 'Actualiza la caja para solicitar autorización.';
+      return;
+    }
+    try {
+      requestApproval(this.state, this.selected.id);
+      this.commit();
+    } catch (e) {
+      this.error = (e as Error).message;
+    }
+  }
+  get activeReservations() {
+    return (this.shop.layaways ?? []).filter((r) => r.status === 'Activo');
+  }
+  get outstanding() {
+    return this.activeReservations.reduce((v, r) => v + r.total - r.paid, 0);
+  }
+  get reservations() {
+    const q = normalized(this.query);
+    return (this.shop.layaways ?? []).filter(
+      (r) =>
+        (!this.reservationStatus || r.status === this.reservationStatus) &&
+        normalized('A' + r.id + ' ' + r.lines.map((l) => l.name).join(' ')).includes(q),
+    );
+  }
+  reservationStatus = 'Activo';
+  reservation?: Layaway;
+  deposit: number | null = null;
+  due = '';
+  newReservation() {
+    if (!this.box.open || this.walletBusy) {
+      this.toast(this.walletBusy ? 'Buscando Point Wallet…' : 'Abre la caja antes de apartar.');
+      return;
+    }
+    this.priceCart();
+    this.due = dateKey(new Date(day(7)));
+    this.deposit = null;
+    this.open('Nuevo apartado');
+  }
+  showReservation(r: Layaway) {
+    this.deposit = null;
+    this.reservation = r;
+    this.open('Apartado A' + r.id);
+  }
+  private createReservation() {
+    if (!this.registerCurrent()) throw Error('Actualiza la caja antes de apartar.');
+    const r = reserve(this.shop, this.box, this.cart, this.due, cents(this.deposit ?? 0), this.wallet);
+    logEvent(
+      this.state,
+      'Apartado',
+      'A' + r.id + ' · Anticipo ' + money(r.paid) + ' de ' + money(r.total),
+    );
+    if (!this.commit()) throw Error('No se guardó el apartado.');
+    this.cart.length = 0;
+    this.cartVersion++;
+    this.cartOpen = false;
+    this.resetBuyer();
+    this.reservationStatus = 'Activo';
+    this.showReservation(r);
+  }
+  private collect(cancel: boolean) {
+    if (!this.registerCurrent() || !this.reservation)
+      throw Error('Actualiza los apartados antes de continuar.');
+    if (cancel && this.me.role === 'Cajero') throw Error('Se requiere un encargado para cancelar.');
+    const r = this.reservation;
+    const value = cancel ? r.paid : cents(this.deposit ?? 0);
+    const sale = settle(this.shop, this.box, r, value, cancel);
+    logEvent(
+      this.state,
+      cancel ? 'Cancelación de apartado' : sale ? 'Apartado liquidado' : 'Abono',
+      'A' + r.id + ' · ' + money(value) + (sale ? ' · Ticket #' + sale.id : ''),
+    );
+    if (!this.commit()) throw Error('No se guardó el movimiento.');
+    if (sale) {
+      this.sendToWallet(sale);
+      this.ticket(sale);
+    } else {
+      this.close();
+      this.toast(
+        cancel
+          ? 'Apartado cancelado · ' + money(value) + ' devueltos'
+          : 'Abono registrado · Saldo ' + money(r.total - r.paid),
+      );
+    }
+  }
+  money = money;
+  methods = methods;
+  today = new Date();
+  state = readRegister(localStorage.getItem(KEY));
+  page = '';
+  compact = false;
+  drawer = false;
+  modal = '';
+  error = '';
+  notice = '';
+  storageError = false;
+  history: Sale[] = [];
+  fixtures: Sale[] = [];
+  report!: ReturnType<typeof overview>;
+  days = 7;
+  selected?: Sale;
+  saleStatus = saleStatus;
+  credited = credited;
+  remaining = remaining;
+  success?: Refund;
+  private savedSnapshot = '';
+  sharing = false;
+  product = blank();
+  mode = 'Entrada';
+  qty = 1;
+  reason = '';
+  destination = 0;
+  till!: Till;
+  cash = 0;
+  name = '';
+  phone = '';
+  wallet?: WalletLink;
+  walletBusy = false;
+  private resumePayment = false;
+  readWallet() {
+    this.resumePayment = this.modal === 'Cobrar venta';
+    this.open('Point Wallet');
+  }
+  walletOffline = false;
+  walletQR = '';
+  private lookupNumber = 0;
+  pending = pending;
+  @HostListener('window:online')
+  @HostListener('window:focus')
+  async sendWallet() {
+    await flush();
+    this.cd.markForCheck();
+  }
+  sendToWallet(s: Sale) {
+    if (!s.wallet || this.storageError) return;
+    try {
+      enqueue(s, this.shop.name);
+      void this.sendWallet();
+    } catch {
+      this.toast('No hay espacio para enviar el ticket. Reintenta desde el historial.');
+    }
+  }
+  async signupWallet() {
+    this.cancelLookup();
+    if (this.modal === 'Cobrar venta') {
+      this.resumePayment = true;
+      this.enteringPhone = false;
+    }
+    this.open('Crear Point Wallet');
+    this.walletQR = '';
+    try {
+      this.walletQR = await walletSignup();
+    } catch {
+      this.error = 'Inicia la demo de Point Wallet en la computadora y vuelve a intentarlo.';
+    }
+    this.cd.markForCheck();
+  }
+  changePhone(value: string) {
+    this.error = '';
+    this.cancelLookup();
+    if (phoneKey(value) || isWalletCode(value)) void this.findWallet(value, true);
+  }
+  cancelLookup() {
+    this.lookupNumber++;
+    this.walletBusy = this.walletOffline = false;
+  }
+  async findWallet(value: string, fromInput = false): Promise<ScanResult> {
+    const n = ++this.lookupNumber;
+    if (!fromInput) this.wallet = undefined;
+    this.walletBusy = true;
+    this.walletOffline = false;
+    this.error = '';
+    this.cd.markForCheck();
+    let message = 'No se encontró una Wallet. Revisa los datos o crea una cuenta.';
+    let result: WalletLink | null = null;
+    try {
+      result = await resolveWallet(value, this.state.active);
+    } catch {
+      message = 'Wallet sin conexión. Reintenta o cobra sin cliente.';
+      if (n === this.lookupNumber) this.walletOffline = true;
+    }
+    if (n !== this.lookupNumber) return { ok: false, message: 'Búsqueda cancelada' };
+    this.walletBusy = false;
+    if (result) {
+      this.resetBuyer();
+      this.wallet = result;
+      if (this.modal === 'Point Wallet') this.close();
+      this.toast('Wallet vinculada');
+    } else if (!fromInput || isWalletCode(value) || this.walletOffline) {
+      if (this.modal) this.error = message;
+      else this.toast(message);
+    }
+    this.cd.markForCheck();
+    return result ? { ok: true, message: 'Wallet vinculada' } : { ok: false, message };
+  }
+  enteringPhone = false;
+  resetBuyer() {
+    this.cancelLookup();
+    this.wallet = undefined;
+    this.phone = this.error = '';
+    this.enteringPhone = false;
+  }
+  enterPhone() {
+    this.resetBuyer();
+    this.enteringPhone = true;
+    setTimeout(() =>
+      this.dialog.nativeElement.querySelector<HTMLInputElement>('[name=buyerPhone]')?.focus(),
+    );
+  }
+  phoneKey = phoneKey;
+  query = '';
+  category = '';
+  stockFilter = '';
+  limit = 50;
+  filterDate = '';
+  methodFilter = '';
+  carts: Record<string, Line[]> = {};
+  payment = new PaymentDraft(0);
+  readonly amount = amount;
+  readonly inspectHold = inspectHold;
+  readonly paymentsOf = paymentsOf;
+  readonly registerCurrent = () => localStorage.getItem(KEY) === this.savedSnapshot;
+  get operationPage() {
+    if (this.page === 'compras') return 'Compras';
+    if (this.page === 'finanzas') return 'Finanzas';
+    return 'Conciliación';
+  }
+  saveOperation(event: string | { message: string; detail: string }) {
+    const message = typeof event === 'string' ? event : event.message;
+    if (typeof event !== 'string') logEvent(this.state, event.message, event.detail);
+    this.priceCart();
+    this.commit();
+    if (!this.storageError) this.toast(message);
+  }
+  cartOpen = false;
+  private timeout = 0;
+  private buffer = '';
+  private lastKey = 0;
+
+  get shop() {
+    return this.state.branches[this.state.active];
+  }
+  get box() {
+    return this.shop.boxes[this.state.till];
+  }
+  get cart() {
+    return (this.carts[this.state.active + '-' + this.state.till] ??= []);
+  }
+  priceCart() {
+    for (let i = 0; i < this.cart.length; i++) {
+      const l = this.cart[i];
+      this.cart[i] = priced(this.shop, this.find(l.id), l.qty);
+    }
+  }
+  get total() {
+    return amount(this.cart);
+  }
+  get units() {
+    return this.cart.reduce((v, l) => v + l.qty, 0);
+  }
+  get products() {
+    return this.shop.products.filter((p) => !p.archived);
+  }
+  get categoryList() {
+    return ['', ...this.categories];
+  }
+  get categories() {
+    return [...new Set(this.products.map((p) => p.category))].sort();
+  }
+  get low() {
+    return this.products
+      .filter((p) => available(this.shop, p) <= p.min)
+      .sort((a, b) => available(this.shop, a) - available(this.shop, b));
+  }
+  get title() {
+    return pages.find((p) => p[0] === this.page)![1];
+  }
+  get items() {
+    const q = normalized(this.query);
+    return this.products.filter(
+      (p) =>
+        (!this.category || p.category === this.category) &&
+        (!this.stockFilter ||
+          (this.stockFilter === 'low' ? available(this.shop, p) <= p.min : !available(this.shop, p))) &&
+        normalized(p.name + ' ' + p.code + ' ' + p.category).includes(q),
+    );
+  }
+  get tickets() {
+    const q = normalized(this.query);
+    const d = this.filterDate ? new Date(this.filterDate + 'T00:00:00') : null;
+    return this.history.filter(
+      (s) =>
+        (!this.methodFilter || s.method === this.methodFilter || !!s.payments?.[this.methodFilter]) &&
+        (!d || (s.at >= +d && s.at < day(1, d))) &&
+        (!q ||
+          normalized('#' + s.id + ' ' + s.box + ' ' + s.lines.map((l) => l.name).join(' ')).includes(q)),
+    );
+  }
+  get movements() {
+    return this.shop.changes.filter((m) =>
+      normalized(m.name + ' ' + m.reason).includes(normalized(this.query)),
+    );
+  }
+  get archived() {
+    return this.shop.products.filter((p) => p.archived);
+  }
+  posterSrc = '';
+  posterLoaded = false;
+  async showPoster() {
+    this.open('Cartel de registro');
+    this.posterSrc = '';
+    this.posterLoaded = false;
+    try {
+      const url = await signupUrl();
+      this.posterSrc = await posterImage(url, this.shop.name);
+    } catch {
+      if (this.modal === 'Cartel de registro')
+        this.error = 'Revisa la conexión con la demo de Point Wallet y vuelve a intentarlo.';
+    }
+    this.cd.markForCheck();
+  }
+  async print() {
+    try {
+      await printPoster();
+    } catch {
+      this.error = 'No se pudo abrir la impresión.';
+      this.cd.markForCheck();
+    }
+  }
+  ngOnInit() {
+    void this.sendWallet();
+    window.setInterval(() => {
+      if (!document.hidden) void this.sendWallet();
+    }, 15000);
+    this.load();
+
+    this.route();
+  }
+  load() {
+    this.fixtures = sampleSales(this.shop, this.state.anchor);
+    if (!localStorage.getItem(KEY)) {
+      for (const b of this.state.branches) {
+        b.boxes[0].cash = sampleSales(b, this.state.anchor)
+          .filter((s) => s.at >= day() && s.box === 'Caja 01' && s.method === methods[0])
+          .reduce((v, s) => v + s.total, 0);
+      }
+    }
+    this.save();
+  }
+  save() {
+    try {
+      const data = JSON.stringify(this.state);
+      localStorage.setItem(KEY, data);
+      this.savedSnapshot = data;
+      this.storageError = false;
+    } catch {
+      this.storageError = true;
+    }
+    this.history = [...this.shop.sales, ...this.fixtures];
+    this.refresh(this.days);
+  }
+  private commit() {
+    this.save();
+    if (this.storageError && this.savedSnapshot) {
+      this.state = readRegister(this.savedSnapshot);
+      this.fixtures = sampleSales(this.shop, this.state.anchor);
+      this.history = [...this.shop.sales, ...this.fixtures];
+      this.refresh(this.days);
+    }
+    return !this.storageError;
+  }
+  refresh(days: number) {
+    this.days = days;
+    this.today = new Date();
+    this.report = overview(this.history, this.shop.products, days, this.today);
+  }
+  @HostListener('window:focus') checkDate() {
+    if (day(0, this.today) !== day()) {
+      this.priceCart();
+      if (this.modal === 'Cobrar venta') this.close();
+      this.refresh(this.days);
+    }
+  }
+  @HostListener('window:hashchange') route() {
+    const page = location.hash.slice(1);
+    if (!this.page || this.page !== page) this.go(pages.some((p) => p[0] === page) ? page : 'inicio');
+  }
+  go(page: string, filter = '') {
+    this.invoiceTicket = undefined;
+    if (!this.can(page)) page = this.me.role === 'Cajero' ? 'vender' : 'inicio';
+    this.reservationStatus = 'Activo';
+    if (page === 'vender') this.priceCart();
+    this.resumePayment = false;
+    this.choose(false);
+    this.cartVersion++;
+    this.close();
+    this.drawer = false;
+    this.cartOpen = false;
+    this.page = page;
+    this.query = this.category = this.methodFilter = this.filterDate = '';
+    this.stockFilter = filter;
+    this.limit = 50;
+    this.buffer = '';
+    this.resetBuyer();
+    window.scrollTo(0, 0);
+    if (location.hash !== '#' + page) location.hash = page;
+    document.title = this.title + ' · Point';
+    if (page === 'vender') this.focusScan();
+  }
+  focusScan() {
+    if (innerWidth > 800) setTimeout(() => this.scanner?.nativeElement.focus(), 0);
+  }
+  open(modal: string) {
+    this.sharing = false;
+    this.error = '';
+    this.modal = modal;
+    this.name = this.phone = this.reason = '';
+    this.qty = 1;
+    this.mode = 'Entrada';
+    this.cash = 0;
+    this.destination = this.state.active === 0 ? 1 : 0;
+    this.dialog.nativeElement.showModal();
+    if (modal !== 'Cobrar venta' || matchMedia('(pointer: fine)').matches)
+      setTimeout(() => this.dialog.nativeElement.querySelector<HTMLElement>('[data-focus]')?.focus());
+  }
+  close() {
+    this.cancelPayment();
+    this.cancelLookup();
+    this.phone = '';
+    this.enteringPhone = false;
+    if (
+      this.resumePayment &&
+      ['Point Wallet', 'Crear Point Wallet', 'Cartel de registro'].includes(this.modal)
+    ) {
+      this.resumePayment = false;
+      this.open('Cobrar venta');
+      return;
+    }
+    this.resumePayment = false;
+    this.modal = this.error = '';
+    this.dialog?.nativeElement.close();
+    if (this.page === 'vender') this.focusScan();
+  }
+  toast(text: string) {
+    this.notice = text;
+    clearTimeout(this.timeout);
+    this.timeout = window.setTimeout(() => {
+      this.notice = '';
+      this.cd.markForCheck();
+    }, 3200);
+  }
+  done(message: string, detail?: string) {
+    logEvent(
+      this.state,
+      message,
+      detail ?? (this.modal.includes('producto') ? this.product.name : this.name || this.box.name),
+    );
+    if (!this.commit()) return;
+    this.close();
+    this.toast(message);
+  }
+  switchBranch(i: number) {
+    if (!this.registerCurrent()) {
+      this.error = 'Actualiza la caja antes de cambiar de sucursal.';
+      return;
+    }
+    this.state.active = i;
+    this.state.till = 0;
+    this.load();
+    this.go(this.page);
+  }
+  switchBox(i: number) {
+    if (!this.registerCurrent()) {
+      this.error = 'Actualiza la página antes de cambiar de caja.';
+      return;
+    }
+    this.state.till = i;
+    this.priceCart();
+    this.resetBuyer();
+    this.done(this.box.name + ' seleccionada');
+  }
+  @HostListener('window:keydown', ['$event']) key(e: KeyboardEvent) {
+    if (this.modal || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey)
+      return;
+    if (e.key === 'F2') {
+      e.preventDefault();
+      this.go('vender');
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (this.choosing) {
+        this.choose(false);
+        return;
+      }
+      this.drawer = this.cartOpen = false;
+      return;
+    }
+    if (this.page !== 'vender' || this.choosing) return;
+    if (e.key === 'F3') {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (this.cart.length) this.pause();
+      else if (this.shop.paused?.length) this.open('Ventas pausadas');
+      return;
+    }
+    if (e.key === 'F4') {
+      e.preventDefault();
+      if (this.cart.length) this.pay();
+      return;
+    }
+    if (e.target === this.scanner?.nativeElement) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        // A second scan can arrive before Angular renders the empty field.
+        const input = this.scanner!.nativeElement;
+        const code = input.value;
+        input.value = '';
+        this.scan(code);
+      }
+      return;
+    }
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    if (e.timeStamp - this.lastKey > 180) this.buffer = '';
+    this.lastKey = e.timeStamp;
+    if (e.key === 'Enter' && this.buffer) {
+      e.preventDefault();
+      this.scan(this.buffer);
+      this.buffer = '';
+    } else if (e.key.length === 1) this.buffer += e.key;
+  }
+  lookupCode(value: string) {
+    return this.matchCode(this.products, value);
+  }
+  matchCode(products: Product[], value: string) {
+    const code = value.trim();
+    const alternate = /^0[0-9]{12}$/.test(code)
+      ? code.slice(1)
+      : /^[0-9]{12}$/.test(code)
+        ? '0' + code
+        : '';
+    return products.find((p) => p.code === code) ?? products.find((p) => p.code === alternate);
+  }
+  scan(value: string) {
+    if (isWalletCode(value)) {
+      this.query = '';
+      void this.findWallet(value);
+      return;
+    }
+    if (isReceiptCode(value)) {
+      this.query = '';
+      this.lookupReturn(value);
+      return;
+    }
+    const p =
+      this.lookupCode(value) ??
+      (value.trim() && this.query === value && /[^0-9]/.test(value) && this.items.length === 1
+        ? this.items[0]
+        : null);
+    if (p) this.add(p);
+    else this.toast('No se encontró el código. Verifica el producto.');
+    this.query = '';
+    this.category = '';
+    if (this.scanner && innerWidth > 800) this.scanner.nativeElement.focus();
+  }
+  find(id: number) {
+    return this.shop.products.find((p) => p.id === id)!;
+  }
+  add(p: Product) {
+    if (this.choosing) return false;
+    const item = this.cart.find((l) => l.id === p.id);
+    if ((item?.qty ?? 0) >= available(this.shop, p)) {
+      this.toast('No quedan más unidades de ' + p.name);
+      return false;
+    }
+    this.cartVersion++;
+    if (item) this.cart[this.cart.indexOf(item)] = priced(this.shop, p, item.qty + 1);
+    else this.cart.unshift(priced(this.shop, p));
+    return true;
+  }
+  remove(l: Line) {
+    this.subtract(new Map([[l.id, l.qty]]));
+  }
+  minus(l: Line) {
+    this.subtract(new Map([[l.id, 1]]));
+  }
+  choose(on: boolean) {
+    this.choosing = on;
+    this.picked.clear();
+  }
+  toggleItem(id: number) {
+    if (this.picked.has(id)) this.picked.delete(id);
+    else this.picked.add(id);
+  }
+  removePicked() {
+    this.subtract(new Map(this.cart.filter((l) => this.picked.has(l.id)).map((l) => [l.id, l.qty])));
+    this.choose(false);
+    this.focusScan();
+  }
+  private subtract(changes: Map<number, number>) {
+    for (let i = this.cart.length - 1; i >= 0; i--) {
+      const l = this.cart[i];
+      l.qty -= changes.get(l.id) ?? 0;
+      if (!l.qty) this.cart.splice(i, 1);
+      else this.cart[i] = priced(this.shop, this.find(l.id), l.qty);
+    }
+    if (!this.cart.length) this.resetBuyer();
+    this.cartVersion++;
+  }
+  discard?: Paused;
+  pause() {
+    if (!this.cart.length || this.choosing || this.modal) return;
+    if (!this.registerCurrent()) return this.toast('Actualiza la caja. Hay cambios en otra ventana.');
+    const ticket = hold(this.shop, this.box, this.cart, this.wallet);
+    logEvent(this.state, 'Venta pausada', 'P' + ticket.id + ' · ' + money(this.total));
+    if (!this.commit()) return;
+    this.cart.length = 0;
+    this.cartOpen = false;
+    this.cartVersion++;
+    this.query = this.category = '';
+    this.resetBuyer();
+    this.toast('Venta P' + ticket.id + ' pausada');
+    this.focusScan();
+  }
+  takePaused(ticket: Paused, discard = false) {
+    const list = this.shop.paused;
+    if (!list?.includes(ticket) || !this.registerCurrent()) {
+      this.error = 'La lista cambió. Actualiza la caja.';
+      return;
+    }
+    if (!discard && !this.cart.length && this.wallet) {
+      this.error = 'Quita la Wallet del ticket vacío antes de reanudar otra venta.';
+      return;
+    }
+    const { lines } = inspectHold(this.shop, ticket);
+    if (!discard && !lines.length) return;
+    list.splice(list.indexOf(ticket), 1);
+    logEvent(this.state, discard ? 'Venta descartada' : 'Venta reanudada', 'P' + ticket.id);
+    const swapped =
+      !discard && this.cart.length ? hold(this.shop, this.box, this.cart, this.wallet) : null;
+    if (!this.commit()) {
+      this.error = 'No se guardó el cambio. Libera espacio en el dispositivo.';
+      return;
+    }
+    if (!discard) {
+      this.resetBuyer();
+      this.wallet = ticket.wallet;
+      this.cart.splice(0, this.cart.length, ...lines);
+      this.cartVersion++;
+      this.choose(false);
+      this.query = this.category = '';
+      this.cartOpen = true;
+    }
+    this.close();
+    this.toast(
+      discard
+        ? 'Venta descartada'
+        : 'Venta P' + ticket.id + ' reanudada' + (swapped ? ' · P' + swapped.id + ' en pausa' : ''),
+    );
+  }
+  cancelPayment() {
+    this.payment.stage = 'edit';
+    this.payment.index = 0;
+  }
+  startPayment() {
+    const draft = this.payment;
+    if (draft.stage === 'waiting' || !draft.ready || draft.total !== this.total) return;
+    if (!draft.current) return this.completePayment();
+    draft.stage = 'waiting';
+    this.dialog.nativeElement.scrollTop = 0;
+  }
+  respond(ok: boolean) {
+    const draft = this.payment;
+    if (draft.stage !== 'waiting' || this.modal !== 'Cobrar venta') return;
+    if (!ok) {
+      draft.stage = 'rejected';
+      return;
+    }
+    draft.index++;
+    draft.stage = 'edit';
+    this.startPayment();
+  }
+  private completePayment() {
+    const draft = this.payment;
+    this.cancelPayment();
+    try {
+      if (!this.registerCurrent()) throw Error('Hay cambios en otra ventana. Actualiza la caja.');
+      const sale = checkout(this.shop, this.box, this.cart, draft.method, draft.received, draft.applied);
+      if (draft.channels.length) sale.paymentRef = draft.reference;
+      if (this.wallet) sale.wallet = this.wallet;
+      logEvent(
+        this.state,
+        'Venta',
+        '#' +
+          sale.id +
+          ' · ' +
+          sale.method +
+          ' · ' +
+          money(sale.total) +
+          (savings(sale.lines) ? ' · Descuento ' + money(savings(sale.lines)) : ''),
+      );
+      if (!this.commit()) throw Error('No se guardó la venta. Libera espacio y vuelve a intentarlo.');
+      this.cartVersion++;
+      this.cart.length = 0;
+      this.cartOpen = false;
+      this.resetBuyer();
+      this.sendToWallet(sale);
+      this.ticket(sale);
+    } catch (e) {
+      this.error = (e as Error).message;
+    }
+  }
+  pay() {
+    if (this.walletBusy) {
+      this.toast('Buscando Point Wallet…');
+      return;
+    }
+    if (!this.box.open) {
+      if (!this.can('cajas')) {
+        this.toast('Selecciona una caja abierta o pide al encargado que la abra.');
+        return;
+      }
+      this.till = this.box;
+      this.open('Caja cerrada');
+      return;
+    }
+    this.priceCart();
+    if (this.cart.some((l) => l.qty > available(this.shop, this.find(l.id)))) {
+      this.toast('Revisa las cantidades. Hay unidades agotadas o vencidas.');
+      return;
+    }
+    this.payment = new PaymentDraft(this.total);
+    this.enteringPhone = false;
+    this.open('Cobrar venta');
+  }
+  ticket(s: Sale) {
+    this.selected = s;
+    this.open('Ticket #' + s.id);
+  }
+  share(s: Sale) {
+    if (!s.ref) {
+      if (localStorage.getItem(KEY) !== this.savedSnapshot) {
+        this.error = 'La caja cambió. Actualiza la página para obtener la compra actual.';
+        return;
+      }
+      assignReference(this.shop, s);
+      this.save();
+    }
+    if (this.storageError) {
+      this.error = 'No se pudo guardar el ticket en este equipo.';
+      return;
+    }
+    this.sharing = true;
+    this.dialog.nativeElement.scrollTop = 0;
+  }
+  lookupReturn(value: string): ScanResult {
+    const code = value.trim().toUpperCase();
+    const sale = this.history.find((s) => s.ref === code);
+    if (!sale) {
+      const message = 'Ticket no encontrado. Revisa la sucursal y el equipo donde se cobró.';
+      if (this.modal) this.error = message;
+      else this.toast(message);
+      this.cd.markForCheck();
+      return { ok: false, message };
+    }
+    this.startReturn(sale);
+    this.cd.markForCheck();
+    return {
+      ok: true,
+      message: sale.returned
+        ? sale.refunds?.some((r) => r.replacement)
+          ? 'Cambio registrado. Consulta el ticket nuevo en la caja.'
+          : 'Este ticket ya se devolvió.'
+        : 'Ticket #' + sale.id + ' · Continúa en la caja.',
+    };
+  }
+  startReturn(s: Sale) {
+    // A linked scanner can reopen the same receipt before the previous dialog is unmounted.
+    this.panel?.reset();
+    this.selected = s;
+    this.success = undefined;
+    this.open(!s.returned && !this.canRefund ? 'Autorización de devolución' : 'Devolución');
+    this.dialog.nativeElement.scrollTop = 0;
+  }
+  confirmRefund({ picked, next }: { picked: Map<number, number>; next?: Line[] }) {
+    if (this.success || !this.selected || this.modal !== 'Devolución') return;
+    this.error = '';
+    try {
+      if (localStorage.getItem(KEY) !== this.savedSnapshot)
+        throw Error('Hay cambios en otra ventana. Actualiza la caja y vuelve a escanear.');
+      const sale = this.selected;
+      if (!this.canRefund) throw Error('La devolución requiere una autorización vigente.');
+      const event = next
+        ? exchange(this.shop, sale, this.box, picked, next)
+        : refund(this.shop, sale, this.box, picked);
+      if (this.me.role === 'Cajero') approvalFor(this.state, sale.id)!.status = 'Usada';
+      logEvent(
+        this.state,
+        next ? 'Cambio' : 'Devolución',
+        'Ticket #' +
+          sale.id +
+          ' · ' +
+          money(event.total) +
+          (event.replacement ? ' → #' + event.replacement : ''),
+      );
+      this.save();
+      if (this.storageError) {
+        this.state = JSON.parse(this.savedSnapshot);
+        this.fixtures = sampleSales(this.shop, this.state.anchor);
+        this.history = [...this.shop.sales, ...this.fixtures];
+        this.selected = this.history.find((s) => s.id === sale.id);
+        this.refresh(this.days);
+        throw Error('No se pudo guardar la devolución. Libera espacio y vuelve a intentarlo.');
+      }
+      this.sendToWallet(sale);
+      if (event.replacement) this.sendToWallet(this.shop.sales[0]);
+      this.success = event;
+      this.dialog.nativeElement.scrollTop = 0;
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : 'No se pudo registrar la devolución.';
+    }
+  }
+  edit(p?: Product) {
+    this.product = p ? { ...p, cost: p.cost / 100, price: p.price / 100 } : blank();
+    this.open(p ? 'Editar producto' : 'Nuevo producto');
+  }
+  adjust(p: Product) {
+    this.product = p;
+    this.open('Ajustar stock');
+  }
+  toggle(box: Till) {
+    this.till = box;
+    this.open(box.open ? 'Cerrar caja' : 'Abrir caja');
+  }
+  private saveProduct() {
+    const p = { ...this.product };
+    p.name = p.name.trim();
+    p.category = p.category.trim();
+    p.code = p.code.trim();
+    if (!p.name || !p.category || !p.code) throw Error('Completa los datos del producto');
+    if (
+      this.matchCode(
+        this.shop.products.filter((other) => other.id !== p.id),
+        p.code,
+      )
+    )
+      throw Error('Este código ya está registrado. Revisa también los productos archivados.');
+    p.cost = cents(p.cost);
+    p.price = cents(p.price);
+    if (p.id) {
+      Object.assign(this.find(p.id), p);
+      for (const [key, cart] of Object.entries(this.carts))
+        if (key.startsWith(this.state.active + '-')) {
+          const item = cart.find((l) => l.id === p.id);
+          if (item) cart[cart.indexOf(item)] = priced(this.shop, p, item.qty);
+        }
+    } else {
+      p.id = this.shop.products.length + 1;
+      this.shop.products.unshift(p);
+      if (p.stock)
+        this.shop.changes.unshift({
+          at: Date.now(),
+          name: p.name,
+          qty: p.stock,
+          reason: 'Stock inicial',
+        });
+    }
+    this.query = this.category = this.stockFilter = '';
+    this.done('Producto guardado');
+  }
+  private move() {
+    const p = this.product;
+    const delta =
+      this.mode === 'Conteo' ? this.qty - p.stock : this.mode === 'Entrada' ? this.qty : -this.qty;
+    if (!delta) throw Error('La cantidad coincide con el stock actual');
+    if (delta < 0 && -delta > untracked(this.shop, p))
+      throw Error('Solo puedes retirar unidades sin lote. Registra pérdidas en Lotes y mermas.');
+    let note = this.mode;
+    if (this.mode === 'Traspaso') {
+      if (this.qty > p.stock) throw Error('No hay suficientes unidades');
+      const target = this.state.branches[this.destination];
+      let other = target.products.find((x) => x.code === p.code);
+      if (!other) {
+        other = { ...p, stock: 0, id: target.products.length + 1 };
+        target.products.unshift(other);
+      }
+      other.archived = false;
+      change(target, other, this.qty, 'Desde ' + this.shop.name);
+      note = 'Hacia ' + target.name;
+    }
+    change(this.shop, p, delta, note + (this.reason.trim() ? ' · ' + this.reason.trim() : ''));
+    this.done(
+      'Existencias actualizadas',
+      p.name + ' · ' + note + ' · ' + (delta > 0 ? '+' : '') + delta + ' uds.',
+    );
+  }
+  submit() {
+    this.error = '';
+    try {
+      const name = this.name.trim();
+      if (!this.registerCurrent()) throw Error('Hay cambios en otra ventana. Actualiza la caja.');
+      if (this.modal.startsWith('Apartado A')) {
+        this.collect(false);
+        return;
+      }
+      switch (this.modal) {
+        case 'Nuevo apartado':
+          this.createReservation();
+          break;
+        case 'Cancelar apartado':
+          this.collect(true);
+          break;
+        case 'Cobrar venta': {
+          if (this.walletBusy) return;
+          if (this.walletOffline && this.enteringPhone)
+            throw Error('Wallet sin conexión. Reintenta o pulsa Omitir.');
+          const raw = this.enteringPhone ? this.phone.trim() : '';
+          if (raw && phoneKey(raw))
+            throw Error('No se encontró una Wallet. Revisa el número o pulsa Omitir.');
+          if (raw && !phoneKey(raw))
+            throw Error('Revisa el celular o pulsa Omitir para cobrar sin cliente.');
+          if (localStorage.getItem(KEY) !== this.savedSnapshot)
+            throw Error('Hay cambios en otra ventana. Actualiza la caja.');
+          this.startPayment();
+          break;
+        }
+        case 'Descartar venta':
+          if (this.discard) this.takePaused(this.discard, true);
+          break;
+        case 'Vaciar ticket':
+          logEvent(this.state, 'Ticket vaciado', this.units + ' uds. · ' + money(this.total));
+          if (!this.commit()) return;
+          this.resetBuyer();
+          this.cartVersion++;
+          this.choose(false);
+          this.cart.length = 0;
+          this.cartOpen = false;
+          this.close();
+          break;
+        case 'Editar producto':
+        case 'Nuevo producto':
+          this.saveProduct();
+          break;
+        case 'Archivar producto':
+          if (
+            this.product.stock ||
+            this.activeReservations.some((r) => r.lines.some((l) => l.id === this.product.id)) ||
+            Object.entries(this.carts).some(
+              ([key, c]) =>
+                key.startsWith(this.state.active + '-') && c.some((l) => l.id === this.product.id),
+            )
+          )
+            throw Error('Deja el stock en cero y retira el producto de los tickets abiertos.');
+          this.find(this.product.id).archived = true;
+          this.done('Producto archivado');
+          break;
+        case 'Ajustar stock':
+          this.move();
+          break;
+        case 'Nueva sucursal':
+          if (!name || this.state.branches.some((b) => normalized(b.name) === normalized(name)))
+            throw Error('Escribe un nombre nuevo');
+          this.state.branches.push(branch(name));
+          this.done('Sucursal creada');
+          break;
+        case 'Nueva caja':
+          if (!name || this.shop.boxes.some((b) => normalized(b.name) === normalized(name)))
+            throw Error('Escribe un nombre nuevo');
+          this.shop.boxes.push({ name, open: false, float: 0, cash: 0 });
+          this.done('Caja creada');
+          break;
+        case 'Cerrar caja': {
+          const b = this.till;
+          this.shop.cuts.unshift({
+            at: Date.now(),
+            name: b.name,
+            expected: b.cash + b.float,
+            count: cents(this.cash),
+          });
+          b.open = false;
+          b.cash = b.float = 0;
+          this.done('Cierre registrado', b.name + ' · Conteo ' + money(cents(this.cash)));
+          break;
+        }
+        case 'Abrir caja':
+        case 'Caja cerrada':
+          this.till.open = true;
+          this.till.float = cents(this.cash);
+          this.state.till = this.shop.boxes.indexOf(this.till);
+          this.done('Caja abierta', this.till.name + ' · Fondo ' + money(this.till.float));
+          break;
+        case 'Restablecer demo':
+          localStorage.removeItem(KEY);
+          location.href = location.pathname;
+          break;
+      }
+    } catch (e) {
+      this.error = (e as Error).message;
+    }
+  }
+  exportCsv() {
+    const inventory = this.page === 'inventario';
+    const rows = inventory
+      ? [
+          ['Código', 'Producto', 'Categoría', 'Costo', 'Precio', 'Stock', 'Mínimo'],
+          ...this.items.map((p) => [
+            p.code,
+            p.name,
+            p.category,
+            p.cost / 100,
+            p.price / 100,
+            p.stock,
+            p.min,
+          ]),
+        ]
+      : [
+          [
+            'Ticket',
+            'Fecha',
+            'Caja',
+            'Medio',
+            'Total original',
+            'Devuelto',
+            'Neto',
+            'Estado',
+            ...methods.map((m) => m + ' neto'),
+          ],
+          ...this.tickets.map((s) => [
+            s.id,
+            new Date(s.at).toLocaleString('es-MX'),
+            s.box,
+            s.method,
+            s.total / 100,
+            credited(s) / 100,
+            (s.total - credited(s)) / 100,
+            saleStatus(s),
+            ...methods.map((m) => netPayments(s)[m] / 100),
+          ]),
+        ];
+    const csv = rows
+      .map((row) =>
+        row
+          .map(
+            (v) =>
+              '"' +
+              String(v)
+                .replace(/^[=+@\-\t\r]/, "'$&")
+                .replaceAll('"', '""') +
+              '"',
+          )
+          .join(','),
+      )
+      .join('\r\n');
+    const a = document.createElement('a');
+    a.download = this.page + '.csv';
+    a.href = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv' }));
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+}

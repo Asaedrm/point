@@ -1,0 +1,464 @@
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:printing/printing.dart';
+
+import 'business.dart';
+import 'team.dart';
+import 'invoice.dart';
+import 'stock_tools.dart';
+import 'store.dart';
+import 'theme.dart';
+
+part 'purchases.dart';
+part 'team_views.dart';
+part 'invoice_views.dart';
+part 'reconciliation.dart';
+
+const _gap = SizedBox(height: 16);
+const _subtle = TextStyle(color: muted, fontSize: 14);
+
+Future<T?> _sheet<T>(
+  BuildContext context,
+  List<Widget> Function(BuildContext) content,
+) => showModalBottomSheet<T>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  showDragHandle: true,
+  builder: (ctx) => SingleChildScrollView(
+    padding: EdgeInsets.fromLTRB(
+      20,
+      0,
+      20,
+      MediaQuery.viewInsetsOf(ctx).bottom +
+          MediaQuery.paddingOf(ctx).bottom +
+          24,
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: content(ctx),
+    ),
+  ),
+);
+
+Widget _panel(List<Widget> children) => Material(
+  color: Colors.white,
+  borderRadius: BorderRadius.circular(16),
+  child: Padding(
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  ),
+);
+
+Widget _item(String title, String value, {Color color = ink}) => Padding(
+  padding: const EdgeInsets.symmetric(vertical: 4),
+  child: Wrap(
+    spacing: 8,
+    alignment: WrapAlignment.spaceBetween,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(title, style: _subtle),
+      Text(value, style: bold(16, color)),
+    ],
+  ),
+);
+
+String? _required(String? v) =>
+    v == null || v.trim().isEmpty ? 'Campo obligatorio' : null;
+String? _amountError(String? raw) {
+  final v = raw?.trim() ?? '';
+  return RegExp(r'^\d{1,8}([.,]\d{1,2})?$').hasMatch(v) && asCents(v) > 0
+      ? null
+      : 'Importe mayor a cero';
+}
+
+void _notify(BuildContext context, String message) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+}
+
+class BusinessMenu extends StatelessWidget {
+  final Store db;
+  final VoidCallback save;
+  const BusinessMenu(this.db, {super.key, required this.save});
+  @override
+  Widget build(BuildContext context) {
+    final pending = db.canManage
+        ? db.orders.where((o) => o['status'] == 'Pendiente').length
+        : 0;
+    final requests = db.isOwner
+        ? db.approvals.where((r) => r['status'] == 'Pendiente').length
+        : 0;
+    Widget entry(IconData icon, String title, String subtitle, Widget page) =>
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 4,
+          ),
+          leading: Icon(icon, color: blue),
+          title: Text(title, style: bold(16)),
+          subtitle: Text(subtitle, style: _subtle),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => page),
+          ),
+        );
+    Widget section(String name, List<Widget> list) => Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(name, style: bold(16)),
+          const SizedBox(height: 8),
+          Material(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (final (i, item) in list.indexed) ...[
+                  if (i != 0) const Divider(height: 1, indent: 56),
+                  item,
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Mi negocio', style: bold(25)),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(db.actor, style: bold(16)),
+          subtitle: Text('${db.role} · Perfil demo', style: _subtle),
+          trailing: TextButton(
+            onPressed: () => _chooseOperator(context, db, save),
+            child: const Text('Cambiar operador'),
+          ),
+        ),
+        if (db.isOwner)
+          section('Dirección', [
+            entry(
+              Icons.store_mall_directory_outlined,
+              'Modo propietario',
+              requests > 0 ? '$requests por autorizar' : 'Todas las sucursales',
+              _OwnerPage(db, save),
+            ),
+            entry(
+              Icons.people_outline,
+              'Equipo y permisos',
+              '${db.team.where((e) => e['active']).length} perfiles activos',
+              _TeamPage(db, save),
+            ),
+            entry(
+              Icons.history,
+              'Auditoría',
+              'Revisar movimientos',
+              _AuditPage(db),
+            ),
+          ]),
+        section('Operación', [
+          entry(
+            Icons.bookmark_border,
+            'Apartados',
+            '${db.openLayaways.length} activos',
+            LayawaysPage(db, save: save),
+          ),
+          entry(
+            Icons.description_outlined,
+            'Facturación',
+            '${db.invoices.length} emitidas · Demo',
+            _BillingPage(db, save),
+          ),
+          if (db.canManage) ...[
+            entry(
+              Icons.sell_outlined,
+              'Promociones',
+              '${db.activePromotions.length} activas',
+              PromotionsPage(db, save: save),
+            ),
+            entry(
+              Icons.local_shipping_outlined,
+              'Compras y proveedores',
+              pending == 1
+                  ? '1 pedido pendiente'
+                  : '$pending pedidos pendientes',
+              _Purchases(db, save),
+            ),
+            entry(
+              Icons.event_available_outlined,
+              'Lotes y mermas',
+              '${db.expiringLots.length} alertas de caducidad',
+              LotsPage(db, save: save),
+            ),
+          ],
+        ]),
+        if (db.canManage)
+          section('Finanzas', [
+            entry(
+              Icons.trending_up,
+              'Gastos y rentabilidad',
+              'Utilidad de hoy · ${money(db.profit().net)}',
+              _Finances(db, save),
+            ),
+            entry(
+              Icons.fact_check_outlined,
+              'Conciliación de pagos',
+              'Revisar por día y caja',
+              _Reconcile(db, save),
+            ),
+          ]),
+        const Text(
+          'Point · Datos de prueba en MXN',
+          style: _subtle,
+          textAlign: TextAlign.center,
+        ),
+      ],
+    );
+  }
+}
+
+class _Legend extends StatelessWidget {
+  final String name;
+  final Color color;
+  const _Legend(this.name, this.color);
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ColoredBox(color: color, child: const SizedBox.square(dimension: 9)),
+      const SizedBox(width: 5),
+      Text(name, style: const TextStyle(color: muted, fontSize: 12)),
+    ],
+  );
+}
+
+class _Finances extends StatefulWidget {
+  final Store db;
+  final VoidCallback save;
+  const _Finances(this.db, this.save);
+  @override
+  State<_Finances> createState() => _FinancesState();
+}
+
+class _FinancesState extends State<_Finances> {
+  bool month = false;
+
+  Future<void> add() async {
+    final key = GlobalKey<FormState>();
+    var category = expenseCategories.first, concept = '';
+    var amount = 0;
+    final confirmed = await _sheet<bool>(
+      context,
+      (ctx) => [
+        Text('Nuevo gasto', style: bold(22)),
+        _gap,
+        Form(
+          key: key,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                decoration: const InputDecoration(labelText: 'Concepto'),
+                textCapitalization: TextCapitalization.sentences,
+                maxLength: 100,
+                textInputAction: TextInputAction.next,
+                validator: _required,
+                onSaved: (v) => concept = v!,
+              ),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: category,
+                decoration: const InputDecoration(labelText: 'Categoría'),
+                items: [
+                  for (final c in expenseCategories)
+                    DropdownMenuItem(value: c, child: Text(c)),
+                ],
+                onChanged: (v) => category = v!,
+              ),
+              _gap,
+              TextFormField(
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Importe',
+                  prefixText: r'$ ',
+                ),
+                validator: _amountError,
+                onSaved: (v) => amount = asCents(v!),
+              ),
+              _gap,
+              const Text(
+                'Se registra hoy como gasto operativo de la sucursal. No modifica el efectivo en caja.',
+                style: _subtle,
+              ),
+              _gap,
+              FilledButton(
+                onPressed: () {
+                  if (!key.currentState!.validate()) return;
+                  key.currentState!.save();
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('Guardar gasto'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => widget.db.addExpense(category, concept, amount));
+    widget.save();
+    _notify(context, 'Gasto registrado');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profit = widget.db.profit(month: month);
+    final net = profit.net;
+    final margin = profit.sales > 0 ? 100 * net / profit.sales : null;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Gastos y rentabilidad')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('Hoy')),
+                ButtonSegment(value: true, label: Text('Este mes')),
+              ],
+              selected: {month},
+              onSelectionChanged: (s) => setState(() => month = s.first),
+            ),
+            _gap,
+            _panel([
+              const Text('Utilidad estimada', style: _subtle),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    money(net),
+                    style: bold(32, net < 0 ? orange : ink),
+                  ),
+                ),
+              ),
+              if (margin != null)
+                Text(
+                  'Margen operativo de ${margin.toStringAsFixed(1)} %',
+                  style: _subtle,
+                ),
+              if (profit.sales > 0 && net >= 0) ...[
+                const SizedBox(height: 16),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: SizedBox(
+                    height: 10,
+                    child: Row(
+                      children: [
+                        if (net > 0)
+                          Expanded(
+                            flex: net,
+                            child: const ColoredBox(
+                              color: blue,
+                              child: SizedBox.expand(),
+                            ),
+                          ),
+                        if (profit.costs > 0)
+                          Expanded(
+                            flex: profit.costs,
+                            child: const ColoredBox(
+                              color: Color(0xffa7c0ff),
+                              child: SizedBox.expand(),
+                            ),
+                          ),
+                        if (profit.shrinkage > 0)
+                          Expanded(
+                            flex: profit.shrinkage,
+                            child: const ColoredBox(
+                              color: Color(0xffcc635a),
+                              child: SizedBox.expand(),
+                            ),
+                          ),
+                        if (profit.spent > 0)
+                          Expanded(
+                            flex: profit.spent,
+                            child: const ColoredBox(
+                              color: Color(0xfff5ad4f),
+                              child: SizedBox.expand(),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 12,
+                  children: [
+                    const _Legend('Utilidad', blue),
+                    const _Legend('Costo', Color(0xffa7c0ff)),
+                    if (profit.shrinkage > 0)
+                      const _Legend('Mermas', Color(0xffcc635a)),
+                    const _Legend('Gastos', Color(0xfff5ad4f)),
+                  ],
+                ),
+              ],
+              const Divider(height: 28),
+              _item('Ventas netas', money(profit.sales)),
+              _item('Costo de lo vendido', money(-profit.costs)),
+              if (profit.shrinkage > 0)
+                _item('Mermas', money(-profit.shrinkage)),
+              _item('Gastos operativos', money(-profit.spent)),
+            ]),
+            const SizedBox(height: 8),
+            const Text(
+              'Se descuentan las devoluciones de las ventas del periodo. Las compras se reflejan al vender los productos.',
+              style: _subtle,
+            ),
+            _gap,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('Gastos (${profit.expenses.length})', style: bold(19)),
+                TextButton.icon(
+                  onPressed: add,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Nuevo gasto'),
+                ),
+              ],
+            ),
+            if (profit.expenses.isEmpty)
+              const Text('Sin gastos en este periodo.', style: _subtle)
+            else
+              _panel([
+                for (final (i, exp) in profit.expenses.indexed) ...[
+                  if (i > 0) const Divider(height: 24),
+                  _item(exp['concept'], money(exp['total'])),
+                  Text(
+                    "${exp['category']} · ${date(exp['at'])}",
+                    style: _subtle,
+                  ),
+                ],
+              ]),
+          ],
+        ),
+      ),
+    );
+  }
+}

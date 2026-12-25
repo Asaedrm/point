@@ -1,0 +1,105 @@
+import { validPayments } from './payments';
+import { strToU8, strFromU8, zlibSync, unzlibSync } from 'fflate';
+import type { Receipt } from './ticket-pdf';
+import { makePdf, pdfUrl, sum, price } from './ticket-pdf';
+
+// The fragment stays in the buyer's browser. The static server receives no sale data.
+export function encodeTicket(receipt: Receipt) {
+  const { printedName: _, ...anonymous } = receipt;
+  const bytes = zlibSync(strToU8(JSON.stringify(anonymous)));
+  if (bytes.length > 1650) throw Error('Este ticket supera el tamaño del QR web. Descarga el PDF.');
+  return (
+    '#ticket/' +
+    btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '')
+  );
+}
+export function decodeTicket(hash: string): Receipt {
+  if (!/^#ticket\/[\w-]{1,2200}$/.test(hash)) throw Error();
+  const raw = atob(hash.slice(8).replace(/-/g, '+').replace(/_/g, '/'));
+  const decoded = unzlibSync(
+    Uint8Array.from(raw, (c) => c.charCodeAt(0)),
+    { out: new Uint8Array(65536) },
+  );
+  const r: Receipt = JSON.parse(strFromU8(decoded));
+  const integer = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  const text = (s: string) => typeof s === 'string' && s.length <= 100;
+  if (
+    !integer(r.number) ||
+    (r.printedName !== undefined && !text(r.printedName)) ||
+    (r.ref !== undefined && (typeof r.ref !== 'string' || !/^PT1[A-F0-9]{32}$/.test(r.ref))) ||
+    (r.credited !== undefined && !integer(r.credited)) ||
+    (r.exchangeOf !== undefined && (!integer(r.exchangeOf) || !integer(r.allowance!))) ||
+    !integer(r.received) ||
+    typeof r.paid !== 'boolean' ||
+    ![r.branch, r.box, r.date, r.method].every(text) ||
+    !Array.isArray(r.items) ||
+    !r.items.length ||
+    r.items.length > 500 ||
+    !r.items.every(
+      (l) =>
+        Array.isArray(l) && l.length === 3 && text(l[0]) && integer(l[1]) && l[1] > 0 && integer(l[2]),
+    ) ||
+    !integer(sum(r)) ||
+    (r.savings !== undefined && !integer(r.savings)) ||
+    ((r.layawayId !== undefined || r.deposit !== undefined) &&
+      (!integer(r.layawayId!) ||
+        !r.layawayId ||
+        !integer(r.deposit!) ||
+        !r.deposit ||
+        r.deposit >= sum(r))) ||
+    (r.payments !== undefined && !validPayments(r.payments, sum(r))) ||
+    sum(r) > r.received
+  )
+    throw Error();
+  delete r.printedName;
+  return r;
+}
+export async function displayReceipt() {
+  document.title = 'Point · Ticket digital';
+  const surface = document.createElement('section');
+  surface.style.cssText =
+    'background:white;padding:32px 24px;margin:10vh auto;max-width:360px;font:16px/1.55 system-ui;color:#182137;text-align:center;border:1px solid #dce2ec;border-radius:16px';
+  document.body.style.background = '#f5f7fc';
+  document.body.replaceChildren(surface);
+  surface.textContent = 'Preparando tu ticket…';
+  try {
+    const r = decodeTicket(location.hash);
+    const data = await makePdf(r);
+    surface.replaceChildren();
+    function label(s: string, style = '') {
+      const el = document.createElement('div');
+      el.textContent = s;
+      el.style.cssText = style;
+      surface.append(el);
+    }
+    label('Point', 'color:#2859eb;font-weight:bold;font-size:28px');
+    label('Ticket #' + r.number + ' · ' + r.branch, 'margin-top:20px;overflow-wrap:anywhere');
+    label(r.date, 'font-size:14px;color:#59687e');
+    label(price(sum(r)) + ' MXN', 'font-weight:bold;font-size:26px;margin:16px 0');
+    if (r.savings) label('Ahorraste ' + price(r.savings));
+    if (r.layawayId && r.deposit)
+      label(
+        'Apartado A' +
+          r.layawayId +
+          ' · Abonos ' +
+          price(r.deposit) +
+          ' · Liquidación ' +
+          price(sum(r) - r.deposit),
+      );
+    if (r.paid && r.credited) label('Devuelto · ' + price(r.credited));
+    if (!r.paid) label('Devuelto');
+    const link = document.createElement('a');
+    link.href = pdfUrl(data);
+    link.download = 'ticket-' + r.number + '.pdf';
+    link.textContent = 'Descargar PDF';
+    link.style.cssText =
+      'display:block;background:#2859eb;color:white;font-weight:600;text-decoration:none;border-radius:12px;padding:14px;margin:20px 0';
+    surface.append(link);
+    label('Comprobante de demostración', 'color:#59687e;font-size:13px');
+  } catch {
+    surface.textContent = 'No se pudo abrir el ticket. Solicita un nuevo QR en la caja.';
+  }
+}

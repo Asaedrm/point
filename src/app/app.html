@@ -1,0 +1,1463 @@
+<div class="shell" [class.compact]="compact" [class.drawer]="drawer">
+  @if (drawer) {
+    <button class="scrim" aria-label="Cerrar menú" (click)="drawer = false"></button>
+  }
+  <aside>
+    <a class="brand" href="#inicio" (click)="go('inicio')"><img src="point.svg" alt="" />Point</a>
+    <nav aria-label="Principal">
+      @for (p of pages; track p[0]; let i = $index) {
+        @if (p[3] || !i) {
+          <div class="group">{{ p[3] || 'Operación' }}</div>
+        }
+        <a
+          [href]="'#' + p[0]"
+          (click)="go(p[0])"
+          [class.selected]="page === p[0]"
+          [class.bottom]="p[0] === 'ajustes'"
+          [attr.aria-current]="page === p[0] ? 'page' : null"
+          [title]="p[1]"
+        >
+          <pt-icon [name]="p[2]" /><span>{{ p[1] }}</span>
+          @if (p[0] === 'vender') {
+            <kbd>F2</kbd>
+          }
+          @if (p[0] === 'inventario' && low.length) {
+            <span class="count">{{ low.length }}</span>
+          }
+          @if (p[0] === 'propietario' && pendingRequests) {
+            <span class="count">{{ pendingRequests }}</span>
+          }
+          @if (p[0] === 'lotes' && expiring.length) {
+            <span class="count">{{ expiring.length }}</span>
+          }
+          @if (p[0] === 'apartados' && activeReservations.length) {
+            <span class="count">{{ activeReservations.length }}</span>
+          }
+        </a>
+      }
+    </nav>
+    <button
+      class="profile"
+      (click)="open('Cambiar operador')"
+      aria-label="Cambiar operador"
+      title="Cambiar operador de prueba"
+    >
+      <div class="avatar">{{ initials }}</div>
+      <div>
+        <b>{{ me.name }}</b><small>{{ me.role }}</small>
+      </div>
+      <pt-icon name="chevrons-up-down" />
+    </button>
+  </aside>
+  <div class="workspace">
+    <header>
+      <button
+        type="button"
+        class="bare wide-only"
+        aria-label="Alternar barra lateral"
+        (click)="compact = !compact"
+      >
+        <pt-icon name="panel-left" />
+      </button>
+      <button type="button" class="bare narrow" aria-label="Abrir menú" (click)="drawer = true">
+        <pt-icon name="menu" />
+      </button>
+      <i class="divider"></i>
+      <button class="context" (click)="open('Seleccionar sucursal')">
+        <pt-icon name="store" /><span>{{ shop.name }}</span
+        ><pt-icon name="chevron-down" />
+      </button>
+      <button class="context box-btn" (click)="open('Seleccionar caja')">
+        <i [class.closed]="!box.open"></i><span>{{ box.name }}</span
+        ><pt-icon name="chevron-down" />
+      </button>
+      <i class="divider"></i>
+      <button
+        type="button"
+        class="bare bell"
+        [attr.aria-label]="'Alertas de stock, ' + alerts"
+        (click)="open('Alertas de stock')"
+      >
+        <pt-icon name="bell" />
+        @if (alerts) {
+          <i></i>
+        }
+      </button>
+    </header>
+    <main>
+      @if (storageError) {
+        <p class="error">
+          No se pudieron guardar los cambios en este dispositivo. Libera espacio antes de continuar.
+        </p>
+      }
+      <div class="title row">
+        <h1>{{ page === 'inicio' ? 'Resumen general' : title }}</h1>
+        <div class="actions">
+          @if (page === 'inicio') {
+            <span class="date"
+              ><pt-icon name="calendar-days" /><span>{{
+                today | date: "EEEE, d 'de' MMMM 'de' y"
+              }}</span></span
+            >
+          }
+          @if (page === 'inventario' || (page === 'ventas' && me.role !== 'Cajero')) {
+            <button class="btn export" (click)="exportCsv()"><pt-icon name="download" />Exportar</button>
+          }
+          @if (page === 'ventas' || page === 'vender') {
+            <button
+              class="btn return-entry"
+              title="Escanear ticket para cambio o devolución"
+              (click)="open('Escanear ticket')"
+            >
+              <pt-icon name="scan-barcode" />Devolución o cambio
+            </button>
+          }
+          @switch (page) {
+            @case ('inventario') {
+              <button class="primary" (click)="edit()"><pt-icon name="plus" />Nuevo producto</button>
+            }
+            @case ('sucursales') {
+              <button class="primary" (click)="open('Nueva sucursal')">
+                <pt-icon name="plus" />Nueva sucursal
+              </button>
+            }
+            @case ('cajas') {
+              <button class="primary" (click)="open('Nueva caja')">
+                <pt-icon name="plus" />Nueva caja
+              </button>
+            }
+            @case ('vender') {
+              @if (desktop && box.open) {
+                <pt-phone-reader
+                  [checkout]="shop.name + ' · ' + box.name"
+                  [scan]="fromPhone"
+                  [edit]="editFromPhone"
+                />
+              } @else if (desktop) {
+                <button class="btn" (click)="toggle(box)">Abrir caja</button>
+              }
+              <button class="link" (click)="go('ventas')">
+                Ver historial <pt-icon name="arrow-right" />
+              </button>
+            }
+            @case ('equipo')
+            @case ('facturas')
+            @case ('auditoria')
+            @case ('lotes')
+            @case ('promociones')
+            @case ('propietario')
+            @case ('compras')
+            @case ('finanzas')
+            @case ('conciliacion') {}
+            @case ('movimientos') {
+              <button class="btn" (click)="go('inventario')">Ir al inventario</button>
+            }
+            @case ('ajustes') {
+              <section class="panel tile">
+                <h2>Point Wallet</h2>
+                <p>
+                  El comprador se registra en su celular y recibe los tickets en su cuenta. La caja solo
+                  confirma la entrega.
+                </p>
+                <div class="actions">
+                  <button class="btn" (click)="signupWallet()">
+                    <pt-icon name="qr" />Mostrar QR de registro
+                  </button>
+                  <button class="primary" (click)="showPoster()">
+                    <pt-icon name="printer" />Imprimir QR
+                  </button>
+                </div>
+              </section>
+            }
+            @default {
+              <button class="primary" (click)="go('vender')"><pt-icon name="plus" />Nueva venta</button>
+            }
+          }
+        </div>
+      </div>
+      @switch (page) {
+        @case ('equipo')
+        @case ('facturas')
+        @case ('auditoria')
+        @case ('lotes')
+        @case ('promociones')
+        @case ('propietario') {
+          <point-management
+            [state]="state"
+            [history]="history"
+            [page]="page"
+            [invoiceTicket]="invoiceTicket"
+            [current]="registerCurrent"
+            (navigate)="go($event)"
+            (saved)="saveOperation($event)"
+            (switchUser)="switchUser($event)"
+          />
+        }
+        @case ('apartados') {
+          <section class="panel reservations">
+            <div class="row reserve-head">
+              <div>
+                <small
+                  >Saldo por cobrar · {{ activeReservations.length }}
+                  {{ activeReservations.length === 1 ? 'activo' : 'activos' }}</small
+                >
+                <strong>{{ money(outstanding) }}</strong>
+              </div>
+              <div class="actions">
+                <label class="search"
+                  ><pt-icon name="search" /><input
+                    type="search"
+                    placeholder="Folio o producto"
+                    aria-label="Buscar apartado"
+                    [(ngModel)]="query"
+                /></label>
+                <select aria-label="Estado del apartado" [(ngModel)]="reservationStatus">
+                  <option value="">Todos</option>
+                  <option value="Activo">Activos</option>
+                  <option value="Liquidado">Liquidados</option>
+                  <option value="Cancelado">Cancelados</option>
+                </select>
+              </div>
+            </div>
+            @for (r of reservations; track r.id) {
+              <button class="reserve-row" (click)="showReservation(r)">
+                <b>A{{ r.id }}</b>
+                <div>
+                  <b
+                    >{{ r.lines[0].name }}{{ r.lines.length > 1 ? ' + ' + (r.lines.length - 1) : '' }}</b
+                  >
+                  <small>{{ r.at | date: 'dd MMM' }} · {{ r.payments[0].box }}</small>
+                </div>
+                <div>
+                  @if (r.status === 'Activo') {
+                    <small [class.danger]="r.due < dateKey()"
+                      >{{ r.due < dateKey() ? 'Venció' : 'Entrega' }}
+                      {{ r.due + 'T12:00:00' | date: 'd MMM y' }}</small
+                    >
+                    <progress [value]="r.paid" [max]="r.total" aria-label="Progreso de pago"></progress>
+                  } @else {
+                    <span class="tag" [class.neutral]="r.status === 'Cancelado'">{{ r.status }}</span>
+                  }
+                </div>
+                <div class="reserve-balance">
+                  <b>{{ money(r.status === 'Activo' ? r.total - r.paid : r.total) }}</b>
+                  <small>{{ r.status === 'Activo' ? 'Saldo de ' + money(r.total) : 'Total' }}</small>
+                </div>
+                <pt-icon name="chevron-right" />
+              </button>
+            } @empty {
+              <div class="reserve-empty">
+                <pt-icon name="clock-3" />
+                <h2>
+                  {{
+                    query || reservationStatus !== 'Activo'
+                      ? 'Sin coincidencias'
+                      : 'Sin apartados activos'
+                  }}
+                </h2>
+                <p>Agrega productos a un ticket y pulsa Apartar para reservarlos con un anticipo.</p>
+                <button class="link" (click)="go('vender')">
+                  Ir a punto de venta <pt-icon name="arrow-right" />
+                </button>
+              </div>
+            }
+          </section>
+        }
+        @case ('compras')
+        @case ('finanzas')
+        @case ('conciliacion') {
+          <point-operations
+            [page]="operationPage"
+            [branch]="shop"
+            [history]="history"
+            [current]="registerCurrent"
+            (saved)="saveOperation($event)"
+          />
+        }
+        @case ('inicio') {
+          <pt-dashboard
+            [data]="report"
+            [low]="low"
+            [branch]="shop"
+            (period)="refresh($event)"
+            (navigate)="go($event, 'low')"
+            (restock)="adjust($event)"
+          />
+        }
+        @case ('vender') {
+          <div class="pos">
+            <section>
+              <label class="search"
+                ><pt-icon name="scan-barcode" /><input
+                  #scanner
+                  [disabled]="choosing"
+                  placeholder="Escanea un producto, ticket o Point Wallet"
+                  aria-label="Código de barras o producto"
+                  [value]="query"
+                  (input)="query = scanner.value"
+                  type="search"
+                  autocomplete="off"
+              /></label>
+              <div class="categories">
+                @for (c of categoryList; track c) {
+                  <button class="btn" [class.active]="category === c" (click)="category = c">
+                    {{ c || 'Todos' }}
+                  </button>
+                }
+              </div>
+              <div class="catalog">
+                @for (p of items; track p.id) {
+                  @let unitsForSale = available(shop, p);
+                  @let unit = priced(shop, p);
+                  <button class="panel item" [disabled]="!unitsForSale || choosing" (click)="add(p)">
+                    @if (p.image) {
+                      <img [src]="'products/' + p.image" alt="" />
+                    } @else {
+                      <pt-icon name="package" />
+                    }
+                    <b>{{ p.name }}</b><span>{{ money(unit.price) }}</span>
+                    @if (offer(shop, p, unitsForSale); as promo) {
+                      <small class="offer-label"
+                        >−{{ promo.percent }}%{{
+                          promo.min > 1 ? ' desde ' + promo.min + ' uds.' : ''
+                        }}</small
+                      >
+                    }
+                    <small [class.orange]="unitsForSale <= p.min">{{
+                      unitsForSale
+                        ? unitsForSale + (unitsForSale === 1 ? ' disponible' : ' disponibles')
+                        : p.stock
+                          ? 'Lote vencido'
+                          : 'Agotado'
+                    }}</small>
+                  </button>
+                } @empty {
+                  <p class="empty">Sin productos que coincidan.</p>
+                }
+              </div>
+            </section>
+            <button class="primary show-cart" (click)="cartOpen = true">
+              <pt-icon name="shopping-cart" />Ver ticket ({{ units }}) · {{ money(total) }}
+              @if (shop.paused?.length) {
+                <span class="hold-count"><pt-icon name="pause" />{{ shop.paused!.length }}</span>
+              }
+            </button>
+            <section class="panel cart" [class.reveal]="cartOpen">
+              <div class="row">
+                <button
+                  class="bare hide-cart"
+                  aria-label="Volver a productos"
+                  (click)="choose(false); cartOpen = false"
+                >
+                  <pt-icon name="x" />
+                </button>
+                <h2>Ticket actual</h2>
+                @if (cart.length) {
+                  <button class="link" (click)="choose(!choosing)">
+                    {{ choosing ? 'Cancelar' : 'Quitar varios' }}
+                  </button>
+                }
+                <button
+                  class="bare"
+                  [disabled]="!cart.length"
+                  aria-label="Vaciar ticket"
+                  (click)="open('Vaciar ticket')"
+                >
+                  <pt-icon name="trash-2" />
+                </button>
+              </div>
+              @if (shop.paused?.length && !choosing) {
+                <button class="link paused-list" (click)="open('Ventas pausadas')">
+                  <pt-icon name="clock-3" /> Ventas pausadas ({{ shop.paused!.length }})
+                  <pt-icon name="chevron-right" />
+                </button>
+              }
+              @if (wallet) {
+                <div class="wallet-action row">
+                  <span><pt-icon name="wallet" />Wallet vinculada</span
+                  ><button class="link" (click)="resetBuyer()">Quitar</button>
+                </div>
+              } @else {
+                <button class="wallet-action row" (click)="open('Point Wallet')">
+                  <span><pt-icon name="wallet" />Point Wallet</span
+                  ><small>{{ walletBusy ? 'Buscando…' : 'QR o celular' }} <pt-icon name="qr" /></small>
+                </button>
+              }
+              <div class="cart-lines">
+                @for (l of cart; track l.id) {
+                  @if (choosing) {
+                    <label class="pick-line" [class.picked]="picked.has(l.id)">
+                      <input type="checkbox" [checked]="picked.has(l.id)" (change)="toggleItem(l.id)" />
+                      <span>{{ l.qty }} × {{ l.name }}</span
+                      ><b>{{ money(l.qty * l.price) }}</b>
+                    </label>
+                  } @else {
+                    <div class="cart-line">
+                      <div class="row">
+                        <b>{{ l.name }}</b><span>{{ money(l.qty * l.price) }}</span>
+                      </div>
+                      @if (l.promotion) {
+                        <small class="promo-note"
+                          >{{ l.promotion }} · Antes {{ money(l.regularPrice!) }} c/u</small
+                        >
+                      }
+                      <div class="row">
+                        <div class="stepper">
+                          <button aria-label="Quitar unidad" (click)="minus(l)">
+                            <pt-icon name="minus" /></button
+                          >{{ l.qty
+                          }}<button aria-label="Agregar unidad" (click)="add(find(l.id))">
+                            <pt-icon name="plus" />
+                          </button>
+                        </div>
+                        <small>{{ money(l.price) }} c/u</small
+                        ><button class="bare" aria-label="Eliminar producto" (click)="remove(l)">
+                          <pt-icon name="trash-2" />
+                        </button>
+                      </div>
+                    </div>
+                  }
+                } @empty {
+                  <div class="empty">
+                    <pt-icon name="shopping-cart" />Escanea o selecciona un producto para empezar la
+                    venta.
+                  </div>
+                }
+              </div>
+              @if (cart.length && !choosing) {
+                <div class="row reserve-action">
+                  <button class="link" (click)="newReservation()">
+                    <pt-icon name="calendar-days" />Apartar
+                  </button>
+                  @if (savings(cart)) {
+                    <b class="promo-note">Ahorro {{ money(savings(cart)) }}</b>
+                  } @else if (activeReservations.length) {
+                    <button class="link" (click)="go('apartados')">Ver apartados</button>
+                  }
+                </div>
+              }
+              <div class="row total">
+                <b>Total</b><strong>{{ money(total) }}</strong>
+              </div>
+              @if (choosing) {
+                <button class="primary destructive" [disabled]="!picked.size" (click)="removePicked()">
+                  Quitar seleccionados ({{ picked.size }})
+                </button>
+              } @else {
+                <div class="cart-actions">
+                  <button
+                    class="btn"
+                    title="Pausar venta (F3)"
+                    [disabled]="!cart.length"
+                    (click)="pause()"
+                  >
+                    <pt-icon name="pause" />Pausar
+                  </button>
+                  <button class="primary" [disabled]="!cart.length" (click)="pay()">
+                    Cobrar <kbd>F4</kbd>
+                  </button>
+                </div>
+              }
+            </section>
+          </div>
+        }
+        @case ('cajas') {
+          <div class="tiles">
+            @for (b of shop.boxes; track b.name; let i = $index) {
+              <section class="panel tile">
+                <div class="row">
+                  <h2>{{ b.name }}</h2>
+                  <span class="tag" [class.neutral]="!b.open">{{ b.open ? 'Abierta' : 'Cerrada' }}</span>
+                </div>
+                <p>Efectivo esperado</p>
+                <strong>{{ money(b.float + b.cash) }}</strong>
+                <p>Fondo inicial · {{ money(b.float) }}</p>
+                <div class="row">
+                  <button class="btn" (click)="toggle(b)">
+                    {{ b.open ? 'Cerrar caja' : 'Abrir caja' }}</button><button
+                    class="link"
+                    (click)="switchBox(i)"
+                    [disabled]="b === box"
+                  >
+                    {{ b === box ? 'Seleccionada' : 'Seleccionar' }}
+                  </button>
+                </div>
+              </section>
+            }
+          </div>
+          <section class="panel listing">
+            <h2>Cierres de caja</h2>
+            <div class="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Caja</th>
+                    <th>Esperado</th>
+                    <th>Contado</th>
+                    <th>Diferencia</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (c of shop.cuts; track $index) {
+                    <tr>
+                      <td>{{ c.at | date: 'short' }}</td>
+                      <td>{{ c.name }}</td>
+                      <td>{{ money(c.expected) }}</td>
+                      <td>{{ money(c.count) }}</td>
+                      <td>{{ money(c.count - c.expected) }}</td>
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td colspan="5" class="empty">Sin cierres registrados.</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </section>
+        }
+        @case ('sucursales') {
+          <div class="tiles">
+            @for (b of state.branches; track b.name; let i = $index) {
+              <section class="panel tile">
+                <pt-icon name="store" />
+                <h2>{{ b.name }}</h2>
+                <p>
+                  {{ b.boxes.length }} {{ b.boxes.length === 1 ? 'caja' : 'cajas' }} ·
+                  {{ b.products.length }} productos en catálogo
+                </p>
+                <button class="btn" [disabled]="shop === b" (click)="switchBranch(i)">
+                  {{ shop === b ? 'Sucursal actual' : 'Seleccionar sucursal' }}
+                </button>
+              </section>
+            }
+          </div>
+        }
+        @case ('ajustes') {
+          <section class="panel tile">
+            <h2>Datos de demostración</h2>
+            <p>
+              Point usa pesos mexicanos (MXN) y guarda los cambios en este dispositivo. Los cobros y las
+              devoluciones son simulados.
+            </p>
+            <button class="btn danger" (click)="open('Restablecer demo')">Restablecer demo</button>
+          </section>
+          <section class="panel tile">
+            <h2>Lector de códigos de barras</h2>
+            <p>
+              Usa un lector que funcione como teclado y envíe Enter al final. Prueba con 7501000000012 en
+              el punto de venta.
+            </p>
+            <p>
+              F2 abre el punto de venta. F3 pausa una venta o abre las pausadas si el ticket está vacío.
+              F4 inicia el cobro.
+            </p>
+          </section>
+          <section class="panel tile">
+            <h2>Productos archivados</h2>
+            @for (p of archived; track p.id) {
+              <div class="row">
+                <span>{{ p.name }} · {{ p.code }}</span
+                ><button class="link" (click)="p.archived = false; done('Producto restaurado')">
+                  Restaurar
+                </button>
+              </div>
+            } @empty {
+              <p>No hay productos archivados en esta sucursal.</p>
+            }
+          </section>
+        }
+        @default {
+          <section class="panel listing">
+            <div class="filters">
+              <label class="search"
+                ><pt-icon name="search" /><input
+                  type="search"
+                  [(ngModel)]="query"
+                  [placeholder]="
+                    page === 'inventario'
+                      ? 'Buscar por nombre o código'
+                      : page === 'ventas'
+                        ? 'Ticket, producto o caja'
+                        : 'Producto o motivo'
+                  "
+                  aria-label="Buscar"
+              /></label>
+              @if (page === 'inventario') {
+                <select [(ngModel)]="category" aria-label="Categoría">
+                  <option value="">Todas las categorías</option>
+                  @for (c of categories; track c) {
+                    <option>{{ c }}</option>
+                  }
+                </select>
+                <select [(ngModel)]="stockFilter" aria-label="Existencias">
+                  <option value="">Todo el stock</option>
+                  <option value="low">Stock bajo ({{ low.length }})</option>
+                  <option value="zero">Agotados</option>
+                </select>
+              }
+              @if (page === 'ventas') {
+                <input type="date" aria-label="Fecha" [(ngModel)]="filterDate" /><select
+                  aria-label="Método"
+                  [(ngModel)]="methodFilter"
+                >
+                  <option value="">Todos los métodos</option>
+                  <option>Mixto</option>
+                  @for (m of methods; track m) {
+                    <option>{{ m }}</option>
+                  }
+                </select>
+              }
+            </div>
+            <div class="scroll">
+              <table>
+                @switch (page) {
+                  @case ('inventario') {
+                    <thead>
+                      <tr>
+                        <th>Producto</th>
+                        <th>Categoría</th>
+                        <th>Costo</th>
+                        <th>Precio</th>
+                        <th>Stock</th>
+                        <th>Mínimo</th>
+                        <th>Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (p of items; track p.id) {
+                        <tr>
+                          <td>
+                            <div class="identity">
+                              @if (p.image) {
+                                <img [src]="'products/' + p.image" alt="" />
+                              } @else {
+                                <pt-icon name="package" />
+                              }
+                              <div>
+                                {{ p.name }}<small>{{ p.code }}</small>
+                              </div>
+                            </div>
+                          </td>
+                          <td>{{ p.category }}</td>
+                          <td>{{ money(p.cost) }}</td>
+                          <td>
+                            <b>{{ money(p.price) }}</b>
+                          </td>
+                          <td>
+                            @let count = available(shop, p);
+                            <span class="tag" [class.warn]="count <= p.min" [class.loss]="!count"
+                              >{{ count }} uds.</span
+                            >
+                            @if (count !== p.stock) {
+                              <small>{{ p.stock - count }} vencidas</small>
+                            }
+                          </td>
+                          <td>{{ p.min }}</td>
+                          <td>
+                            <div class="actions">
+                              <button class="link" (click)="adjust(p)">Ajustar</button
+                              ><button class="bare" aria-label="Editar producto" (click)="edit(p)">
+                                <pt-icon name="pencil" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      } @empty {
+                        <tr>
+                          <td colspan="7" class="empty">No hay productos para mostrar.</td>
+                        </tr>
+                      }
+                    </tbody>
+                  }
+                  @case ('ventas') {
+                    <thead>
+                      <tr>
+                        <th>Ticket</th>
+                        <th>Fecha</th>
+                        <th>Caja</th>
+                        <th>Método</th>
+                        <th>Total</th>
+                        <th>Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (s of tickets.slice(0, limit); track s.id) {
+                        <tr class="click" (click)="ticket(s)">
+                          <td>
+                            <button class="link">#{{ s.id }}</button>
+                          </td>
+                          <td>{{ s.at | date: 'd MMM, HH:mm' }}</td>
+                          <td>{{ s.box }}</td>
+                          <td>{{ s.method }}</td>
+                          <td>
+                            <b>{{ money(s.total - credited(s)) }}</b>
+                            @if (credited(s)) {
+                              <small>Original {{ money(s.total) }}</small>
+                            }
+                          </td>
+                          <td>
+                            <span class="tag" [class.neutral]="s.returned">{{ saleStatus(s) }}</span>
+                          </td>
+                        </tr>
+                      } @empty {
+                        <tr>
+                          <td colspan="6" class="empty">Sin ventas para estos filtros.</td>
+                        </tr>
+                      }
+                    </tbody>
+                  }
+                  @case ('movimientos') {
+                    <thead>
+                      <tr>
+                        <th>Fecha</th>
+                        <th>Producto</th>
+                        <th>Motivo</th>
+                        <th>Cantidad</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (m of movements; track $index) {
+                        <tr>
+                          <td>{{ m.at | date: 'short' }}</td>
+                          <td>{{ m.name }}</td>
+                          <td>{{ m.reason }}</td>
+                          <td>{{ m.qty > 0 ? '+' : '' }}{{ m.qty }}</td>
+                        </tr>
+                      } @empty {
+                        <tr>
+                          <td colspan="4" class="empty">
+                            Sin movimientos locales. Las ventas y los ajustes que hagas aparecerán aquí.
+                          </td>
+                        </tr>
+                      }
+                    </tbody>
+                  }
+                }
+              </table>
+            </div>
+            @if (page === 'ventas' && tickets.length > limit) {
+              <button class="link more" (click)="limit = limit + 50">Ver más ventas</button>
+            }
+          </section>
+        }
+      }
+    </main>
+  </div>
+</div>
+@if (notice) {
+  <div class="toast" role="status">{{ notice }}</div>
+}
+<dialog
+  #dialog
+  [class.returns]="modal === 'Devolución'"
+  [class.poster]="modal === 'Cartel de registro'"
+  (cancel)="$event.preventDefault(); close()"
+  aria-labelledby="modal-title"
+>
+  @if (modal) {
+    <div class="row dialog-title">
+      <h2 id="modal-title">
+        {{ modal === 'Devolución' ? 'Devolución o cambio' : modal }}
+      </h2>
+      <button class="bare no-print" aria-label="Cerrar" (click)="close()"><pt-icon name="x" /></button>
+    </div>
+    <form (ngSubmit)="submit()" ngNativeValidate>
+      @switch (modal) {
+        @case ('Cambiar operador') {
+          <p>Elige un perfil de prueba para explorar sus permisos. Este cambio es local.</p>
+          @for (e of state.team; track e.id) {
+            @if (e.active) {
+              <button
+                type="button"
+                class="option staff-option"
+                (click)="switchUser(e.id)"
+                [disabled]="e.id === me.id"
+              >
+                <pt-icon name="circle-user-round" />
+                <div>
+                  <b>{{ e.name }}</b><small>{{ e.role }}</small>
+                </div>
+                @if (e.id === me.id) {
+                  <pt-icon name="check" />
+                }
+              </button>
+            }
+          }
+          @if (can('equipo')) {
+            <button type="button" class="link" (click)="go('equipo')">Gestionar equipo</button>
+          }
+        }
+        @case ('Autorización de devolución') {
+          @if (selected; as s) {
+            @let approval = approvalFor(state, s.id);
+            <div class="row">
+              <b>Ticket #{{ s.id }}</b
+              ><strong>{{ money(s.total - credited(s)) }}</strong>
+            </div>
+            <p>Para cambiar o devolver productos se requiere autorización del propietario.</p>
+            @if (approval?.status === 'Pendiente') {
+              <b>Solicitud pendiente</b>
+              <small
+                >En esta demo, cambia al perfil Propietario y revisa la solicitud en Modo propietario.
+                Vuelve a tu perfil y abre el mismo ticket para continuar.</small
+              >
+              <button class="btn" type="button" (click)="open('Cambiar operador')">
+                Cambiar operador
+              </button>
+            } @else {
+              @if (approval?.status === 'Rechazada') {
+                <p class="danger">Solicitud rechazada</p>
+              }
+              <button type="button" class="primary" (click)="requestRefund()">
+                Solicitar autorización
+              </button>
+            }
+          }
+        }
+        @case ('Nuevo apartado') {
+          <div class="row total">
+            <b>{{ units }} {{ units === 1 ? 'ud.' : 'uds.' }}</b
+            ><strong>{{ money(total) }}</strong>
+          </div>
+          <div class="receipt">
+            @for (l of cart; track l.id) {
+              <div class="row">
+                <span>{{ l.qty }} × {{ l.name }}</span
+                ><b>{{ money(l.qty * l.price) }}</b>
+              </div>
+            }
+          </div>
+          <label
+            >Anticipo en efectivo<input
+              name="deposit"
+              type="number"
+              min=".01"
+              [max]="(total - 1) / 100"
+              step=".01"
+              inputmode="decimal"
+              required
+              data-focus
+              [(ngModel)]="deposit"
+              placeholder="0.00"
+          /></label>
+          <label
+            >Fecha de entrega<input name="due" type="date" required [min]="dateKey()" [(ngModel)]="due"
+          /></label>
+          <div class="row">
+            <span>Saldo pendiente</span><b>{{ money(total - cents(deposit ?? 0)) }}</b>
+          </div>
+          <small
+            >Se reservarán las unidades al precio actual.
+            {{
+              wallet
+                ? 'El ticket se enviará a Wallet al liquidar.'
+                : 'Guarda el folio para abonar o liquidar.'
+            }}</small
+          >
+          <button class="primary" [disabled]="!deposit || cents(deposit) >= total">
+            Confirmar apartado
+          </button>
+        }
+        @case ('Cancelar apartado') {
+          @if (reservation; as r) {
+            <p>
+              Se reintegrarán los productos del apartado A{{ r.id }} y se devolverán
+              {{ money(r.paid) }} en efectivo de {{ box.name }}.
+            </p>
+            <button class="primary destructive">Confirmar cancelación</button>
+            <button type="button" class="btn" (click)="showReservation(r)">Volver al apartado</button>
+          }
+        }
+        @case ('Seleccionar sucursal') {
+          @for (b of state.branches; track b.name; let i = $index) {
+            <button type="button" class="option" (click)="switchBranch(i)">
+              <pt-icon name="store" />{{ b.name }}
+              @if (i === state.active) {
+                <pt-icon name="check" />
+              }
+            </button>
+          }
+          @if (can('sucursales')) {
+            <button type="button" class="link" (click)="go('sucursales')">
+              Gestionar sucursales <pt-icon name="arrow-right" />
+            </button>
+          }
+        }
+        @case ('Seleccionar caja') {
+          @for (b of shop.boxes; track b.name; let i = $index) {
+            <button type="button" class="option" (click)="switchBox(i)">
+              <pt-icon name="wallet" />{{ b.name }} · {{ b.open ? 'Abierta' : 'Cerrada' }}
+              @if (i === state.till) {
+                <pt-icon name="check" />
+              }
+            </button>
+          }
+          @if (can('cajas')) {
+            <button type="button" class="link" (click)="go('cajas')">
+              Gestionar cajas <pt-icon name="arrow-right" />
+            </button>
+          }
+        }
+        @case ('Alertas de stock') {
+          @if (can('propietario') && pendingRequests) {
+            <button type="button" class="link" (click)="go('propietario')">
+              {{ pendingRequests }} solicitudes por revisar
+            </button>
+          }
+          @if (can('lotes') && expiring.length) {
+            <button type="button" class="link" (click)="go('lotes')">
+              Lotes vencidos o por vencer ({{ expiring.length }})
+            </button>
+          }
+          @for (p of low; track p.id) {
+            <button type="button" class="option" [disabled]="!can('inventario')" (click)="adjust(p)">
+              {{ p.name }}<span class="tag warn">{{ available(shop, p) }} / {{ p.min }} uds.</span>
+            </button>
+          } @empty {
+            <p>El inventario está por encima del mínimo.</p>
+          }
+          @if (can('inventario')) {
+            <button type="button" class="link" (click)="go('inventario', 'low')">
+              Ver inventario <pt-icon name="arrow-right" />
+            </button>
+          }
+        }
+        @case ('Nuevo producto')
+        @case ('Editar producto') {
+          <label
+            >Nombre<input name="name" [(ngModel)]="product.name" data-focus required maxlength="65"
+          /></label>
+          <label
+            >Código de barras<input
+              name="code"
+              [(ngModel)]="product.code"
+              required
+              maxlength="40"
+              autocomplete="off"
+          /></label>
+          @if (desktop) {
+            <pt-phone-reader [checkout]="'Inventario · ' + shop.name" [scan]="captureCode" />
+          }
+          <label
+            >Categoría<input
+              list="categories"
+              name="category"
+              [(ngModel)]="product.category"
+              required
+              maxlength="32"
+          /></label>
+          <datalist id="categories">
+            @for (c of categories; track c) {
+              <option [value]="c"></option>
+            }
+          </datalist>
+          <div class="pair">
+            <label
+              >Costo<input
+                type="number"
+                name="cost"
+                [(ngModel)]="product.cost"
+                required
+                min="0"
+                step=".01"
+            /></label>
+            <label
+              >Precio<input
+                type="number"
+                name="price"
+                [(ngModel)]="product.price"
+                required
+                min=".01"
+                step=".01"
+            /></label>
+          </div>
+          <div class="pair">
+            <label
+              >Stock {{ product.id ? 'actual' : 'inicial'
+              }}<input
+                type="number"
+                name="stock"
+                [(ngModel)]="product.stock"
+                required
+                min="0"
+                [disabled]="!!product.id"
+            /></label>
+            <label
+              >Stock mínimo<input type="number" name="min" [(ngModel)]="product.min" required min="0"
+            /></label>
+          </div>
+          @if (product.id) {
+            <button type="button" class="link danger" (click)="open('Archivar producto')">
+              <pt-icon name="archive" />Archivar producto
+            </button>
+          }
+          <button class="primary">Guardar producto</button>
+        }
+        @case ('Ajustar stock') {
+          <div class="row">
+            <b>{{ product.name }}</b><span>{{ product.stock }} uds.</span>
+          </div>
+          <label
+            >Movimiento<select name="mode" [(ngModel)]="mode">
+              <option>Entrada</option>
+              <option>Salida</option>
+              <option>Conteo</option>
+              @if (state.branches.length > 1) {
+                <option>Traspaso</option>
+              }
+            </select></label
+          >
+          @if (mode === 'Traspaso') {
+            <label
+              >Destino<select name="destination" [(ngModel)]="destination">
+                @for (b of state.branches; track b.name; let i = $index) {
+                  @if (i !== state.active) {
+                    <option [ngValue]="i">{{ b.name }}</option>
+                  }
+                }
+              </select></label
+            >
+          }
+          <label
+            >{{ mode === 'Conteo' ? 'Existencia contabilizada' : 'Cantidad'
+            }}<input
+              type="number"
+              name="qty"
+              [(ngModel)]="qty"
+              [min]="mode === 'Conteo' ? 0 : 1"
+              required
+          /></label>
+          <label>Motivo (opcional)<input name="reason" [(ngModel)]="reason" maxlength="80" /></label>
+          <button class="primary">Guardar movimiento</button>
+        }
+        @case ('Point Wallet') {
+          <pt-return-scan [wallet]="true" (scanned)="findWallet($event)" />
+          @if (walletBusy) {
+            <small>Buscando Wallet…</small>
+          }
+          <button type="button" class="btn" (click)="signupWallet()">
+            <pt-icon name="qr" />Crear Point Wallet
+          </button>
+        }
+        @case ('Crear Point Wallet') {
+          <div class="signup">
+            <b>Un registro para todas las tiendas</b>
+            <p>
+              El cliente escanea este QR con su cámara. Al terminar, lee su QR personal en caja o usa su
+              celular.
+            </p>
+            @if (walletQR) {
+              <img [src]="walletQR" alt="Registro en Point Wallet" /><small
+                >Demo local · Usa el mismo Wi-Fi y datos ficticios.</small
+              >
+            } @else if (!error) {
+              <p>Preparando el QR…</p>
+            }
+          </div>
+          @if (walletQR) {
+            <button type="button" class="btn" (click)="showPoster()">
+              <pt-icon name="printer" />Imprimir QR
+            </button>
+          }
+          @if (page === 'vender') {
+            <button type="button" class="primary" (click)="open('Point Wallet')">Buscar Wallet</button>
+          }
+        }
+        @case ('Ventas pausadas') {
+          @if (cart.length) {
+            <p>Al reanudar otra venta, el ticket actual quedará en pausa.</p>
+          }
+          @for (t of shop.paused; track t.id) {
+            @let info = inspectHold(shop, t);
+            <section class="held">
+              <div class="row">
+                <b>P{{ t.id }} · {{ t.box }} · {{ t.at | date: 'dd MMM, HH:mm' }}</b>
+                <button
+                  type="button"
+                  class="bare"
+                  [attr.aria-label]="'Descartar P' + t.id"
+                  (click)="discard = t; open('Descartar venta')"
+                >
+                  <pt-icon name="trash-2" />
+                </button>
+              </div>
+              @for (l of t.lines; track l.id) {
+                <p>{{ l.qty }} × {{ l.name }}</p>
+              }
+              @if (t.wallet) {
+                <small>Wallet vinculada</small>
+              }
+              @if (info.problems.length || info.updated) {
+                <small
+                  >Original {{ money(amount(t.lines)) }} · Se aplicarán precios y existencias
+                  actuales.</small
+                >
+                @for (problem of info.problems; track $index) {
+                  <p class="danger">{{ problem }}</p>
+                }
+              }
+              <div class="row">
+                <b>{{ money(amount(info.lines)) }}</b>
+                <button
+                  type="button"
+                  class="btn"
+                  [disabled]="!info.lines.length"
+                  (click)="takePaused(t)"
+                >
+                  {{ info.problems.length ? 'Retomar disponibles' : 'Reanudar' }}
+                  <pt-icon name="arrow-right" />
+                </button>
+              </div>
+            </section>
+          }
+        }
+        @case ('Descartar venta') {
+          <p>Se eliminará la venta pausada P{{ discard?.id }}. El inventario seguirá igual.</p>
+          <div class="pair">
+            <button type="button" class="btn" (click)="open('Ventas pausadas')">Volver</button>
+            <button class="primary destructive">Descartar venta</button>
+          </div>
+        }
+        @case ('Cobrar venta') {
+          @if (payment.stage === 'edit') {
+            <div class="row total">
+              Total a cobrar<strong>{{ money(total) }}</strong>
+            </div>
+            <section class="buyer">
+              @if (wallet) {
+                <div class="row">
+                  <b>Wallet vinculada</b
+                  ><button class="link" type="button" (click)="resetBuyer()">Quitar</button>
+                </div>
+                <small>Se enviará el ticket a su cuenta de Point Wallet.</small>
+              } @else if (enteringPhone) {
+                <div class="row">
+                  <b>Buscar en Point Wallet</b>
+                  <button type="button" class="link" (click)="resetBuyer()">Omitir</button>
+                </div>
+                <input
+                  name="buyerPhone"
+                  [(ngModel)]="phone"
+                  (ngModelChange)="changePhone($event)"
+                  type="password"
+                  inputmode="tel"
+                  autocomplete="off"
+                  maxlength="24"
+                  aria-label="Celular opcional"
+                  placeholder="Celular · 10 dígitos"
+                />
+                @if (walletBusy) {
+                  <small>Buscando Point Wallet…</small>
+                } @else if (walletOffline) {
+                  <button type="button" class="link" (click)="changePhone(phone)">Reintentar</button>
+                } @else if (phoneKey(phone)) {
+                  <small
+                    >Sin Wallet vinculada. Revisa el número o invita al comprador a registrarse.</small
+                  >
+                  <button type="button" class="link" (click)="signupWallet()">
+                    <pt-icon name="qr" />Crear Point Wallet
+                  </button>
+                }
+              } @else {
+                <button type="button" class="row" (click)="enterPhone()">
+                  <span><pt-icon name="users" />Asignar por celular</span
+                  ><small>Opcional <pt-icon name="plus" /></small>
+                </button>
+                <button type="button" class="link" (click)="readWallet()">
+                  <pt-icon name="qr" />Leer QR de Point Wallet
+                </button>
+              }
+            </section>
+          }
+          <pt-payment
+            [draft]="payment"
+            [box]="box.name"
+            [disabled]="walletBusy"
+            (respond)="respond($event)"
+            (cancelPayment)="cancelPayment()"
+          />
+        }
+        @case ('Cerrar caja') {
+          <div class="row">
+            {{ till.name }} · Esperado <b>{{ money(till.float + till.cash) }}</b>
+          </div>
+          <label
+            >Efectivo contado<input
+              data-focus
+              type="number"
+              min="0"
+              step=".01"
+              name="cash"
+              [(ngModel)]="cash"
+              required
+          /></label>
+          <button class="primary">Registrar cierre</button>
+        }
+        @case ('Caja cerrada')
+        @case ('Abrir caja') {
+          <label
+            >Fondo inicial de {{ till.name
+            }}<input data-focus type="number" min="0" step=".01" name="cash" [(ngModel)]="cash" required
+          /></label>
+          <button class="primary">Abrir caja</button>
+        }
+        @case ('Cartel de registro') {
+          @if (posterSrc) {
+            <img
+              class="poster-preview"
+              [src]="posterSrc"
+              (load)="posterLoaded = true"
+              alt="Cartel con QR para registrar clientes"
+            />
+            <section class="poster-help no-print">
+              <b>Registro en Point Wallet</b>
+              <p>
+                El comprador escanea el cartel y se registra desde su celular. Usa el mismo Wi-Fi que la
+                demo de Wallet.
+              </p>
+              <small>Si cambia la dirección de la demo, vuelve a imprimir el cartel.</small>
+            </section>
+            <button class="primary no-print" type="button" (click)="print()" [disabled]="!posterLoaded">
+              <pt-icon name="printer" />Imprimir cartel
+            </button>
+          } @else if (error) {
+            <button type="button" class="btn" (click)="showPoster()">Reintentar</button>
+          } @else {
+            <p>Preparando cartel…</p>
+          }
+        }
+        @case ('Nueva sucursal')
+        @case ('Nueva caja') {
+          <label
+            >Nombre<input data-focus name="name" [(ngModel)]="name" required maxlength="40"
+          /></label>
+
+          <button class="primary">Guardar</button>
+        }
+        @case ('Escanear ticket') {
+          <pt-return-scan (scanned)="lookupReturn($event)" />
+          @if (desktop && page === 'ventas') {
+            <small
+              >Para usar el celular, vincúlalo desde Punto de venta y escanea el QR con Lector PC.</small
+            >
+          }
+        }
+        @case ('Devolución') {
+          @if (selected; as sale) {
+            <pt-return-panel
+              [sale]="sale"
+              [box]="box"
+              [shop]="shop"
+              [success]="success"
+              (finish)="close()"
+              (confirm)="confirmRefund($event)"
+              (view)="replacement($event)"
+            />
+          }
+        }
+        @case ('Archivar producto')
+        @case ('Vaciar ticket')
+        @case ('Restablecer demo') {
+          <p>
+            {{
+              modal === 'Archivar producto'
+                ? 'El producto dejará de aparecer en el catálogo. Puedes restaurarlo en Configuración.'
+                : modal === 'Vaciar ticket'
+                  ? 'Se quitarán todos los productos del ticket actual.'
+                  : 'Se borrarán los cambios locales de todas las sucursales y se recuperarán los datos de ejemplo.'
+            }}
+          </p>
+          <button class="primary destructive">Confirmar</button>
+        }
+        @default {
+          @if (modal.startsWith('Apartado A') && reservation) {
+            @let r = reservation;
+            @let balance = r.total - r.paid;
+            <div class="row">
+              <span class="tag" [class.neutral]="r.status === 'Cancelado'">{{ r.status }}</span><span
+                >Entrega {{ r.due + 'T12:00:00' | date: 'd MMM y' }}</span
+              >
+            </div>
+            <div class="receipt">
+              @for (l of r.lines; track l.id) {
+                <div class="row">
+                  <span>{{ l.qty }} × {{ l.name }}</span
+                  ><b>{{ money(l.qty * l.price) }}</b>
+                </div>
+              }
+              <div class="row">
+                <b>Total</b><b>{{ money(r.total) }}</b>
+              </div>
+            </div>
+            @for (a of r.payments; track $index) {
+              <div class="row">
+                <small>{{ a.at | date: 'dd MMM, HH:mm' }} · {{ a.box }}</small
+                ><b>{{ money(a.amount) }}</b>
+              </div>
+            }
+            @if (r.status === 'Activo') {
+              <div class="row">
+                <b>Saldo pendiente</b><strong>{{ money(balance) }}</strong>
+              </div>
+              @if (expiredReservation(shop, r)) {
+                <p class="error">Un lote reservado ya venció. Solicita la cancelación al encargado.</p>
+              } @else if (!box.open) {
+                <p class="error">Selecciona una caja abierta para recibir efectivo.</p>
+              } @else {
+                <label
+                  >Abono en efectivo<input
+                    type="number"
+                    name="deposit"
+                    inputmode="decimal"
+                    step=".01"
+                    min=".01"
+                    [max]="balance / 100"
+                    required
+                    [(ngModel)]="deposit"
+                    placeholder="0.00"
+                /></label>
+                <button type="button" class="link" (click)="deposit = balance / 100">
+                  Usar saldo completo · {{ money(balance) }}
+                </button>
+                <button class="primary" [disabled]="!deposit || cents(deposit) > balance">
+                  {{ cents(deposit ?? 0) === balance ? 'Liquidar y entregar' : 'Registrar abono' }}
+                </button>
+              }
+              @if (me.role !== 'Cajero' && box.open) {
+                <button type="button" class="link danger" (click)="open('Cancelar apartado')">
+                  Cancelar apartado
+                </button>
+              }
+            } @else if (r.ticket) {
+              <button type="button" class="link" (click)="replacement(r.ticket)">
+                Ver ticket #{{ r.ticket }}
+              </button>
+            }
+            <button type="button" class="btn" (click)="close()">Listo</button>
+          } @else if (selected; as s) {
+            @if (sharing) {
+              <pt-ticket-share [sale]="s" [branch]="shop.name" />
+              <button type="button" class="link" (click)="sharing = false">Volver al ticket</button>
+            } @else {
+              <div class="row">
+                <span class="tag" [class.neutral]="s.returned">{{ saleStatus(s) }}</span>{{
+                  s.at | date: 'd MMM y, HH:mm'
+                }}
+              </div>
+              <div>{{ shop.name }} · {{ s.box }}</div>
+              @if (s.wallet) {
+                <div class="wallet-action row">
+                  <span
+                    ><pt-icon name="wallet" />{{
+                      pending(s) ? 'Envío pendiente' : 'Enviado a Wallet'
+                    }}</span
+                  >
+                  <button type="button" class="link" (click)="sendToWallet(s)">
+                    {{ pending(s) ? 'Reintentar' : 'Reenviar' }}
+                  </button>
+                </div>
+              }
+              <div class="receipt">
+                @for (l of s.lines; track l.id) {
+                  <div class="row">
+                    <span>{{ l.qty }} × {{ l.name }}</span
+                    ><b>{{ money(l.price * l.qty) }}</b>
+                  </div>
+                }
+              </div>
+              <div class="row total">
+                Total · {{ s.method }}<strong>{{ money(s.total) }}</strong>
+              </div>
+              @if (savings(s.lines)) {
+                <div class="row promo-note">
+                  <span>Ahorro en promociones</span><b>{{ money(savings(s.lines)) }}</b>
+                </div>
+              }
+              @if (s.layawayId) {
+                <small
+                  >Apartado A{{ s.layawayId }} · Abonos {{ money(s.deposit!) }} · Liquidación
+                  {{ money(s.total - s.deposit!) }}</small
+                >
+              }
+              @if (s.method === 'Mixto') {
+                <div class="method-lines">
+                  @for (entry of paymentsOf(s) | keyvalue; track entry.key) {
+                    <div class="row">
+                      <span>{{ entry.key }}</span><b>{{ money(entry.value) }}</b>
+                    </div>
+                  }
+                </div>
+              }
+              @if (s.paymentRef) {
+                <small>Autorización simulada · {{ s.paymentRef }}</small>
+              }
+              @if (s.exchangeOf) {
+                <p>Cambio del ticket #{{ s.exchangeOf }} · A favor {{ money(s.allowance!) }}</p>
+                <b
+                  >{{ settlement(s.total - s.allowance!) }} ·
+                  {{ money(absolute(s.total - s.allowance!)) }}</b
+                >
+              } @else if (s.method === methods[0] || s.received > s.total) {
+                <div class="row">
+                  Recibido {{ money(s.received) }}<b>Cambio {{ money(s.received - s.total) }}</b>
+                </div>
+              }
+              @if (credited(s)) {
+                <section class="credits">
+                  <div class="row">
+                    <b>Devuelto</b><b>{{ money(credited(s)) }}</b>
+                  </div>
+                  @for (event of s.refunds; track $index) {
+                    <small
+                      >{{ event.at | date: 'dd/MM/yyyy, HH:mm' }} · {{ event.box }} ·
+                      {{ money(event.total) }}</small
+                    >
+                    @if (s.method === 'Mixto' && event.payments) {
+                      @for (entry of event.payments | keyvalue; track entry.key) {
+                        <div class="row">
+                          <span>{{ entry.key }}</span><b>{{ money(entry.value) }}</b>
+                        </div>
+                      }
+                    }
+                    @if (event.replacement) {
+                      <button class="link" type="button" (click)="replacement(event.replacement)">
+                        Cambio #{{ event.replacement }} · {{ settlement(event.difference!) }}
+                        {{ money(absolute(event.difference!)) }}
+                      </button>
+                    }
+                    @for (item of event.lines; track item.id) {
+                      <p>{{ item.qty }} × {{ item.name }}</p>
+                    }
+                  }
+                  <div class="row">
+                    <b>Saldo de la compra</b><b>{{ money(s.total - credited(s)) }}</b>
+                  </div>
+                </section>
+              }
+              <small>Comprobante de demostración</small>
+              <button type="button" class="primary" (click)="share(s)">
+                <pt-icon name="scan-barcode" />Mostrar QR del ticket
+              </button>
+              <div class="row no-print">
+                @if (!s.returned) {
+                  <button type="button" class="link" (click)="invoice(s)">
+                    <pt-icon name="document" />Facturar ticket
+                  </button>
+                  <button type="button" class="link danger" (click)="startReturn(s)">
+                    Devolver o cambiar
+                  </button>
+                }
+              </div>
+            }
+            <button type="button" class="btn no-print" (click)="close()">Listo</button>
+          }
+        }
+      }
+      @if (error) {
+        <div class="error" role="alert">{{ error }}</div>
+      }
+    </form>
+  }
+</dialog>

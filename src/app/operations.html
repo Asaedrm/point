@@ -1,0 +1,514 @@
+@switch (page) {
+  @case ('Compras') {
+    <div class="toolbar row">
+      <div>
+        <b
+          >{{ pending.length }} {{ pending.length === 1 ? 'pedido pendiente' : 'pedidos pendientes' }}</b
+        >
+        <small>{{ money(due) }} por recibir</small>
+      </div>
+      <div class="actions">
+        <button class="btn" (click)="show('Nuevo proveedor')">
+          <pt-icon name="plus" />Nuevo proveedor
+        </button>
+        <button class="primary" (click)="show('Nuevo pedido')">
+          <pt-icon name="plus" />Nuevo pedido
+        </button>
+      </div>
+    </div>
+    <div class="columns">
+      <section class="panel">
+        <div class="row heading">
+          <h2>Pedidos</h2>
+          <select class="small" aria-label="Estado del pedido" [(ngModel)]="filter">
+            <option value="">Todos</option>
+            <option value="Pendiente">Pendientes</option>
+            <option value="Recibido">Recibidos</option>
+            <option value="Cancelado">Cancelados</option>
+          </select>
+        </div>
+        @for (o of orders; track o.id) {
+          <button class="entry purchase" (click)="selected = o; show('Detalle del pedido')">
+            <div>
+              <b>{{ o.supplier }}</b>
+              <small
+                >#{{ o.id }} · {{ o.at | date: 'd MMM' }} · {{ o.lines.length }}
+                {{ o.lines.length === 1 ? 'producto' : 'productos' }}</small
+              >
+            </div>
+            <span
+              class="tag"
+              [class.warn]="o.status === 'Pendiente'"
+              [class.neutral]="o.status === 'Cancelado'"
+              >{{ o.status }}</span
+            >
+            <b>{{ money(o.total) }}</b>
+            <pt-icon name="chevron-right" />
+          </button>
+        } @empty {
+          <p class="empty">
+            {{ filter ? 'Sin pedidos en este estado.' : 'Crea un pedido para recibir mercancía.' }}
+          </p>
+        }
+      </section>
+      <section class="panel">
+        <div class="row heading">
+          <h2>Proveedores</h2>
+          <span class="sub">{{ data.suppliers.length }}</span>
+        </div>
+        @for (s of data.suppliers; track s.name) {
+          <div class="entry row">
+            <div>
+              <b>{{ s.name }}</b>
+              @if (s.phone) {
+                <small>{{ s.phone }}</small>
+              }
+            </div>
+            <button
+              class="link"
+              [attr.aria-label]="'Pedir a ' + s.name"
+              (click)="show('Nuevo pedido'); supplier = s.name"
+            >
+              Pedir<pt-icon name="arrow-right" />
+            </button>
+          </div>
+        } @empty {
+          <p class="empty">Registra a tu primer proveedor para hacer un pedido.</p>
+        }
+      </section>
+    </div>
+  }
+  @case ('Finanzas') {
+    <div class="row toolbar">
+      <select aria-label="Periodo de rentabilidad" [ngModel]="month" (ngModelChange)="period($event)">
+        <option [ngValue]="false">Hoy</option>
+        <option [ngValue]="true">Este mes</option>
+      </select>
+      <button class="primary" (click)="show('Registrar gasto')">
+        <pt-icon name="plus" />Registrar gasto
+      </button>
+    </div>
+    <div class="columns finance">
+      <section class="panel summary">
+        <h2>Utilidad estimada</h2>
+        <strong [class.danger]="report.profit < 0">{{ money(report.profit) }}</strong>
+        <small>
+          @if (report.margin !== null) {
+            Margen del {{ report.margin | number: '1.0-1' }} % ·
+          }
+          {{ report.count }} {{ report.count === 1 ? 'venta' : 'ventas' }}
+        </small>
+        @if (report.revenue > 0 || report.spending > 0) {
+          <div class="strip" aria-hidden="true">
+            <i [style.flex-grow]="report.cost"></i>
+            <i [style.flex-grow]="report.spending + report.waste"></i>
+            <i [style.flex-grow]="report.profit > 0 ? report.profit : 0"></i>
+          </div>
+        }
+        <div class="row">
+          <span>Ventas netas</span><b>{{ money(report.revenue) }}</b>
+        </div>
+        <div class="row">
+          <span><i></i>Costo de lo vendido</span><b>{{ money(-report.cost || 0) }}</b>
+        </div>
+        <div class="row">
+          <span><i></i>Gastos</span><b>{{ money(-report.spending || 0) }}</b>
+        </div>
+        @if (report.waste) {
+          <div class="row">
+            <span>Mermas al costo</span><b>{{ money(-report.waste) }}</b>
+          </div>
+        }
+        <div class="row">
+          <span><i></i>Utilidad</span
+          ><b [class.danger]="report.profit < 0">{{ money(report.profit) }}</b>
+        </div>
+        <p class="sub">
+          Las devoluciones ajustan la venta original. La mercancía se descuenta al venderla.
+        </p>
+      </section>
+      <section class="panel">
+        <div class="row heading">
+          <h2>Gastos</h2>
+          <b>{{ money(report.spending) }}</b>
+        </div>
+        @for (e of report.expenses; track e) {
+          <div class="entry row">
+            <div>
+              <b>{{ e.concept }}</b><small>{{ e.category }} · {{ e.at | date: 'd MMM, HH:mm' }}</small>
+            </div>
+            <b>{{ money(e.amount) }}</b>
+          </div>
+        } @empty {
+          <p class="empty">Sin gastos registrados en este periodo.</p>
+        }
+      </section>
+    </div>
+  }
+  @case ('Conciliación') {
+    <div class="toolbar actions">
+      <input
+        aria-label="Día a conciliar"
+        type="date"
+        required
+        [max]="today"
+        [ngModel]="date"
+        (ngModelChange)="date = $event; loadReview()"
+      />
+      <select aria-label="Caja a conciliar" [ngModel]="box" (ngModelChange)="box = $event; loadReview()">
+        <option value="">Todas las cajas</option>
+        @for (t of branch.boxes; track t.name) {
+          <option [value]="t.name">{{ t.name }}</option>
+        }
+      </select>
+      <button
+        type="button"
+        class="btn import"
+        [disabled]="!date || date > today"
+        (click)="importReport()"
+      >
+        <pt-icon name="download" />Importar reporte demo
+      </button>
+    </div>
+    <div class="columns">
+      <form class="panel statement" (ngSubmit)="saveReview()" ngNativeValidate>
+        <div class="row heading">
+          <div>
+            <h2>Comparar cobros</h2>
+            <small>{{ balance.charges }} cobros · {{ balance.credits }} devoluciones</small>
+          </div>
+          @if (!statement) {
+            <button class="link" type="button" (click)="copyExpected()">Copiar esperados</button>
+          }
+        </div>
+        @if (latest) {
+          <p class="sub note" [class.warn]="changed">
+            {{
+              changed
+                ? 'Hubo movimientos después de la revisión. Actualiza los importes.'
+                : 'Última revisión guardada el ' + (latest.at | date: 'd MMM, HH:mm') + '.'
+            }}
+          </p>
+        }
+        @if (statement; as source) {
+          <div class="row notice" [class.warn]="!source.settled" role="status">
+            @if (source.ticket; as t) {
+              <div>
+                <b
+                  >{{ source.settled ? 'Abono recibido' : 'Abono pendiente' }} · {{ money(t.amount) }}</b
+                >
+                <small>Tarjeta · Ticket #{{ t.id }} · {{ t.box }} · Reporte demo</small>
+              </div>
+              @if (!source.settled) {
+                <button class="btn" type="button" (click)="settle()">Marcar recibido</button>
+              }
+            } @else {
+              <b>Reporte demo importado · Sin abonos pendientes</b>
+            }
+          </div>
+        }
+        <div class="match heads">
+          <span>Método</span><span>Esperado</span><span>Recibido</span><span>Diferencia</span>
+        </div>
+        @let diffs = difference;
+        @for (m of methods; track m; let i = $index) {
+          <div class="match">
+            <b><pt-icon [name]="methodIcons[i]" />{{ m }}</b>
+            <span><small>Esperado</small>{{ money(balance.expected[m]) }}</span>
+            <label
+              ><small>Recibido</small>
+              <input
+                type="number"
+                step="0.01"
+                required
+                [name]="m"
+                placeholder="0.00"
+                [attr.aria-label]="m + ' recibido'"
+                [ngModel]="actual[m]"
+                (ngModelChange)="updateAmount(m, $event)"
+              />
+            </label>
+            <b [class.danger]="(diffs[i] ?? 0) < 0" [class.orange]="(diffs[i] ?? 0) > 0">
+              <small>Diferencia</small>{{ diffs[i] === null ? '—' : money(diffs[i]!) }}
+            </b>
+          </div>
+        }
+        <p class="sub note">
+          Incluye abonos de apartados y descuenta las devoluciones del día. Excluye el fondo de caja, los
+          gastos y las comisiones.
+        </p>
+        @if (error && !modal) {
+          <p role="alert" class="error">{{ error }}</p>
+        }
+        <div class="row heading">
+          <div>
+            <small>Total esperado</small><b class="total">{{ money(totalOf(balance.expected)) }}</b>
+          </div>
+          <button class="primary" [disabled]="!date || date > today">Guardar conciliación</button>
+        </div>
+      </form>
+      <section class="panel">
+        <div class="heading">
+          <h2>Revisiones guardadas</h2>
+          <small>{{ branch.name }}</small>
+        </div>
+        @for (r of data.reviews; track r) {
+          <button class="entry row" (click)="focused = r; show('Detalle de conciliación')">
+            <div>
+              <b>{{ r.date + 'T00:00:00' | date: 'd MMM y' }} · {{ r.box || 'Todas las cajas' }}</b>
+              <small>
+                @let count = countDiff(r);
+                {{ count ? count + (count === 1 ? ' diferencia' : ' diferencias') : 'Sin diferencias' }}
+                · {{ r.at | date: 'HH:mm' }}
+              </small>
+            </div>
+            <pt-icon name="chevron-right" />
+          </button>
+        } @empty {
+          <p class="empty">Guarda una conciliación para consultarla aquí.</p>
+        }
+      </section>
+    </div>
+  }
+}
+
+<dialog
+  #popup
+  [class.wider]="
+    modal === 'Nuevo pedido' || modal === 'Detalle del pedido' || modal === 'Detalle de conciliación'
+  "
+  aria-labelledby="op-title"
+  (cancel)="dismiss()"
+>
+  <div class="row dialog-title">
+    <h2 id="op-title">{{ modal }}</h2>
+    <button class="bare" aria-label="Cerrar" (click)="dismiss()"><pt-icon name="x" /></button>
+  </div>
+  @if (error && modal) {
+    <p class="error" role="alert">{{ error }}</p>
+  }
+  @switch (modal) {
+    @case ('Nuevo proveedor') {
+      <form (ngSubmit)="saveSupplier()" ngNativeValidate>
+        <label
+          >Nombre del proveedor<input
+            name="supplierName"
+            data-focus
+            required
+            maxlength="80"
+            [(ngModel)]="supplierName"
+        /></label>
+        <label
+          >Teléfono (opcional)<input name="phone" type="tel" maxlength="25" [(ngModel)]="phone"
+        /></label>
+        <button class="primary">Guardar proveedor</button>
+      </form>
+    }
+    @case ('Nuevo pedido') {
+      @if (!data.suppliers.length) {
+        <p>Registra al proveedor para crear tu primer pedido.</p>
+        <button class="primary next" (click)="show('Nuevo proveedor')">Nuevo proveedor</button>
+      } @else if (!products.length) {
+        <p>Registra los productos en el inventario de esta sucursal antes de pedir mercancía.</p>
+        <a class="btn next" href="#inventario">Ir al inventario</a>
+      } @else {
+        <form (ngSubmit)="saveOrder()" ngNativeValidate>
+          <label
+            >Proveedor
+            <select [(ngModel)]="supplier" name="supplier" required>
+              @for (s of data.suppliers; track s.name) {
+                <option [value]="s.name">{{ s.name }}</option>
+              }
+            </select>
+          </label>
+          <div>
+            <label
+              >Productos
+              <input
+                type="search"
+                name="product"
+                data-focus
+                autocomplete="off"
+                placeholder="Busca o escanea un código"
+                [(ngModel)]="query"
+                (keydown.enter)="$event.preventDefault(); scan()"
+              />
+            </label>
+            <div class="results">
+              @for (p of matches; track p.id) {
+                <button class="row" type="button" (click)="add(p)">
+                  <div class="identity">
+                    @if (p.image) {
+                      <img [src]="'products/' + p.image" alt="" />
+                    }
+                    <span
+                      >{{ p.name }}<small>{{ p.code }}</small></span
+                    >
+                  </div>
+                  <span class="sub" [class.orange]="p.stock <= p.min">{{ p.stock }} uds.</span>
+                  <pt-icon name="plus" />
+                </button>
+              } @empty {
+                <p class="empty">No hay productos con ese nombre o código.</p>
+              }
+            </div>
+          </div>
+          @for (l of draft; track l.product.id) {
+            <div class="draft">
+              <div>
+                <b>{{ l.product.name }}</b>
+                <small>Stock {{ l.product.stock }} · Mínimo {{ l.product.min }}</small>
+              </div>
+              <label
+                >Cantidad<input
+                  type="number"
+                  required
+                  min="1"
+                  step="1"
+                  [name]="'qty' + l.product.id"
+                  [(ngModel)]="l.qty"
+              /></label>
+              <label
+                >Costo unitario<input
+                  type="number"
+                  required
+                  min="0.01"
+                  step="0.01"
+                  [name]="'cost' + l.product.id"
+                  [(ngModel)]="l.cost"
+              /></label>
+              <button
+                class="bare"
+                type="button"
+                (click)="draft.splice($index, 1)"
+                [attr.aria-label]="'Quitar ' + l.product.name"
+              >
+                <pt-icon name="trash-2" />
+              </button>
+            </div>
+          }
+          <div class="row footer">
+            <div>
+              <small>Total del pedido</small><b class="total">{{ money(total) }}</b>
+            </div>
+            <button class="primary" [disabled]="!draft.length">Guardar pedido</button>
+          </div>
+        </form>
+      }
+    }
+    @case ('Detalle del pedido') {
+      <div class="row heading">
+        <div>
+          <b>{{ selected.supplier }}</b><small
+            >#{{ selected.id }} · {{ selected.at | date: 'd MMM y, HH:mm' }}</small
+          >
+        </div>
+        <span
+          class="tag"
+          [class.warn]="selected.status === 'Pendiente'"
+          [class.neutral]="selected.status === 'Cancelado'"
+          >{{ selected.status }}</span
+        >
+      </div>
+      @for (l of selected.lines; track l.id) {
+        @let item = product(l.id);
+        <div class="entry row">
+          <div>
+            <b>{{ l.name }}</b>
+            <small>{{ l.qty }} × {{ money(l.cost) }}</small>
+            @if (selected.status === 'Pendiente' && item) {
+              <small [class.orange]="item.cost !== l.cost"
+                >Stock {{ item.stock }} → {{ item.stock + l.qty }} · Costo {{ money(item.cost) }} →
+                {{ money(l.cost) }}</small
+              >
+            }
+          </div>
+          <b>{{ money(l.cost * l.qty) }}</b>
+        </div>
+      }
+      <div class="row heading">
+        <b>Total del pedido</b><b class="total">{{ money(selected.total) }}</b>
+      </div>
+      @if (selected.status === 'Pendiente') {
+        <p>Al recibir el pedido se sumarán las unidades y se actualizará el costo de cada producto.</p>
+        <div class="row footer">
+          <button class="link danger" (click)="show('Cancelar pedido')">Cancelar pedido</button>
+          <button class="primary" (click)="finish(true)">Recibir mercancía</button>
+        </div>
+      } @else {
+        <small>{{ selected.status }} el {{ selected.closed | date: 'd MMM y, HH:mm' }}.</small>
+      }
+    }
+    @case ('Cancelar pedido') {
+      <p>
+        ¿Cancelar el pedido #{{ selected.id }} de {{ selected.supplier }}? El inventario queda igual.
+      </p>
+      <div class="row footer">
+        <button class="link" (click)="show('Detalle del pedido')">Volver</button>
+        <button class="primary destructive" (click)="finish(false)">Sí, cancelar pedido</button>
+      </div>
+    }
+    @case ('Registrar gasto') {
+      <form (ngSubmit)="saveExpense()" ngNativeValidate>
+        <label
+          >Concepto<input
+            name="concept"
+            required
+            data-focus
+            maxlength="100"
+            placeholder="Ej. Renta del local"
+            [(ngModel)]="concept"
+        /></label>
+        <label
+          >Categoría
+          <select name="category" [(ngModel)]="category">
+            @for (c of categories; track c) {
+              <option [value]="c">{{ c }}</option>
+            }
+          </select>
+        </label>
+        <label
+          >Importe (MXN)<input
+            name="amount"
+            type="number"
+            required
+            min="0.01"
+            step="0.01"
+            placeholder="0.00"
+            [(ngModel)]="amount"
+        /></label>
+        <small>Este gasto se descuenta de la utilidad. El efectivo de la caja se mantiene igual.</small>
+        <button class="primary">Guardar gasto</button>
+      </form>
+    }
+    @case ('Detalle de conciliación') {
+      <p class="note">
+        {{ focused.box || 'Todas las cajas' }} · {{ focused.date + 'T00:00:00' | date: 'd MMM y' }}
+      </p>
+      @if (focused.report?.ticket; as t) {
+        <p class="note">
+          Tarjeta · #{{ t.id }} · {{ money(t.amount) }} ·
+          {{ focused.report?.settled ? 'Abono recibido' : 'Abono pendiente' }}
+        </p>
+      }
+      <div class="match heads">
+        <span>Método</span><span>Esperado</span><span>Recibido</span><span>Diferencia</span>
+      </div>
+      @for (m of methods; track m) {
+        @let diff = focused.actual[m] - focused.expected[m];
+        <div class="match">
+          <b>{{ m }}</b>
+          <span><small>Esperado</small>{{ money(focused.expected[m]) }}</span>
+          <span><small>Recibido</small>{{ money(focused.actual[m]) }}</span>
+          <b [class.danger]="diff < 0" [class.orange]="diff > 0"
+            ><small>Diferencia</small>{{ money(diff) }}</b
+          >
+        </div>
+      }
+      <div class="row heading">
+        <b>Total recibido</b><b class="total">{{ money(totalOf(focused.actual)) }}</b>
+      </div>
+      <small>Guardada el {{ focused.at | date: 'd MMM y, HH:mm' }}.</small>
+    }
+  }
+</dialog>

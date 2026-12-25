@@ -1,0 +1,10 @@
+node_modules/
+.angular/
+dist/
+.tools/
+src-tauri/target/
+src-tauri/gen/
+.DS_Store
+
+# Local receipt exports
+output/pdf/

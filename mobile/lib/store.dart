@@ -1,0 +1,624 @@
+import 'dart:async';
+
+import 'dart:math' show pow, Random;
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'wallet.dart';
+import 'team.dart';
+
+part 'retail.dart';
+
+typedef RecordMap = Map<String, dynamic>;
+const methods = ['Efectivo', 'Tarjeta', 'Transferencia', 'NFC'];
+
+// Applied amounts exclude change. Older tickets and demo fixtures predate splits.
+Map<String, int> paymentsOf(RecordMap entry, {String? fallback}) =>
+    entry['payments'] == null
+    ? {entry['method'] ?? fallback: entry['total']}
+    : Map<String, int>.from(entry['payments']);
+
+String paymentSummary(Map<String, int> payments) =>
+    payments.entries.map((e) => '${e.key} ${money(e.value)}').join(' · ');
+
+// Always draw cash first. Repeated partial refunds only use the balance left
+// on each tender, even when the ticket is reopened on another register.
+Map<String, int> _allocate(Map<String, int> funds, int cents) {
+  final result = <String, int>{};
+  for (final method in methods) {
+    final available = funds[method] ?? 0;
+    final take = available < cents ? available : cents;
+    if (take > 0) result[method] = take;
+    cents -= take;
+  }
+  if (cents != 0) throw StateError('Revisa el saldo del ticket');
+  return result;
+}
+
+Map<String, int> _subtract(Map<String, int> funds, Map<String, int> used) => {
+  for (final e in funds.entries)
+    if (e.value > (used[e.key] ?? 0)) e.key: e.value - (used[e.key] ?? 0),
+};
+final _currency = NumberFormat.currency(
+  locale: 'es_MX',
+  symbol: r'$',
+  decimalDigits: 2,
+);
+String money(num cents) => _currency.format(cents / 100);
+String settlement(int difference) => difference > 0
+    ? 'A cobrar'
+    : difference < 0
+    ? 'A devolver'
+    : 'Sin diferencia';
+int asCents(String input) =>
+    ((double.tryParse(input.replaceAll(',', '.')) ?? 0) * 100).round();
+DateTime today([DateTime? now]) {
+  final d = now ?? DateTime.now();
+  return DateTime(d.year, d.month, d.day);
+}
+
+List<RecordMap> rows(dynamic list) => (list as List).cast<RecordMap>();
+int total(Iterable<RecordMap> list) =>
+    list.fold(0, (a, b) => a + (b['total'] as int));
+RecordMap line(RecordMap p, int qty) => {
+  'id': p['id'],
+  'name': p['name'],
+  'price': p['price'],
+  for (final key in ['regularPrice', 'promotion'])
+    if (p[key] != null) key: p[key],
+  if (p['cost'] != null) 'cost': p['cost'],
+  'qty': qty,
+  'total': p['price'] * qty,
+};
+
+// Mirrors the seeded sales in the web app. Only changes to the fixture are saved.
+List<RecordMap> fixtures(List<RecordMap> catalog, DateTime anchor, int shop) {
+  final result = <RecordMap>[];
+  var seed = 44 + shop;
+  double random() => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const counts = [94, 75, 63, 90, 52, 61, 34, 67, 49, 35, 59, 31, 42, 22];
+  for (var ago = 0; ago < 63; ago++) {
+    final start = DateTime(
+      anchor.year,
+      anchor.month,
+      anchor.day - ago,
+    ).millisecondsSinceEpoch;
+    final count =
+        ((ago < counts.length ? counts[ago] : 35 + random() * 40) *
+                (shop == 0 ? 1 : .62))
+            .round();
+    for (var i = 0; i < count; i++) {
+      final factor = random();
+      final first = catalog[(pow(factor, 1.95) * catalog.length).floor()];
+      final lines = [line(first, 1 + (random() * 4).floor())];
+      final other = catalog[(random() * catalog.length).floor()];
+      if (other != first && random() < .7) {
+        lines.add(line(other, 1 + (random() * 3).floor()));
+      }
+      final m = random(),
+          end = ago > 0 ? start + 21 * 3600000 : anchor.millisecondsSinceEpoch;
+      result.add({
+        'id': 9000 - ago * 120 - i,
+        'at': (end - (end - start) * .62 * (i + 1) / count).round(),
+        'lines': lines,
+        'total': total(lines),
+        'method':
+            methods[m < .54
+                ? 0
+                : m < .84
+                ? 1
+                : 2],
+        'box': i % 3 == 0 ? 1 : 0,
+      });
+    }
+  }
+  return result;
+}
+
+String phoneKey(String raw) {
+  raw = raw.trim();
+  if (!RegExp(r'^\+?[\d() .-]+$').hasMatch(raw)) return '';
+  final digits = raw.replaceAll(RegExp(r'\D'), '');
+  if (!raw.startsWith('+') && digits.length == 10) return '52$digits';
+  if (RegExp(r'^52\d{10}$').hasMatch(digits) ||
+      (raw.startsWith('+') &&
+          !digits.startsWith('52') &&
+          RegExp(r'^[1-9]\d{7,14}$').hasMatch(digits))) {
+    return digits;
+  }
+  return '';
+}
+
+class Store {
+  final SharedPreferences prefs;
+  final List<RecordMap> catalog;
+  late final RecordMap state;
+  late final List<List<RecordMap>> demo;
+  static const key = 'point.v1';
+  final cart = <int, int>{};
+  final walletUpdates = ValueNotifier(0);
+  final WalletApi walletApi;
+  RecordMap? wallet;
+  Future<RecordMap?> resolveWallet(String value) async {
+    const storage = 'point.wallet.shop';
+    var id = prefs.getString(storage);
+    if (id == null) {
+      final random = Random.secure();
+      id = List.generate(
+        16,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+      await prefs.setString(storage, id);
+    }
+    return walletApi.post('resolve', {
+      'value': value,
+      'merchant': '$id-$branch',
+    });
+  }
+
+  void chooseWallet(RecordMap? link) {
+    wallet = link == null ? null : {'token': link['token']};
+    walletUpdates.value++;
+  }
+
+  bool _syncing = false;
+  // A sale revision is cleared only after that exact version reaches Wallet.
+  Future<void> syncWallet() async {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      for (final shop in rows(state['shops'])) {
+        for (final s in rows(shop['sales']).toList()) {
+          final revision = s['walletPending'];
+          if (revision == null) continue;
+          final id = s['id'].toString();
+          final returned = (shop['returns'] as List).contains(s['id']);
+          final credited = returned
+              ? s['total']
+              : total(rows(shop['refunds']?[id] ?? []));
+          final result = await walletApi.post('deliver', {
+            'token': s['wallet']['token'],
+            'ticket': {
+              'ref': shop['references'][id],
+              'shop': shop['name'],
+              'box': 'Caja 0${s['box'] + 1}',
+              for (final field in [
+                'id',
+                'at',
+                'method',
+                'payments',
+                'received',
+                'allowance',
+                'exchangeOf',
+                'deposit',
+                'layawayId',
+              ])
+                if (s[field] != null) field: s[field],
+              'lines': [
+                for (final l in rows(s['lines']))
+                  {
+                    for (final field in [
+                      'name',
+                      'qty',
+                      'price',
+                      'regularPrice',
+                    ])
+                      if (l[field] != null) field: l[field],
+                  },
+              ],
+              'credited': credited,
+              'returned': returned,
+            },
+          });
+          if (result?['ok'] == true && s['walletPending'] == revision) {
+            s.remove('walletPending');
+            await prefs.setString(key, jsonEncode(state));
+          }
+        }
+      }
+    } catch (_) {
+      // The pending revision persists across restarts and retries.
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  Store(this.prefs, this.catalog, {this.walletApi = const WalletApi()}) {
+    final raw = prefs.getString(key);
+    state = raw != null
+        ? jsonDecode(raw)
+        : {
+            'anchor': DateTime.now().millisecondsSinceEpoch,
+            'branch': 0,
+            'box': 0,
+            'shops': List.generate(
+              2,
+              (i) => <String, dynamic>{
+                'name': i == 0 ? 'Sucursal Centro' : 'Sucursal Norte',
+                'items': catalog
+                    .map(
+                      (p) => <String, dynamic>{
+                        ...p,
+                        'stock': i == 0
+                            ? p['stock']
+                            : (p['stock'] * .65).floor(),
+                      },
+                    )
+                    .toList(),
+                'open': [true, false],
+                'sales': <RecordMap>[],
+                'returns': <int>[],
+                'changes': <RecordMap>[],
+              },
+            ),
+          };
+    // Strip details left in old local sales, keeping the order, returns and delivery token.
+    state.remove('clients');
+    for (final shop in rows(state['shops'])) {
+      // Freeze the last known cost for receipts created before line costs
+      // were recorded, so a later supplier delivery cannot rewrite margins.
+      final costs = {
+        for (final p in [...catalog, ...rows(shop['items'])])
+          p['id']: p['cost'],
+      };
+      for (final sale in rows(shop['sales'])) {
+        for (final item in rows(sale['lines'])) {
+          item['cost'] ??= costs[item['id']] ?? 0;
+        }
+        for (final key in [
+          'customer',
+          'customerId',
+          'client',
+          'phone',
+          'printedName',
+        ]) {
+          sale.remove(key);
+        }
+        if (sale['wallet'] != null) {
+          sale['wallet'] = {'token': sale['wallet']['token']};
+        }
+      }
+    }
+    demo = List.generate(
+      2,
+      (i) => fixtures(
+        catalog,
+        DateTime.fromMillisecondsSinceEpoch(state['anchor']),
+        i,
+      ),
+    );
+  }
+  Future<bool> save() async {
+    final ok = await prefs.setString(key, jsonEncode(state));
+    if (ok) unawaited(syncWallet());
+    return ok;
+  }
+
+  int get branch => state['branch'];
+  int get box => state['box'];
+  RecordMap get shop => state['shops'][branch];
+  String get till => 'Caja 0${box + 1}';
+  bool get open => shop['open'][box];
+  List<RecordMap> get products => rows(shop['items']);
+  List<RecordMap> get low =>
+      products.where((p) => available(p) <= p['min']).toList()
+        ..sort((a, b) => available(a).compareTo(available(b)));
+  List<RecordMap> get history => [...rows(shop['sales']), ...demo[branch]];
+  bool returned(RecordMap s) => shop['returns'].contains(s['id']);
+  RecordMap? lookup(String code) {
+    final other = RegExp(r'^0[0-9]{12}$').hasMatch(code)
+        ? code.substring(1)
+        : RegExp(r'^[0-9]{12}$').hasMatch(code)
+        ? '0$code'
+        : null;
+    return products.where((p) => p['code'] == code).firstOrNull ??
+        products.where((p) => p['code'] == other).firstOrNull;
+  }
+
+  RecordMap find(int id) => products.firstWhere((p) => p['id'] == id);
+  List<RecordMap> get lines =>
+      cart.entries.map((e) => quote(find(e.key), e.value)).toList();
+  void change(RecordMap p, int delta, String reason) {
+    if (p['stock'] + delta < tracked(p)) {
+      throw StateError('Stock insuficiente');
+    }
+    p['stock'] += delta;
+    shop['changes'].insert(0, <String, dynamic>{
+      'name': p['name'],
+      'delta': delta,
+      'reason': reason,
+      'at': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  bool add(RecordMap p) {
+    final id = p['id'], qty = cart[id] ?? 0;
+    if (qty >= available(p)) return false;
+    cart[id] = qty + 1;
+    return true;
+  }
+
+  List<RecordMap> get paused => rows(shop['paused'] ??= <RecordMap>[]);
+
+  int pauseSale() {
+    if (cart.isEmpty) throw StateError('El ticket está vacío');
+    final int id = (shop['pausedCounter'] ?? 0) + 1;
+    final items = lines;
+    paused.insert(0, <String, dynamic>{
+      'id': id,
+      'at': DateTime.now().millisecondsSinceEpoch,
+      'box': till,
+      'lines': items,
+      'total': total(items),
+      if (wallet != null) 'wallet': {'token': wallet!['token']},
+    });
+    shop['pausedCounter'] = id;
+    logAction('Venta pausada', 'P$id · ${money(total(items))}');
+    chooseWallet(null);
+    cart.clear();
+    return id;
+  }
+
+  // A paused order never reserves units. Check quantities and prices again
+  // before removing it from the queue. Never replace another shopper's cart.
+  List<RecordMap> refreshedLines(RecordMap draft) {
+    if (!paused.contains(draft)) {
+      throw StateError('Venta en pausa no disponible');
+    }
+    final items = <RecordMap>[];
+    for (final item in rows(draft['lines'])) {
+      final product = products.where((p) => p['id'] == item['id']).firstOrNull;
+      if (product == null) continue;
+      final usable = available(product);
+      if (usable <= 0) continue;
+      items.add(quote(product, item['qty'] > usable ? usable : item['qty']));
+    }
+    return items;
+  }
+
+  bool draftChanged(RecordMap draft, List<RecordMap> items) {
+    final original = rows(draft['lines']);
+    return original.length != items.length ||
+        items.indexed.any(
+          (e) =>
+              e.$2['qty'] != original[e.$1]['qty'] ||
+              e.$2['price'] != original[e.$1]['price'],
+        );
+  }
+
+  void resumeSale(RecordMap draft, {bool acceptChanges = false}) {
+    if (cart.isNotEmpty || wallet != null) {
+      throw StateError('Pausa el ticket actual o quita la Wallet vinculada.');
+    }
+    final items = refreshedLines(draft);
+    if (items.isEmpty) throw StateError('Sin existencias para esta venta.');
+    if (!acceptChanges && draftChanged(draft, items)) {
+      throw StateError('Confirma precios y cantidades antes de retomar.');
+    }
+    for (final item in items) {
+      cart[item['id']] = item['qty'];
+    }
+    chooseWallet(draft['wallet']);
+    paused.remove(draft);
+    logAction('Venta retomada', "P${draft['id']} · ${money(total(items))}");
+  }
+
+  RecordMap sell(String method, int received, {Map<String, int>? payments}) {
+    final items = lines;
+    final applied = payments ?? {method: total(items)};
+    if (method != (applied.length > 1 ? 'Mixto' : applied.keys.firstOrNull)) {
+      throw StateError('Revisa las formas de pago');
+    }
+    final ticket = _post(items, applied, received);
+    logAction(
+      'Venta',
+      "#${ticket['id']} · $method · ${money(ticket['total'])}",
+    );
+    if (wallet != null) {
+      ticket['wallet'] = wallet;
+      ticket['walletPending'] = 1;
+    }
+    chooseWallet(null);
+    cart.clear();
+    return ticket;
+  }
+
+  RecordMap _post(
+    List<RecordMap> items,
+    Map<String, int> applied,
+    int received, {
+    RecordMap? reservation,
+  }) {
+    final amount = total(items);
+    if (!open ||
+        items.isEmpty ||
+        received < amount ||
+        (received > amount && !applied.containsKey('Efectivo')) ||
+        applied.entries.any((e) => !methods.contains(e.key) || e.value <= 0) ||
+        applied.values.fold<int>(0, (sum, n) => sum + n) != amount ||
+        items.any(
+          (l) =>
+              l['qty'] <= 0 ||
+              (reservation == null && l['qty'] > available(find(l['id']))),
+        )) {
+      throw StateError('Revisa la caja, el pago y las existencias');
+    }
+    final id = 9001 + (shop['sales'] as List).length;
+    final ticket = <String, dynamic>{
+      'id': id,
+      'at': DateTime.now().millisecondsSinceEpoch,
+      'lines': items,
+      'method': applied.length > 1 ? 'Mixto' : applied.keys.single,
+      'payments': Map<String, int>.of(applied),
+      'total': amount,
+      'received': received,
+      'box': box,
+      if (reservation != null) ...{
+        'deposit': reservation['paid'],
+        'layawayId': reservation['id'],
+      },
+    };
+    reference(ticket);
+    if (reservation == null) {
+      for (final l in items) {
+        _consume(l, 'Venta #$id');
+      }
+    }
+    shop['sales'].insert(0, ticket);
+    return ticket;
+  }
+
+  RecordMap exchange(RecordMap sale, Map<int, int> picked, Map<int, int> next) {
+    final items = <RecordMap>[];
+    for (final e in next.entries) {
+      final p = find(e.key);
+      if (e.value < 1 || e.value > available(p)) {
+        throw StateError('Stock insuficiente');
+      }
+      items.add(quote(p, e.value));
+    }
+    if (items.isEmpty) throw StateError('Escanea un producto nuevo');
+    final event = refund(sale, picked, true);
+    final price = total(items);
+    final delta = price - (event['total'] as int);
+    final applied = paymentsOf(event);
+    final tender = sale['method'] == 'Mixto' ? 'Efectivo' : sale['method'];
+    if (delta > 0) applied[tender] = (applied[tender] ?? 0) + delta;
+    final ticket = _post(
+      items,
+      delta < 0 ? _subtract(applied, _allocate(applied, -delta)) : applied,
+      price,
+    );
+    if (sale['wallet'] != null) {
+      ticket['wallet'] = sale['wallet'];
+      ticket['walletPending'] = 1;
+    }
+    ticket['exchangeOf'] = sale['id'];
+    ticket['allowance'] = event['total'];
+    event['replacement'] = ticket['id'];
+    event['difference'] = delta;
+    logAction(
+      'Cambio',
+      "#${sale['id']} → #${ticket['id']} · ${settlement(delta)} ${money(delta.abs())}",
+    );
+    if (delta != 0) {
+      event['settlement'] = delta > 0
+          ? {tender: delta}
+          : _allocate(applied, -delta);
+    }
+    return event;
+  }
+
+  String reference(RecordMap s) {
+    final refs = shop['references'] ??= <String, dynamic>{};
+    final random = Random.secure();
+    return refs[s['id'].toString()] ??=
+        'PT1${List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join().toUpperCase()}';
+  }
+
+  RecordMap? lookupReceipt(String code) {
+    final refs = shop['references'] as Map?;
+    final key = refs?.entries
+        .where((e) => e.value == code.trim().toUpperCase())
+        .firstOrNull
+        ?.key;
+    if (key == null) return null;
+    return history.where((s) => s['id'].toString() == key).firstOrNull;
+  }
+
+  List<RecordMap> refunds(RecordMap s) =>
+      rows(shop['refunds']?[s['id'].toString()] ?? []);
+  int credited(RecordMap s) => returned(s) ? s['total'] : total(refunds(s));
+  Map<String, int> netPayments(RecordMap sale) {
+    if (returned(sale)) return {};
+    var balance = paymentsOf(sale);
+    for (final event in refunds(sale)) {
+      balance = _subtract(balance, paymentsOf(event, fallback: sale['method']));
+    }
+    return balance;
+  }
+
+  Map<String, int> refundPayments(RecordMap sale, int cents) =>
+      _allocate(netPayments(sale), cents);
+
+  int remaining(RecordMap s, RecordMap l) {
+    if (returned(s)) return 0;
+    int count = l['qty'];
+    for (final event in refunds(s)) {
+      for (final item in rows(event['lines'])) {
+        if (item['id'] == l['id']) count -= item['qty'] as int;
+      }
+    }
+    return count;
+  }
+
+  RecordMap netSale(RecordMap s) {
+    if (refunds(s).isEmpty) return s;
+    final adjusted = [
+      for (final l in rows(s['lines']))
+        if (remaining(s, l) > 0) line(l, remaining(s, l)),
+    ];
+    return {...s, 'lines': adjusted, 'total': total(adjusted)};
+  }
+
+  RecordMap refund(
+    RecordMap s, [
+    Map<int, int>? quantities,
+    bool replacing = false,
+  ]) {
+    if (!open || returned(s)) {
+      throw StateError('Caja cerrada o ticket devuelto');
+    }
+    if (!history.contains(s)) {
+      throw StateError('La venta no pertenece a esta sucursal');
+    }
+    final selected = <RecordMap>[];
+    final returnedBefore = <int, int>{};
+    var complete = true;
+    for (final l in rows(s['lines'])) {
+      final left = remaining(s, l);
+      final n = quantities == null ? left : quantities[l['id']] ?? 0;
+      if (n != left) complete = false;
+      if (n == 0 && quantities?.containsKey(l['id']) != true) continue;
+      if (n <= 0 || n > left || !products.any((p) => p['id'] == l['id'])) {
+        throw StateError('Cantidad no disponible para devolver');
+      }
+      selected.add(line(l, n));
+      returnedBefore[l['id']] = l['qty'] - left;
+    }
+    if (selected.isEmpty ||
+        quantities != null && selected.length != quantities.length) {
+      throw StateError('Selecciona productos del ticket');
+    }
+    final event = <String, dynamic>{
+      'at': DateTime.now().millisecondsSinceEpoch,
+      'box': till,
+      'lines': selected,
+      'total': total(selected),
+      'payments': refundPayments(s, total(selected)),
+    };
+    consumeRefund(s);
+    final logs = shop['refunds'] ??= <String, dynamic>{};
+    (logs[s['id'].toString()] ??= <RecordMap>[]).add(event);
+    if (s['wallet'] != null) {
+      s['walletPending'] = logs[s['id'].toString()].length + 1;
+    }
+    if (complete) shop['returns'].add(s['id']);
+    if (!replacing) {
+      logAction('Devolución', "#${s['id']} · ${money(event['total'])}");
+    }
+    for (final l in selected) {
+      final original = rows(s['lines']).firstWhere((x) => x['id'] == l['id']);
+      _restore(
+        original,
+        returnedBefore[l['id']]!,
+        l['qty'],
+        "Devolución #${s['id']} · $till",
+      );
+    }
+    return event;
+  }
+}
