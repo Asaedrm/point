@@ -1,0 +1,210 @@
+@let count = counts;
+<section class="panel stock">
+  <div class="stocktop">
+    <div>
+      <h2>{{ labels ? 'Preparar etiquetas' : 'Contar existencias' }}</h2>
+      <p>
+        {{
+          labels
+            ? 'Elige copias por producto. Cada lectura agrega una etiqueta.'
+            : 'Cada lectura suma una unidad. El borrador se guarda en esta sucursal.'
+        }}
+      </p>
+    </div>
+    @if (!labels && desktop) {
+      <pt-phone-reader [checkout]="'Inventario · Conteo · ' + b.name" [scan]="scan" />
+    }
+  </div>
+  <div class="tools">
+    <label class="search"
+      ><pt-icon name="scan-barcode" /><input
+        #entry
+        type="search"
+        placeholder="Escanea o busca un producto"
+        aria-label="Escanea o busca un producto"
+        [(ngModel)]="query"
+        (keydown.enter)="$event.preventDefault(); enter(entry)"
+        autocomplete="off"
+    /></label>
+    <select aria-label="Mostrar productos" [(ngModel)]="filter">
+      <option>Todos</option>
+      @if (labels) {
+        <option>Seleccionados</option>
+      } @else {
+        <option>Contados</option>
+        <option>Diferencias</option>
+      }
+    </select>
+  </div>
+  <div class="stage">
+    @if (labels) {
+      <div>
+        <b>{{ total }} etiquetas</b><small>A4 · Código 128 · Hasta 500</small>
+      </div>
+      <button class="primary" [disabled]="!total || busy" (click)="open()">
+        <pt-icon name="printer" />Vista previa
+      </button>
+    } @else {
+      <div>
+        <b>{{ count.rows.length }} de {{ b.products.length }} productos · {{ count.units }} uds.</b
+        ><small>{{ count.missing }} faltantes · {{ count.extra }} sobrantes</small>
+      </div>
+      <div class="actions">
+        @if (count.rows.length) {
+          <button class="bare" aria-label="Descartar conteo" (click)="open(true)">
+            <pt-icon name="trash-2" />
+          </button>
+        }
+        <button class="primary" [disabled]="!count.rows.length || count.blocked" (click)="open()">
+          Revisar conteo
+        </button>
+      </div>
+    }
+  </div>
+  @if (error) {
+    <p role="alert" class="error">{{ error }}</p>
+  } @else if (feedback) {
+    <div class="ok" role="status">{{ feedback }}</div>
+  }
+  @if (count.blocked && !labels) {
+    <p class="danger">Revisa los productos marcados en Diferencias antes de continuar.</p>
+  }
+  @for (item of rows; track item.p.id) {
+    @let p = item.p;
+    <article>
+      <div class="identity">
+        @if (p.image) {
+          <img [src]="'products/' + p.image" alt="" />
+        }
+        <div>
+          <b>{{ p.name }}</b
+          ><small>{{ p.code }} · {{ labels ? money(p.price) : 'Stock ' + p.stock }}</small>
+        </div>
+      </div>
+      @if (labels && !validCode(p.code)) {
+        <small>Código no compatible con Code 128</small>
+      } @else {
+        <div class="controls">
+          @if (!labels && item.r; as result) {
+            <span [class.danger]="result.difference < 0" [class.gain]="result.difference > 0">{{
+              result.stale
+                ? 'Recontar'
+                : result.difference === 0
+                  ? 'Exacto'
+                  : (result.difference > 0 ? '+' : '') + result.difference + ' uds.'
+            }}</span>
+          }
+          <div class="stepper">
+            <button
+              [attr.aria-label]="'Restar ' + p.name"
+              [disabled]="!item.qty || item.r?.stale"
+              (click)="change(p, item.qty! - 1)"
+            >
+              <pt-icon name="minus" />
+            </button>
+            <input
+              #n
+              type="number"
+              [attr.aria-label]="(labels ? 'Copias de ' : 'Conteo de ') + p.name"
+              min="0"
+              [max]="labels ? 100 : 999999"
+              placeholder="—"
+              [value]="item.r?.stale ? '' : (item.qty ?? '')"
+              (focus)="n.select()"
+              (change)="edit(p, n, !!item.r?.stale)"
+              (keydown.enter)="n.blur(); entry.focus()"
+            />
+            <button
+              [attr.aria-label]="'Sumar ' + p.name"
+              [disabled]="!!item.r?.stale"
+              (click)="change(p, (item.qty ?? 0) + 1)"
+            >
+              <pt-icon name="plus" />
+            </button>
+          </div>
+          @if (!labels) {
+            <button
+              class="bare"
+              [disabled]="!item.r"
+              [attr.aria-label]="'Quitar del conteo ' + p.name"
+              (click)="forget(p.id)"
+            >
+              <pt-icon name="x" />
+            </button>
+          }
+        </div>
+        @if (item.r?.issue && !labels) {
+          <small class="danger">{{ item.r?.issue }}</small>
+        }
+      }
+    </article>
+  } @empty {
+    <div class="empty">Sin productos para esta búsqueda.</div>
+  }
+</section>
+<dialog #confirm aria-labelledby="review-title" [class.sheet]="labels">
+  <div class="row dialog-title">
+    <h2 id="review-title">
+      {{ labels ? 'Vista previa' : discarding ? 'Descartar conteo' : 'Revisar conteo' }}
+    </h2>
+    <button class="bare" aria-label="Cerrar revisión" (click)="confirm.close()">
+      <pt-icon name="x" />
+    </button>
+  </div>
+  @if (labels) {
+    @if (preview; as plan) {
+      <p>{{ plan.count }} etiquetas de {{ plan.width }} × 34 mm · A4 al 100 %</p>
+      <div class="paper" [class.wide]="plan.width === 190">
+        @for (l of plan.sheets[sheet]; track $index) {
+          <div class="label">
+            <div class="row">
+              <b>{{ l.name }}</b
+              ><strong>{{ l.price }}</strong>
+            </div>
+            <svg
+              [attr.viewBox]="'0 0 ' + plan.width + ' 17'"
+              role="img"
+              [attr.aria-label]="l.code"
+              preserveAspectRatio="none"
+            >
+              <path
+                [attr.d]="l.path"
+                [attr.transform]="'translate(' + l.offset + ' 0) scale(' + l.unit + ' 17)'"
+              /></svg
+            ><span>{{ l.code }}</span>
+          </div>
+        }
+      </div>
+      <div class="row">
+        <button class="btn" [disabled]="!sheet" (click)="sheet = sheet - 1">Anterior</button
+        >{{ sheet + 1 }} / {{ plan.sheets.length }}
+        <button class="btn" [disabled]="sheet >= plan.sheets.length - 1" (click)="sheet = sheet + 1">
+          Siguiente
+        </button>
+      </div>
+      <button class="primary" [disabled]="busy" (click)="download()">
+        {{ busy ? 'Preparando…' : 'Descargar PDF' }}
+      </button>
+    }
+  } @else {
+    @if (discarding) {
+      <p>
+        Se borrará este borrador de {{ count.rows.length }} productos. Las existencias seguirán iguales.
+      </p>
+    } @else {
+      <p>Solo se ajustarán los productos contados. Cada diferencia quedará en Movimientos.</p>
+      @for (r of count.rows; track r.line.id) {
+        <div class="row diff">
+          <span>{{ r.line.name }}</span
+          ><b>{{ r.line.expected }} → {{ r.line.qty }}</b>
+        </div>
+      }
+      <p>
+        {{ count.adjustments }} ajustes · {{ count.missing }} faltantes · {{ count.extra }} sobrantes
+      </p>
+    }
+    <button class="primary" [class.destructive]="discarding" (click)="finish()">
+      {{ discarding ? 'Descartar borrador' : 'Confirmar conteo' }}
+    </button>
+  }
+</dialog>

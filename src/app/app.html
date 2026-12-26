@@ -13,6 +13,7 @@
           [href]="'#' + p[0]"
           (click)="go(p[0])"
           [class.selected]="page === p[0]"
+          [class.sell-link]="p[0] === 'vender'"
           [class.bottom]="p[0] === 'ajustes'"
           [attr.aria-current]="page === p[0] ? 'page' : null"
           [title]="p[1]"
@@ -25,7 +26,11 @@
             <span class="count">{{ pendingClaims }}</span>
           }
           @if (p[0] === 'vender') {
-            <kbd>F2</kbd>
+            @if (units && page !== 'vender') {
+              <span class="cart-qty">{{ units }}</span>
+            } @else {
+              <kbd>F2</kbd>
+            }
           }
           @if (p[0] === 'inventario' && low.length) {
             <span class="count">{{ low.length }}</span>
@@ -69,8 +74,11 @@
         <pt-icon name="menu" />
       </button>
       <i class="divider"></i>
-      <button class="context" (click)="open('Seleccionar sucursal')">
-        <pt-icon name="store" /><span>{{ shop.name }}</span
+      <button class="context" [attr.aria-label]="shop.name" (click)="open('Seleccionar sucursal')">
+        <pt-icon name="store" /><span class="full-branch">{{ shop.name }}</span
+        ><span class="short-branch">{{
+          shop.name.startsWith('Sucursal ') ? shop.name.slice(9) : shop.name
+        }}</span
         ><pt-icon name="chevron-down" />
       </button>
       <button class="jump" type="button" (click)="open('Buscar módulo')" aria-label="Buscar módulo">
@@ -92,6 +100,14 @@
           <i></i>
         }
       </button>
+      @if (page !== 'vender' && page !== 'inicio') {
+        <button class="primary quick-sell" (click)="go('vender')">
+          <pt-icon name="shopping-cart" />Vender
+          @if (units) {
+            <b>{{ units }}</b>
+          }
+        </button>
+      }
     </header>
     <main>
       @if (storageError) {
@@ -124,6 +140,15 @@
           @switch (page) {
             @case ('inventario') {
               <button class="primary" (click)="edit()"><pt-icon name="plus" />Nuevo producto</button>
+            }
+            @case ('conteo')
+            @case ('etiquetas') {
+              <button class="btn" (click)="go('inventario')">Ver inventario</button>
+            }
+            @case ('cotizaciones') {
+              <button class="primary wide-only" (click)="go('vender')">
+                <pt-icon name="shopping-cart" />Ir a caja
+              </button>
             }
             @case ('sucursales') {
               <button class="primary" (click)="open('Nueva sucursal')">
@@ -185,12 +210,72 @@
               </section>
             }
             @default {
-              <button class="primary" (click)="go('vender')"><pt-icon name="plus" />Nueva venta</button>
+              <button class="primary" [class.wide-only]="page !== 'inicio'" (click)="go('vender')">
+                <pt-icon [name]="units ? 'shopping-cart' : 'plus'" />{{
+                  units ? 'Continuar venta' : 'Nueva venta'
+                }}
+              </button>
             }
           }
         </div>
       </div>
       @switch (page) {
+        @case ('conteo')
+        @case ('etiquetas') {
+          @for (branch of [shop]; track branch) {
+            <point-stocktake
+              [state]="state"
+              [page]="page"
+              [current]="registerCurrent"
+              (changed)="saveOperation($event)"
+              (notify)="toast($event)"
+            />
+          }
+        }
+        @case ('cotizaciones') {
+          <section class="panel quote-list">
+            <div class="filters">
+              <label class="search"
+                ><pt-icon name="search" /><input
+                  aria-label="Buscar cotización"
+                  type="search"
+                  [(ngModel)]="query"
+                  placeholder="Folio o producto"
+              /></label>
+              <select aria-label="Estado de cotización" [(ngModel)]="stockFilter">
+                <option value="">Todos los estados</option>
+                <option>Vigente</option>
+                <option>Enviada al carrito</option>
+                <option>Vencida</option>
+              </select>
+            </div>
+            @for (q of quotes; track q.id) {
+              <button class="quote-row" (click)="showQuote(q)">
+                <b>C{{ q.id }}</b>
+                <div>
+                  <strong
+                    >{{ q.lines[0].name }}
+                    @if (q.lines.length > 1) {
+                      y {{ q.lines.length - 1 }} más
+                    }</strong
+                  ><small>Vence el {{ q.until | date: 'd MMM y' }}</small>
+                </div>
+                <span class="tag" [class.neutral]="statusOf(q) !== 'Vigente'">{{ statusOf(q) }}</span>
+                <b>{{ money(q.total) }}</b><pt-icon name="chevron-right" />
+              </button>
+            } @empty {
+              <div class="empty">
+                <pt-icon name="quote" />
+                @if (shop.quotes?.length) {
+                  Sin cotizaciones para esta búsqueda.
+                } @else {
+                  Agrega productos en Vender y elige Cotizar en el ticket.
+                  <button class="link" (click)="go('vender')">Abrir punto de venta</button>
+                }
+              </div>
+            }
+          </section>
+        }
         @case ('recompensas')
         @case ('garantias') {
           <point-benefits
@@ -339,39 +424,76 @@
               /></label>
               <div class="categories">
                 @for (c of categoryList; track c) {
-                  <button class="btn" [class.active]="category === c" (click)="category = c">
+                  <button
+                    class="btn"
+                    [class.active]="!onlyFavorites && category === c"
+                    (click)="onlyFavorites = false; category = c"
+                  >
                     {{ c || 'Todos' }}
                   </button>
+                  @if (!c) {
+                    <button
+                      class="btn"
+                      [class.active]="onlyFavorites"
+                      [attr.aria-pressed]="onlyFavorites"
+                      (click)="category = ''; onlyFavorites = !onlyFavorites"
+                    >
+                      <pt-icon name="favorite-on" />Favoritos
+                    </button>
+                  }
                 }
               </div>
               <div class="catalog">
                 @for (p of items; track p.id) {
                   @let unitsForSale = available(shop, p);
                   @let unit = priced(shop, p);
-                  <button class="panel item" [disabled]="!unitsForSale || choosing" (click)="add(p)">
-                    @if (p.image) {
-                      <img [src]="'products/' + p.image" alt="" />
-                    } @else {
-                      <pt-icon name="package" />
-                    }
-                    <b>{{ p.name }}</b><span>{{ money(unit.price) }}</span>
-                    @if (offer(shop, p, unitsForSale); as promo) {
-                      <small class="offer-label"
-                        >−{{ promo.percent }}%{{
-                          promo.min > 1 ? ' desde ' + promo.min + ' uds.' : ''
-                        }}</small
-                      >
-                    }
-                    <small [class.orange]="unitsForSale <= p.min">{{
-                      unitsForSale
-                        ? unitsForSale + (unitsForSale === 1 ? ' disponible' : ' disponibles')
-                        : p.stock
-                          ? 'Lote vencido'
-                          : 'Agotado'
-                    }}</small>
-                  </button>
+                  <div class="sale-product">
+                    <button class="panel item" [disabled]="!unitsForSale || choosing" (click)="add(p)">
+                      @if (p.image) {
+                        <img [src]="'products/' + p.image" alt="" />
+                      } @else {
+                        <pt-icon name="package" />
+                      }
+                      <b>{{ p.name }}</b><span>{{ money(unit.price) }}</span>
+                      @if (offer(shop, p, unitsForSale); as promo) {
+                        <small class="offer-label"
+                          >−{{ promo.percent }}%{{
+                            promo.min > 1 ? ' desde ' + promo.min + ' uds.' : ''
+                          }}</small
+                        >
+                      }
+                      <small [class.orange]="unitsForSale <= p.min">{{
+                        unitsForSale
+                          ? unitsForSale + (unitsForSale === 1 ? ' disponible' : ' disponibles')
+                          : p.stock
+                            ? 'Lote vencido'
+                            : 'Agotado'
+                      }}</small>
+                    </button>
+                    @let favorite = !!shop.favorites?.includes(p.id);
+                    <button
+                      class="star"
+                      role="checkbox"
+                      [attr.aria-checked]="favorite"
+                      [attr.aria-label]="'Favorito · ' + p.name"
+                      (click)="toggleStar(p)"
+                    >
+                      <pt-icon [name]="favorite ? 'favorite-on' : 'favorite'" />
+                    </button>
+                  </div>
                 } @empty {
-                  <p class="empty">Sin productos que coincidan.</p>
+                  <div class="empty product-empty">
+                    @if (onlyFavorites && !query) {
+                      Marca la estrella de un producto para tenerlo a mano.<button
+                        class="link"
+                        (click)="onlyFavorites = false"
+                      >
+                        Ver todos los productos
+                      </button>
+                    } @else {
+                      Sin productos que coincidan.
+                    }
+                  </div>
                 }
               </div>
             </section>
@@ -468,6 +590,7 @@
                   <button class="link" (click)="newReservation()">
                     <pt-icon name="calendar-days" />Apartar
                   </button>
+                  <button class="link" (click)="newQuote()"><pt-icon name="quote" />Cotizar</button>
                   @if (savings(cart)) {
                     <b class="promo-note">Ahorro {{ money(savings(cart)) }}</b>
                   } @else if (activeReservations.length) {
@@ -608,6 +731,17 @@
           </section>
         }
         @default {
+          @if (page === 'inventario') {
+            <div class="inventory-links">
+              <button class="btn" (click)="go('conteo')">
+                <pt-icon name="count" />Conteo físico
+                @if (shop.stocktake?.length) {
+                  <span class="count">{{ shop.stocktake?.length }}</span>
+                }
+              </button>
+              <button class="btn" (click)="go('etiquetas')"><pt-icon name="barcode" />Etiquetas</button>
+            </div>
+          }
           <section class="panel listing">
             <div class="filters">
               <label class="search"
@@ -804,6 +938,132 @@
     </div>
     <form (ngSubmit)="submit()" ngNativeValidate>
       @switch (modal) {
+        @case ('Nueva cotización')
+        @case ('Detalle de cotización') {
+          @let q = modal === 'Nueva cotización' ? undefined : savedQuote;
+          @let source = q ? q.lines : cart;
+          @if (q) {
+            <div class="row">
+              <b>C{{ q.id }} · {{ q.at | date: 'd MMM y' }}</b
+              ><span class="tag" [class.neutral]="statusOf(q) !== 'Vigente'">{{ statusOf(q) }}</span>
+            </div>
+            <small>Válida hasta el {{ q.until | date: 'd MMMM y' }}</small>
+          }
+          <div class="quote-lines">
+            @for (l of source; track l.id) {
+              <div class="row">
+                <div>
+                  {{ l.qty }} × {{ l.name
+                  }}<small
+                    >{{ money(l.price) }} c/u
+                    @if (l.promotion) {
+                      · {{ l.promotion }}
+                    }
+                  </small>
+                </div>
+                <b>{{ money(l.qty * l.price) }}</b>
+              </div>
+            }
+          </div>
+          <div class="row total">
+            <b>Total</b><strong>{{ money(amount(source)) }}</strong>
+          </div>
+          @if (q) {
+            <button type="button" class="btn" [disabled]="pdfBusy" (click)="quoteFile(q)">
+              <pt-icon name="download" />{{ pdfBusy ? 'Preparando…' : 'Descargar PDF' }}
+            </button>
+            <button type="button" class="primary" (click)="reviewSale()">
+              {{ statusOf(q) === 'Vigente' ? 'Pasar a venta' : 'Usar como plantilla' }}
+            </button>
+          } @else {
+            <label
+              >Vigencia en días<input
+                name="days"
+                type="number"
+                min="1"
+                max="30"
+                required
+                [(ngModel)]="qty"
+            /></label>
+            <p>
+              Se guardará en Cotizaciones y se vaciará el ticket sin cobrar ni reservar productos.
+              @if (wallet) {
+                Se desvinculará la Wallet actual.
+              }
+            </p>
+            <button type="submit" class="primary">Guardar cotización</button>
+          }
+        }
+        @case ('Repetir venta')
+        @case ('Pasar a venta')
+        @case ('Usar como plantilla') {
+          @if (currentReview; as r) {
+            <small>{{
+              sourceTicket
+                ? 'Ticket #' + sourceTicket.id + ' · Sin artículos devueltos ni datos de Wallet'
+                : 'Cotización C' + savedQuote?.id + ' · ' + reviewedStatus
+            }}</small>
+            <div class="quote-lines">
+              @for (change of r.changes; track change.old.id) {
+                @let old = change.old;
+                @if (change.now; as l) {
+                  <div class="row">
+                    <div>
+                      {{ l.qty }} × {{ l.name
+                      }}<small
+                        >{{ money(l.price) }} c/u
+                        @if (l.promotion) {
+                          · {{ l.promotion }}
+                        }
+                      </small>
+                      @if (
+                        l.price !== old.price ||
+                        l.qty !== old.qty ||
+                        l.name !== old.name ||
+                        l.promotion !== old.promotion
+                      ) {
+                        <small class="orange"
+                          >Antes {{ old.qty }} × {{ old.name }} a {{ money(old.price) }}</small
+                        >
+                      }
+                    </div>
+                    <b>{{ money(l.qty * l.price) }}</b>
+                  </div>
+                } @else {
+                  <div class="danger">{{ old.name }} · Sin disponibilidad</div>
+                }
+              }
+            </div>
+            <div class="row total">
+              <b>Total actual</b><strong>{{ money(r.total) }}</strong>
+            </div>
+            @if (repeated) {
+              <p>El ticket actual ya contiene estos productos.</p>
+            } @else if (!r.lines.length) {
+              <p>Sin productos disponibles para vender.</p>
+            } @else {
+              @if (r.changed) {
+                <label class="accept"
+                  ><input type="checkbox" name="changes" [(ngModel)]="acceptChanges" />Acepto los precios
+                  y cantidades actuales</label
+                >
+              }
+              @if (cart.length) {
+                <label class="accept"
+                  ><input type="checkbox" name="pause" [(ngModel)]="acceptPause" />Pausar mi ticket de
+                  {{ money(total) }} antes de continuar</label
+                >
+              }
+              <button
+                class="primary"
+                type="submit"
+                [disabled]="(r.changed && !acceptChanges) || (cart.length && !acceptPause)"
+              >
+                Cargar en Vender
+              </button>
+            }
+          }
+        }
         @case ('Buscar módulo') {
           <input
             type="search"
@@ -1506,6 +1766,11 @@
               @if (coverage(s).length) {
                 <button type="button" class="link" (click)="warranty(s)">
                   <pt-icon name="shield" />Ver garantías
+                </button>
+              }
+              @if (!s.returned) {
+                <button type="button" class="btn" (click)="reviewSale(s)">
+                  <pt-icon name="repeat" />Repetir venta
                 </button>
               }
               <small>Comprobante de demostración</small>

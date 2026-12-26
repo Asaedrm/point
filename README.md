@@ -18,10 +18,29 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 | `bun run test:fase2` | Prueba en Chrome de pausas, pagos mixtos, compras, rentabilidad y conciliación. Requiere la caja web en el puerto 4200 |
 | `bun run test:fase3` | Pruebas en Chrome de perfiles, permisos, lotes, promociones, apartados, auditoría, factura PDF y comunicación simulada con Tauri. Requiere la caja web en el puerto 4200 |
 | `bun run test:fase4` | Prueba en Chrome los seis módulos, el QR de garantía, la recuperación de un canje interrumpido y un pedido desde el navegador del comprador. Ejecuta primero `bun run start` |
+| `bun run test:fase5` | Prueba en Chrome los cinco flujos de caja e inventario de la fase 5 en anchos de 320 a 1920 px. Requiere la caja web en el puerto 4200 |
 | `bun run test:browser` | Prueba de interfaz con Google Chrome. Requiere la web en el puerto 4200. Usa una sesión aislada |
 | `bun run test:ticket` | Lee el QR generado por la web y descarga el PDF desde otro navegador. Requiere Chrome, `bun run start` y una dirección IPv4 privada |
 | `bun run test:registro` | Comprueba la migración de ventas antiguas, el CSV, los cobros anónimos, la separación entre caja y Wallet y el cartel reutilizable. Requiere Chrome, `bun run start` y Wi-Fi. |
 | `bun run test:wallet` | Prueba con Chrome y datos temporales independientes. Requiere la caja en el puerto 4200 y Wallet compilada. |
+
+## Fase 5 · Caja e inventario
+
+La caja web y Tauri mantienen el acceso a **Punto de venta** al recorrer el menú lateral. En ventanas estrechas usa **Vender** en la cabecera. Desde el resumen usa **Nueva venta** o **Continuar venta**. **F2** vuelve al lector y **F4** inicia el cobro. En Flutter el carrito azul de la barra inferior muestra las unidades pendientes al salir de la venta. El ticket activo sigue en memoria. Usa **Pausar** para conservarlo entre reinicios.
+
+### Probar una venta
+
+1. En **Vender → Catálogo** marca un producto con la estrella y activa el filtro de favoritos. La selección se guarda por sucursal. En Flutter el filtro está en el buscador. La cámara de **Venta exprés** sigue disponible sin pasar por el catálogo.
+2. Agrega dos refrescos y pulsa **Cotizar** en el ticket. La vigencia inicial es de siete días y se puede ajustar de 1 a 30. Al guardar se vacía el ticket sin cobrar ni reservar existencias. El PDF contiene los precios, productos, folio y vigencia.
+3. Abre **Cotizaciones** desde el menú o **Más** en Flutter. Usa **Pasar a venta** para revisar las cantidades y los precios actuales. Una cotización vencida o enviada antes se puede usar como plantilla. Solo confirmar el cobro genera una venta.
+4. En **Historial** abre el ticket y elige **Repetir venta**. Revisa los precios y las unidades disponibles. Se excluyen las unidades devueltas y la Wallet anterior. Si hay otro ticket en curso, puedes confirmar que se guarde en pausa.
+
+### Trabajar con inventario
+
+Usa un perfil de propietario o encargado. Los accesos están en **Inventario** y en el menú lateral o **Más**.
+
+- **Etiquetas de barras** genera un PDF A4 con nombre, precio y código Code 128. Elige hasta 100 copias por producto y 500 en total. Imprime al 100 % en etiquetas de 95 × 34 mm. Los códigos alfanuméricos largos usan 190 × 34 mm.
+- **Conteo físico** suma una unidad por lectura. En web usa un lector que envíe Enter, en Tauri también puedes vincular el **Lector PC** del teléfono y en Flutter puedes abrir la cámara. Puedes introducir una cantidad exacta, incluso cero. Un campo sin contar deja el stock intacto. El borrador se guarda por sucursal. Revisa las diferencias antes de confirmar. Si cambiaron las existencias o el código, vuelve a contar ese producto. Los ajustes respetan los lotes y quedan en Movimientos.
 
 ## Fase 4 · Ventas y fidelización
 

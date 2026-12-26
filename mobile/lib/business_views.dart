@@ -6,6 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:printing/printing.dart';
 
 import 'business.dart';
+import 'quotes.dart';
+import 'quotes_views.dart';
+import 'stocktake_views.dart';
+import 'labels_views.dart';
 import 'growth.dart';
 import 'benefits_views.dart';
 import 'ticket.dart';
@@ -94,7 +98,8 @@ void _notify(BuildContext context, String message) {
 class BusinessMenu extends StatelessWidget {
   final Store db;
   final VoidCallback save;
-  const BusinessMenu(this.db, {super.key, required this.save});
+  final VoidCallback? onSell;
+  const BusinessMenu(this.db, {super.key, required this.save, this.onSell});
   @override
   Widget build(BuildContext context) {
     final pending = db.canManage
@@ -212,6 +217,26 @@ class BusinessMenu extends StatelessWidget {
               ),
             ]),
           section('Operación', [
+            entry(
+              Icons.request_quote_outlined,
+              'Cotizaciones',
+              '${db.openQuotes.length} vigentes',
+              QuotesPage(db, save: save, onLoad: onSell ?? () {}),
+            ),
+            if (db.canManage) ...[
+              entry(
+                Icons.fact_check_outlined,
+                'Conteo físico',
+                'Escanear y revisar diferencias',
+                StocktakePage(db, save: save),
+              ),
+              entry(
+                Icons.barcode_reader,
+                'Etiquetas de barras',
+                'Imprimir precios y códigos',
+                LabelsPage(db),
+              ),
+            ],
             entry(
               Icons.bookmark_border,
               'Apartados',

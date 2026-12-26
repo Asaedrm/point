@@ -1,3 +1,14 @@
+import { Stocktake } from './stocktake';
+import {
+  type Quote,
+  createQuote,
+  review,
+  saleItems,
+  sameBasket,
+  statusOf,
+  toggleFavorite,
+} from './quotes-model';
+import { saveDocument } from './save-document';
 import {
   allowed,
   approvalFor,
@@ -78,11 +89,14 @@ const pages = [
   ['inicio', 'Resumen', 'layout-dashboard', 'Operación'],
   ['vender', 'Punto de venta', 'shopping-cart'],
   ['ventas', 'Historial de ventas', 'receipt-text'],
+  ['cotizaciones', 'Cotizaciones', 'quote'],
   ['pedidos', 'Pedidos', 'pickup'],
   ['apartados', 'Apartados', 'clock-3'],
   ['facturas', 'Facturación', 'document'],
   ['cajas', 'Cajas', 'wallet'],
   ['inventario', 'Inventario', 'package', 'Productos'],
+  ['conteo', 'Conteo físico', 'count'],
+  ['etiquetas', 'Etiquetas de barras', 'barcode'],
   ['lotes', 'Lotes y mermas', 'calendar-range'],
   ['promociones', 'Promociones', 'discount'],
   ['compras', 'Compras', 'shopping-bag'],
@@ -122,6 +136,7 @@ const blank = (): Product => ({
     Operations,
     Growth,
     Benefits,
+    Stocktake,
     Management,
     PaymentPanel,
     PhoneReader,
@@ -252,6 +267,10 @@ export class App {
   readonly shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   get moduleResults() {
     const aliases: Record<string, string> = {
+      cotizaciones: 'presupuestos cotizar pdf',
+      conteo: 'inventario contar escaneo ajuste',
+      etiquetas: 'imprimir precios codigo',
+      vender: 'venta rapida favoritos',
       pedidos: 'whatsapp mensajes entrega recoger',
       tienda: 'catalogo en linea compartir enlace',
       reabastecimiento: 'pronostico prediccion stock proveedor surtir',
@@ -592,7 +611,7 @@ export class App {
     if (typeof event !== 'string') logEvent(this.state, event.message, event.detail);
     this.priceCart();
     this.commit();
-    if (!this.storageError) this.toast(message);
+    if (!this.storageError && message) this.toast(message);
   }
   cartOpen = false;
   private timeout = 0;
@@ -641,10 +660,113 @@ export class App {
     const q = normalized(this.query);
     return this.products.filter(
       (p) =>
+        (!this.onlyFavorites || this.shop.favorites?.includes(p.id)) &&
         (!this.category || p.category === this.category) &&
         (!this.stockFilter ||
           (this.stockFilter === 'low' ? available(this.shop, p) <= p.min : !available(this.shop, p))) &&
         normalized(p.name + ' ' + p.code + ' ' + p.category).includes(q),
+    );
+  }
+  onlyFavorites = false;
+  toggleStar(p: Product) {
+    if (!this.registerCurrent()) return this.toast('Actualiza la caja antes de cambiar favoritos.');
+    toggleFavorite(this.shop, p.id);
+    this.commit();
+  }
+  statusOf = statusOf;
+  savedQuote?: Quote;
+  currentReview?: ReturnType<typeof review>;
+  sourceTicket?: Sale;
+  reviewedStatus = '';
+  acceptChanges = false;
+  acceptPause = false;
+  pdfBusy = false;
+  get quotes() {
+    const q = normalized(this.query);
+    return (this.shop.quotes ?? []).filter(
+      (doc) =>
+        (!this.stockFilter || statusOf(doc) === this.stockFilter) &&
+        normalized('C' + doc.id + ' ' + doc.lines.map((l) => l.name).join(' ')).includes(q),
+    );
+  }
+  showQuote(q: Quote) {
+    this.savedQuote = q;
+    this.open('Detalle de cotización');
+  }
+  newQuote() {
+    this.priceCart();
+    this.open('Nueva cotización');
+    this.qty = 7;
+  }
+  issueQuote() {
+    const doc = createQuote(this.shop, this.cart, this.qty);
+    logEvent(this.state, 'Cotización creada', 'C' + doc.id + ' · ' + money(doc.total));
+    if (!this.commit()) throw Error('No se pudo guardar. El ticket se conserva.');
+    this.cart.length = 0;
+    this.cartVersion++;
+    this.resetBuyer();
+    this.cartOpen = false;
+    this.showQuote(doc);
+  }
+  async quoteFile(doc: Quote) {
+    if (this.pdfBusy) return;
+    this.pdfBusy = true;
+    try {
+      const { quotePdf } = await import('./quote-pdf');
+      const file = await saveDocument('cotizacion', doc.id, await quotePdf(doc));
+      this.toast('PDF descargado · ' + file);
+    } catch {
+      this.error = 'No se pudo guardar el PDF. Vuelve a intentarlo.';
+    } finally {
+      this.pdfBusy = false;
+      this.cd.markForCheck();
+    }
+  }
+  reviewSale(ticket?: Sale) {
+    this.sourceTicket = ticket;
+    const source = ticket ? saleItems(ticket) : this.savedQuote!.lines;
+    this.currentReview = review(this.shop, source);
+    this.reviewedStatus = ticket ? '' : statusOf(this.savedQuote!);
+    this.acceptChanges = this.acceptPause = false;
+    this.open(
+      ticket
+        ? 'Repetir venta'
+        : this.reviewedStatus === 'Vigente'
+          ? 'Pasar a venta'
+          : 'Usar como plantilla',
+    );
+  }
+  get repeated() {
+    return !!this.currentReview?.lines.length && sameBasket(this.cart, this.currentReview.lines);
+  }
+  loadSale() {
+    const doc = this.sourceTicket ? undefined : this.savedQuote;
+    if (doc && (!this.shop.quotes?.includes(doc) || statusOf(doc) !== this.reviewedStatus))
+      throw Error('La cotización cambió. Vuelve a abrirla.');
+    if (!doc && (!this.sourceTicket || !this.history.includes(this.sourceTicket)))
+      throw Error('Revisa el ticket de origen.');
+    const fresh = review(this.shop, doc ? doc.lines : saleItems(this.sourceTicket!));
+    if (!fresh.lines.length || this.repeated || fresh.signature !== this.currentReview?.signature)
+      throw Error('Revisa los productos y precios antes de continuar.');
+    if (fresh.changed && !this.acceptChanges) throw Error('Confirma los cambios.');
+    if (this.cart.length && !this.acceptPause) throw Error('Confirma la pausa del ticket.');
+    if (!this.cart.length && this.wallet) throw Error('Quita la Wallet antes de continuar.');
+    const paused = this.cart.length ? hold(this.shop, this.box, this.cart, this.wallet) : null;
+    if (doc) doc.loaded = Date.now();
+    logEvent(
+      this.state,
+      doc ? 'Cotización al carrito' : 'Venta repetida',
+      (doc ? 'C' + doc.id : '#' + this.sourceTicket!.id) + ' · ' + money(fresh.total),
+    );
+    if (!this.commit()) throw Error('No se pudo guardar. Conservamos el ticket actual.');
+    this.cart.splice(0, this.cart.length, ...fresh.lines);
+    this.currentReview = undefined;
+    this.go('vender');
+    this.cartOpen = true;
+    this.toast(
+      paused
+        ? 'Venta P' + paused.id + ' en pausa · Nuevo ticket listo'
+        : 'Productos cargados · Revisa el ticket antes de cobrar',
     );
   }
   get tickets() {
@@ -748,6 +870,7 @@ export class App {
     if (!this.page || this.page !== page) this.go(pages.some((p) => p[0] === page) ? page : 'inicio');
   }
   go(page: string, filter = '') {
+    this.notice = '';
     this.invoiceTicket = undefined;
     this.warrantyTicket = undefined;
     if (!this.can(page)) page = this.me.role === 'Cajero' ? 'vender' : 'inicio';
@@ -762,6 +885,7 @@ export class App {
     this.page = page;
     this.query = this.category = this.methodFilter = this.filterDate = '';
     this.stockFilter = filter;
+    this.onlyFavorites = false;
     this.limit = 50;
     this.buffer = '';
     this.resetBuyer();
@@ -859,7 +983,8 @@ export class App {
       return;
     if (e.key === 'F2') {
       e.preventDefault();
-      this.go('vender');
+      if (this.page === 'vender') this.focusScan();
+      else this.go('vender');
       return;
     }
     if (e.key === 'Escape') {
@@ -1278,6 +1403,14 @@ export class App {
         return;
       }
       switch (this.modal) {
+        case 'Nueva cotización':
+          this.issueQuote();
+          break;
+        case 'Pasar a venta':
+        case 'Usar como plantilla':
+        case 'Repetir venta':
+          this.loadSale();
+          break;
         case 'Nuevo apartado':
           this.createReservation();
           break;

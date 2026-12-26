@@ -2,6 +2,12 @@
 
 Cliente Flutter para Android e iOS. Comparte los recursos del catálogo con Angular. La persistencia de cada instalación es independiente.
 
+## Fase 5
+
+**Vender** ocupa el centro de la barra inferior para todos los perfiles y muestra cuántas unidades quedan en el ticket al cambiar de sección. Abre **Catálogo** para marcar favoritos con la estrella. En venta exprés puedes **Cotizar** desde el ticket. Si estás en Catálogo, abre primero el detalle del ticket. Consulta el PDF y recupera los productos desde **Más → Cotizaciones**. Para repetir una compra, elige **Historial → Ticket → Repetir venta**.
+
+En **Inventario** abre las herramientas de la barra superior. También puedes entrar por **Más**. **Conteo físico → Escanear** usa la cámara y guarda un borrador por sucursal. **Etiquetas de barras** permite elegir copias y abrir el PDF para imprimir o compartir. Consulta el [recorrido de la fase 5](../README.md#fase-5--caja-e-inventario).
+
 ## Fase 4
 
 Abre **Más** con el perfil de propietario. En **Tienda en línea** selecciona los productos y comparte el QR del catálogo. En **Pedidos** puedes simular un mensaje de WhatsApp o pulsar **Traer pedidos** para recibir las solicitudes de otro navegador. Confirma el efectivo al entregar.

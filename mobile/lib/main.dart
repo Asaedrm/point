@@ -17,6 +17,9 @@ import 'ticket.dart';
 import 'returns.dart';
 import 'sheets.dart';
 import 'sales.dart';
+import 'quotes_views.dart';
+import 'stocktake_views.dart';
+import 'labels_views.dart';
 import 'desktop_reader.dart';
 import 'reader_link.dart';
 
@@ -251,6 +254,18 @@ class _HomeState extends State<Home> {
                 icon: const Icon(Icons.qr_code),
                 label: const Text('Mostrar QR del ticket'),
               ),
+              if (!returned)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.replay_rounded),
+                  label: const Text('Repetir venta'),
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    if (await repeatSale(context, db, s, save: update) &&
+                        mounted) {
+                      go(1);
+                    }
+                  },
+                ),
               if (rows(s['lines']).any((l) => l['warrantyDays'] != null))
                 OutlinedButton.icon(
                   icon: const Icon(Icons.verified_user_outlined),
@@ -420,7 +435,9 @@ class _HomeState extends State<Home> {
     void reader() => Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => const DesktopReader()));
     const tabs = ['Resumen', 'Vender', 'Inventario', 'Historial', 'Más'];
-    final visible = db.canManage ? [0, 1, 2, 3, 4] : [1, 3, 4];
+    // Preserve the destination IDs and center Vender for both role layouts.
+    final visible = db.canManage ? const [0, 2, 1, 3, 4] : const [3, 1, 4];
+    final units = db.cart.values.fold<int>(0, (sum, n) => sum + n);
     const icons = [
       Icons.dashboard_outlined,
       Icons.shopping_cart_outlined,
@@ -484,6 +501,30 @@ class _HomeState extends State<Home> {
                 label: const Text('Lector PC'),
               ),
           if (tab == 2)
+            PopupMenuButton<String>(
+              tooltip: 'Herramientas de inventario',
+              icon: const Icon(Icons.inventory_outlined),
+              onSelected: (action) async {
+                focus.unfocus();
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => action == 'conteo'
+                        ? StocktakePage(db, save: update)
+                        : LabelsPage(db),
+                  ),
+                );
+                if (mounted) setState(() {});
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'conteo', child: Text('Conteo físico')),
+                PopupMenuItem(
+                  value: 'etiquetas',
+                  child: Text('Etiquetas de barras'),
+                ),
+              ],
+            ),
+          if (tab == 2)
             IconButton(
               tooltip: 'Movimientos',
               icon: const Icon(Icons.swap_horiz),
@@ -517,7 +558,7 @@ class _HomeState extends State<Home> {
             onReturn: (code) => startReturn(code: code),
           ),
           3 => history(),
-          4 => BusinessMenu(db, save: update),
+          4 => BusinessMenu(db, save: update, onSell: () => go(1)),
           _ => catalog(),
         },
       ),
@@ -526,7 +567,33 @@ class _HomeState extends State<Home> {
         onDestinationSelected: (i) => go(visible[i]),
         destinations: [
           for (final i in visible)
-            NavigationDestination(icon: Icon(icons[i]), label: tabs[i]),
+            NavigationDestination(
+              icon: i == 1
+                  ? Badge.count(
+                      isLabelVisible: tab != 1 && units > 0,
+                      count: units,
+                      backgroundColor: ink,
+                      offset: const Offset(3, -3),
+                      child: Container(
+                        height: 32,
+                        width: compact ? 48 : 60,
+                        decoration: BoxDecoration(
+                          color: tab == 1 ? null : blue,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Icon(
+                          tab == 1 ? Icons.shopping_cart_rounded : icons[i],
+                          size: 22,
+                          color: tab == 1 ? blue : Colors.white,
+                        ),
+                      ),
+                    )
+                  : Icon(icons[i]),
+              tooltip: i == 1 && tab != 1 && units > 0
+                  ? 'Volver al ticket · $units uds.'
+                  : tabs[i],
+              label: tabs[i],
+            ),
         ],
       ),
     );
@@ -761,8 +828,10 @@ class Dashboard extends StatelessWidget {
             Expanded(child: Text('Resumen', style: bold(25))),
             FilledButton.icon(
               onPressed: onSell,
-              icon: const Icon(Icons.add),
-              label: const Text('Nueva venta'),
+              icon: Icon(
+                db.cart.isEmpty ? Icons.add : Icons.shopping_cart_outlined,
+              ),
+              label: Text(db.cart.isEmpty ? 'Nueva venta' : 'Continuar'),
             ),
           ],
         ),

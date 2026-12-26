@@ -1,4 +1,6 @@
+import type { StocktakeFields } from './stocktake-model';
 import type { Layaway } from './layaways';
+import type { SalesTools } from './quotes-model';
 import type { GrowthFields } from './growth-model';
 import { stamp, type BenefitsFields } from './benefits-model';
 import {
@@ -94,6 +96,8 @@ export type Change = { at: number; name: string; qty: number; reason: string };
 export type Till = { name: string; open: boolean; float: number; cash: number };
 export type Paused = { id: number; box: string; at: number; lines: Line[]; wallet?: WalletLink };
 export type Branch = OperationsData &
+  SalesTools &
+  StocktakeFields &
   GrowthFields &
   BenefitsFields &
   StockFields & {

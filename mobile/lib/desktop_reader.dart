@@ -120,6 +120,8 @@ class _DesktopReaderState extends State<DesktopReader> {
         captured = !error && result['inventory'] == true;
         detail = error || captured || isReceipt(code) || isWalletCode(code)
             ? ''
+            : result['counted'] == true
+            ? "${result['quantity']} en el conteo · ${result['total']}"
             : result['exchange'] == true
             ? "${result['quantity']} en el cambio · ${result['total']}"
             : '${result['quantity']} en el ticket   ·   Total ${result['total']}';
@@ -131,7 +133,9 @@ class _DesktopReaderState extends State<DesktopReader> {
     } catch (_) {
       if (mounted && link == paired) {
         disconnect(
-          'Sin confirmación. Revisa el ticket antes de volver a escanear.',
+          paired.inventory
+              ? 'Sin confirmación. Revisa el inventario antes de volver a escanear.'
+              : 'Sin confirmación. Revisa el ticket antes de volver a escanear.',
         );
       }
     }

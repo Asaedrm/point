@@ -10,6 +10,7 @@
     "test:fase2": "node tests/checkout.cjs && node tests/operations.cjs",
     "test:fase3": "node tests/phase3.cjs && node tests/management.cjs",
     "test:fase4": "node tests/growth.cjs && node tests/benefits.cjs",
+    "test:fase5": "node tests/phase5.cjs",
     "test:wallet": "node tests/wallet.cjs",
     "desktop": "tauri dev",
     "desktop:build": "tauri build --bundles app && scripts/package-mac.sh",

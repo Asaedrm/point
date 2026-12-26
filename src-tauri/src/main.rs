@@ -10,6 +10,7 @@ fn main() {
             reader::reader_addresses,
             print_poster,
             invoice::save_invoice,
+            invoice::save_document,
             ticket::show_ticket,
             ticket::hide_ticket,
             reader::start_reader,

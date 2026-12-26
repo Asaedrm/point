@@ -16,6 +16,7 @@ export type ScanResult = {
   quantity?: number;
   total?: string;
   inventory?: boolean;
+  counted?: boolean;
   version?: number;
   lines?: Line[];
 };
@@ -55,7 +56,9 @@ type ReaderEvent =
           {{
             edit
               ? 'Los códigos que leas con el celular se agregarán al ticket de esta caja.'
-              : 'El lector rellenará el código del producto.'
+              : checkout.startsWith('Inventario · Conteo · ')
+                ? 'Cada lectura suma una unidad al conteo de esta sucursal.'
+                : 'El lector rellenará el código del producto.'
           }}
         </p>
         <button type="button" class="btn danger" (click)="stop(); dismiss()">Desconectar celular</button>

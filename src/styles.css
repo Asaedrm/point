@@ -2004,3 +2004,247 @@ button.profile:hover {
     min-height: 76px;
   }
 }
+
+/* Keep the selling shortcut reachable while the rest of the till menu scrolls. */
+aside nav {
+  scroll-padding-top: 52px;
+}
+nav a.sell-link {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-height: 42px;
+  background: var(--blue);
+  font-weight: 650;
+  color: white;
+  box-shadow:
+    0 3px 0 white,
+    0 -3px 0 white;
+}
+nav a.sell-link:hover {
+  background: #1848cb;
+}
+nav a.sell-link.selected {
+  background: var(--pale);
+  color: #1747ce;
+}
+.sell-link:not(.selected) kbd {
+  background: #204bc6;
+  color: white;
+  border-color: #7899f9;
+}
+.cart-qty {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: white;
+  color: var(--blue);
+  font-size: 12px;
+}
+.quick-sell {
+  display: none;
+}
+.inventory-links {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.sale-product {
+  position: relative;
+  min-width: 0;
+}
+.sale-product .item {
+  width: 100%;
+  height: 100%;
+}
+.sale-product .star {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  width: 44px;
+  height: 44px;
+  color: #7887a0;
+  border-radius: 10px;
+}
+.star[aria-checked='true'],
+.star:hover {
+  color: #1d51d7;
+}
+.item .offer-label {
+  max-width: calc(100% - 50px);
+}
+.sale-product .item:has(.offer-label) img {
+  margin-top: 30px;
+}
+.product-empty {
+  grid-column: 1/-1;
+}
+.product-empty button,
+.quote-list .empty button {
+  display: flex;
+  margin: 12px auto;
+}
+.quote-list {
+  overflow: hidden;
+}
+.quote-row {
+  display: grid;
+  grid-template-columns: 55px minmax(0, 1fr) auto auto 18px;
+  gap: 16px;
+  width: 100%;
+  align-items: center;
+  text-align: left;
+  padding: 18px;
+  border-top: 1px solid var(--line);
+}
+.quote-row b:first-child {
+  color: var(--blue);
+}
+.quote-row:hover {
+  background: var(--bg);
+}
+.quote-row small,
+.quote-lines small {
+  display: block;
+  margin-top: 3px;
+  color: var(--secondary);
+}
+.quote-row strong,
+.quote-lines .row div {
+  overflow-wrap: anywhere;
+}
+.quote-lines > div {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.quote-lines .row b {
+  white-space: nowrap;
+}
+.quote-lines .orange {
+  color: #974800;
+}
+.tag.neutral {
+  color: var(--secondary);
+  background: var(--bg);
+}
+dialog .accept {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+dialog .accept input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--blue);
+}
+@media (max-width: 1000px) {
+  header:has(.quick-sell) {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+  }
+  .quick-sell {
+    display: flex;
+    min-height: 40px;
+    gap: 6px;
+    padding: 0 12px;
+    flex: none;
+  }
+  .quick-sell b {
+    background: white;
+    color: var(--blue);
+    border-radius: 4px;
+    font-size: 12px;
+    padding: 0 4px;
+  }
+  header:has(.quick-sell) .context {
+    min-width: 0;
+  }
+  header:has(.quick-sell) .box-btn {
+    flex: none;
+  }
+  .stock .stage {
+    top: 72px;
+  }
+}
+@media (max-width: 600px) {
+  .quick-sell {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .quick-sell pt-icon {
+    display: none;
+  }
+  header:has(.quick-sell) {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  header:has(.quick-sell) .box-btn span {
+    max-width: 15vw;
+  }
+  .quote-row {
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 14px;
+  }
+  .quote-row .tag {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .quote-row b:last-of-type {
+    grid-row: 1;
+    grid-column: 3;
+  }
+  .quote-row pt-icon {
+    display: none;
+  }
+  .quote-list .filters {
+    flex-wrap: wrap;
+  }
+  .quote-list .filters > * {
+    width: 100%;
+    min-width: 0;
+  }
+  .inventory-links .btn {
+    flex: auto;
+    padding-inline: 8px;
+  }
+}
+
+header .short-branch {
+  display: none;
+}
+@media (max-width: 480px) {
+  header .full-branch {
+    display: none;
+  }
+  header .short-branch {
+    display: block;
+  }
+  header .box-btn span,
+  header:has(.quick-sell) .box-btn span {
+    max-width: 60px;
+  }
+  header .context:not(.box-btn) {
+    flex: 1;
+    justify-content: flex-start;
+  }
+  header .context {
+    gap: 3px;
+  }
+  header:has(.quick-sell) .context pt-icon:last-child {
+    display: none;
+  }
+  header .quick-sell {
+    height: 44px;
+  }
+  header:has(.quick-sell) .context span {
+    max-width: 100%;
+  }
+}

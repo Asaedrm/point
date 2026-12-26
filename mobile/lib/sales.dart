@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'scan_view.dart';
+import 'quotes.dart';
+import 'quotes_views.dart';
 import 'paused_sales.dart';
 import 'sheets.dart';
 import 'store.dart';
@@ -43,7 +45,23 @@ class _SaleDeskState extends State<SaleDesk> {
   String? missing;
   RecordMap? paid;
   String? info;
+  bool favoritesOnly = false;
   bool problem = false;
+
+  Future<void> cotizar() async {
+    if (busy || db.cart.isEmpty) return;
+    focus.unfocus();
+    setState(() => busy = true);
+    try {
+      final doc = await createQuote(context, db, widget.save);
+      if (mounted && doc != null) {
+        tell(db.cart.isEmpty ? "Cotización C${doc['id']} guardada" : null);
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   final search = TextEditingController();
   final focus = FocusNode();
   final scroll = ScrollController();
@@ -277,6 +295,13 @@ class _SaleDeskState extends State<SaleDesk> {
                         ),
                       ),
                       TextButton(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          cotizar();
+                        },
+                        child: const Text('Cotizar'),
+                      ),
+                      TextButton(
                         onPressed: () => removeMany(
                           onChange: () {
                             if (db.cart.isEmpty) {
@@ -492,6 +517,7 @@ class _SaleDeskState extends State<SaleDesk> {
   Widget catalog() {
     final q = search.text.trim().toLowerCase();
     final products = db.products
+        .where((p) => !favoritesOnly || db.favorites.contains(p['id']))
         .where(
           (p) => "${p['name']} ${p['code']} ${p['category']}"
               .toLowerCase()
@@ -509,8 +535,16 @@ class _SaleDeskState extends State<SaleDesk> {
             onSubmitted: scan,
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search),
-              hintText: 'Nombre o código de barras',
+              prefixIcon: IconButton(
+                tooltip: favoritesOnly ? 'Mostrar todos' : 'Favoritos',
+                isSelected: favoritesOnly,
+                selectedIcon: const Icon(Icons.star_rounded, color: _blue),
+                icon: const Icon(Icons.star_border_rounded),
+                onPressed: () => setState(() => favoritesOnly = !favoritesOnly),
+              ),
+              hintText: favoritesOnly
+                  ? 'Buscar en favoritos'
+                  : 'Nombre o código de barras',
               suffixIcon: q.isEmpty
                   ? null
                   : IconButton(
@@ -523,7 +557,17 @@ class _SaleDeskState extends State<SaleDesk> {
         if (info != null) notice(),
         Expanded(
           child: products.isEmpty
-              ? const Center(child: Text('Sin coincidencias'))
+              ? Center(
+                  child: favoritesOnly
+                      ? TextButton(
+                          onPressed: () =>
+                              setState(() => favoritesOnly = false),
+                          child: const Text(
+                            'Ver catálogo para marcar favoritos',
+                          ),
+                        )
+                      : const Text('Sin coincidencias'),
+                )
               : ListView.builder(
                   itemCount: products.length,
                   keyboardDismissBehavior:
@@ -542,9 +586,35 @@ class _SaleDeskState extends State<SaleDesk> {
                         style: _small,
                       ),
                       onTap: () => add(p),
-                      trailing: n == 0
-                          ? const Icon(Icons.add_circle_outline, color: _blue)
-                          : Text('×$n', style: _strong.copyWith(color: _blue)),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: db.favorites.contains(p['id'])
+                                ? 'Quitar de favoritos'
+                                : 'Marcar favorito',
+                            onPressed: () {
+                              setState(() => db.toggleFavorite(p));
+                              widget.save();
+                            },
+                            icon: db.favorites.contains(p['id'])
+                                ? const Icon(Icons.star_rounded, color: _blue)
+                                : const Icon(
+                                    Icons.star_border_rounded,
+                                    color: _muted,
+                                  ),
+                          ),
+                          n == 0
+                              ? const Icon(
+                                  Icons.add_circle_outline,
+                                  color: _blue,
+                                )
+                              : Text(
+                                  '×$n',
+                                  style: _strong.copyWith(color: _blue),
+                                ),
+                        ],
+                      ),
                     );
                   },
                 ),
@@ -582,6 +652,11 @@ class _SaleDeskState extends State<SaleDesk> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (units > 0)
+                      TextButton(
+                        onPressed: busy ? null : cotizar,
+                        child: const Text('Cotizar'),
+                      ),
                     TextButton(
                       onPressed: units == 0 ? null : () => removeMany(),
                       child: const Text('Quitar'),

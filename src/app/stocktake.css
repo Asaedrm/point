@@ -1,0 +1,184 @@
+.stock {
+  padding: 20px;
+}
+.stocktop,
+.stage,
+.tools,
+article,
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+p {
+  color: var(--secondary);
+  margin: 6px 0 12px;
+}
+.tools {
+  margin: 6px 0 16px;
+}
+.tools .search {
+  flex: 1 1 220px;
+}
+.tools select {
+  width: auto;
+}
+.stage {
+  background: var(--pale);
+  padding: 12px 16px;
+  border-radius: 10px;
+  position: sticky;
+  top: 6px;
+  z-index: 1;
+}
+.stock small {
+  display: block;
+  color: var(--secondary);
+  margin-top: 3px;
+}
+.ok,
+.gain {
+  color: var(--green);
+}
+.ok {
+  padding: 10px;
+}
+.stock .danger {
+  color: var(--red);
+}
+article {
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.identity {
+  min-width: 0;
+  flex: 1 1 244px;
+  overflow-wrap: anywhere;
+}
+.identity img {
+  width: 36px;
+  height: 44px;
+  object-fit: contain;
+}
+.controls {
+  margin-left: auto;
+  gap: 6px;
+  font-size: 13px;
+}
+.stepper input {
+  font-size: 15px;
+  padding: 0;
+  text-align: center;
+  width: 72px;
+  border: none;
+  height: 40px;
+  appearance: textfield;
+}
+.stepper input::-webkit-inner-spin-button {
+  display: none;
+}
+.stepper button {
+  width: 40px;
+  height: 40px;
+}
+article > small {
+  width: 100%;
+}
+.diff {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.diff b {
+  white-space: nowrap;
+}
+.sheet {
+  width: min(770px, 95vw);
+}
+.sheet .primary {
+  margin-top: 14px;
+}
+.paper {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  max-height: 48dvh;
+  overflow: auto;
+  margin: 14px auto;
+}
+.paper.wide {
+  grid-template-columns: 1fr;
+}
+.label {
+  padding: 10px 0;
+  border: 1px dashed #ced6e2;
+  min-width: 0;
+  text-align: center;
+}
+.label .row {
+  padding: 0 4%;
+  font-size: 12px;
+  text-align: left;
+}
+.label strong {
+  font-size: 17px;
+}
+.label svg {
+  width: 100%;
+  height: 56px;
+  display: block;
+  margin: 5px 0;
+}
+.label span {
+  font: 12px monospace;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 620px) {
+  .stock {
+    padding: 12px;
+  }
+  .stage {
+    position: static;
+    gap: 10px;
+    padding: 10px;
+  }
+  .tools select,
+  .stage .primary {
+    flex: 1;
+  }
+  .stage .actions {
+    width: 100%;
+  }
+  .paper {
+    grid-template-columns: 1fr;
+  }
+  article {
+    padding: 10px 0;
+  }
+  .controls {
+    gap: 4px;
+  }
+  .stepper button {
+    width: 36px;
+  }
+  .stepper input {
+    width: 55px;
+  }
+  .stepper {
+    gap: 0;
+  }
+  .tools {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 620px) {
+  .tools .search,
+  .tools select {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  .stepper button {
+    min-height: 44px;
+  }
+}

@@ -148,6 +148,17 @@ const assert = require('node:assert/strict');
     assert.equal((await scan(cola)).ok, false);
     assert.equal((await scan('0000123456789')).inventory, true);
     assert.equal(await page.locator('[name=code]').inputValue(), '0000123456789');
+    await page.keyboard.press('Escape');
+    await page.locator('nav a[href="#conteo"]').click();
+    await page.getByRole('button', { name: 'Escanear con celular' }).click();
+    await page.locator('pt-phone-reader img').waitFor();
+    await send({ type: 'connected' });
+    const firstCount = await scan(cola);
+    assert.equal(firstCount.counted, true);
+    assert.equal((await scan(cola)).quantity, 2);
+    await page.getByRole('button', { name: 'Revisar conteo' }).click();
+    assert.equal((await scan(cola)).ok, false);
+    await page.keyboard.press('Escape');
     assert.deepEqual(errors, []);
     console.log(
       'Lector de caja: QR, renovación, confirmación, stock, bloqueo de cobro y desconexión OK.',

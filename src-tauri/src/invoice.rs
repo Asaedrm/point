@@ -17,6 +17,30 @@ pub fn save_invoice(app: tauri::AppHandle, number: u64, pdf: Vec<u8>) -> Result<
 }
 
 fn write_invoice(dir: &Path, number: u64, pdf: &[u8]) -> io::Result<String> {
+    write_pdf(dir, "factura-demo", number, pdf)
+}
+
+#[tauri::command]
+pub fn save_document(
+    app: tauri::AppHandle,
+    kind: &str,
+    number: u64,
+    pdf: Vec<u8>,
+) -> Result<String, String> {
+    let prefix = match kind {
+        "cotizacion" => "cotizacion",
+        "etiquetas" => "etiquetas",
+        _ => return Err("Tipo de documento desconocido".into()),
+    };
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| "Descargas no disponible")?;
+    write_pdf(&dir, prefix, number, &pdf)
+        .map_err(|_| "No se pudo guardar el PDF en Descargas".into())
+}
+
+fn write_pdf(dir: &Path, prefix: &str, number: u64, pdf: &[u8]) -> io::Result<String> {
     if !pdf.starts_with(b"%PDF-") || pdf.len() > 8_000_000 || number == 0 {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -26,7 +50,7 @@ fn write_invoice(dir: &Path, number: u64, pdf: &[u8]) -> io::Result<String> {
         } else {
             format!(" ({i})")
         };
-        let name = format!("factura-demo-{number}{suffix}.pdf");
+        let name = format!("{prefix}-{number}{suffix}.pdf");
         let path = dir.join(&name);
         let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -51,6 +75,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("point-invoice-{}", rand::random::<u64>()));
         std::fs::create_dir(&dir).unwrap();
         assert!(write_invoice(&dir, 1, b"bad").is_err());
+        assert!(write_pdf(&dir, "etiquetas", 0, b"%PDF-test").is_err());
+        for prefix in ["etiquetas", "cotizacion"] {
+            let file = write_pdf(&dir, prefix, 1, b"%PDF-label").unwrap();
+            assert_eq!(file, format!("{prefix}-1.pdf"));
+            let copy = write_pdf(&dir, prefix, 1, b"%PDF-copy").unwrap();
+            assert_ne!(file, copy);
+            assert_eq!(std::fs::read(dir.join(file)).unwrap(), b"%PDF-label");
+        }
         let original = write_invoice(&dir, 1, b"%PDF-original").unwrap();
         let copy = write_invoice(&dir, 1, b"%PDF-copy").unwrap();
         assert_ne!(original, copy);
