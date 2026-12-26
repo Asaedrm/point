@@ -7,9 +7,10 @@ import {
   type RemoteOrder,
 } from '../wallet/src/market';
 type DemoStore = { code: string; store: Storefront; orders: RemoteOrder[] };
-// Shares only mock snapshots and orders between the test clients on this Mac.
+// Shares demo snapshots and orders between the test clients.
 export function marketDemo(file: string, base: string) {
   const data: Record<string, DemoStore> = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const hosted = process.env.POINT_WALLET_HOSTED === '1';
   const persist = () => {
     writeFileSync(file + '.tmp', JSON.stringify(data), { mode: 0o600 });
     renameSync(file + '.tmp', file);
@@ -23,6 +24,7 @@ export function marketDemo(file: string, base: string) {
       if (!/^[a-f0-9]{32}$/.test(id)) throw Error();
       const prev = item.orders.find((o) => o.id === id);
       if (prev || path === '/mock/track') return prev ?? null;
+      if (hosted && item.orders.length >= 500) throw Error();
       try {
         const order = makeOrder(item.store, body);
         item.orders.unshift(order);
@@ -35,6 +37,7 @@ export function marketDemo(file: string, base: string) {
     if (!/^[0-9a-f]{32}-\d{1,6}$/.test(merchant)) throw Error();
     const shop = data[merchant];
     if (path === '/mock/publish') {
+      if (hosted && !shop && Object.keys(data).length >= 250) throw Error();
       const store = sanitizeStore(body.store);
       const code = shop?.code ?? crypto.randomUUID().replaceAll('-', '');
       data[merchant] = { code, store, orders: shop?.orders ?? [] };

@@ -128,7 +128,7 @@ export class StorefrontPage {
       document.title = data.name + ' · Point';
       if (restore && this.previous) this.ticket = await this.api('track', { id: this.previous });
     } catch {
-      this.error = 'Sin conexión. Usa la misma red que la caja y vuelve a intentarlo.';
+      this.error = 'Sin conexión. Comprueba tu conexión y vuelve a intentarlo.';
     } finally {
       this.busy = false;
       this.cd.markForCheck();

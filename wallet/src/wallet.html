@@ -29,7 +29,7 @@
       <div class="heading">
         <h1>Hola, {{ first }}</h1>
         @if (user.demo) {
-          <button class="demo" (click)="login()">Cuenta demo</button>
+          <button class="demo" (click)="login()">Demo pública</button>
         } @else {
           <button aria-label="Actualizar" (click)="refresh(true)"><wi name="sync" /></button>
         }
@@ -264,12 +264,12 @@
           @if (step === 0) {
             <h2>Tu cuenta Point</h2>
             <p>
-              Usa el mismo celular en todas las tiendas. Si ya tienes cuenta, recuperaremos tus tickets.
+              Usa un número ficticio. Si ya tienes cuenta, recuperaremos tus tickets.
             </p>
             <label
               >Celular<input
                 type="tel"
-                autocomplete="tel"
+                autocomplete="off"
                 name="phone"
                 placeholder="10 dígitos en México"
                 [(ngModel)]="phone"
@@ -308,7 +308,7 @@
               >Nombre<input
                 type="text"
                 name="name"
-                autocomplete="name"
+                autocomplete="off"
                 maxlength="50"
                 [(ngModel)]="name"
                 placeholder="Nombre y apellido"
@@ -326,7 +326,7 @@
                     : 'Continuar'
             }}
           </button>
-          <small>Demo local sin SMS. Usa datos ficticios y un PIN de prueba.</small>
+          <small>Demo sin SMS. Usa datos ficticios y un PIN de prueba.</small>
         </form>
       }
       @case ('ticket') {

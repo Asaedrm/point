@@ -1,0 +1,23 @@
+FROM oven/bun:1 AS runtime
+FROM node:22-bookworm-slim AS build
+COPY --from=runtime /usr/local/bin/bun /usr/local/bin/bun
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY angular.json tsconfig.json ./
+COPY scripts ./scripts
+COPY src ./src
+COPY mobile/assets ./mobile/assets
+COPY wallet ./wallet
+RUN bun run build:wallet && bun build scripts/wallet-demo.ts --target=bun --outfile=server.js
+
+FROM runtime
+USER root
+WORKDIR /app
+ENV POINT_WALLET_HOSTED=1 POINT_WALLET_FILE=/data/wallet.json POINT_WALLET_PORT=4203
+RUN mkdir -p /data && chown bun:bun /data
+COPY --from=build /app/dist/wallet/browser ./dist/wallet/browser
+COPY --from=build /app/server.js ./
+USER bun
+EXPOSE 4203
+CMD ["bun", "server.js"]

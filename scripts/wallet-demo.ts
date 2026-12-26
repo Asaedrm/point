@@ -1,7 +1,8 @@
-// Local fixture shared by the frontend demos. No SMS, production authentication or cloud service.
+// Shared test fixture. Neither mode verifies ownership of phone numbers.
+import { pointOrigin, walletOrigin } from '../src/wallet-origins';
 import { networkInterfaces } from 'node:os';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import {
   isWalletCode,
   gross,
@@ -25,10 +26,11 @@ const hosts = Object.entries(networkInterfaces())
   );
 const address = hosts[0]?.address;
 const port = Number(process.env.POINT_WALLET_PORT || 4203);
-const publicUrl = 'http://' + (address || 'localhost') + ':' + port + '/';
+const hosted = process.env.POINT_WALLET_HOSTED === '1';
+const publicUrl = hosted ? walletOrigin + '/' : 'http://' + (address || 'localhost') + ':' + port + '/';
 const file = process.env.POINT_WALLET_FILE || '.tools/wallet-demo.json';
 const market = marketDemo(file + '.stores', publicUrl);
-mkdirSync('.tools', { recursive: true });
+mkdirSync(dirname(file), { recursive: true });
 const random = () => crypto.randomUUID().replaceAll('-', '');
 type Account = {
   profile: Profile;
@@ -122,19 +124,41 @@ function cleanTicket(t: WalletTicket): WalletTicket {
   };
 }
 const root = resolve('dist/wallet/browser');
-const origins = [
-  'http://localhost:4200',
-  'http://127.0.0.1:4200',
-  'http://localhost:4201',
-  'http://127.0.0.1:4201',
-  'tauri://localhost',
-  'http://tauri.localhost',
-  'https://tauri.localhost',
-  publicUrl.slice(0, -1),
-  'http://localhost:' + port,
-  'http://127.0.0.1:' + port,
+const origins = hosted
+  ? [pointOrigin, walletOrigin]
+  : [
+      'http://localhost:4200',
+      'http://127.0.0.1:4200',
+      'http://localhost:4201',
+      'http://127.0.0.1:4201',
+      'tauri://localhost',
+      'http://tauri.localhost',
+      'https://tauri.localhost',
+      publicUrl.slice(0, -1),
+      'http://localhost:' + port,
+      'http://127.0.0.1:' + port,
+    ];
+// Bound PIN verification work and writes to the single demo store.
+const attempts = new Map<string, number>();
+let windowStart = Date.now();
+function permitted(key: string, limit: number) {
+  if (Date.now() - windowStart >= 60000) {
+    attempts.clear();
+    windowStart = Date.now();
+  }
+  const count = (attempts.get(key) ?? 0) + 1;
+  attempts.set(key, count);
+  return count <= limit;
+}
+const walletOnly = [
+  '/mock/demo',
+  '/mock/read',
+  '/mock/login',
+  '/mock/store',
+  '/mock/place',
+  '/mock/track',
 ];
-async function respond(req: Request) {
+export async function respond(req: Request) {
   const path = new URL(req.url).pathname;
   if (!path.startsWith('/mock/')) {
     const name = resolve(root, '.' + (path === '/' ? '/index.html' : path));
@@ -146,6 +170,8 @@ async function respond(req: Request) {
     });
   }
   const origin = req.headers.get('origin');
+  if (hosted && origin !== (walletOnly.includes(path) ? walletOrigin : pointOrigin))
+    return new Response(null, { status: 403 });
   if (origin && !origins.includes(origin)) return new Response(null, { status: 403 });
   // The POS accepts a delivery token. Profile and purchase history are Wallet-only.
   if (
@@ -164,6 +190,21 @@ async function respond(req: Request) {
   const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
   if (req.method !== 'POST') return json(null, 405);
+  if (hosted && !permitted('requests', 1800)) return json(null, 429);
+  if (
+    hosted &&
+    ![
+      '/mock/read',
+      '/mock/demo',
+      '/mock/track',
+      '/mock/store',
+      '/mock/info',
+      '/mock/orders',
+      '/mock/balance',
+    ].includes(path) &&
+    !permitted('changes', 180)
+  )
+    return json(null, 429);
   try {
     const body = await req.json();
     if (
@@ -183,6 +224,8 @@ async function respond(req: Request) {
       const phone = phoneKey(body.phone);
       const pin = body.pin;
       if (!phone || typeof pin !== 'string' || !/^\d{6}$/.test(pin)) return json({ invalidPin: true });
+      if (hosted && (!permitted('login', 30) || !permitted(phone, 6)))
+        return json({ error: 'Espera un minuto antes de volver a intentarlo.' }, 429);
       let a = accounts.find((a) => a.profile.phone === phone);
       if (a) {
         const valid = a.profile.demo
@@ -195,6 +238,7 @@ async function respond(req: Request) {
           .replace(/\s+/g, ' ')
           .trim();
         if (!name || name.length > 50) return json({ needsName: true });
+        if (hosted && accounts.length >= 500) return json(null, 503);
         const pinHash = await Bun.password.hash(pin);
         if (accounts.some((a) => a.profile.phone === phone)) return json({ invalidPin: true });
         a = account(phone, name);
@@ -219,6 +263,7 @@ async function respond(req: Request) {
           : a.profile.phone === phoneKey(value),
       );
       if (!a) return json(null);
+      if (hosted && Object.keys(a.bindings).length >= 5000) return json(null, 503);
       const token = random();
       a.bindings[merchant + '-' + random()] = token;
       save();
@@ -268,7 +313,15 @@ async function respond(req: Request) {
       if (previous) {
         if (previous.group && previous.group !== group) throw Error();
         if (ticket.credited >= previous.credited) Object.assign(previous, ticket);
-      } else owner.tickets.unshift(ticket);
+      } else {
+        if (
+          hosted &&
+          (owner.tickets.length >= 1000 ||
+            JSON.stringify(owner.tickets).length + JSON.stringify(ticket).length > 1000000)
+        )
+          return json(null, 503);
+        owner.tickets.unshift(ticket);
+      }
       save();
       return json({ ok: true });
     }
@@ -277,7 +330,9 @@ async function respond(req: Request) {
     return json({ error: 'Datos de demostración no válidos.' }, 400);
   }
 }
-for (const hostname of ['127.0.0.1', ...(address ? [address] : [])]) {
-  Bun.serve({ hostname, port, maxRequestBodySize: 256 * 1024, fetch: respond });
+if (import.meta.main) {
+  for (const hostname of hosted ? ['0.0.0.0'] : ['127.0.0.1', ...(address ? [address] : [])]) {
+    Bun.serve({ hostname, port, maxRequestBodySize: 256 * 1024, fetch: respond });
+  }
+  console.log('Point Wallet · ' + publicUrl);
 }
-console.log('Point Wallet · http://localhost:' + port + ' · ' + publicUrl);

@@ -1,14 +1,15 @@
 import { credited, installationId, remaining, type Sale } from './model';
 import type { WalletLink, WalletTicket } from '../../wallet/src/types';
+import { walletApi } from '../wallet-origins';
 
-const base = 'http://127.0.0.1:4203/mock/';
+const base = walletApi(location.origin);
 const prefix = 'point.wallet.pending.';
 const inProgress = new Set<string>();
 export async function request<T>(path: string, body: object): Promise<T> {
   const response = await fetch(base + path, {
     method: 'POST',
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(2500),
+    signal: AbortSignal.timeout(5500),
   });
   if (!response.ok) throw Error('Wallet sin conexión');
   return response.json();

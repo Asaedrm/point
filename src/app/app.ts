@@ -535,7 +535,7 @@ export class App {
     try {
       this.walletQR = await walletSignup();
     } catch {
-      this.error = 'Inicia la demo de Point Wallet en la computadora y vuelve a intentarlo.';
+      this.error = 'Comprueba la conexión con Point Wallet y vuelve a intentarlo.';
     }
     this.cd.markForCheck();
   }
