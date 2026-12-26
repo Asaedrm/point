@@ -31,73 +31,81 @@ jobs:
       - name: Verificar la caja y el contenedor de Wallet
         run: |
           grep -q 'wallet.asaedrm.com' dist/point/browser/main.js
-          docker build -f Dockerfile.wallet -t point-wallet:ci .
+          grep -Fxq "$GITHUB_SHA" dist/point/browser/version.txt
+          docker build --build-arg SOURCE_COMMIT="$GITHUB_SHA" -f Dockerfile.wallet -t point-wallet:ci .
           docker run -d --name wallet -v wallet-test:/data -p 127.0.0.1:4203:4203 point-wallet:ci
           trap 'docker logs wallet' EXIT
           url=http://127.0.0.1:4203
           curl -fsS --retry 6 --retry-connrefused "$url/" -o /tmp/wallet.html
           grep -q '<point-wallet' /tmp/wallet.html
+          curl -fsS "$url/version.txt" | grep -Fx "$GITHUB_SHA"
           curl -fsS "$url/sw.js" -o /tmp/sw.js
           curl -fsS -H 'Origin: https://point.asaedrm.com' -d '{}' "$url/mock/info" |
             jq -e '.url == "https://wallet.asaedrm.com/"'
+
   deploy:
-    name: Desplegar en Coolify
+    name: Desplegar y verificar Point y Wallet
     needs: ci
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.COOLIFY_POINT_UUID != '' && vars.COOLIFY_WALLET_UUID != ''
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     concurrency:
       group: point-production
       cancel-in-progress: false
     steps:
-      - name: Publicar Wallet y después la caja
+      - name: Solicitar ambos despliegues con un webhook firmado
         env:
-          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
-          POINT_UUID: ${{ vars.COOLIFY_POINT_UUID }}
-          WALLET_UUID: ${{ vars.COOLIFY_WALLET_UUID }}
+          WEBHOOK_SECRET: ${{ secrets.COOLIFY_WEBHOOK_SECRET }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -eo pipefail
-          : "${COOLIFY_TOKEN:?Falta COOLIFY_TOKEN}"
-          api=https://coolify.asaedrm.com/api/v1
-          for resource in "$WALLET_UUID" "$POINT_UUID"; do
-            head=$(curl -fsS --max-time 15 "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/main" | jq -er .sha)
-            if [[ "$head" != "$GITHUB_SHA" ]]; then
-              echo "Hay una revisión más reciente en main. Se omite esta ejecución."
-              exit 0
-            fi
-            [[ "$resource" =~ ^[a-zA-Z0-9]+$ ]]
-            id=$(curl -fsS --max-time 30 -X POST -H "Authorization: Bearer $COOLIFY_TOKEN" \
-              "$api/deploy?uuid=$resource" | jq -er '.deployments[0].deployment_uuid')
-            [[ "$id" =~ ^[a-zA-Z0-9]+$ ]]
-            for i in {1..60}; do
-              result=$(curl -fsS --max-time 20 --retry 2 -H "Authorization: Bearer $COOLIFY_TOKEN" \
-                "$api/deployments/$id" | jq -c '{status,commit}')
-              status=$(jq -er .status <<< "$result")
-              case "$status" in
-                finished) jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' <<< "$result"; break ;;
-                queued|in_progress|pending) sleep 10 ;;
-                *) echo "Falló el despliegue en Coolify ($status)"; exit 1 ;;
-              esac
+          node --input-type=module <<'JS'
+          import { createHmac, randomUUID } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          const { GITHUB_SHA, GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GH_TOKEN, WEBHOOK_SECRET } = process.env;
+          if (!WEBHOOK_SECRET) throw Error('Falta COOLIFY_WEBHOOK_SECRET');
+          const latest = await fetch('https://api.github.com/repos/' + GITHUB_REPOSITORY + '/commits/main', {
+            headers: { Authorization: 'Bearer ' + GH_TOKEN }
+          });
+          if (!latest.ok || (await latest.json()).sha !== GITHUB_SHA) throw Error('No se pudo verificar la revisión actual de main');
+          const event = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
+          const body = JSON.stringify({
+            ref: 'refs/heads/main', after: GITHUB_SHA, before: event.before, deleted: false,
+            repository: event.repository, sender: event.sender, commits: event.commits ?? [],
+            head_commit: event.head_commit ?? { id: GITHUB_SHA, message: 'Despliegue manual' },
+            pusher: event.pusher ?? { name: event.sender.login }
+          });
+          const signature = createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex');
+          const result = await fetch('https://coolify.asaedrm.com/webhooks/source/github/events/manual', {
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
+            headers: {
+              'Content-Type': 'application/json', 'X-GitHub-Event': 'push',
+              'X-GitHub-Delivery': randomUUID(), 'X-Hub-Signature-256': 'sha256=' + signature
+            }, body
+          });
+          if (!result.ok) throw Error('Coolify respondió HTTP ' + result.status);
+          console.log('Coolify recibió la solicitud. Verificando la revisión publicada.');
+          JS
+      - name: Esperar la revisión de main en los dos subdominios
+        run: |
+          for site in wallet point; do
+            url="https://$site.asaedrm.com/version.txt?rev=$GITHUB_SHA"
+            for i in {1..48}; do
+              version=$(curl -fs --max-time 8 "$url" || true)
+              if [[ "$version" == "$GITHUB_SHA" ]]; then break; fi
+              sleep 10
             done
-            [[ "$status" == finished ]]
+            if [[ "$version" != "$GITHUB_SHA" ]]; then
+              echo "::error::No se publicó la revisión esperada en $site"
+              exit 1
+            fi
+            echo "$site publicó $GITHUB_SHA"
           done
       - name: Comprobar los sitios y la conexión por HTTPS
         run: |
-          curl -fsS --retry 5 --retry-all-errors --max-time 15 https://point.asaedrm.com/ -o /tmp/point.html
+          curl -fsS --retry 3 --max-time 15 https://point.asaedrm.com/ -o /tmp/point.html
           grep -q '<point-app' /tmp/point.html
-          curl -fsS --retry 5 --retry-all-errors --max-time 15 https://wallet.asaedrm.com/ -o /tmp/wallet.html
+          curl -fsS --retry 3 --max-time 15 https://wallet.asaedrm.com/ -o /tmp/wallet.html
           grep -q '<point-wallet' /tmp/wallet.html
           curl -fsS --max-time 15 -D /tmp/headers -H 'Origin: https://point.asaedrm.com' \
             -d '{}' https://wallet.asaedrm.com/mock/info | jq -e '.url == "https://wallet.asaedrm.com/"'
           grep -qi '^access-control-allow-origin: https://point\.asaedrm\.com' /tmp/headers
-  connectivity:
-    name: Comprobar acceso público antes del primer despliegue
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.COOLIFY_WALLET_UUID == ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Consultar HTTPS sin credenciales
-        run: |
-          for site in point coolify wallet; do
-            curl -sS --max-time 12 -o /dev/null -w "$site HTTP %{http_code} en %{time_total}s\n" "https://$site.asaedrm.com/" >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Sin respuesta HTTPS de $site"
-          done

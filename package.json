@@ -4,8 +4,9 @@
   "version": "0.1.0",
   "scripts": {
     "start": "bun scripts/start.ts",
-    "build": "ng build point && bun run build:wallet",
-    "build:wallet": "ng build wallet && bun scripts/wallet-precache.ts",
+    "build": "bun run build:point && bun run build:wallet",
+    "build:point": "ng build point && bun scripts/write-version.ts point",
+    "build:wallet": "ng build wallet && bun scripts/wallet-precache.ts && bun scripts/write-version.ts wallet",
     "wallet": "bun run build:wallet && bun scripts/wallet-demo.ts",
     "test:fase2": "node tests/checkout.cjs && node tests/operations.cjs",
     "test:fase3": "node tests/phase3.cjs && node tests/management.cjs",

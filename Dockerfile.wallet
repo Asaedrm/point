@@ -9,6 +9,7 @@ COPY scripts ./scripts
 COPY src ./src
 COPY mobile/assets ./mobile/assets
 COPY wallet ./wallet
+ARG SOURCE_COMMIT
 RUN bun run build:wallet && bun build scripts/wallet-demo.ts --target=bun --outfile=server.js
 
 FROM runtime
