@@ -544,23 +544,34 @@ class _HomeState extends State<Home> {
         ],
       ),
       body: SafeArea(
-        child: switch (tab) {
-          0 => Dashboard(
-            db,
-            onSell: () => go(1),
-            onStock: () => go(2, low: true),
-            edit: edit,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: switch (tab) {
+                1 => 1500,
+                0 || 4 => 1180,
+                _ => 960,
+              },
+            ),
+            child: switch (tab) {
+              0 => Dashboard(
+                db,
+                onSell: () => go(1),
+                onStock: () => go(2, low: true),
+                edit: edit,
+              ),
+              1 => SaleDesk(
+                db,
+                save: update,
+                selectBox: location,
+                onReturn: (code) => startReturn(code: code),
+              ),
+              3 => history(),
+              4 => BusinessMenu(db, save: update, onSell: () => go(1)),
+              _ => catalog(),
+            },
           ),
-          1 => SaleDesk(
-            db,
-            save: update,
-            selectBox: location,
-            onReturn: (code) => startReturn(code: code),
-          ),
-          3 => history(),
-          4 => BusinessMenu(db, save: update, onSell: () => go(1)),
-          _ => catalog(),
-        },
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: visible.indexOf(tab),
@@ -615,6 +626,28 @@ class _HomeState extends State<Home> {
             ),
     ),
   );
+  Widget searchTools(String label, Widget actions) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+    child: LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth >= 620 &&
+            MediaQuery.textScalerOf(context).scale(16) <= 20) {
+          return Row(
+            children: [
+              Expanded(child: search(label)),
+              const SizedBox(width: 16),
+              actions,
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [search(label), const SizedBox(height: 8), actions],
+        );
+      },
+    ),
+  );
+
   Widget catalog() {
     final q = query.text.toLowerCase().trim();
     final products = (lowOnly ? db.low : db.products)
@@ -626,13 +659,10 @@ class _HomeState extends State<Home> {
         .toList();
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: search('Nombre o código'),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Wrap(
+        searchTools(
+          'Nombre o código',
+          Wrap(
+            spacing: 12,
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
@@ -698,19 +728,12 @@ class _HomeState extends State<Home> {
         .toList();
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: search('Ticket, producto o método de pago'),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: () => startReturn(),
-              icon: const Icon(Icons.qr_code_scanner),
-              label: const Text('Devolver o cambiar con QR'),
-            ),
+        searchTools(
+          'Ticket, producto o método de pago',
+          FilledButton.icon(
+            onPressed: () => startReturn(),
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('Devolver o cambiar con QR'),
           ),
         ),
         Expanded(
@@ -836,87 +859,102 @@ class Dashboard extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 16),
-        card([
-          const Text('Ventas de hoy', style: TextStyle(color: muted)),
-          Text(money(gross), style: bold(32)),
-          Text(
-            '${current.length} ventas · Ticket promedio ${money(current.isEmpty ? 0 : (gross / current.length).round())}',
-            style: const TextStyle(color: muted),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              for (var i = 0; i < 7; i++)
-                Expanded(
-                  child: Semantics(
-                    label: money(values[i]),
-                    child: Column(
-                      children: [
-                        Container(
-                          height: high == 0 ? 1 : 1 + 80 * values[i] / high,
-                          width: 22,
-                          decoration: BoxDecoration(
-                            color: i == 6 ? blue : const Color(0xffb5cbff),
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(5),
+        PanelColumns(
+          first: [
+            card([
+              const Text('Ventas de hoy', style: TextStyle(color: muted)),
+              Text(money(gross), style: bold(32)),
+              Text(
+                '${current.length} ventas · Ticket promedio ${money(current.isEmpty ? 0 : (gross / current.length).round())}',
+                style: const TextStyle(color: muted),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (var i = 0; i < 7; i++)
+                    Expanded(
+                      child: Semantics(
+                        label: money(values[i]),
+                        child: Column(
+                          children: [
+                            Container(
+                              height: high == 0 ? 1 : 1 + 80 * values[i] / high,
+                              width: 22,
+                              decoration: BoxDecoration(
+                                color: i == 6 ? blue : const Color(0xffb5cbff),
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(5),
+                                ),
+                              ),
                             ),
-                          ),
+                            const SizedBox(height: 6),
+                            Text(
+                              i == 6 ? 'Hoy' : '${dates[i].day}',
+                              style: const TextStyle(
+                                color: muted,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          i == 6 ? 'Hoy' : '${dates[i].day}',
-                          style: const TextStyle(color: muted, fontSize: 12),
-                        ),
-                      ],
+                      ),
+                    ),
+                ],
+              ),
+              const Divider(height: 32),
+              Row(
+                children: [
+                  metric('Esta semana', total(from(week))),
+                  const SizedBox(width: 14),
+                  metric('Este mes', total(from(month))),
+                ],
+              ),
+            ]),
+          ],
+          second: [
+            card([
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Stock bajo (${db.low.length})',
+                      style: bold(18),
                     ),
                   ),
+                  TextButton(
+                    onPressed: onStock,
+                    child: const Text('Ver todos'),
+                  ),
+                ],
+              ),
+              if (db.low.isEmpty) const Text('Sin alertas de stock'),
+              for (final p in db.low.take(3))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: thumbnail(p),
+                  title: Text(p['name']),
+                  trailing: Text(
+                    "${db.available(p)} ${db.available(p) == 1 ? 'ud.' : 'uds.'}",
+                    style: bold(14, orange),
+                  ),
+                  onTap: () => edit(p),
                 ),
-            ],
-          ),
-          const Divider(height: 32),
-          Row(
-            children: [
-              metric('Esta semana', total(from(week))),
-              const SizedBox(width: 14),
-              metric('Este mes', total(from(month))),
-            ],
-          ),
-        ]),
-        card([
-          Row(
-            children: [
-              Expanded(
-                child: Text('Stock bajo (${db.low.length})', style: bold(18)),
-              ),
-              TextButton(onPressed: onStock, child: const Text('Ver todos')),
-            ],
-          ),
-          if (db.low.isEmpty) const Text('Sin alertas de stock'),
-          for (final p in db.low.take(3))
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: thumbnail(p),
-              title: Text(p['name']),
-              trailing: Text(
-                "${db.available(p)} uds.",
-                style: bold(14, orange),
-              ),
-              onTap: () => edit(p),
-            ),
-        ]),
-        card([
-          Text('Productos más vendidos', style: bold(18)),
-          const Text('Últimos 7 días', style: TextStyle(color: muted)),
-          if (leaders.isEmpty) const Text('Sin ventas en el periodo'),
-          for (final id in leaders.take(5))
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: thumbnail(db.find(id)),
-              title: Text(db.find(id)['name']),
-              trailing: Text('${qty[id]} uds.'),
-            ),
-        ]),
+            ]),
+            card([
+              Text('Productos más vendidos', style: bold(18)),
+              const Text('Últimos 7 días', style: TextStyle(color: muted)),
+              if (leaders.isEmpty) const Text('Sin ventas en el periodo'),
+              for (final id in leaders.take(5))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: thumbnail(db.find(id)),
+                  title: Text(db.find(id)['name']),
+                  trailing: Text('${qty[id]} uds.'),
+                ),
+            ]),
+          ],
+        ),
         const Center(
           child: Text(
             'Point · Datos de prueba en MXN',

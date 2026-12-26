@@ -15,6 +15,7 @@
     "desktop": "tauri dev",
     "desktop:build": "tauri build --bundles app && scripts/package-mac.sh",
     "test": "bun test tests",
+    "test:layout": "node tests/register-layout.cjs",
     "test:browser": "node tests/browser.cjs && node tests/phone-reader.cjs && node tests/returns.cjs",
     "test:ticket": "node tests/ticket-browser.cjs",
     "test:registro": "node tests/exchange-registration.cjs && node tests/poster.cjs",

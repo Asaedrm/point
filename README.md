@@ -19,6 +19,7 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 | `bun run test:fase3` | Pruebas en Chrome de perfiles, permisos, lotes, promociones, apartados, auditoría, factura PDF y comunicación simulada con Tauri. Requiere la caja web en el puerto 4200 |
 | `bun run test:fase4` | Prueba en Chrome los seis módulos, el QR de garantía, la recuperación de un canje interrumpido y un pedido desde el navegador del comprador. Ejecuta primero `bun run start` |
 | `bun run test:fase5` | Prueba en Chrome los cinco flujos de caja e inventario de la fase 5 en anchos de 320 a 1920 px. Requiere la caja web en el puerto 4200 |
+| `bun run test:layout` | Verifica la caja en Chrome con tickets largos, lectores y cambios de tamaño. Requiere la caja en el puerto 4200. |
 | `bun run test:browser` | Prueba de interfaz con Google Chrome. Requiere la web en el puerto 4200. Usa una sesión aislada |
 | `bun run test:ticket` | Lee el QR generado por la web y descarga el PDF desde otro navegador. Requiere Chrome, `bun run start` y una dirección IPv4 privada |
 | `bun run test:registro` | Comprueba la migración de ventas antiguas, el CSV, los cobros anónimos, la separación entre caja y Wallet y el cartel reutilizable. Requiere Chrome, `bun run start` y Wi-Fi. |
@@ -27,6 +28,10 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 ## Fase 5 · Caja e inventario
 
 La caja web y Tauri mantienen el acceso a **Punto de venta** al recorrer el menú lateral. En ventanas estrechas usa **Vender** en la cabecera. Desde el resumen usa **Nueva venta** o **Continuar venta**. **F2** vuelve al lector y **F4** inicia el cobro. En Flutter el carrito azul de la barra inferior muestra las unidades pendientes al salir de la venta. El ticket activo sigue en memoria. Usa **Pausar** para conservarlo entre reinicios.
+
+### Caja en pantallas grandes y tablets
+
+En web y escritorio, desde 600 × 500 píxeles de ventana, la caja muestra el catálogo y el ticket lado a lado. Puedes recorrer ambas listas por separado. El buscador, el total, las unidades y **Cobrar** permanecen a la vista. Al escanear un producto repetido se muestra la línea que cambió. En ventanas más pequeñas, **Ver ticket** abre el detalle. En [Flutter para tablets](mobile/README.md#tablets) puedes alternar entre cámara y catálogo manteniendo abierto el ticket.
 
 ### Probar una venta
 

@@ -2,9 +2,15 @@
 
 Cliente Flutter para Android e iOS. Comparte los recursos del catálogo con Angular. La persistencia de cada instalación es independiente.
 
+## Tablets
+
+La misma app adapta la caja al espacio disponible en Android y iPad. Con al menos 600 píxeles lógicos en el lado corto, **Vender** mantiene el ticket y **Cobrar** a la derecha. A la izquierda puedes alternar entre **Venta exprés** y **Catálogo**. La lista de productos del ticket se desplaza por separado. Cambiar de orientación conserva la venta.
+
+En ventanas anchas, **Resumen** y **Más** agrupan los paneles en columnas. En **Inventario** e **Historial**, los controles se colocan junto al buscador si hay espacio. Para verificar las rotaciones, el teclado y los tickets largos, ejecuta `flutter test test/tablet_test.dart` desde `mobile`.
+
 ## Fase 5
 
-**Vender** ocupa el centro de la barra inferior para todos los perfiles y muestra cuántas unidades quedan en el ticket al cambiar de sección. Abre **Catálogo** para marcar favoritos con la estrella. En venta exprés puedes **Cotizar** desde el ticket. Si estás en Catálogo, abre primero el detalle del ticket. Consulta el PDF y recupera los productos desde **Más → Cotizaciones**. Para repetir una compra, elige **Historial → Ticket → Repetir venta**.
+**Vender** ocupa el centro de la barra inferior para todos los perfiles y muestra cuántas unidades quedan en el ticket al cambiar de sección. Abre **Catálogo** para marcar favoritos con la estrella. En venta exprés puedes **Cotizar** desde el ticket. En el catálogo del teléfono, abre primero el detalle del ticket. En tablet puedes cotizar directamente. Consulta el PDF y recupera los productos desde **Más → Cotizaciones**. Para repetir una compra, elige **Historial → Ticket → Repetir venta**.
 
 En **Inventario** abre las herramientas de la barra superior. También puedes entrar por **Más**. **Conteo físico → Escanear** usa la cámara y guarda un borrador por sucursal. **Etiquetas de barras** permite elegir copias y abrir el PDF para imprimir o compartir. Consulta el [recorrido de la fase 5](../README.md#fase-5--caja-e-inventario).
 

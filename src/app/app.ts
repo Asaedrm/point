@@ -25,6 +25,8 @@ import {
 import { Management } from './management';
 import { expiredReservation, reserve, settle, type Layaway } from './layaways';
 import {
+  afterNextRender,
+  Injector,
   Component,
   ElementRef,
   HostListener,
@@ -147,7 +149,9 @@ const blank = (): Product => ({
 })
 export class App {
   @ViewChild('dialog') dialog!: ElementRef<HTMLDialogElement>;
+  @ViewChild('ticketLines') ticketLines?: ElementRef<HTMLElement>;
   @ViewChild('scanner') scanner?: ElementRef<HTMLInputElement>;
+  private readonly injector = inject(Injector);
   cd = inject(ChangeDetectorRef);
   readonly desktop = isTauri();
   private cartVersion = 0;
@@ -898,7 +902,8 @@ export class App {
     if (page === 'vender') this.focusScan();
   }
   focusScan() {
-    if (innerWidth > 800) setTimeout(() => this.scanner?.nativeElement.focus(), 0);
+    if (matchMedia('(pointer: fine)').matches)
+      setTimeout(() => this.scanner?.nativeElement.focus({ preventScroll: true }), 0);
   }
   open(modal: string) {
     this.sharing = false;
@@ -1060,7 +1065,8 @@ export class App {
     else this.toast('No se encontró el código. Verifica el producto.');
     this.query = '';
     this.category = '';
-    if (this.scanner && innerWidth > 800) this.scanner.nativeElement.focus();
+    if (matchMedia('(pointer: fine)').matches)
+      this.scanner?.nativeElement.focus({ preventScroll: true });
   }
   find(id: number) {
     return this.shop.products.find((p) => p.id === id)!;
@@ -1075,7 +1081,19 @@ export class App {
     this.cartVersion++;
     if (item) this.cart[this.cart.indexOf(item)] = priced(this.shop, p, item.qty + 1);
     else this.cart.unshift(priced(this.shop, p));
+    // Keep the edited line in sight, even for a repeated barcode deep in the ticket.
+    afterNextRender(() => this.revealLine(p.id), { injector: this.injector });
     return true;
+  }
+  private revealLine(id: number) {
+    const list = this.ticketLines?.nativeElement;
+    const row = list?.querySelector<HTMLElement>(`[data-product="${id}"]`);
+    if (!list || !row || !list.clientHeight) return;
+    const delta = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (delta < 0 || delta + row.offsetHeight > list.clientHeight) list.scrollTop += delta;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      row.animate([{ backgroundColor: 'var(--pale)' }, { backgroundColor: 'transparent' }], 650);
+    }
   }
   remove(l: Line) {
     this.subtract(new Map([[l.id, l.qty]]));

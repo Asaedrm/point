@@ -161,146 +161,152 @@ class BusinessMenu extends StatelessWidget {
               child: const Text('Cambiar operador'),
             ),
           ),
-          if (db.isOwner)
-            section('Dirección', [
-              entry(
-                Icons.store_mall_directory_outlined,
-                'Modo propietario',
-                requests > 0
-                    ? '$requests por autorizar'
-                    : 'Todas las sucursales',
-                _OwnerPage(db, save),
-              ),
-              entry(
-                Icons.people_outline,
-                'Equipo y permisos',
-                '${db.team.where((e) => e['active']).length} perfiles activos',
-                _TeamPage(db, save),
-              ),
-              entry(
-                Icons.history,
-                'Auditoría',
-                'Revisar movimientos',
-                _AuditPage(db),
-              ),
-            ]),
-          section('Pedidos y tienda', [
-            entry(
-              Icons.shopping_bag_outlined,
-              pickupTitle,
-              'WhatsApp y tienda · ${db.awaitingPickup.length} abiertos',
-              _PickupPage(db, save),
-            ),
-            if (db.canManage)
-              entry(
-                Icons.storefront_outlined,
-                shopChannel,
-                db.storefront['open']
-                    ? 'Catálogo y enlace de compra'
-                    : 'Tienda en pausa',
-                _StoreSettings(db, save),
-              ),
-          ]),
-          if (db.canManage)
-            section('Planificación', [
-              entry(
-                Icons.insights_outlined,
-                forecastTitle,
-                'Proyección de compras',
-                _ForecastPage(db, save),
-              ),
-              entry(
-                Icons.question_answer_outlined,
-                'Asistente de negocio',
-                'Consulta ventas e inventario',
-                _AdvisorPage(db, save),
-              ),
-            ]),
-          section('Operación', [
-            entry(
-              Icons.request_quote_outlined,
-              'Cotizaciones',
-              '${db.openQuotes.length} vigentes',
-              QuotesPage(db, save: save, onLoad: onSell ?? () {}),
-            ),
-            if (db.canManage) ...[
-              entry(
-                Icons.fact_check_outlined,
-                'Conteo físico',
-                'Escanear y revisar diferencias',
-                StocktakePage(db, save: save),
-              ),
-              entry(
-                Icons.barcode_reader,
-                'Etiquetas de barras',
-                'Imprimir precios y códigos',
-                LabelsPage(db),
-              ),
+          PanelColumns(
+            first: [
+              if (db.isOwner)
+                section('Dirección', [
+                  entry(
+                    Icons.store_mall_directory_outlined,
+                    'Modo propietario',
+                    requests > 0
+                        ? '$requests por autorizar'
+                        : 'Todas las sucursales',
+                    _OwnerPage(db, save),
+                  ),
+                  entry(
+                    Icons.people_outline,
+                    'Equipo y permisos',
+                    '${db.team.where((e) => e['active']).length} perfiles activos',
+                    _TeamPage(db, save),
+                  ),
+                  entry(
+                    Icons.history,
+                    'Auditoría',
+                    'Revisar movimientos',
+                    _AuditPage(db),
+                  ),
+                ]),
+              section('Pedidos y tienda', [
+                entry(
+                  Icons.shopping_bag_outlined,
+                  pickupTitle,
+                  'WhatsApp y tienda · ${db.awaitingPickup.length} abiertos',
+                  _PickupPage(db, save),
+                ),
+                if (db.canManage)
+                  entry(
+                    Icons.storefront_outlined,
+                    shopChannel,
+                    db.storefront['open']
+                        ? 'Catálogo y enlace de compra'
+                        : 'Tienda en pausa',
+                    _StoreSettings(db, save),
+                  ),
+              ]),
+              if (db.canManage)
+                section('Planificación', [
+                  entry(
+                    Icons.insights_outlined,
+                    forecastTitle,
+                    'Proyección de compras',
+                    _ForecastPage(db, save),
+                  ),
+                  entry(
+                    Icons.question_answer_outlined,
+                    'Asistente de negocio',
+                    'Consulta ventas e inventario',
+                    _AdvisorPage(db, save),
+                  ),
+                ]),
             ],
-            entry(
-              Icons.bookmark_border,
-              'Apartados',
-              '${db.openLayaways.length} activos',
-              LayawaysPage(db, save: save),
-            ),
-            entry(
-              Icons.description_outlined,
-              'Facturación',
-              '${db.invoices.length} emitidas · Demo',
-              _BillingPage(db, save),
-            ),
-            if (db.canManage) ...[
-              entry(
-                Icons.sell_outlined,
-                'Promociones',
-                '${db.activePromotions.length} activas',
-                PromotionsPage(db, save: save),
-              ),
-              entry(
-                Icons.local_shipping_outlined,
-                'Compras y proveedores',
-                pending == 1
-                    ? '1 pedido pendiente'
-                    : '$pending pedidos pendientes',
-                _Purchases(db, save),
-              ),
-              entry(
-                Icons.event_available_outlined,
-                'Lotes y mermas',
-                '${db.expiringLots.length} alertas de caducidad',
-                LotsPage(db, save: save),
-              ),
+            second: [
+              section('Operación', [
+                entry(
+                  Icons.request_quote_outlined,
+                  'Cotizaciones',
+                  '${db.openQuotes.length} vigentes',
+                  QuotesPage(db, save: save, onLoad: onSell ?? () {}),
+                ),
+                if (db.canManage) ...[
+                  entry(
+                    Icons.fact_check_outlined,
+                    'Conteo físico',
+                    'Escanear y revisar diferencias',
+                    StocktakePage(db, save: save),
+                  ),
+                  entry(
+                    Icons.barcode_reader,
+                    'Etiquetas de barras',
+                    'Imprimir precios y códigos',
+                    LabelsPage(db),
+                  ),
+                ],
+                entry(
+                  Icons.bookmark_border,
+                  'Apartados',
+                  '${db.openLayaways.length} activos',
+                  LayawaysPage(db, save: save),
+                ),
+                entry(
+                  Icons.description_outlined,
+                  'Facturación',
+                  '${db.invoices.length} emitidas · Demo',
+                  _BillingPage(db, save),
+                ),
+                if (db.canManage) ...[
+                  entry(
+                    Icons.sell_outlined,
+                    'Promociones',
+                    '${db.activePromotions.length} activas',
+                    PromotionsPage(db, save: save),
+                  ),
+                  entry(
+                    Icons.local_shipping_outlined,
+                    'Compras y proveedores',
+                    pending == 1
+                        ? '1 pedido pendiente'
+                        : '$pending pedidos pendientes',
+                    _Purchases(db, save),
+                  ),
+                  entry(
+                    Icons.event_available_outlined,
+                    'Lotes y mermas',
+                    '${db.expiringLots.length} alertas de caducidad',
+                    LotsPage(db, save: save),
+                  ),
+                ],
+              ]),
+              section('Point Wallet', [
+                entry(
+                  Icons.redeem_outlined,
+                  'Recompensas',
+                  'Consultar puntos y canjear regalos',
+                  RewardPage(db, save: save),
+                ),
+                entry(
+                  Icons.verified_outlined,
+                  'Garantías',
+                  'Verificar ticket y solicitudes',
+                  WarrantyPage(db, save: save),
+                ),
+              ]),
+              if (db.canManage)
+                section('Finanzas', [
+                  entry(
+                    Icons.trending_up,
+                    'Gastos y rentabilidad',
+                    'Utilidad de hoy · ${money(db.profit().net)}',
+                    _Finances(db, save),
+                  ),
+                  entry(
+                    Icons.fact_check_outlined,
+                    'Conciliación de pagos',
+                    'Revisar por día y caja',
+                    _Reconcile(db, save),
+                  ),
+                ]),
             ],
-          ]),
-          section('Point Wallet', [
-            entry(
-              Icons.redeem_outlined,
-              'Recompensas',
-              'Consultar puntos y canjear regalos',
-              RewardPage(db, save: save),
-            ),
-            entry(
-              Icons.verified_outlined,
-              'Garantías',
-              'Verificar ticket y solicitudes',
-              WarrantyPage(db, save: save),
-            ),
-          ]),
-          if (db.canManage)
-            section('Finanzas', [
-              entry(
-                Icons.trending_up,
-                'Gastos y rentabilidad',
-                'Utilidad de hoy · ${money(db.profit().net)}',
-                _Finances(db, save),
-              ),
-              entry(
-                Icons.fact_check_outlined,
-                'Conciliación de pagos',
-                'Revisar por día y caja',
-                _Reconcile(db, save),
-              ),
-            ]),
+          ),
           const Text(
             'Point · Datos de prueba en MXN',
             style: _subtle,

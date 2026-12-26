@@ -41,6 +41,7 @@ class SaleDesk extends StatefulWidget {
 class _SaleDeskState extends State<SaleDesk> {
   Store get db => widget.db;
   bool camera = true;
+  bool get splitView => MediaQuery.sizeOf(context).shortestSide >= 600;
   bool busy = false;
   String? missing;
   RecordMap? paid;
@@ -154,8 +155,8 @@ class _SaleDeskState extends State<SaleDesk> {
     // Move the most recently scanned item to the top for one-handed correction.
     final n = db.cart.remove(id)!;
     db.cart[id] = n;
-    tell(camera ? null : "$n × ${p['name']}");
-    if (camera && scroll.hasClients) scroll.jumpTo(0);
+    tell(camera || splitView ? null : "$n × ${p['name']}");
+    if (scroll.hasClients) scroll.jumpTo(0);
   }
 
   void minus(int id) {
@@ -457,8 +458,8 @@ class _SaleDeskState extends State<SaleDesk> {
     );
   }
 
-  Widget _thumb(RecordMap product) => SizedBox.square(
-    dimension: 42,
+  Widget _thumb(RecordMap product, {double size = 42}) => SizedBox.square(
+    dimension: size,
     child: product['image'] == ''
         ? const Icon(Icons.inventory_2_outlined)
         : Image.asset("assets/products/${product['image']}"),
@@ -514,7 +515,105 @@ class _SaleDeskState extends State<SaleDesk> {
       ),
     ),
   );
-  Widget catalog() {
+  Widget favoriteButton(RecordMap p) {
+    final marked = db.favorites.contains(p['id']);
+    return IconButton(
+      tooltip: marked ? 'Quitar de favoritos' : 'Marcar favorito',
+      onPressed: () {
+        setState(() => db.toggleFavorite(p));
+        widget.save();
+      },
+      icon: marked
+          ? const Icon(Icons.star_rounded, color: _blue)
+          : const Icon(Icons.star_border_rounded, color: _muted),
+    );
+  }
+
+  Widget productGrid(List<RecordMap> products) {
+    final scale = MediaQuery.textScalerOf(context).scale(15) / 15;
+    return GridView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 202 * scale.clamp(1, 1.5),
+        mainAxisExtent: 88 + 92 * scale,
+        mainAxisSpacing: 10,
+        crossAxisSpacing: 10,
+      ),
+      itemCount: products.length,
+      itemBuilder: (_, index) {
+        final p = products[index], n = db.cart[p['id']] ?? 0;
+        final next = db.quote(p, n + 1), stock = db.available(p);
+        return Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: n > 0 ? const Color(0xff98b8fa) : const Color(0xffe1e7f1),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: n >= stock ? null : () => add(p),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: Center(child: _thumb(p, size: 66))),
+                        const SizedBox(height: 6),
+                        Text(
+                          p['name'],
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: _strong.copyWith(fontSize: 14),
+                        ),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            money(next['price']),
+                            style: _strong.copyWith(color: _blue),
+                          ),
+                        ),
+                        Text(
+                          stock == 0
+                              ? 'Agotado'
+                              : '$stock uds.${next['promotion'] == null ? '' : " · −${next['percent']}%"}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _small.copyWith(
+                            color: stock <= p['min']
+                                ? const Color(0xffa35708)
+                                : _muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (n > 0)
+                  Positioned(
+                    left: 10,
+                    top: 10,
+                    child: Text(
+                      '×$n',
+                      style: _strong.copyWith(color: _blue, fontSize: 14),
+                    ),
+                  ),
+                Positioned(right: 0, top: 0, child: favoriteButton(p)),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget catalog({bool tablet = false}) {
     final q = search.text.trim().toLowerCase();
     final products = db.products
         .where((p) => !favoritesOnly || db.favorites.contains(p['id']))
@@ -544,6 +643,8 @@ class _SaleDeskState extends State<SaleDesk> {
               ),
               hintText: favoritesOnly
                   ? 'Buscar en favoritos'
+                  : tablet
+                  ? 'Nombre o código'
                   : 'Nombre o código de barras',
               suffixIcon: q.isEmpty
                   ? null
@@ -568,6 +669,8 @@ class _SaleDeskState extends State<SaleDesk> {
                         )
                       : const Text('Sin coincidencias'),
                 )
+              : tablet
+              ? productGrid(products)
               : ListView.builder(
                   itemCount: products.length,
                   keyboardDismissBehavior:
@@ -589,21 +692,7 @@ class _SaleDeskState extends State<SaleDesk> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          IconButton(
-                            tooltip: db.favorites.contains(p['id'])
-                                ? 'Quitar de favoritos'
-                                : 'Marcar favorito',
-                            onPressed: () {
-                              setState(() => db.toggleFavorite(p));
-                              widget.save();
-                            },
-                            icon: db.favorites.contains(p['id'])
-                                ? const Icon(Icons.star_rounded, color: _blue)
-                                : const Icon(
-                                    Icons.star_border_rounded,
-                                    color: _muted,
-                                  ),
-                          ),
+                          favoriteButton(p),
                           n == 0
                               ? const Icon(
                                   Icons.add_circle_outline,
@@ -623,64 +712,74 @@ class _SaleDeskState extends State<SaleDesk> {
     );
   }
 
+  Widget scanner() => ScanView(
+    onRead: scan,
+    blocked: busy,
+    acceptReceipt: true,
+    hint: "Producto, ticket o Point Wallet",
+  );
+
+  Widget ticketPanel({bool tablet = false}) => Material(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(18),
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      children: [
+        if (tablet || db.cart.isNotEmpty || info == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 8, 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    units == 0
+                        ? 'Ticket'
+                        : 'Ticket · $units ${units == 1 ? "ud." : "uds."}',
+                    style: _strong,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (units > 0)
+                  TextButton(
+                    onPressed: busy ? null : cotizar,
+                    child: const Text('Cotizar'),
+                  ),
+                TextButton(
+                  onPressed: units == 0 ? null : () => removeMany(),
+                  child: const Text('Quitar'),
+                ),
+              ],
+            ),
+          ),
+        if (tablet) walletLink(),
+        if (tablet) const Divider(height: 1, color: Color(0xffe6ebf2)),
+        Expanded(
+          child: db.cart.isEmpty
+              ? const Center(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.symmetric(horizontal: 24),
+                    child: Text(
+                      'Escanea un producto o elígelo del catálogo.',
+                      style: TextStyle(color: _muted),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : Scrollbar(controller: scroll, child: lines()),
+        ),
+        if (tablet) ...[
+          const Divider(height: 1, color: Color(0xffe6ebf2)),
+          checkoutBar(tablet: true),
+        ],
+      ],
+    ),
+  );
+
   Widget express() => LayoutBuilder(
     builder: (context, c) {
-      final cameraBox = ScanView(
-        onRead: scan,
-        blocked: busy,
-        acceptReceipt: true,
-        hint: "Producto, ticket o Point Wallet",
-      );
-      final ticket = Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            if (db.cart.isNotEmpty || info == null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 8, 2),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        units == 0
-                            ? 'Ticket'
-                            : 'Ticket · $units ${units == 1 ? "ud." : "uds."}',
-                        style: _strong,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (units > 0)
-                      TextButton(
-                        onPressed: busy ? null : cotizar,
-                        child: const Text('Cotizar'),
-                      ),
-                    TextButton(
-                      onPressed: units == 0 ? null : () => removeMany(),
-                      child: const Text('Quitar'),
-                    ),
-                  ],
-                ),
-              ),
-            Expanded(
-              child: db.cart.isEmpty
-                  ? const Center(
-                      child: SingleChildScrollView(
-                        padding: EdgeInsets.symmetric(horizontal: 24),
-                        child: Text(
-                          'Escanea un producto o elígelo del catálogo.',
-                          style: TextStyle(color: _muted),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    )
-                  : lines(),
-            ),
-          ],
-        ),
-      );
+      final cameraBox = scanner();
+      final ticket = ticketPanel();
       final list = Column(
         children: [
           if (info != null) notice(),
@@ -719,184 +818,222 @@ class _SaleDeskState extends State<SaleDesk> {
       );
     },
   );
-  @override
-  Widget build(BuildContext context) {
+  Widget modes() => Container(
+    margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    padding: const EdgeInsets.all(4),
+    decoration: BoxDecoration(
+      color: const Color(0xffe5eaf4),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Row(
+      children: [
+        for (final express in [true, false])
+          Expanded(
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                backgroundColor: camera == express
+                    ? Colors.white
+                    : Colors.transparent,
+                foregroundColor: camera == express ? _blue : _muted,
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: () {
+                if (express != camera) {
+                  focus.unfocus();
+                  camera = express;
+                  tell(null);
+                }
+              },
+              icon: Icon(
+                express ? Icons.barcode_reader : Icons.grid_view_rounded,
+                size: 19,
+              ),
+              label: Text(
+                express ? 'Venta exprés' : 'Catálogo',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget walletLink() => ValueListenableBuilder(
+    valueListenable: db.walletUpdates,
+    builder: (_, _, _) => db.wallet == null
+        ? const SizedBox.shrink()
+        : Container(
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            padding: const EdgeInsets.only(left: 14),
+            decoration: BoxDecoration(
+              color: const Color(0xffe7efff),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.account_balance_wallet_outlined,
+                  color: _blue,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Wallet vinculada',
+                    style: _strong.copyWith(color: _blue),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => db.chooseWallet(null),
+                  child: const Text('Quitar'),
+                ),
+              ],
+            ),
+          ),
+  );
+
+  Widget checkoutBar({bool tablet = false}) {
     final pending = db.paused.length;
     final active = db.cart.isNotEmpty;
     final compact =
+        tablet ||
         !camera && active ||
         MediaQuery.sizeOf(context).width < 350 ||
         MediaQuery.textScalerOf(context).scale(16) > 18;
     final pauseIcon = Icon(
       active ? Icons.pause_circle_outline : Icons.play_circle_outline,
     );
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          if (!tablet && !camera && active) ...[
+            IconButton.outlined(
+              tooltip: 'Revisar ticket',
+              onPressed: review,
+              icon: Badge.count(
+                count: units,
+                child: const Icon(Icons.receipt_long_outlined),
+              ),
+              constraints: const BoxConstraints.tightFor(width: 50, height: 52),
+            ),
+            const SizedBox(width: 8),
+          ],
+          if (active || pending > 0) ...[
+            Tooltip(
+              message: active ? 'Pausar venta' : 'Ventas en pausa',
+              child: compact
+                  ? IconButton.outlined(
+                      onPressed: busy ? null : pauseOrResume,
+                      icon: active
+                          ? pauseIcon
+                          : Badge.count(count: pending, child: pauseIcon),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 50,
+                        height: 52,
+                      ),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: busy ? null : pauseOrResume,
+                      icon: pauseIcon,
+                      label: Text(active ? 'Pausar' : 'Retomar · $pending'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        minimumSize: const Size(0, 52),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: FilledButton(
+              onPressed: busy || db.open && db.cart.isEmpty ? null : pay,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 54),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+              ),
+              child: db.open
+                  ? Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Flexible(
+                          child: FittedBox(
+                            child: Text(
+                              'Cobrar',
+                              style: TextStyle(fontSize: 17),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: FittedBox(
+                            child: Text(
+                              money(total(db.lines)),
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : const Text('Abrir caja'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Switching input mode only replaces the left pane. The ticket keeps
+  // its scroll position and the charge button stays under the same hand.
+  Widget tabletDesk() => Row(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Expanded(
+        child: Column(
+          children: [
+            modes(),
+            if (camera && info != null) notice(),
+            Expanded(
+              child: camera
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      child: scanner(),
+                    )
+                  : catalog(tablet: true),
+            ),
+          ],
+        ),
+      ),
+      SizedBox(
+        width: (MediaQuery.sizeOf(context).width * .42).clamp(312, 460),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(0, 12, 12, 12),
+          child: ticketPanel(tablet: true),
+        ),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (splitView) return tabletDesk();
     return Column(
       children: [
-        Container(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: const Color(0xffe5eaf4),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Row(
-            children: [
-              for (final express in [true, false])
-                Expanded(
-                  child: TextButton.icon(
-                    style: TextButton.styleFrom(
-                      backgroundColor: camera == express
-                          ? Colors.white
-                          : Colors.transparent,
-                      foregroundColor: camera == express ? _blue : _muted,
-                      minimumSize: const Size(0, 44),
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    onPressed: () {
-                      if (express != camera) {
-                        focus.unfocus();
-                        camera = express;
-                        tell(null);
-                      }
-                    },
-                    icon: Icon(
-                      express ? Icons.barcode_reader : Icons.grid_view_rounded,
-                      size: 19,
-                    ),
-                    label: Text(
-                      express ? 'Venta exprés' : 'Catálogo',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        ValueListenableBuilder(
-          valueListenable: db.walletUpdates,
-          builder: (_, _, _) => db.wallet == null
-              ? const SizedBox.shrink()
-              : Container(
-                  margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                  padding: const EdgeInsets.only(left: 14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xffe7efff),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.account_balance_wallet_outlined,
-                        color: _blue,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Wallet vinculada',
-                          style: _strong.copyWith(color: _blue),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: () => db.chooseWallet(null),
-                        child: const Text('Quitar'),
-                      ),
-                    ],
-                  ),
-                ),
-        ),
+        modes(),
+        walletLink(),
         Expanded(child: camera ? express() : catalog()),
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              if (!camera && active) ...[
-                IconButton.outlined(
-                  tooltip: 'Revisar ticket',
-                  onPressed: review,
-                  icon: Badge.count(
-                    count: units,
-                    child: const Icon(Icons.receipt_long_outlined),
-                  ),
-                  constraints: const BoxConstraints.tightFor(
-                    width: 50,
-                    height: 52,
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              if (active || pending > 0) ...[
-                Tooltip(
-                  message: active ? 'Pausar venta' : 'Ventas en pausa',
-                  child: compact
-                      ? IconButton.outlined(
-                          onPressed: busy ? null : pauseOrResume,
-                          icon: active
-                              ? pauseIcon
-                              : Badge.count(count: pending, child: pauseIcon),
-                          constraints: const BoxConstraints.tightFor(
-                            width: 50,
-                            height: 52,
-                          ),
-                        )
-                      : OutlinedButton.icon(
-                          onPressed: busy ? null : pauseOrResume,
-                          icon: pauseIcon,
-                          label: Text(active ? 'Pausar' : 'Retomar · $pending'),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            minimumSize: const Size(0, 52),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                        ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              Expanded(
-                child: FilledButton(
-                  onPressed: busy || db.open && db.cart.isEmpty ? null : pay,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 54),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                  ),
-                  child: db.open
-                      ? Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Flexible(
-                              child: FittedBox(
-                                child: Text(
-                                  'Cobrar',
-                                  style: TextStyle(fontSize: 17),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: FittedBox(
-                                child: Text(
-                                  money(total(db.lines)),
-                                  style: const TextStyle(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                      : const Text('Abrir caja'),
-                ),
-              ),
-            ],
-          ),
-        ),
+        checkoutBar(),
       ],
     );
   }

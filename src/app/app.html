@@ -60,7 +60,7 @@
       <pt-icon name="chevrons-up-down" />
     </button>
   </aside>
-  <div class="workspace">
+  <div class="workspace" [class.selling]="page === 'vender'">
     <header>
       <button
         type="button"
@@ -410,7 +410,7 @@
         }
         @case ('vender') {
           <div class="pos">
-            <section>
+            <section class="products">
               <label class="search"
                 ><pt-icon name="scan-barcode" /><input
                   #scanner
@@ -443,7 +443,7 @@
                   }
                 }
               </div>
-              <div class="catalog">
+              <div class="catalog" role="region" aria-label="Catálogo de productos" tabindex="0">
                 @for (p of items; track p.id) {
                   @let unitsForSale = available(shop, p);
                   @let unit = priced(shop, p);
@@ -544,7 +544,13 @@
                   ><small>{{ walletBusy ? 'Buscando…' : 'QR o celular' }} <pt-icon name="qr" /></small>
                 </button>
               }
-              <div class="cart-lines">
+              <div
+                class="cart-lines"
+                #ticketLines
+                role="region"
+                aria-label="Productos del ticket"
+                tabindex="0"
+              >
                 @for (l of cart; track l.id) {
                   @if (choosing) {
                     <label class="pick-line" [class.picked]="picked.has(l.id)">
@@ -553,7 +559,7 @@
                       ><b>{{ money(l.qty * l.price) }}</b>
                     </label>
                   } @else {
-                    <div class="cart-line">
+                    <div class="cart-line" [attr.data-product]="l.id">
                       <div class="row">
                         <b>{{ l.name }}</b><span>{{ money(l.qty * l.price) }}</span>
                       </div>
@@ -599,7 +605,13 @@
                 </div>
               }
               <div class="row total">
-                <b>Total</b><strong>{{ money(total) }}</strong>
+                <b
+                  >Total
+                  @if (units) {
+                    <small>· {{ units }} {{ units === 1 ? 'ud.' : 'uds.' }}</small>
+                  }
+                </b>
+                <strong aria-live="polite">{{ money(total) }}</strong>
               </div>
               @if (choosing) {
                 <button class="primary destructive" [disabled]="!picked.size" (click)="removePicked()">
