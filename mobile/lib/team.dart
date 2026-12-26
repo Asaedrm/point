@@ -27,6 +27,7 @@ extension Team on Store {
   bool get canManage => isOwner || role == managerRole;
 
   void requireManagement() {
+    pos?.requireActive();
     if (!canManage) {
       throw StateError(
         'Solo el encargado o propietario puede hacer este cambio.',
@@ -35,6 +36,7 @@ extension Team on Store {
   }
 
   void requireOwner() {
+    pos?.requireActive();
     if (!isOwner) {
       throw StateError('Solo el propietario puede hacer este cambio.');
     }
@@ -56,6 +58,7 @@ extension Team on Store {
   }
 
   void switchOperator(int id) {
+    if (pos != null) throw StateError('Ingresa con tu propia cuenta.');
     final next = team.where((e) => e['id'] == id && e['active']).firstOrNull;
     if (next == null) throw StateError('Empleado inactivo o no disponible.');
     if (id == operatorProfile['id']) return;
@@ -76,6 +79,7 @@ extension Team on Store {
     bool active = true,
   }) {
     requireOwner();
+    if (pos != null) throw StateError('Usa la administración de usuarios.');
     name = name.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (name.isEmpty || name.length > 60 || !staffRoles.contains(newRole)) {
       throw StateError('Revisa el nombre y el rol.');
@@ -125,6 +129,7 @@ extension Team on Store {
     final request = approvalFor(sale);
     return request != null &&
         request['status'] == 'Aprobada' &&
+        (pos == null || request['box'] == till) &&
         request['amount'] == sale['total'] - credited(sale);
   }
 
@@ -135,6 +140,11 @@ extension Team on Store {
     final prior = approvalFor(sale);
     if (prior != null && _usable(prior)) return;
     final amount = sale['total'] - credited(sale);
+    send('approvals', {
+      'action': 'request',
+      'ref': reference(sale),
+      'box': till,
+    });
     approvals.insert(0, {
       'at': DateTime.now().millisecondsSinceEpoch,
       'actorId': operatorProfile['id'],
@@ -157,6 +167,10 @@ extension Team on Store {
     if (!approvals.contains(request) || request['status'] != 'Pendiente') {
       throw StateError('La solicitud ya se resolvió.');
     }
+    send('approvals', {
+      'action': approve ? 'approve' : 'reject',
+      'id': request['id'],
+    });
     request['status'] = approve ? 'Aprobada' : 'Rechazada';
     request['resolvedBy'] = actor;
     request['resolvedAt'] = DateTime.now().millisecondsSinceEpoch;

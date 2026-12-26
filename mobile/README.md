@@ -1,6 +1,65 @@
 # Point móvil
 
-Cliente Flutter para Android e iOS. Comparte los recursos del catálogo con Angular. La persistencia de cada instalación es independiente.
+Cliente Flutter para Android e iOS. En desarrollo, sin `POINT_POS_URL` abre la demostración con catálogo y perfiles locales. Para operar sobre los datos de Rust usa el modo conectado.
+
+## Apariencia
+
+En teléfono y tablet, abre **Más** y pulsa la luna junto a **Mi negocio** para usar el tema oscuro. El sol vuelve al tema claro. En modo conectado también puedes hacerlo antes de entrar. La preferencia se guarda en este dispositivo.
+
+## Caja e inventario con Rust
+
+Inicia `bun run start:rust` en la raíz. Con Android conectado por USB ejecuta en otra terminal desde la raíz los siguientes comandos. Omite el primero en el simulador de iOS.
+
+```sh
+adb reverse tcp:4303 tcp:4303
+bun run mobile --dart-define=POINT_POS_URL=http://127.0.0.1:4303
+```
+
+Puedes abreviar el segundo comando con `bun run mobile:rust`. En otro entorno indica un origen HTTPS sin ruta, credenciales ni parámetros. El cliente solo admite HTTP en loopback. El servidor debe exponer `/api/pos/` y admitir el cliente nativo. El puente añade la credencial privada del servicio. La aplicación envía `X-Point-Client: flutter`, la sesión del empleado y la sucursal seleccionada. Las solicitudes no siguen redirecciones. Este modo ignora `POINT_WALLET_URL` y mantiene los datos separados de la demostración.
+
+1. Pulsa **Registrar un negocio** o inicia sesión con tu identificador de negocio, usuario y contraseña. La contraseña nueva necesita al menos 15 caracteres. Selecciona una sucursal si hay varias.
+2. La sucursal nueva comienza sin catálogo y con una caja cerrada. Toca la cabecera para crear o seleccionar cajas, abrir con un fondo, cerrar con el efectivo contado, cambiar de sucursal o cambiar de contraseña.
+3. Usa **Inventario → Producto** para registrar un artículo con código, precio, costo y unidades. Toca un producto para editarlo. El propietario puede traspasar unidades sin lote a otra sucursal. En **Más → Equipo y permisos** puede crear sucursales y administrar las cuentas. Los cambios de cuenta y contraseña requieren conexión y cierran las sesiones afectadas.
+4. Registra una venta en **Vender**. Para devolver productos como cajero, solicita autorización en **Historial**. El propietario actualiza la misma sucursal y decide desde **Más → Modo propietario**. Actualiza la caja original para recoger la aprobación.
+5. El WebSocket avisa de cambios de otras cajas. La flecha circular también permite actualizar manualmente. Pausa o termina el carrito y desvincula la Wallet antes de reemplazar los datos. Usa el icono de salida para cerrar sesión.
+
+### Acceso, registro y recuperación
+
+El acceso de la caja conectada conserva su propia pantalla. **Registrar un negocio** abre una página con tres pasos. Elige el identificador del negocio y la primera sucursal, escribe los datos de la persona propietaria y confirma la contraseña con los dos códigos de verificación. Esta ruta crea un negocio independiente. El propietario da de alta a sus empleados desde **Equipo y permisos**.
+
+- **Verificar correo y celular** vincula ambos datos por primera vez a una cuenta existente. Necesitas la contraseña actual, el código del correo y el del SMS.
+- **Olvidé mi contraseña** pide el identificador del negocio, el usuario y los dos contactos verificados. Usa los códigos de seis dígitos antes de que pasen diez minutos. Tras cambiar la contraseña, vuelve a entrar. Se invalidan las sesiones anteriores.
+- **Continuar con Google** o **Continuar con Apple** abre el navegador del sistema para autorizar la cuenta con el correo verificado. Vuelve a Point y escribe el código de ocho dígitos antes de que pasen dos minutos. La app solo admite los dominios HTTPS de esos proveedores. Las credenciales de integración se configuran en el servidor.
+- El servidor comunica qué opciones están habilitadas. En HTTPS el registro público requiere la verificación de ambos canales. El modo local sin verificación permite el registro de desarrollo solo en loopback. Si falla la carga de opciones puedes reintentar sin perder el acceso por contraseña o biometría.
+
+Para probar el registro verificado sin enviar correos ni SMS reales, inicia el servidor con una base desechable desde la raíz del repositorio.
+
+```sh
+umask 077
+POINT_API_DB="$(mktemp -d)/point.sqlite" POINT_IDENTITY_LOCAL=1 bun run start:rust
+```
+
+Los códigos locales se escriben en `.tools/identity-codes.jsonl` en la raíz. Usa únicamente datos ficticios. En otra terminal, desde `mobile`, ejecuta `flutter test --no-pub --dart-define=POINT_IDENTITY_E2E=true test/identity_live_test.dart` para verificar el alta, el rechazo de códigos reutilizados, el cierre y el siguiente inicio de sesión. Para probar las pantallas sin red, ejecuta `flutter test --no-pub test/access_pages_test.dart`.
+
+### Acceso biométrico
+
+En un equipo personal con sensores configurados, marca **Usar huella o rostro** al iniciar sesión. Puedes volver a entrar con la sesión protegida durante su vigencia. El sistema verifica la biometría al regresar del segundo plano. Cerrar sesión elimina ese acceso. Consulta [compatibilidad y pruebas](../PRODUCCION.md). La compilación de distribución requiere un origen HTTPS.
+
+### Operación sin red
+
+Durante una sesión válida, la aplicación registra los cambios en el dispositivo. Guarda la vista local, las operaciones en orden, sus identificadores de reintento y las correspondencias con los ID del servidor bajo una clave por origen, negocio, usuario, rol y sucursal. Una venta, cambio o liquidación conserva su referencia QR al sincronizar. Los folios numéricos locales son provisionales hasta actualizar. Las acciones dependientes esperan la confirmación de las anteriores. La barra superior muestra los pendientes y los errores. Tócala para consultar el detalle.
+
+Ante un corte de red, la aplicación reintenta los envíos cada 30 segundos con la caja abierta en la aplicación o al pulsar **Actualizar y reintentar**. Tras reiniciar es necesario entrar en línea con la misma cuenta, rol y sucursal. Sin biometría, la sesión permanece en memoria. El servidor determina su vencimiento en todos los casos. Sin conexión, los cambios remotos de permisos se detectan al reconectar. Al salir se conservan los cambios pendientes, pero un carrito en curso requiere pausa para conservarse.
+
+Un rechazo de validación o conflicto detiene los envíos siguientes. Revisa los movimientos y corrige la causa antes de reintentar. **Resolver conflicto → Descartar pendientes** solicita confirmación y recupera los datos del servidor antes de sustituir todo el trabajo local pendiente. Comprueba primero los cobros y entregas que necesites registrar de nuevo. Esta opción no revierte movimientos ya aceptados por el servidor.
+
+El almacenamiento local usa las preferencias privadas de la aplicación, sin cifrado adicional ni garantías de recuperación tras daños del dispositivo. En Android se deshabilitó la copia de seguridad automática de la aplicación con `android:allowBackup="false"`. Protege el acceso al teléfono y confirma la sincronización antes de borrar datos o cambiar cuentas y roles. El historial reciente del servidor tiene límites de tamaño y cantidad. Si aparece **totales parciales**, los paneles y las recomendaciones del teléfono solo reflejan los documentos recibidos. La emisión de facturas es una simulación sin timbrado y registrar un medio de pago electrónico no realiza un cargo bancario. La consulta de Wallet, el canje y la publicación del enlace de tienda requieren conexión.
+
+### Verificación
+
+Desde `mobile`, `flutter test --no-pub test/pos_test.dart` cubre aislamiento de roles, una respuesta perdida tras una venta, reinicio, conflicto y navegación. Con un servidor temporal en el puerto 4303, `flutter test --no-pub --dart-define=POINT_POS_E2E=true test/pos_live_test.dart` crea un negocio de prueba con dos sucursales y ejercita la API de Rust. Ejecuta esta última prueba solo en una base de desarrollo, pues conserva sus datos.
+
+Las siguientes secciones describen las funciones de la demostración local.
 
 ## Tablets
 
@@ -43,6 +102,27 @@ Inicia `bun run start` en la raíz de Point. Con Android conectado por USB, ejec
 - Los tickets se envían al guardar la venta. Un envío pendiente se reintenta automáticamente mientras Point está abierto. **Lector PC** envía el QR a la caja vinculada y deja intacto el carrito móvil.
 
 Consulta la [guía de Wallet](../README.md#point-wallet) para instalar la PWA y probar dos tiendas.
+
+### Wallet con el backend Rust
+
+Para probar Wallet y pedidos con la API local, ejecuta `bun run start:rust` desde la raíz. Deja ese proceso activo. En otra terminal, desde la raíz, conecta el teléfono Android por USB y ejecuta lo siguiente.
+
+```sh
+adb reverse tcp:4303 tcp:4303
+bun run mobile --dart-define=POINT_WALLET_URL=http://127.0.0.1:4303
+```
+
+En el simulador de iOS omite el comando de ADB. Para revisar los tickets, abre [Wallet local](http://localhost:4303/) en la Mac o en el teléfono con el puerto redirigido. Vuelve a compartir el catálogo y vincula la Wallet de este entorno. Los códigos de entrega y los enlaces del puerto 4203 pertenecen a otra base.
+
+El cliente envía `X-Point-Client: flutter` únicamente al puente HTTP local del puerto 4303. El puente acepta las rutas de caja de demostración para vincular clientes, entregar tickets, consultar puntos, canjear y gestionar pedidos. La cabecera identifica el cliente y no autentica al personal. El inventario y la caja del teléfono se siguen guardando en la instalación móvil. Usa datos ficticios.
+
+Para comprobar el cliente HTTP desde la Mac con el puente activo, ejecuta desde `mobile` lo siguiente con Dart en el PATH.
+
+```sh
+dart -DPOINT_WALLET_URL=http://127.0.0.1:4303 tool/check_wallet.dart
+```
+
+La prueba consulta el enlace de registro, vincula la cuenta de muestra, lee el saldo y comprueba que la caja no puede obtener una sesión del comprador. Consulta los [detalles de Wallet en Rust](../backend/WALLET.md).
 
 ## Uso en una tienda
 

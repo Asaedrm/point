@@ -91,7 +91,7 @@ p {
 .notice-ok {
   margin-top: 12px;
   padding: 12px;
-  background: #e6f7ef;
+  background: var(--success-bg);
   border-radius: 10px;
   color: var(--green);
   font-weight: 600;

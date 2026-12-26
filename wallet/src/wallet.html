@@ -3,7 +3,7 @@
     <button class="logo" (click)="go('inicio')">
       <img src="/icon-192.png" alt="" />Point <span>Wallet</span>
     </button>
-    @if (profile) {
+    @if (profile && !access) {
       <nav>
         @for (link of tabs; track link[0]) {
           <button [class.active]="tab === link[0]" (click)="go(link[0])">
@@ -12,24 +12,47 @@
         }
       </nav>
       <div class="user">
+        <point-theme />
         @if (profile.demo) {
-          <button class="join" (click)="login()">Crear mi Wallet</button>
+          <button class="join" (click)="go('registro')">Crear mi Wallet</button>
         }
         <button class="avatar" (click)="go('cuenta')" aria-label="Mi cuenta">{{ initials }}</button>
       </div>
+    } @else {
+      <point-theme />
     }
   </div>
 </header>
 <main class="frame">
   @if (offline) {
-    <p class="offline">Sin conexión · Se muestran los tickets guardados en este dispositivo.</p>
+    <p class="offline">
+      {{
+        profile
+          ? 'Sin conexión · Estás viendo tus últimos tickets disponibles.'
+          : 'Sin conexión · Conéctate para acceder a Wallet.'
+      }}
+    </p>
   }
-  @if (profile; as user) {
+  @if (loaded && access) {
+    <wallet-access
+      [page]="access"
+      [options]="options"
+      [login]="login"
+      [pending]="busy"
+      [message]="error"
+      [accountPhone]="profile?.phone || ''"
+      [hasPasskeySupport]="platform"
+      (demo)="demo()"
+      (create)="go('registro')"
+      (authenticated)="authenticated($event)"
+      (linked)="linked()"
+    />
+  } @else if (profile; as user) {
     @if (tab === 'inicio') {
       <div class="heading">
         <h1>Hola, {{ first }}</h1>
         @if (user.demo) {
-          <button class="demo" (click)="login()">Demo pública</button>
+          <button class="demo" (click)="go('login')">Demo pública</button>
         } @else {
           <button aria-label="Actualizar" (click)="refresh(true)"><wi name="sync" /></button>
         }
@@ -186,7 +209,7 @@
           </div>
         </div>
         @if (user.demo) {
-          <button class="primary wide" (click)="login()">Crear cuenta o ingresar</button>
+          <button class="primary wide" (click)="go('login')">Crear cuenta o ingresar</button>
         }
         <button class="option" (click)="show('qr')">
           <wi name="qr" />Mi QR personal<wi name="right" />
@@ -200,25 +223,31 @@
           </button>
         }
         @if (!user.demo) {
-          <button class="option" (click)="login()">
+          @if (options.verification && !user.verified) {
+            <button class="option" (click)="go('verificar')">
+              <wi name="shield" />Verificar celular y correo<wi name="right" />
+            </button>
+          }
+          @if (connected) {
+            <button class="option" (click)="show('keys')">
+              <wi name="fingerprint" />Llaves de acceso<wi name="right" />
+            </button>
+          }
+          <button class="option" (click)="logout()">
             <wi name="profile" />Cambiar de cuenta<wi name="right" />
           </button>
         }
         <button class="option exit" (click)="logout()">Cerrar sesión</button>
       </section>
       <p class="note">
-        En caja solo se confirma la entrega. Tu nombre y tu historial se consultan en Wallet. Usa datos
-        ficticios en esta demo.
+        En caja solo se confirma la entrega. Tu nombre y tu historial se consultan en Wallet.
+        @if (!release) {
+          Usa datos ficticios en esta demo.
+        }
       </p>
     }
-  } @else if (loaded) {
-    <section class="welcome">
-      <img src="/icon-192.png" alt="" />
-      <h1>Tus tickets, a tu nombre</h1>
-      <p>Regístrate una vez y recibe las compras de todas las tiendas que usan Point.</p>
-      <button class="primary wide" (click)="login()">Crear cuenta o ingresar</button>
-      <button class="link" [disabled]="busy" (click)="demo()">Explorar con datos de prueba</button>
-    </section>
+  } @else if (!loaded) {
+    <p role="status">Abriendo Wallet…</p>
   }
 </main>
 <ng-template #row let-t>
@@ -258,76 +287,30 @@
           <small>Este código recibe tickets. No autoriza pagos.</small>
         </div>
       }
-      @case ('login') {
-        <form (submit)="$event.preventDefault(); submit()">
-          <img class="app-icon" src="/icon-192.png" alt="" />
-          @if (step === 0) {
-            <h2>Tu cuenta Point</h2>
-            <p>
-              Usa un número ficticio. Si ya tienes cuenta, recuperaremos tus tickets.
-            </p>
-            <label
-              >Celular<input
-                type="tel"
-                autocomplete="off"
-                name="phone"
-                placeholder="10 dígitos en México"
-                [(ngModel)]="phone"
-                maxlength="24"
-                required
-            /></label>
-          } @else if (step === 1) {
-            <h2>Tu PIN de Wallet</h2>
-            <p>
-              {{ phone }} ·
-              <button type="button" class="link" (click)="step = 0; pin = ''; error = ''">Editar</button>
-            </p>
-            <label
-              >{{ demoNumber ? 'PIN de la cuenta demo' : 'Ingresa tu PIN o elige uno al registrarte'
-              }}<input
-                type="password"
-                autocomplete="off"
-                inputmode="numeric"
-                name="pin"
-                [(ngModel)]="pin"
-                maxlength="6"
-                placeholder="6 dígitos"
-                required
-            /></label>
-            @if (demoNumber) {
-              <button type="button" class="fill-pin" (click)="pin = '123456'">
-                Usar PIN de ejemplo 123456
-              </button>
-            } @else {
-              <p>Guarda tu PIN para volver a entrar. No lo compartas en caja.</p>
-            }
-          } @else {
-            <h2>¿Cómo te llamas?</h2>
-            <p>Tu nombre aparecerá en las copias de tus tickets que descargues desde Wallet.</p>
-            <label
-              >Nombre<input
-                type="text"
-                name="name"
-                autocomplete="off"
-                maxlength="50"
-                [(ngModel)]="name"
-                placeholder="Nombre y apellido"
-                required
-            /></label>
-          }
-          <button class="primary wide" [disabled]="busy">
-            {{
-              busy
-                ? 'Un momento…'
-                : step === 2
-                  ? 'Crear mi cuenta'
-                  : step === 1
-                    ? 'Verificar'
-                    : 'Continuar'
-            }}
+      @case ('keys') {
+        <h2>Llaves de acceso</h2>
+        <p>
+          Entra con tu huella, rostro o desbloqueo del dispositivo. Wallet no recibe tus datos
+          biométricos. Crea o elimina llaves durante los primeros 10 minutos de tu sesión.
+        </p>
+        @if (platform) {
+          <button class="primary wide" (click)="passkeys()" [disabled]="busy">
+            <wi name="fingerprint" />Crear llave de acceso
           </button>
-          <small>Demo sin SMS. Usa datos ficticios y un PIN de prueba.</small>
-        </form>
+        } @else {
+          <p>Este dispositivo no permite crear llaves de acceso.</p>
+        }
+        <button class="option exit" (click)="show('remove-keys')" [disabled]="busy">
+          Eliminar todas las llaves
+        </button>
+      }
+      @case ('remove-keys') {
+        <h2>¿Eliminar todas las llaves?</h2>
+        <p>Dejarán de funcionar en todos tus dispositivos. Podrás seguir usando tu PIN.</p>
+        <button class="primary wide" (click)="passkeys(true)" [disabled]="busy">
+          Confirmar eliminación
+        </button>
+        <button class="option" (click)="close()" [disabled]="busy">Cancelar</button>
       }
       @case ('ticket') {
         @if (selected; as t) {

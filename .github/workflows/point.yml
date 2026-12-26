@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_demo:
+        description: Publicar las demos anteriores de Point y Wallet en Coolify
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,7 +32,14 @@ jobs:
           bun-version: '1.4.3'
       - run: bun install --frozen-lockfile
       - run: bun test tests
+      - name: Verificar la API Rust y la recuperación de pedidos
+        run: |
+          cargo fmt --manifest-path backend/Cargo.toml --check
+          cargo clippy --manifest-path backend/Cargo.toml --locked --all-targets -- -D warnings
+          bun run test:backend
       - run: bun run build
+      - run: bun run build:release
+      - run: bun run test:release
       - name: Verificar la caja y el contenedor de Wallet
         run: |
           grep -q 'wallet.asaedrm.com' dist/point/browser/main.js
@@ -46,7 +58,7 @@ jobs:
   deploy:
     name: Desplegar y verificar Point y Wallet
     needs: ci
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_demo && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:

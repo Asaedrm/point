@@ -105,7 +105,15 @@ extension Business on Store {
         !validSupplierPhone(phone)) {
       throw StateError('Revisa el nombre del proveedor');
     }
-    suppliers.insert(0, {'name': name, 'phone': phone.trim()});
+    suppliers.insert(0, {
+      if (pos != null) 'id': pos!.localId(),
+      'name': name,
+      'phone': phone.trim(),
+    });
+    send('suppliers', {
+      'name': name,
+      'phone': phone.trim(),
+    }, local: suppliers.first['id']);
     logAction('Alta de proveedor', name);
     return name;
   }
@@ -129,12 +137,21 @@ extension Business on Store {
       lines.add(purchaseLine(find(id), qty, cost));
     }
     orders.insert(0, {
-      'id': orders.length + 1001,
+      'id': nextId(orders.length + 1001),
       'at': DateTime.now().millisecondsSinceEpoch,
       'supplier': supplier,
       'status': 'Pendiente',
       'lines': lines,
     });
+    send('purchases', {
+      'supplierId': suppliers.firstWhere(
+        (s) => _supplierKey(s['name']) == _supplierKey(supplier),
+      )['id'],
+      'lines': [
+        for (final l in lines)
+          <String, dynamic>{'id': l['id'], 'qty': l['qty'], 'cost': l['cost']},
+      ],
+    }, local: orders.first['id']);
     logAction(
       'Pedido creado',
       "#${orders.first['id']} · $supplier · ${money(total(lines))}",
@@ -164,6 +181,10 @@ extension Business on Store {
         p['cost'] = items[i]['cost'];
       }
     }
+    send('purchases', {
+      'id': order['id'],
+      'action': receive ? 'receive' : 'cancel',
+    });
     order['status'] = receive ? 'Recibido' : 'Cancelado';
     order['closed'] = DateTime.now().millisecondsSinceEpoch;
     logAction(
@@ -184,6 +205,11 @@ extension Business on Store {
       'category': category,
       'concept': concept.trim(),
       'total': amount,
+    });
+    send('expenses', {
+      'category': category,
+      'concept': concept.trim(),
+      'amount': amount,
     });
     logAction('Gasto registrado', "$category · ${money(amount)}");
   }
@@ -250,7 +276,7 @@ extension Business on Store {
       }
       for (final refund in refunds(sale)) {
         if (inDay(refund['at']) &&
-            (box == null || refund['box'] == tillName(box))) {
+            (box == null || refund['box'] == tillAt(box))) {
           apply(paymentsOf(refund, fallback: sale['method']), -1);
         }
       }
@@ -304,6 +330,11 @@ extension Business on Store {
     }
     final expected = expectedPayments(date, box);
     final deposit = imported ? demoDeposit(date, box) : null;
+    send('reviews', {
+      'date': posDate(date),
+      if (box != null) 'box': tillAt(box),
+      'actual': Map<String, int>.of(actual),
+    });
     reviews.insert(0, {
       'at': DateTime.now().millisecondsSinceEpoch,
       'day': today(date).millisecondsSinceEpoch,

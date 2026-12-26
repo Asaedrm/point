@@ -1,4 +1,6 @@
+import { release } from '../connection';
 import { CommonModule } from '@angular/common';
+import { RegisterSync, remoteId } from './pos-sync';
 import {
   Component,
   ChangeDetectorRef,
@@ -53,6 +55,8 @@ type Modal =
   styleUrl: './growth.css',
 })
 export class Growth {
+  readonly release = release;
+  @Input() pos?: RegisterSync;
   @Input({ required: true }) state!: ReturnType<typeof initial>;
   @Input({ required: true }) history!: Sale[];
   @Input({ required: true }) page!: string;
@@ -339,7 +343,7 @@ export class Growth {
     });
     if (!ok) return;
     this.dismiss();
-    if (o.externalId) void this.sendStatus(o);
+    if (!this.pos && o.externalId) void this.sendStatus(o);
     if (receipt) this.paid.emit(receipt);
   }
   private async sendStatus(o: CustomerOrder) {
@@ -399,10 +403,16 @@ export class Growth {
       if (!this.current()) throw Error();
       const payload = publicCatalog(this.b);
       if (payload.products.length > 500) {
-        this.error = 'La demo admite hasta 500 productos publicados.';
+        this.error = 'La tienda admite hasta 500 productos publicados.';
         return;
       }
-      const { url } = await publishShop(this.active, payload);
+      if (this.pos) {
+        await this.pos.sync();
+        if (this.pos.queue.length) throw Error();
+      }
+      const { url } = this.pos
+        ? await this.pos.call('publish', {}, remoteId(this.b))
+        : await publishShop(this.active, payload);
       if (v !== this.version) return;
       if (
         !this.save('Tienda sincronizada', () => {
@@ -421,7 +431,7 @@ export class Growth {
     } catch {
       if (v === this.version)
         this.error =
-          'No se actualizó el enlace. Inicia la demo de Point Wallet y vuelve a publicar. La vista local sigue disponible.';
+          'No se actualizó el enlace. Revisa la conexión con Point Wallet y vuelve a publicar. La vista local sigue disponible.';
     } finally {
       if (v === this.version) {
         this.busy = false;
@@ -435,6 +445,14 @@ export class Growth {
     this.notice = this.error = '';
     this.busy = true;
     try {
+      if (this.pos) {
+        await this.pos.sync(true);
+        this.notice =
+          this.pos.online && !this.pos.queue.length
+            ? 'Bandeja actualizada.'
+            : 'No se pudieron actualizar los pedidos. Revisa la conexión y los cambios pendientes.';
+        return;
+      }
       const incoming = await fetchOrders(this.active);
       if (v !== this.version) return;
       if (!this.current()) throw Error();
@@ -462,7 +480,7 @@ export class Growth {
     } catch {
       if (v === this.version)
         this.error =
-          'No se completó la sincronización. Comprueba el enlace y la conexión con la demo de Point Wallet.';
+          'No se completó la sincronización. Comprueba el enlace y la conexión con Point Wallet.';
     } finally {
       if (v === this.version) {
         this.busy = false;

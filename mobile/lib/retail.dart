@@ -57,7 +57,7 @@ extension Retail on Store {
     }
     final promo =
         existing ??
-        <String, dynamic>{'id': promotions.length + 1, 'enabled': true};
+        <String, dynamic>{'id': nextId(promotions.length + 1), 'enabled': true};
     promo.addAll({
       'name': label.trim().isEmpty ? '$percent % de descuento' : label.trim(),
       'defaultName': label.trim().isEmpty,
@@ -68,10 +68,23 @@ extension Retail on Store {
       'until': today(end).millisecondsSinceEpoch,
     });
     if (existing == null) promotions.insert(0, promo);
+    _syncOffer(promo, creating: existing == null);
     logAction(
       existing == null ? 'Promoción creada' : 'Promoción editada',
       "${p['name']} · $percent % desde $minimum uds.",
     );
+  }
+
+  void _syncOffer(RecordMap offer, {bool creating = false}) {
+    if (pos == null) return;
+    send('promotions', {
+      if (!creating) 'id': offer['id'],
+      'productId': offer['product'],
+      for (final k in ['name', 'min', 'percent']) k: offer[k],
+      'active': offer['enabled'],
+      'start': posDate(DateTime.fromMillisecondsSinceEpoch(offer['from'])),
+      'end': posDate(DateTime.fromMillisecondsSinceEpoch(offer['until'])),
+    }, local: creating ? offer['id'] : null);
   }
 
   void togglePromotion(RecordMap offer) {
@@ -80,6 +93,7 @@ extension Retail on Store {
       throw StateError('Promoción no disponible.');
     }
     offer['enabled'] = !offer['enabled'];
+    _syncOffer(offer);
     logAction(
       offer['enabled'] ? 'Promoción activada' : 'Promoción pausada',
       "${find(offer['product'])['name']} · ${offer['percent']} %",
@@ -145,13 +159,20 @@ extension Retail on Store {
       throw StateError('El producto ya tiene un lote con ese código.');
     }
     lots.add({
-      'id': lots.length + 1,
+      'id': nextId(lots.length + 1),
       'product': p['id'],
       'code': code,
       'qty': qty,
       'cost': p['cost'],
       'expires': today(expires).millisecondsSinceEpoch,
     });
+    send('lots', {
+      'productId': p['id'],
+      'code': code,
+      'expiry': posDate(expires),
+      'qty': qty,
+    }, local: lots.last['id']);
+    if (pos != null) p['version']++;
     logAction('Lote asignado', "${p['name']} · $code · $qty uds.");
   }
 
@@ -183,6 +204,14 @@ extension Retail on Store {
       if (lot != null) 'lot': lot['code'],
     };
     losses.insert(0, entry);
+    send('stock', {
+      'action': 'waste',
+      'id': p['id'],
+      'version': p['version'],
+      'qty': qty,
+      'reason': reason.trim(),
+      if (lot != null) 'lotId': lot['id'],
+    });
     change(
       p,
       -qty,
@@ -267,7 +296,7 @@ extension Retail on Store {
       }
     }
     final order = <String, dynamic>{
-      'id': layaways.length + 1,
+      'id': nextId(layaways.length + 1),
       'at': DateTime.now().millisecondsSinceEpoch,
       'due': today(due).millisecondsSinceEpoch,
       'status': 'Activo',
@@ -280,6 +309,13 @@ extension Retail on Store {
       _consume(item, "Apartado A${order['id']}", through: due);
     }
     layaways.insert(0, order);
+    send('layaways', {
+      'lines': posLines(items),
+      'box': till,
+      'deposit': deposit,
+      'due': posDate(due),
+      if (wallet != null) 'walletToken': wallet!['token'],
+    }, local: order['id']);
     _advance(order, deposit, 'Anticipo');
     chooseWallet(null);
     cart.clear();
@@ -309,6 +345,12 @@ extension Retail on Store {
       );
     }
     order['paid'] += amount;
+    send('layaways', {
+      'id': order['id'],
+      'action': 'pay',
+      'box': till,
+      'amount': amount,
+    });
     _advance(order, amount, 'Abono');
   }
 
@@ -319,6 +361,7 @@ extension Retail on Store {
       _restore(item, 0, item['qty'], "Cancelación A${order['id']}");
     }
     order['status'] = 'Cancelado';
+    send('layaways', {'id': order['id'], 'action': 'cancel', 'box': till});
     _advance(order, -order['paid'] as int, 'Reembolso de apartado');
   }
 
@@ -334,6 +377,18 @@ extension Retail on Store {
     _linkDelivery(ticket, order['wallet']);
     order['status'] = 'Liquidado';
     order['ticket'] = ticket['id'];
+    send(
+      'layaways',
+      {
+        'id': order['id'],
+        'action': 'pay',
+        'box': till,
+        'amount': amount - ticket['deposit'],
+        'ref': reference(ticket),
+      },
+      local: ticket['id'],
+      result: 'ticket',
+    );
     order['paid'] = amount;
     logAction(
       'Apartado liquidado',

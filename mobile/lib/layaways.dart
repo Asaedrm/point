@@ -11,9 +11,9 @@ Future<RecordMap?> startLayaway(BuildContext context, Store db, int prefill) {
     final deposit = _cents(input);
     return [
       Text('Apartar productos', style: bold(22)),
-      const Text(
+      Text(
         'Reserva el stock y conserva el precio de hoy. El folio sirve para abonar y recoger la compra.',
-        style: _hint,
+        style: context.note,
       ),
       _gap,
       _pair('Total', money(amount)),
@@ -25,10 +25,10 @@ Future<RecordMap?> startLayaway(BuildContext context, Store db, int prefill) {
         currency: true,
       ),
       _datePicker(ctx, 'Entrega', due, (v) => refresh(() => due = v)),
-      _pair('Saldo pendiente', money(amount - deposit), color: blue),
+      _pair('Saldo pendiente', money(amount - deposit), color: context.accent),
       if (db.wallet != null)
-        const Text('El ticket llegará a Wallet al liquidar.', style: _hint),
-      if (error != null) Text(error!, style: _warning),
+        Text('El ticket llegará a Wallet al liquidar.', style: context.note),
+      if (error != null) Text(error!, style: context.errorText),
       _gap,
       FilledButton(
         onPressed: () {
@@ -76,7 +76,7 @@ class _LayawaysPageState extends State<LayawaysPage> {
         Text("Apartado A${order['id']}", style: bold(22)),
         Text(
           "${order['status']} · Entrega ${_day(_at(order['due']))}",
-          style: _hint,
+          style: context.note,
         ),
         const Divider(height: 26),
         for (final l in rows(order['lines']))
@@ -87,11 +87,11 @@ class _LayawaysPageState extends State<LayawaysPage> {
           (e) => e['layawayId'] == order['id'],
         )) ...[
           _pair(e['label'], money(e['total'])),
-          Text("${date(e['at'])} · Caja 0${e['box'] + 1}", style: _hint),
+          Text("${date(e['at'])} · Caja 0${e['box'] + 1}", style: context.note),
         ],
         if (ticket != null) ...[
           _pair('Liquidación', money(ticket['total'] - ticket['deposit'])),
-          Text(date(ticket['at']), style: _hint),
+          Text(date(ticket['at']), style: context.note),
           _gap,
           FilledButton.icon(
             onPressed: () => showTicket(ctx, db, ticket),
@@ -100,14 +100,14 @@ class _LayawaysPageState extends State<LayawaysPage> {
           ),
         ] else if (active) ...[
           const Divider(height: 26),
-          _pair('Saldo pendiente', money(balance), color: blue),
+          _pair('Saldo pendiente', money(balance), color: context.accent),
           _gap,
           if (!db.open)
-            const Text('Abre la caja para continuar.', style: _warning),
+            Text('Abre la caja para continuar.', style: context.errorText),
           if (expired)
-            const Text(
+            Text(
               'Hay unidades vencidas. El encargado puede cancelar la reserva y registrar la merma.',
-              style: _warning,
+              style: context.errorText,
             ),
           if (db.open && !expired) ...[
             FilledButton(
@@ -123,7 +123,7 @@ class _LayawaysPageState extends State<LayawaysPage> {
           if (db.open && db.canManage)
             TextButton(
               onPressed: () => Navigator.pop(ctx, 'Cancelar'),
-              child: const Text('Cancelar apartado', style: _warning),
+              child: Text('Cancelar apartado', style: context.errorText),
             ),
         ],
       ],
@@ -140,15 +140,15 @@ class _LayawaysPageState extends State<LayawaysPage> {
         _gap,
         if (cancel) ...[
           _pair('Reembolsar en efectivo', money(order['paid'])),
-          const Text(
+          Text(
             'Se devolverán las unidades a sus lotes y quedará registrado el reembolso.',
-            style: _hint,
+            style: context.note,
           ),
         ] else if (settle) ...[
-          _pair('Recibir en efectivo', money(balance), color: blue),
-          const Text(
+          _pair('Recibir en efectivo', money(balance), color: context.accent),
+          Text(
             'Confirma el pago del saldo para entregar los productos y generar el ticket.',
-            style: _hint,
+            style: context.note,
           ),
         ] else ...[
           _pair('Saldo actual', money(balance)),
@@ -160,9 +160,13 @@ class _LayawaysPageState extends State<LayawaysPage> {
             currency: true,
           ),
           if (_cents(input) > 0 && _cents(input) < balance)
-            _pair('Nuevo saldo', money(balance - _cents(input)), color: blue),
+            _pair(
+              'Nuevo saldo',
+              money(balance - _cents(input)),
+              color: context.accent,
+            ),
         ],
-        if (error != null) Text(error!, style: _warning),
+        if (error != null) Text(error!, style: context.errorText),
         _gap,
         FilledButton(
           onPressed: () {
@@ -216,9 +220,9 @@ class _LayawaysPageState extends State<LayawaysPage> {
       _pair(
         "Apartado A${order['id']}",
         overdue ? 'Entrega atrasada' : order['status'],
-        color: overdue ? orange : blue,
+        color: overdue ? context.warning : context.accent,
       ),
-      Text("Entrega ${_day(_at(order['due']))}", style: _hint),
+      Text("Entrega ${_day(_at(order['due']))}", style: context.note),
       _gap,
       Text(
         items.map((l) => "${l['qty']} × ${l['name']}").join(', '),
@@ -230,13 +234,13 @@ class _LayawaysPageState extends State<LayawaysPage> {
       if (!closed) ...[
         LinearProgressIndicator(
           value: order['paid'] / order['total'],
-          color: blue,
-          backgroundColor: const Color(0xffe4edff),
+          color: context.accent,
+          backgroundColor: context.pale,
           minHeight: 6,
           borderRadius: BorderRadius.circular(4),
         ),
         _pair('Abonado', money(order['paid'])),
-        _pair('Saldo pendiente', money(balance), color: blue),
+        _pair('Saldo pendiente', money(balance), color: context.accent),
       ] else
         _pair(
           order['status'] == 'Liquidado' ? 'Total pagado' : 'Reembolsado',
@@ -294,9 +298,9 @@ class _LayawaysPageState extends State<LayawaysPage> {
                   style: bold(18),
                 ),
                 if (!closed && query.isEmpty)
-                  const Text(
+                  Text(
                     'Agrega productos en Vender y elige Cobrar → Apartar para guardar el primer anticipo.',
-                    style: _hint,
+                    style: context.note,
                   ),
               ]),
             for (final l in list) summary(l),

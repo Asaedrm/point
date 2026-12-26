@@ -17,8 +17,11 @@ if (ip) {
   });
   if (!bundle.success) throw new Error('Error al generar el visor de tickets');
   const code = await bundle.outputs[0].text();
+  const theme = await Bun.file('src/theme.css').text();
   const html =
-    '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><body><script type="module">import {displayReceipt} from "./ticket.js";displayReceipt();</script>';
+    '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>' +
+    theme +
+    '</style><body><script type="module">import {displayReceipt} from "./ticket.js";displayReceipt();</script>';
   const server = Bun.serve({
     hostname: ip,
     port: 43143, // Stable across restarts so existing printed posters keep working.

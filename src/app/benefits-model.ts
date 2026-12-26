@@ -102,7 +102,7 @@ export function addClaim(b: Branch, s: Sale, productId: number, reason: string) 
   if (list.some((x) => x.productId === productId && x.ticket === s.id && x.status === 'En revisión'))
     throw Error('Ya hay una solicitud en revisión para este producto.');
   list.unshift({
-    id: list.length + 1,
+    id: list.reduce((n, x) => Math.max(n, x.id), 0) + 1,
     at: Date.now(),
     ticket: s.id,
     productId,

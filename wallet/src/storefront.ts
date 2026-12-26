@@ -1,3 +1,7 @@
+import { watchChanges } from '../../src/live';
+import { buyerApi, connectedWallet, release } from '../../src/connection';
+import { setPageTitle } from '../../src/build-profile';
+import { ThemeButton } from '../../src/theme-button';
 import { Component, inject, ChangeDetectorRef, ViewChild, ElementRef } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { WalletIcon } from './icon';
@@ -16,9 +20,10 @@ import { money, normalized, installationId } from '../../src/app/model';
   selector: 'point-wallet',
   templateUrl: './storefront.html',
   styleUrl: './storefront.css',
-  imports: [FormsModule, WalletIcon],
+  imports: [ThemeButton, FormsModule, WalletIcon],
 })
 export class StorefrontPage {
+  readonly release = release;
   @ViewChild('basket') basket!: ElementRef<HTMLDialogElement>;
   code = location.hash.slice('#tienda/'.length);
   key = 'point.order.' + this.code;
@@ -95,8 +100,10 @@ export class StorefrontPage {
     if (!this.count) this.basket.nativeElement.close();
   }
   async api(path: string, body: object = {}) {
-    const response = await fetch('/mock/' + path, {
+    const response = await fetch(buyerApi + path, {
       method: 'POST',
+      redirect: 'error',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...body, code: this.code }),
       signal: AbortSignal.timeout(5000),
@@ -104,15 +111,46 @@ export class StorefrontPage {
     if (!response.ok) throw Error();
     return response.json();
   }
-  ngOnInit() {
+  private stop?: () => void;
+  private deferred = 0;
+  private subscribe() {
+    this.stop?.();
+    if (!connectedWallet) return;
+    this.stop = watchChanges(
+      { kind: 'store', code: this.code, id: this.previous ?? undefined },
+      () => this.updateStore(),
+      () => void this.load(),
+    );
+  }
+  private updateStore() {
+    clearTimeout(this.deferred);
+    if (this.busy || this.count) {
+      if (!this.busy && this.ticket) void this.track(true);
+      // Do not change a basket the customer has already priced.
+      this.deferred = window.setTimeout(() => this.updateStore(), 2500);
+      return;
+    }
     void this.load(true);
-    this.interval = window.setInterval(() => {
-      if (!document.hidden && this.ticket && !['Entregado', 'Cancelado'].includes(this.ticket.status))
-        void this.track(true);
-    }, 8000);
+  }
+  ngOnInit() {
+    this.subscribe();
+    void this.load(true);
+    this.interval = window.setInterval(
+      () => {
+        if (connectedWallet && !document.hidden && !this.count) {
+          void this.load(true);
+          return;
+        }
+        if (!document.hidden && this.ticket && !['Entregado', 'Cancelado'].includes(this.ticket.status))
+          void this.track(true);
+      },
+      connectedWallet ? 30000 : 8000,
+    );
   }
   ngOnDestroy() {
     clearInterval(this.interval);
+    clearTimeout(this.deferred);
+    this.stop?.();
   }
   async load(restore = false) {
     if (this.busy) return;
@@ -125,7 +163,7 @@ export class StorefrontPage {
         return;
       }
       this.store = data;
-      document.title = data.name + ' · Point';
+      setPageTitle(data.name + ' · Point');
       if (restore && this.previous) this.ticket = await this.api('track', { id: this.previous });
     } catch {
       this.error = 'Sin conexión. Comprueba tu conexión y vuelve a intentarlo.';
@@ -170,6 +208,7 @@ export class StorefrontPage {
       } else {
         this.ticket = result;
         this.previous = result.id;
+        this.subscribe();
         this.qty = {};
         this.requestId = installationId();
         this.basket.nativeElement.close();

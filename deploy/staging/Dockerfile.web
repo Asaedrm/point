@@ -1,0 +1,8 @@
+FROM oven/bun:1.4.3
+WORKDIR /app
+COPY --chown=bun:bun deploy/staging/web.ts deploy/staging/origins.ts ./
+COPY --chown=bun:bun dist/staging/ ./dist/staging/
+USER bun
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=6s --start-period=5s --retries=3 CMD ["bun","-e","for (const host of ['point-staging','wallet-staging','admin-point-staging']) if (!(await fetch('http://127.0.0.1:8080/', {headers: {Host: host+'.asaedrm.com'}})).ok) process.exit(1)"]
+CMD ["bun","web.ts"]

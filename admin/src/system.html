@@ -1,0 +1,154 @@
+@if (page === 'sistema') {
+  <div class="tiles">
+    @for (metric of metrics; track metric.label) {
+      <article class="panel">
+        <div class="row caption"><pt-icon [name]="metric.icon" />{{ metric.label }}</div>
+        <strong>{{ metric.value }}</strong>
+      </article>
+    }
+  </div>
+  <section class="panel">
+    <div class="between">
+      <h2>Disponibilidad por servicio</h2>
+      <span class="meta">Últimos 30 días</span>
+    </div>
+    @for (service of services; track service.name) {
+      <div class="service">
+        <div class="row"><pt-icon [name]="service.icon" />{{ service.name }}</div>
+        <div class="history">
+          @for (day of service.history; track day.label) {
+            <span [title]="day.label" [class.incident]="day.minutes"></span>
+          }
+        </div>
+        <b>{{ service.uptime }}</b>
+        <span class="live">Disponible</span>
+      </div>
+    }
+    <div class="between meta">
+      <span>Hace 30 días</span><span class="legend">Corte parcial</span><span>Hoy</span>
+    </div>
+  </section>
+  <div class="split">
+    <section class="panel">
+      <h2>Latencia de la API</h2>
+      <div class="between meta">
+        <span>p95 por hora</span>
+        <b>{{ latency[sample].hour }} · {{ latency[sample].ms }} ms</b>
+      </div>
+      <div class="bars" (mouseleave)="sample = 23" (focusout)="sample = 23">
+        @for (point of latency; track $index) {
+          <button
+            type="button"
+            [attr.aria-label]="point.hour + ' · ' + point.ms + ' ms'"
+            [class.current]="sample === $index"
+            (mouseenter)="sample = $index"
+            (focus)="sample = $index"
+            (click)="sample = $index"
+          >
+            <span [style.height.%]="point.ms / 2"></span>
+          </button>
+        }
+      </div>
+      <div class="between meta"><span>Hace 24 h</span><span>Ahora</span></div>
+    </section>
+    <section class="panel">
+      <h2>Recursos del servidor</h2>
+      @for (item of resources; track item.label) {
+        <div class="between resource">
+          <b>{{ item.label }}</b><span class="meta">{{ item.value }}</span>
+          <b>{{ item.usage }}%</b>
+        </div>
+        <div class="meter"><div [style.width.%]="item.usage"></div></div>
+      }
+    </section>
+  </div>
+} @else if (page === 'alertas') {
+  <section class="panel">
+    <div class="between">
+      <h2>Pendientes ({{ alerts.length }})</h2>
+      @if (alerts.length > 1) {
+        <button class="btn" (click)="alertsChange.emit([])">
+          <pt-icon name="check" />Marcar todas como revisadas
+        </button>
+      }
+    </div>
+    @for (alert of alerts; track alert.id) {
+      <article class="entry">
+        <span class="symbol"><pt-icon [name]="alert.icon" /></span>
+        <div>
+          <h3>{{ alert.title }}</h3>
+          <p>{{ alert.detail }}</p>
+          <span class="meta">{{ stamp(alert.at) }}</span>
+        </div>
+        <button class="btn" (click)="review(alert.id)">Marcar como revisada</button>
+      </article>
+    } @empty {
+      <p class="row clear" role="status">
+        <pt-icon name="circle-check" />Todas las alertas están revisadas.
+      </p>
+    }
+  </section>
+  @if (reviewed.length) {
+    <section class="panel">
+      <h2>Revisadas ({{ reviewed.length }})</h2>
+      @for (alert of reviewed; track alert.id) {
+        <article class="entry">
+          <span class="symbol done"><pt-icon name="circle-check" /></span>
+          <div>
+            <h3>{{ alert.title }}</h3>
+            <p>{{ alert.detail }}</p>
+            <span class="meta">{{ stamp(alert.at) }}</span>
+          </div>
+        </article>
+      }
+    </section>
+  }
+} @else {
+  <section class="panel">
+    <div class="between toolbar">
+      <h2>Registro de actividad</h2>
+      <div class="row">
+        <label class="row field"
+          ><pt-icon name="search" />
+          <input
+            type="search"
+            placeholder="Buscar actividad"
+            aria-label="Buscar actividad"
+            [value]="query"
+            (input)="query = $any($event.target).value"
+          />
+        </label>
+        <select
+          class="field"
+          aria-label="Filtrar por responsable"
+          [value]="actor"
+          (change)="actor = $any($event.target).value"
+        >
+          <option value="">Todos</option>
+          <option>Superadmin</option>
+          <option>Sistema</option>
+        </select>
+      </div>
+    </div>
+    @for (event of log; track $index) {
+      <article class="entry">
+        <span class="symbol" [class.auto]="event.actor === 'Sistema'"
+          ><pt-icon [name]="event.actor === 'Sistema' ? 'settings' : 'shield'"
+        /></span>
+        <div>
+          <h3>{{ event.title }}</h3>
+          <p>{{ event.detail }}</p>
+        </div>
+        <div class="byline">
+          <b>{{ event.actor }}</b>
+          <div class="meta">{{ stamp(event.at) }}</div>
+        </div>
+      </article>
+    } @empty {
+      <div class="row clear">
+        <p>Sin resultados.</p>
+        <button class="btn" (click)="actor = query = ''">Limpiar filtros</button>
+      </div>
+    }
+  </section>
+}

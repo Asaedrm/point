@@ -1,5 +1,143 @@
 package com.point.point
 
+import android.annotation.TargetApi
+import android.content.Intent
+import android.net.Uri
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
+import android.os.CancellationSignal
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private val alias = "point.pos.biometric.v1"
+    private val storage by lazy { getSharedPreferences(alias, MODE_PRIVATE) }
+    private var pending: CancellationSignal? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "point/sign-in")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "open") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                try {
+                    val uri = Uri.parse(call.arguments as String)
+                    require(uri.scheme == "https" &&
+                        uri.encodedAuthority in setOf("accounts.google.com", "appleid.apple.com") &&
+                        uri.fragment == null)
+                    startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                    result.success(true)
+                } catch (_: Exception) {
+                    result.error("browser", null, null)
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "point/biometrics")
+            .setMethodCallHandler { call, result ->
+                try {
+                    when {
+                        Build.VERSION.SDK_INT < 30 -> result.success(false)
+                        call.method == "available" -> result.success(available())
+                        call.method == "clear" -> {
+                            pending?.cancel()
+                            check(storage.edit().clear().commit())
+                            keys().deleteEntry(alias)
+                            result.success(null)
+                        }
+                        call.method == "save" -> prompt(call.arguments as String, result)
+                        call.method == "read" -> prompt(null, result)
+                        else -> result.notImplemented()
+                    }
+                } catch (_: Exception) {
+                    pending = null
+                    result.error("unavailable", null, null)
+                }
+            }
+    }
+
+    override fun onDestroy() {
+        pending?.cancel()
+        super.onDestroy()
+    }
+
+    private fun keys() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    @TargetApi(30)
+    private fun available() =
+        getSystemService(BiometricManager::class.java).canAuthenticate(BIOMETRIC_STRONG) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+
+    @TargetApi(30)
+    private fun prompt(value: String?, reply: MethodChannel.Result) {
+        if (pending != null || !available()) return reply.error("unavailable", null, null)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val encrypted = if (value == null) {
+            val key = keys().getKey(alias, null) as SecretKey
+            val iv = Base64.decode(storage.getString("iv", ""), Base64.NO_WRAP)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            Base64.decode(storage.getString("payload", ""), Base64.NO_WRAP)
+        } else {
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            generator.init(KeyGenParameterSpec.Builder(alias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setUserAuthenticationRequired(true)
+                .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+                .setInvalidatedByBiometricEnrollment(true)
+                .build())
+            cipher.init(Cipher.ENCRYPT_MODE, generator.generateKey())
+            null
+        }
+        val signal = CancellationSignal()
+        pending = signal
+        val prompt = BiometricPrompt.Builder(this)
+            .setAllowedAuthenticators(BIOMETRIC_STRONG)
+            .setTitle(if (value == null) "Desbloquear Point" else "Activar acceso biométrico")
+            .setNegativeButton("Cancelar", mainExecutor) { _, _ ->
+                if (pending === signal) {
+                    pending = null
+                    reply.error("cancelled", null, null)
+                }
+            }.build()
+        prompt.authenticate(BiometricPrompt.CryptoObject(cipher), signal, mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationError(code: Int, message: CharSequence) {
+                    if (pending !== signal) return
+                    pending = null
+                    reply.error("cancelled", null, null)
+                }
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (pending !== signal) return
+                    pending = null
+                    try {
+                        check(!signal.isCanceled)
+                        val authorized = checkNotNull(result.cryptoObject?.cipher)
+                        if (value == null) {
+                            reply.success(String(authorized.doFinal(checkNotNull(encrypted)), Charsets.UTF_8))
+                        } else {
+                            val bytes = authorized.doFinal(value.toByteArray())
+                            check(storage.edit()
+                                .putString("iv", Base64.encodeToString(authorized.iv, Base64.NO_WRAP))
+                                .putString("payload", Base64.encodeToString(bytes, Base64.NO_WRAP)).commit())
+                            reply.success(true)
+                        }
+                    } catch (_: Exception) {
+                        reply.error("unavailable", null, null)
+                    }
+                }
+            })
+    }
+}

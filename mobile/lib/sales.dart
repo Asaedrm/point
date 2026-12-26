@@ -7,20 +7,13 @@ import 'quotes_views.dart';
 import 'paused_sales.dart';
 import 'sheets.dart';
 import 'store.dart';
+import 'theme.dart';
 import 'remove_items.dart';
 import 'ticket.dart';
 import 'wallet.dart';
 import 'team.dart';
 
-const _ink = Color(0xff182137),
-    _muted = Color(0xff59687e),
-    _blue = Color(0xff2859eb);
-const _strong = TextStyle(
-  fontSize: 16,
-  fontWeight: FontWeight.w600,
-  color: _ink,
-);
-const _small = TextStyle(fontSize: 13, color: _muted);
+const _strong = TextStyle(fontSize: 16, fontWeight: FontWeight.w600);
 
 class SaleDesk extends StatefulWidget {
   final Store db;
@@ -354,7 +347,7 @@ class _SaleDeskState extends State<SaleDesk> {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       itemCount: list.length,
       separatorBuilder: (_, _) =>
-          const Divider(height: 1, color: Color(0xffe6ebf2)),
+          Divider(height: 1, color: context.scheme.outlineVariant),
       itemBuilder: (context, index) {
         final item = list[index];
         final id = item['id'], p = db.find(id);
@@ -399,16 +392,19 @@ class _SaleDeskState extends State<SaleDesk> {
                         children: [
                           Text(
                             money(item['total']),
-                            style: _strong.copyWith(fontSize: 15, color: _blue),
+                            style: _strong.copyWith(
+                              fontSize: 15,
+                              color: context.accent,
+                            ),
                           ),
                           if (item['promotion'] != null)
                             Text(
                               "−${item['percent']}%",
                               semanticsLabel: item['promotion'],
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xff087853),
+                                color: context.success,
                               ),
                             ),
                         ],
@@ -418,7 +414,7 @@ class _SaleDeskState extends State<SaleDesk> {
                 ),
                 Container(
                   decoration: BoxDecoration(
-                    color: const Color(0xfff1f4fb),
+                    color: context.scheme.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(
@@ -462,7 +458,10 @@ class _SaleDeskState extends State<SaleDesk> {
     dimension: size,
     child: product['image'] == ''
         ? const Icon(Icons.inventory_2_outlined)
-        : Image.asset("assets/products/${product['image']}"),
+        : Image.asset(
+            "assets/products/${product['image']}",
+            errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined),
+          ),
   );
   Widget notice() => Semantics(
     liveRegion: true,
@@ -471,14 +470,16 @@ class _SaleDeskState extends State<SaleDesk> {
       constraints: const BoxConstraints(minHeight: 44),
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       decoration: BoxDecoration(
-        color: problem ? const Color(0xffffefdc) : const Color(0xffe3f6ec),
+        color: problem
+            ? context.warning.withValues(alpha: .13)
+            : context.success.withValues(alpha: .13),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         children: [
           Icon(
             problem ? Icons.info_outline : Icons.check_circle_outline,
-            color: problem ? const Color(0xff944710) : const Color(0xff087853),
+            color: problem ? context.warning : context.success,
             size: 20,
           ),
           const SizedBox(width: 8),
@@ -524,8 +525,8 @@ class _SaleDeskState extends State<SaleDesk> {
         widget.save();
       },
       icon: marked
-          ? const Icon(Icons.star_rounded, color: _blue)
-          : const Icon(Icons.star_border_rounded, color: _muted),
+          ? Icon(Icons.star_rounded, color: context.accent)
+          : Icon(Icons.star_border_rounded, color: context.muted),
     );
   }
 
@@ -545,11 +546,13 @@ class _SaleDeskState extends State<SaleDesk> {
         final p = products[index], n = db.cart[p['id']] ?? 0;
         final next = db.quote(p, n + 1), stock = db.available(p);
         return Material(
-          color: Colors.white,
+          color: context.surface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
             side: BorderSide(
-              color: n > 0 ? const Color(0xff98b8fa) : const Color(0xffe1e7f1),
+              color: n > 0
+                  ? const Color(0xff98b8fa)
+                  : context.scheme.outlineVariant,
             ),
           ),
           clipBehavior: Clip.antiAlias,
@@ -576,7 +579,7 @@ class _SaleDeskState extends State<SaleDesk> {
                           fit: BoxFit.scaleDown,
                           child: Text(
                             money(next['price']),
-                            style: _strong.copyWith(color: _blue),
+                            style: _strong.copyWith(color: context.accent),
                           ),
                         ),
                         Text(
@@ -585,10 +588,10 @@ class _SaleDeskState extends State<SaleDesk> {
                               : '$stock uds.${next['promotion'] == null ? '' : " · −${next['percent']}%"}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: _small.copyWith(
+                          style: context.small.copyWith(
                             color: stock <= p['min']
-                                ? const Color(0xffa35708)
-                                : _muted,
+                                ? context.warning
+                                : context.muted,
                           ),
                         ),
                       ],
@@ -601,7 +604,10 @@ class _SaleDeskState extends State<SaleDesk> {
                     top: 10,
                     child: Text(
                       '×$n',
-                      style: _strong.copyWith(color: _blue, fontSize: 14),
+                      style: _strong.copyWith(
+                        color: context.accent,
+                        fontSize: 14,
+                      ),
                     ),
                   ),
                 Positioned(right: 0, top: 0, child: favoriteButton(p)),
@@ -637,7 +643,7 @@ class _SaleDeskState extends State<SaleDesk> {
               prefixIcon: IconButton(
                 tooltip: favoritesOnly ? 'Mostrar todos' : 'Favoritos',
                 isSelected: favoritesOnly,
-                selectedIcon: const Icon(Icons.star_rounded, color: _blue),
+                selectedIcon: Icon(Icons.star_rounded, color: context.accent),
                 icon: const Icon(Icons.star_border_rounded),
                 onPressed: () => setState(() => favoritesOnly = !favoritesOnly),
               ),
@@ -686,7 +692,7 @@ class _SaleDeskState extends State<SaleDesk> {
                       ),
                       subtitle: Text(
                         "${money(next['price'])} · ${db.available(p)} uds.${next['promotion'] == null ? '' : " · ${next['promotion']}"}",
-                        style: _small,
+                        style: context.small,
                       ),
                       onTap: () => add(p),
                       trailing: Row(
@@ -694,13 +700,15 @@ class _SaleDeskState extends State<SaleDesk> {
                         children: [
                           favoriteButton(p),
                           n == 0
-                              ? const Icon(
+                              ? Icon(
                                   Icons.add_circle_outline,
-                                  color: _blue,
+                                  color: context.accent,
                                 )
                               : Text(
                                   '×$n',
-                                  style: _strong.copyWith(color: _blue),
+                                  style: _strong.copyWith(
+                                    color: context.accent,
+                                  ),
                                 ),
                         ],
                       ),
@@ -720,7 +728,7 @@ class _SaleDeskState extends State<SaleDesk> {
   );
 
   Widget ticketPanel({bool tablet = false}) => Material(
-    color: Colors.white,
+    color: context.surface,
     borderRadius: BorderRadius.circular(18),
     clipBehavior: Clip.antiAlias,
     child: Column(
@@ -753,15 +761,15 @@ class _SaleDeskState extends State<SaleDesk> {
             ),
           ),
         if (tablet) walletLink(),
-        if (tablet) const Divider(height: 1, color: Color(0xffe6ebf2)),
+        if (tablet) Divider(height: 1, color: context.scheme.outlineVariant),
         Expanded(
           child: db.cart.isEmpty
-              ? const Center(
+              ? Center(
                   child: SingleChildScrollView(
                     padding: EdgeInsets.symmetric(horizontal: 24),
                     child: Text(
                       'Escanea un producto o elígelo del catálogo.',
-                      style: TextStyle(color: _muted),
+                      style: TextStyle(color: context.muted),
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -769,7 +777,7 @@ class _SaleDeskState extends State<SaleDesk> {
               : Scrollbar(controller: scroll, child: lines()),
         ),
         if (tablet) ...[
-          const Divider(height: 1, color: Color(0xffe6ebf2)),
+          Divider(height: 1, color: context.scheme.outlineVariant),
           checkoutBar(tablet: true),
         ],
       ],
@@ -822,7 +830,7 @@ class _SaleDeskState extends State<SaleDesk> {
     margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
     padding: const EdgeInsets.all(4),
     decoration: BoxDecoration(
-      color: const Color(0xffe5eaf4),
+      color: context.scheme.surfaceContainerHighest,
       borderRadius: BorderRadius.circular(14),
     ),
     child: Row(
@@ -832,9 +840,11 @@ class _SaleDeskState extends State<SaleDesk> {
             child: TextButton.icon(
               style: TextButton.styleFrom(
                 backgroundColor: camera == express
-                    ? Colors.white
+                    ? context.surface
                     : Colors.transparent,
-                foregroundColor: camera == express ? _blue : _muted,
+                foregroundColor: camera == express
+                    ? context.accent
+                    : context.muted,
                 minimumSize: const Size(0, 44),
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 shape: RoundedRectangleBorder(
@@ -871,21 +881,21 @@ class _SaleDeskState extends State<SaleDesk> {
             margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
             padding: const EdgeInsets.only(left: 14),
             decoration: BoxDecoration(
-              color: const Color(0xffe7efff),
+              color: context.pale,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.account_balance_wallet_outlined,
-                  color: _blue,
+                  color: context.accent,
                   size: 20,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'Wallet vinculada',
-                    style: _strong.copyWith(color: _blue),
+                    style: _strong.copyWith(color: context.accent),
                   ),
                 ),
                 TextButton(

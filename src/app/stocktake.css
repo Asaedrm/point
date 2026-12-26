@@ -111,7 +111,7 @@ article > small {
 }
 .label {
   padding: 10px 0;
-  border: 1px dashed #ced6e2;
+  border: 1px dashed var(--border);
   min-width: 0;
   text-align: center;
 }

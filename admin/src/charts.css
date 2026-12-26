@@ -1,0 +1,265 @@
+:host {
+  display: grid;
+  grid-template-columns: var(--columns);
+  gap: var(--gap);
+  min-width: 0;
+}
+.panel {
+  padding: 22px 24px;
+}
+.trend {
+  display: flex;
+  flex-direction: column;
+  min-height: 360px;
+}
+.pick {
+  height: 33px;
+  font-size: 13px;
+  padding: 0 10px;
+}
+.legends {
+  gap: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 11px 0 28px;
+}
+.legends span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.legends span:before {
+  content: '';
+  width: 18px;
+  border-top: 3px solid var(--chart-blue);
+  border-radius: 2px;
+}
+.legends span + span:before {
+  border-top: 3px dashed #b3c1de;
+}
+.plot {
+  position: relative;
+  margin: 0 18px 30px 48px;
+  flex: 1;
+  color: var(--muted);
+  font-size: 12px;
+}
+.grid-line {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 0;
+  border-bottom: 1px dashed var(--line);
+}
+.grid-line span {
+  position: absolute;
+  right: calc(100% + 12px);
+  transform: translateY(-50%);
+}
+.lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+}
+.lines path {
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tick {
+  position: absolute;
+  top: calc(100% + 15px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.probe {
+  position: absolute;
+  height: 100%;
+  transform: translateX(-50%);
+  cursor: crosshair;
+}
+.dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  background: var(--blue);
+  box-shadow: 0 0 0 4px #336aff20;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed #2c5cf57a;
+  pointer-events: none;
+}
+.tooltip {
+  position: absolute;
+  top: 6%;
+  left: 10px;
+  white-space: nowrap;
+  background: #182744;
+  color: white;
+  padding: 10px 14px;
+  border-radius: 10px;
+  box-shadow: 0 4px 20px #18274422;
+}
+.tooltip .between + .between {
+  margin-top: 6px;
+  color: #ced7ee;
+}
+.tooltip.left {
+  left: auto;
+  right: 10px;
+}
+.split {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ring {
+  position: relative;
+  width: 166px;
+  aspect-ratio: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 9px auto;
+}
+.ring svg {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  transform: rotate(-90deg);
+  stroke-width: 18;
+}
+.ring strong {
+  font-size: 24px;
+  letter-spacing: -0.045em;
+}
+.ring small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.part {
+  display: flex;
+  justify-content: start;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--secondary);
+}
+.part span {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.part b {
+  color: var(--ink);
+  margin-left: auto;
+  font-weight: 650;
+}
+.fade {
+  opacity: 0.44;
+}
+@media (max-width: 1130px) {
+  .panel {
+    padding: 20px;
+  }
+  .tick:nth-of-type(even) {
+    display: none;
+  }
+}
+@media (max-width: 790px) {
+  .trend {
+    min-height: 310px;
+  }
+  .split {
+    display: grid;
+    grid-template-columns: 45% 1fr;
+    column-gap: 18px;
+  }
+  h2 {
+    grid-column: span 2;
+  }
+  .ring {
+    grid-row: 2 / span 4;
+    width: min(100%, 168px);
+    margin: 6px auto 0;
+  }
+}
+@media (max-width: 540px) {
+  .panel {
+    padding: 16px;
+  }
+  .split {
+    gap: 6px 12px;
+    grid-template-columns: 43% 1fr;
+  }
+  .pick {
+    font-size: 12px;
+    max-width: 48%;
+  }
+  .plot {
+    margin-left: 39px;
+    margin-right: 12px;
+    font-size: 11px;
+  }
+  .grid-line span {
+    right: calc(100% + 6px);
+  }
+  .legends {
+    font-size: 11px;
+    gap: 10px;
+  }
+  .ring strong {
+    font-size: 18px;
+  }
+  .ring small {
+    font-size: 10px;
+  }
+  .part {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .part span {
+    width: 7px;
+    height: 7px;
+  }
+}
+@media (max-width: 360px) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+  h2 {
+    grid-column: auto;
+  }
+  .ring {
+    width: 140px;
+  }
+}
+@media (max-width: 570px) {
+  .pick {
+    white-space: normal;
+    line-height: 1.15;
+    height: auto;
+    min-height: 34px;
+    padding: 5px 8px;
+  }
+  .tooltip {
+    padding: 8px 9px;
+  }
+}
+@media (min-width: 361px) and (max-width: 790px) {
+  .split:has(.part:nth-child(5):last-child) .ring {
+    grid-row: 2 / span 3;
+  }
+}

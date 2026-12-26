@@ -78,9 +78,9 @@ class _ReconcileState extends State<_Reconcile> {
   Widget report(Map<String, int> actual) {
     final d = deposit;
     if (d == null) {
-      return const Text(
+      return Text(
         'Reporte demo · Sin depósitos pendientes.',
-        style: _subtle,
+        style: context.note,
       );
     }
     final settled = d['settled'] == true;
@@ -93,7 +93,7 @@ class _ReconcileState extends State<_Reconcile> {
             : matches
             ? 'Depósito por confirmar'
             : 'Depósito pendiente',
-        style: bold(16, settled ? blue : orange),
+        style: bold(16, settled ? context.accent : context.warning),
       ),
       _item("Ticket #${d['id']} · ${tillName(d['box'])}", money(d['amount'])),
       if (!settled && pending)
@@ -104,14 +104,14 @@ class _ReconcileState extends State<_Reconcile> {
           child: const Text('Marcar como recibido'),
         )
       else if (!settled && matches)
-        const Text(
+        Text(
           'Guarda la revisión para confirmar el depósito.',
-          style: _subtle,
+          style: context.note,
         )
       else if (!matches)
-        const Text(
+        Text(
           'El importe capturado difiere del reporte. Impórtalo de nuevo para restaurarlo.',
-          style: _subtle,
+          style: context.note,
         ),
     ]);
   }
@@ -123,7 +123,10 @@ class _ReconcileState extends State<_Reconcile> {
       deposit = widget.db.demoDeposit(day, box);
     });
     widget.save();
-    _notify(context, 'Revisión guardada · ${tillName(box)}');
+    _notify(
+      context,
+      'Revisión guardada · ${box == null ? tillName(null) : widget.db.tillAt(box!)}',
+    );
   }
 
   void seeReview(RecordMap review) {
@@ -132,15 +135,15 @@ class _ReconcileState extends State<_Reconcile> {
       (ctx) => [
         Text('Revisión guardada', style: bold(21)),
         Text(
-          "${tillName(review['box'])} · ${date(review['at'])}",
-          style: _subtle,
+          "${review['box'] == null ? tillName(null) : widget.db.tillAt(review['box'])} · ${date(review['at'])}",
+          style: context.note,
         ),
         if (review['reported'] != null) ...[
           _gap,
           Text("Ticket #${review['reported']} · ${money(review['amount'])}"),
           Text(
             review['settled'] ? 'Depósito recibido' : 'Depósito pendiente',
-            style: _subtle,
+            style: context.note,
           ),
         ],
         for (final m in methods) ...[
@@ -148,7 +151,7 @@ class _ReconcileState extends State<_Reconcile> {
           _item(m, _variance(review['actual'][m] - review['expected'][m])),
           Text(
             "Esperado ${money(review['expected'][m])} · Real ${money(review['actual'][m])}",
-            style: _subtle,
+            style: context.note,
           ),
         ],
         _gap,
@@ -229,14 +232,14 @@ class _ReconcileState extends State<_Reconcile> {
               items: [
                 DropdownMenuItem(value: -1, child: Text(tillName(null))),
                 for (int i = 0; i < widget.db.shop['open'].length; i++)
-                  DropdownMenuItem(value: i, child: Text(tillName(i))),
+                  DropdownMenuItem(value: i, child: Text(widget.db.tillAt(i))),
               ],
               onChanged: (i) => select(day, i == -1 ? null : i),
             ),
             _gap,
-            const Text(
+            Text(
               'Compara lo recibido con los cobros menos devoluciones del día, sin fondo de caja ni gastos.',
-              style: _subtle,
+              style: context.note,
             ),
             if (last != null)
               Padding(
@@ -247,16 +250,17 @@ class _ReconcileState extends State<_Reconcile> {
                 ),
               ),
             _gap,
-            OutlinedButton.icon(
-              onPressed: importReport,
-              icon: const Icon(Icons.file_download_outlined),
-              label: const Text('Importar reporte demo'),
-            ),
+            if (!posUrl.startsWith('https://'))
+              OutlinedButton.icon(
+                onPressed: importReport,
+                icon: const Icon(Icons.file_download_outlined),
+                label: const Text('Importar reporte demo'),
+              ),
             if (imported) ...[
               const SizedBox(height: 8),
               report(actual),
               if (actual['Efectivo'] == null)
-                const Text('Captura el efectivo por separado.', style: _subtle),
+                Text('Captura el efectivo por separado.', style: context.note),
               _gap,
             ] else
               Align(
@@ -297,7 +301,9 @@ class _ReconcileState extends State<_Reconcile> {
                         ? null
                         : _variance(actual[m]! - expected[m]!),
                     helperStyle: TextStyle(
-                      color: actual[m] == expected[m] ? muted : orange,
+                      color: actual[m] == expected[m]
+                          ? context.muted
+                          : context.warning,
                     ),
                     isDense: true,
                   ),
@@ -323,7 +329,7 @@ class _ReconcileState extends State<_Reconcile> {
                       (acc, m) => acc + actual[m]! - expected[m]!,
                     ),
                   ),
-                  color: differences == 0 ? ink : orange,
+                  color: differences == 0 ? context.ink : context.warning,
                 ),
                 Text(
                   differences == 0
@@ -331,12 +337,15 @@ class _ReconcileState extends State<_Reconcile> {
                       : differences == 1
                       ? '1 método con diferencia'
                       : '$differences métodos con diferencias',
-                  style: bold(15, differences == 0 ? blue : orange),
+                  style: bold(
+                    15,
+                    differences == 0 ? context.accent : context.warning,
+                  ),
                 ),
               ] else
-                const Text(
+                Text(
                   'Completa cada importe. Escribe 0 si no hubo cobros.',
-                  style: _subtle,
+                  style: context.note,
                 ),
             ]),
             _gap,

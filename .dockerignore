@@ -1,0 +1,16 @@
+.git
+.tools
+.env
+.env.*
+**/node_modules
+**/target
+**/build
+**/.dart_tool
+**/.angular
+dist
+**/*.sqlite*
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.p8
+**/key.properties

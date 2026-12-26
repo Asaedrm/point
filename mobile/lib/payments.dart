@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'store.dart';
+import 'theme.dart';
 
 const tenderIcons = {
   'Efectivo': Icons.payments_outlined,
@@ -9,9 +10,6 @@ const tenderIcons = {
   'NFC': Icons.contactless_outlined,
   'Mixto': Icons.call_split,
 };
-const _blue = Color(0xff2859eb);
-const _muted = Color(0xff59687e);
-const _red = Color(0xffad3424);
 
 String tenderName(String method) => method == 'Transferencia' ? 'SPEI' : method;
 
@@ -73,15 +71,16 @@ class PaymentDraft {
 class TenderPicker extends StatelessWidget {
   final String selected;
   final ValueChanged<String> onChanged;
-  const TenderPicker(this.selected, this.onChanged, {super.key});
+  final List<String>? options;
+  const TenderPicker(this.selected, this.onChanged, {this.options, super.key});
 
-  Widget option(String method) {
+  Widget option(BuildContext context, String method) {
     final active = selected == method;
     return Semantics(
       selected: active,
       button: true,
       child: Material(
-        color: active ? const Color(0xffe7efff) : Colors.transparent,
+        color: active ? context.pale : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           onTap: () => onChanged(method),
@@ -93,7 +92,7 @@ class TenderPicker extends StatelessWidget {
               children: [
                 Icon(
                   tenderIcons[method],
-                  color: active ? _blue : _muted,
+                  color: active ? context.accent : context.muted,
                   size: 23,
                 ),
                 const SizedBox(height: 4),
@@ -102,7 +101,7 @@ class TenderPicker extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: active ? _blue : _muted,
+                    color: active ? context.accent : context.muted,
                   ),
                 ),
               ],
@@ -118,11 +117,14 @@ class TenderPicker extends StatelessWidget {
     builder: (context, bounds) {
       final width = bounds.maxWidth;
       final minWidth = MediaQuery.textScalerOf(context).scale(12) * 4.7;
-      final columns = (width / minWidth).floor().clamp(1, tenderIcons.length);
+      final columns = (width / minWidth).floor().clamp(
+        1,
+        options?.length ?? tenderIcons.length,
+      );
       return Wrap(
         children: [
-          for (final m in tenderIcons.keys)
-            SizedBox(width: width / columns, child: option(m)),
+          for (final m in options ?? tenderIcons.keys)
+            SizedBox(width: width / columns, child: option(context, m)),
         ],
       );
     },
@@ -196,13 +198,13 @@ class _SimulatedChargeState extends State<SimulatedCharge> {
                   ? 'Simulación · Pago ${index + 1} de ${steps.length}'
                   : 'Simulación · ${db.till}',
               textAlign: TextAlign.center,
-              style: const TextStyle(color: _muted),
+              style: TextStyle(color: context.muted),
             ),
             const SizedBox(height: 20),
             Icon(
               rejected ? Icons.error_outline : tenderIcons[method],
               size: 52,
-              color: rejected ? _red : _blue,
+              color: rejected ? context.scheme.error : context.accent,
             ),
             const SizedBox(height: 8),
             Text(
@@ -222,7 +224,7 @@ class _SimulatedChargeState extends State<SimulatedCharge> {
                 message,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: rejected ? _red : _blue,
+                  color: rejected ? context.scheme.error : context.accent,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -231,7 +233,7 @@ class _SimulatedChargeState extends State<SimulatedCharge> {
             Text(
               hint,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: _muted),
+              style: TextStyle(color: context.muted),
             ),
             for (final validated in steps.take(index))
               Padding(
@@ -248,7 +250,7 @@ class _SimulatedChargeState extends State<SimulatedCharge> {
                   ? 'Prueba local sin mover dinero'
                   : 'Al cancelar se descartan todos los pagos de prueba.',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: _muted),
+              style: TextStyle(fontSize: 13, color: context.muted),
             ),
             const SizedBox(height: 12),
             FilledButton(

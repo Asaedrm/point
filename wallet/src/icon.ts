@@ -1,5 +1,7 @@
 import { Component, Input } from '@angular/core';
 const paths: Record<string, string> = {
+  fingerprint:
+    'M4 8A9 9 0 0 1 21 12M3 13v-1m3 6c1-2 1-4 1-6a5 5 0 0 1 10 0c0 4-1 7-2 9m-6-1c2-3 2-5 2-8a1 1 0 1 1 2 0c0 4 0 6-2 10m8-4 1-4',
   wallet: 'M20 8H5a2 2 0 1 1 0-4h13v4M3 6v12a2 2 0 0 0 2 2h15V8m1 4h-5a2 2 0 1 0 0 4h5z',
   tickets: 'M5 3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2-3 2zM9 9h6M9 13h4',
   chart: 'M4 19v-6m8 6V5m8 14V9',

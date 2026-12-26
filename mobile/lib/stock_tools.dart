@@ -10,33 +10,35 @@ part 'layaways.dart';
 part 'lot_views.dart';
 
 const _gap = SizedBox(height: 14);
-const _hint = TextStyle(color: muted, fontSize: 14);
-const _warning = TextStyle(color: Color(0xffa13219), fontSize: 14);
 String _day(DateTime value) => DateFormat('dd/MM/yyyy').format(value);
 DateTime _at(int value) => DateTime.fromMillisecondsSinceEpoch(value);
 
-Widget _panel(List<Widget> items) => Container(
-  margin: const EdgeInsets.only(bottom: 12),
-  padding: const EdgeInsets.all(16),
-  decoration: BoxDecoration(
-    color: Colors.white,
-    borderRadius: BorderRadius.circular(16),
-  ),
-  child: Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: items,
+Widget _panel(List<Widget> items) => Builder(
+  builder: (context) => Container(
+    margin: const EdgeInsets.only(bottom: 12),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: context.surface,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: items,
+    ),
   ),
 );
 
-Widget _pair(String label, String value, {Color color = ink}) => Padding(
-  padding: const EdgeInsets.symmetric(vertical: 4),
-  child: Wrap(
-    alignment: WrapAlignment.spaceBetween,
-    spacing: 10,
-    children: [
-      Text(label, style: _hint),
-      Text(value, style: bold(16, color)),
-    ],
+Widget _pair(String label, String value, {Color? color}) => Builder(
+  builder: (context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      spacing: 10,
+      children: [
+        Text(label, style: context.note),
+        Text(value, style: bold(16, color)),
+      ],
+    ),
   ),
 );
 
@@ -80,9 +82,9 @@ Widget _datePicker(
   bool past = false,
 }) => ListTile(
   contentPadding: EdgeInsets.zero,
-  leading: const Icon(Icons.calendar_today_outlined, color: blue, size: 20),
-  title: Text(label, style: _hint),
-  trailing: Text(_day(selected), style: bold(15, blue)),
+  leading: Icon(Icons.calendar_today_outlined, color: context.accent, size: 20),
+  title: Text(label, style: context.note),
+  trailing: Text(_day(selected), style: bold(15, context.accent)),
   onTap: () async {
     final result = await showDatePicker(
       context: context,
@@ -215,7 +217,7 @@ class _PromotionsPageState extends State<PromotionsPage> {
           offer == null ? 'Nueva promoción' : 'Editar promoción',
           style: bold(22),
         ),
-        Text(product['name'], style: _hint),
+        Text(product['name'], style: context.note),
         _gap,
         TextFormField(
           initialValue: name,
@@ -235,8 +237,12 @@ class _PromotionsPageState extends State<PromotionsPage> {
         ),
         _datePicker(ctx, 'Fin', end, (v) => refresh(() => end = v), past: true),
         if (pct > 0 && pct < 100)
-          _pair('Precio por unidad', money(unit > 0 ? unit : 1), color: blue),
-        if (error != null) Text(error!, style: _warning),
+          _pair(
+            'Precio por unidad',
+            money(unit > 0 ? unit : 1),
+            color: context.accent,
+          ),
+        if (error != null) Text(error!, style: context.errorText),
         _gap,
         FilledButton(
           onPressed: () {
@@ -285,7 +291,7 @@ class _PromotionsPageState extends State<PromotionsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(offer['name'], style: bold(17)),
-                Text(p['name'], style: _hint),
+                Text(p['name'], style: context.note),
               ],
             ),
           ),
@@ -302,18 +308,21 @@ class _PromotionsPageState extends State<PromotionsPage> {
       _pair(
         "Desde ${offer['min']} uds.",
         "−${offer['percent']} %",
-        color: blue,
+        color: context.accent,
       ),
       Text(
         "${_day(_at(offer['from']))} – ${_day(_at(offer['until']))}",
-        style: _hint,
+        style: context.note,
       ),
       Row(
         children: [
           Expanded(
             child: Text(
               status,
-              style: bold(14, status == 'Activa' ? blue : muted),
+              style: bold(
+                14,
+                status == 'Activa' ? context.accent : context.muted,
+              ),
             ),
           ),
           TextButton(onPressed: () => edit(offer), child: const Text('Editar')),
@@ -335,17 +344,17 @@ class _PromotionsPageState extends State<PromotionsPage> {
             label: const Text('Nueva promoción'),
           ),
           _gap,
-          const Text(
+          Text(
             'La caja aplica el mayor descuento vigente a todas las unidades del producto al alcanzar el mínimo.',
-            style: _hint,
+            style: context.note,
           ),
           _gap,
           if (db.promotions.isEmpty)
             _panel([
               Text('Precio normal en todos los productos', style: bold(17)),
-              const Text(
+              Text(
                 'Selecciona un producto y elige el porcentaje y las fechas de la oferta.',
-                style: _hint,
+                style: context.note,
               ),
             ]),
           for (final offer in db.promotions) offerCard(offer),

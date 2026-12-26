@@ -32,11 +32,11 @@ import {
     @if (success || sale.returned) {
       <div class="completed">
         <svg viewBox="0 0 48 48" aria-hidden="true">
-          <circle cx="24" cy="24" r="24" fill="#e4f8ef" />
+          <circle cx="24" cy="24" r="24" fill="var(--success-bg)" />
           <path
             d="M13 24l7 7 15-15"
             fill="none"
-            stroke="#087853"
+            stroke="var(--green)"
             stroke-width="3"
             stroke-linejoin="round"
             stroke-linecap="round"
@@ -331,7 +331,7 @@ import {
         grid-template-columns: 1fr 1fr;
         border-radius: 11px;
         padding: 4px;
-        background: #edf1f8;
+        background: var(--hover);
       }
       .choices button {
         min-height: 38px;
@@ -339,14 +339,14 @@ import {
         color: var(--secondary);
       }
       .choices [aria-pressed='true'] {
-        background: white;
+        background: var(--surface);
         color: var(--blue);
         box-shadow: 0 1px 4px #1222501a;
         border-radius: 8px;
       }
       .mode [aria-pressed='true'] {
         color: white;
-        background: var(--blue);
+        background: var(--action);
       }
       .pad {
         padding: 12px;
@@ -395,7 +395,7 @@ import {
         margin-top: 3px;
       }
       .item-return.on {
-        background: #f3f7ff;
+        background: var(--pale);
       }
       .item-return.on label > b {
         color: var(--blue);
@@ -410,7 +410,7 @@ import {
         gap: 10px;
       }
       .stepper {
-        background: white;
+        background: var(--surface);
         font-size: 16px;
       }
       .tools small {
@@ -419,7 +419,7 @@ import {
       footer {
         position: sticky;
         bottom: -24px;
-        background: white;
+        background: var(--surface);
         border-top: 1px solid var(--border);
         padding: 14px 0 16px;
         margin-bottom: -16px;

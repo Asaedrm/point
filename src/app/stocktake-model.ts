@@ -2,7 +2,12 @@ import { change, type Product, type initial } from './model';
 import { allowed, logEvent, untracked } from './phase3';
 
 type State = ReturnType<typeof initial>;
-export type CountLine = Pick<Product, 'id' | 'code' | 'name'> & { expected: number; qty: number };
+export type CountLine = Pick<Product, 'id' | 'code' | 'name'> & {
+  expected: number;
+  qty: number;
+  version?: number;
+  stale?: boolean;
+};
 export type StocktakeFields = { stocktake?: CountLine[] };
 export const maxCount = 999999;
 
@@ -29,14 +34,25 @@ export function byBarcode(products: Product[], raw: string) {
 function valid(qty: number) {
   return Number.isSafeInteger(qty) && qty >= 0 && qty <= maxCount;
 }
-export function setCount(state: State, p: Product, qty: number, recount = false) {
+type CountedProduct = Product & { version?: number };
+function changed(p: CountedProduct, line: CountLine) {
+  // A new lot or an exchange can change the inventory without changing its total.
+  return (
+    line.stale === true ||
+    p.version !== line.version ||
+    p.code !== line.code ||
+    p.stock !== line.expected
+  );
+}
+export function setCount(state: State, p: CountedProduct, qty: number, recount = false) {
   const b = active(state);
   if (!b.products.includes(p) || p.archived) throw Error('El producto no está activo en esta sucursal.');
   if (!valid(qty)) throw Error('Indica una cantidad entera de 0 a 999,999.');
   const previous = b.stocktake?.find((l) => l.id === p.id);
-  if (previous && !recount && (p.code !== previous.code || p.stock !== previous.expected))
-    throw Error('Las existencias o el código cambiaron. Vuelve a contar ' + p.name + '.');
+  if (previous && !recount && changed(p, previous))
+    throw Error('Cambió el inventario. Vuelve a contar ' + p.name + '.');
   const line: CountLine = { id: p.id, name: p.name, code: p.code, expected: p.stock, qty };
+  if (p.version !== undefined) line.version = p.version;
   b.stocktake = [line, ...(b.stocktake ?? []).filter((l) => l.id !== p.id)];
   return line;
 }
@@ -59,7 +75,7 @@ export function reviewCount(state: State) {
     const p = products.get(line.id);
     const floor = p ? p.stock - untracked(b, p) : 0;
     const difference = line.qty - line.expected;
-    const stale = !!p && (p.stock !== line.expected || p.code !== line.code);
+    const stale = !!p && changed(p, line);
     const issue =
       !p || p.archived
         ? 'Producto inactivo. Quítalo del conteo.'

@@ -1,4 +1,6 @@
 // Shared test fixture. Neither mode verifies ownership of phone numbers.
+import { liveBridge } from './live';
+import { rustBridge } from './rust-bridge';
 import { pointOrigin, walletOrigin } from '../src/wallet-origins';
 import { networkInterfaces } from 'node:os';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
@@ -24,13 +26,20 @@ const hosts = Object.entries(networkInterfaces())
       !i.internal &&
       /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address),
   );
-const address = hosts[0]?.address;
-const port = Number(process.env.POINT_WALLET_PORT || 4203);
+const rust = process.env.POINT_MARKET_RUST === '1';
+const address = rust ? undefined : hosts[0]?.address;
+const port = rust ? 4303 : Number(process.env.POINT_WALLET_PORT || 4203);
 const hosted = process.env.POINT_WALLET_HOSTED === '1';
 const publicUrl = hosted ? walletOrigin + '/' : 'http://' + (address || 'localhost') + ':' + port + '/';
 const file = process.env.POINT_WALLET_FILE || '.tools/wallet-demo.json';
-const market = marketDemo(file + '.stores', publicUrl);
-mkdirSync(dirname(file), { recursive: true });
+const market = rust ? null : marketDemo(file + '.stores', publicUrl);
+const apiPort = Number(process.env.POINT_API_PORT ?? 4300);
+const apiToken = process.env.POINT_API_TOKEN ?? '';
+if (rust && (hosted || !/^[a-f0-9]{64}$/i.test(apiToken))) {
+  throw Error('Point API requiere modo local y una credencial de servicio.');
+}
+const bridge = rust ? rustBridge(apiPort, apiToken) : undefined;
+if (!rust) mkdirSync(dirname(file), { recursive: true });
 const random = () => crypto.randomUUID().replaceAll('-', '');
 type Account = {
   profile: Profile;
@@ -49,14 +58,14 @@ function account(phone: string, name: string, demo = false): Account {
     tickets: [],
   };
 }
-const accounts: Account[] = existsSync(file)
+const accounts: Account[] = rust ? [] : existsSync(file)
   ? JSON.parse(readFileSync(file, 'utf8'))
   : [account('525512345678', 'Valeria Torres', true)];
 function save() {
   writeFileSync(file + '.tmp', JSON.stringify(accounts), { mode: 0o600 });
   renameSync(file + '.tmp', file);
 }
-if (!existsSync(file)) save();
+if (!rust && !existsSync(file)) save();
 const snapshot = ({ profile, tickets, session, redemptions }: Account) => ({
   profile,
   tickets,
@@ -123,7 +132,7 @@ function cleanTicket(t: WalletTicket): WalletTicket {
       : {}),
   };
 }
-const root = resolve('dist/wallet/browser');
+const root = resolve(rust ? 'dist/wallet-rust/browser' : 'dist/wallet/browser');
 const origins = hosted
   ? [pointOrigin, walletOrigin]
   : [
@@ -160,6 +169,7 @@ const walletOnly = [
 ];
 export async function respond(req: Request) {
   const path = new URL(req.url).pathname;
+  if (bridge && (path.startsWith('/mock/') || path.startsWith('/api/pos/'))) return bridge(req);
   if (!path.startsWith('/mock/')) {
     const name = resolve(root, '.' + (path === '/' ? '/index.html' : path));
     const data = Bun.file(name);
@@ -206,7 +216,6 @@ export async function respond(req: Request) {
   )
     return json(null, 429);
   try {
-    const body = await req.json();
     if (
       [
         '/mock/publish',
@@ -217,7 +226,8 @@ export async function respond(req: Request) {
         '/mock/track',
       ].includes(path)
     )
-      return json(market(path, body));
+      return json(market!(path, await req.json()));
+    const body = await req.json();
     if (path === '/mock/info') return json({ url: publicUrl });
     if (path === '/mock/demo') return json(snapshot(accounts[0]));
     if (path === '/mock/login') {
@@ -332,7 +342,14 @@ export async function respond(req: Request) {
 }
 if (import.meta.main) {
   for (const hostname of hosted ? ['0.0.0.0'] : ['127.0.0.1', ...(address ? [address] : [])]) {
-    Bun.serve({ hostname, port, maxRequestBodySize: 256 * 1024, fetch: respond });
+    const live = rust ? liveBridge(apiPort, apiToken) : undefined;
+    Bun.serve({ hostname, port, maxRequestBodySize: 256 * 1024,
+      websocket: live?.websocket,
+      fetch(req,server) {
+        if(live && new URL(req.url).pathname==='/api/pos/live') return live.upgrade(req,server);
+        return respond(req);
+      }
+    });
   }
   console.log('Point Wallet · ' + publicUrl);
 }

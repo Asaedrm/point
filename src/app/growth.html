@@ -20,7 +20,7 @@
           <button class="btn" (click)="receive()" [disabled]="busy">
             <pt-icon name="download" />Traer pedidos
           </button>
-          <button class="primary" (click)="message()"><pt-icon name="plus" />Simular mensaje</button>
+          @if (!release) { <button class="primary" (click)="message()"><pt-icon name="plus" />Simular mensaje</button> }
         </div>
       </div>
       <section class="panel">
@@ -68,7 +68,7 @@
             <div class="empty">
               <pt-icon name="shopping-bag" />
               <h2>Sin pedidos por recoger</h2>
-              <p>Simula un pedido de WhatsApp o trae los enviados desde tu tienda en línea.</p>
+              <p>Aquí aparecerán los pedidos enviados desde tu tienda en línea.</p>
               @if (meRole !== 'Cajero') {
                 <button class="link" (click)="navigate.emit('tienda')">
                   Abrir tienda en línea<pt-icon name="arrow-right" />
@@ -270,7 +270,7 @@
           <div class="head row">
             <div>
               <h2>{{ b.name }}</h2>
-              <small>IA simulada · Datos locales</small>
+              <small>Respuestas calculadas con datos locales</small>
             </div>
             @if (chat.length) {
               <button class="link" (click)="chat = []; question = ''">Limpiar</button>
@@ -571,7 +571,7 @@
         <p>Escanea el QR desde el celular del comprador.</p>
         <a [href]="url" target="_blank" rel="noopener">{{ url }}</a>
         <button class="primary" (click)="copy(url)">Copiar enlace</button>
-        <small>Al compartir se actualizan precios y existencias de la demo.</small>
+        <small>Al compartir se actualizan precios y existencias.</small>
       </div>
     }
     @case ('Pedido a proveedor') {

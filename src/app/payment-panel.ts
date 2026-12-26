@@ -14,10 +14,17 @@ export class PaymentPanel {
   @Input({ required: true }) draft!: PaymentDraft;
   @Input({ required: true }) box!: string;
   @Input() disabled = false;
+  @Input() card: 'demo' | 'sandbox' | 'disabled' = 'demo';
   @Output() cancelPayment = new EventEmitter<void>();
   @Output() respond = new EventEmitter<boolean>();
   money = money;
-  methods = methods;
+  get methods() {
+    return this.card === 'demo'
+      ? methods
+      : this.card === 'sandbox'
+        ? ['Efectivo', 'Tarjeta']
+        : ['Efectivo'];
+  }
   labels: Record<string, string> = {
     Tarjeta: 'Mercado Pago Point',
     NFC: 'Cobro sin contacto',

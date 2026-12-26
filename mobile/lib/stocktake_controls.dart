@@ -62,7 +62,7 @@ Future<int?> inventoryQuantity(
   return stockSheet<int>(context, [
     Text(title, style: bold(20)),
     const SizedBox(height: 6),
-    Text(hint, style: const TextStyle(color: muted)),
+    Text(hint, style: TextStyle(color: context.muted)),
     const SizedBox(height: 16),
     Form(
       key: key,
@@ -124,14 +124,17 @@ class QuantityButtons extends StatelessWidget {
           style: TextButton.styleFrom(padding: const EdgeInsets.all(2)),
           child: FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(quantity?.toString() ?? '—', style: bold(17, blue)),
+            child: Text(
+              quantity?.toString() ?? '—',
+              style: bold(17, context.accent),
+            ),
           ),
         ),
       ),
       IconButton(
         tooltip: 'Sumar a $name',
         onPressed: set == null ? null : () => set!((quantity ?? 0) + 1),
-        icon: const Icon(Icons.add_circle, size: 28, color: blue),
+        icon: Icon(Icons.add_circle, size: 28, color: context.accent),
       ),
     ],
   );

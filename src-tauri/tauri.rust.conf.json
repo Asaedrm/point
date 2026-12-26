@@ -1,0 +1,6 @@
+{
+  "build": {
+    "beforeDevCommand": "bun run start:rust",
+    "devUrl": "http://localhost:4301"
+  }
+}

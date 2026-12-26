@@ -63,7 +63,7 @@ export function reserve(
   });
   const list = (b.layaways ??= []);
   const r: Layaway = {
-    id: list.length + 1,
+    id: list.reduce((n, x) => Math.max(n, x.id), 0) + 1,
     at: Date.now(),
     due,
     lines: cart.map((l, i) => priced(b, products[i], l.qty)),
@@ -125,7 +125,7 @@ export function settle(
     return;
   }
   const s: Sale = {
-    id: 9001 + b.sales.length,
+    id: b.sales.reduce((n, s) => Math.max(n, s.id), 9000) + 1,
     at: Date.now(),
     box: box.name,
     lines: structuredClone(r.lines),

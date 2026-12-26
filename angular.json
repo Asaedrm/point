@@ -19,6 +19,7 @@
             "tsConfig": "tsconfig.json",
             "outputPath": "dist/point",
             "assets": [
+              { "glob": "theme.{js,css}", "input": "src", "output": "/" },
               {
                 "glob": "**/*",
                 "input": "public"
@@ -49,6 +50,34 @@
           "options": {
             "buildTarget": "point:build:development"
           }
+        }
+      }
+    },
+    "admin": {
+      "projectType": "application",
+      "root": "admin",
+      "sourceRoot": "admin/src",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "admin/src/main.ts",
+            "index": "admin/src/index.html",
+            "tsConfig": "admin/tsconfig.json",
+            "outputPath": "dist/admin",
+            "assets": [
+              { "glob": "{point.svg,icons.svg,lucide-license.txt}", "input": "public" },
+              { "glob": "**/*", "input": "admin/public" }
+            ],
+            "styles": ["admin/src/styles.css"]
+          },
+          "configurations": {
+            "development": { "optimization": false, "sourceMap": true }
+          }
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "options": { "buildTarget": "admin:build:development" }
         }
       }
     },

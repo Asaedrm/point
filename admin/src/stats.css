@@ -1,0 +1,118 @@
+:host {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--gap);
+}
+.kpi {
+  position: relative;
+  padding: 19px 20px;
+  container-type: inline-size;
+}
+.row {
+  font-weight: 550;
+  color: var(--secondary);
+}
+.symbol {
+  display: grid;
+  place-items: center;
+  height: 34px;
+  width: 34px;
+  border-radius: 10px;
+  color: color-mix(in srgb, var(--accent), var(--ink) 24%);
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+}
+pt-icon {
+  font-size: 19px;
+}
+strong {
+  display: block;
+  font-size: clamp(23px, 14cqw, 31px);
+  letter-spacing: -0.045em;
+  margin: 12px 0 9px;
+  line-height: 1.12;
+}
+.comparison {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.delta pt-icon {
+  font-size: 14px;
+}
+svg {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  width: clamp(34px, calc(100cqw - 145px), 96px);
+  height: 31px;
+  overflow: visible;
+}
+@container (max-width:193px) {
+  svg {
+    display: none;
+  }
+}
+@container (max-width:170px) {
+  svg {
+    display: none;
+  }
+  .row {
+    gap: 7px;
+    font-size: 12px;
+  }
+  .symbol {
+    width: 25px;
+    height: 27px;
+    border-radius: 7px;
+  }
+  .symbol pt-icon {
+    font-size: 16px;
+  }
+  .comparison {
+    gap: 4px;
+    font-size: 11px;
+  }
+  strong {
+    font-size: clamp(17px, 15cqw, 23px);
+  }
+}
+@media (max-width: 1190px) and (min-width: 961px) {
+  :host {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .kpi {
+    padding: 16px 12px;
+  }
+}
+@media (max-width: 880px) {
+  :host {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+:host:has(.kpi:nth-child(3):last-child) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 690px) {
+  :host:has(.kpi:nth-child(3):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kpi:nth-child(3):last-child {
+    grid-column: span 2;
+  }
+}
+@media (max-width: 540px) {
+  .kpi {
+    padding: 14px 12px;
+  }
+}
+@media (max-width: 370px) {
+  .comparison > span + span {
+    display: none;
+  }
+  .row {
+    line-height: 1.1;
+    min-height: 27px;
+  }
+}

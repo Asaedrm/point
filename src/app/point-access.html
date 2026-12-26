@@ -1,0 +1,385 @@
+<div class="pos-entry" role="main" aria-labelledby="access-title">
+  <div class="panel">
+    <div class="illustration" aria-hidden="true">
+      <svg viewBox="0 0 360 310" fill="none">
+        <defs>
+          <linearGradient id="awning" x1="0" y1="0" x2="0" y2="1">
+            <stop stop-color="#fff" />
+            <stop offset="1" stop-color="#d1e4ff" />
+          </linearGradient>
+          <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+            <stop stop-color="#b8dfff" />
+            <stop offset="1" stop-color="#749fff" />
+          </linearGradient>
+        </defs>
+        <g stroke="#d4e5ff" opacity=".28" stroke-width="1.5">
+          <circle cx="180" cy="147" r="116" />
+          <circle cx="180" cy="147" r="143" />
+          <path d="M7 147h346M180 0v291" stroke-dasharray="3 7" />
+        </g>
+        <ellipse cx="179" cy="262" rx="137" ry="14" fill="#123695" opacity=".52" />
+        <g stroke="#183990" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+          <rect x="81" y="102" width="213" height="151" rx="4" fill="#9cb8ff" />
+          <path d="M62 116h207v137H62z" fill="#eaf3ff" />
+          <path d="M62 130h207v29H62" stroke="none" fill="#cfddfa" />
+          <rect x="78" y="151" width="105" height="70" rx="2" fill="url(#glass)" />
+          <path d="M90 196l31-31m-19 40l27-27" opacity=".6" stroke="white" stroke-width="6" />
+          <path d="M202 151h51v102h-51z" fill="#547be6" />
+          <path d="M210 160h35v59h-35z" fill="url(#glass)" />
+          <path d="M215 228h7" stroke="#fff" />
+          <rect x="54" y="250" width="249" height="10" rx="5" fill="#d7e5ff" />
+          <rect x="72" y="219" width="118" height="9" rx="4" fill="#fff" />
+          <path d="M79 69h189v20H79z" fill="#fff" />
+          <path d="M268 69h15v20h-15z" fill="#a4c7ff" />
+          <path d="M263 87h20l24 38v9a13 13 0 0 1-26 0z" fill="#3153ba" />
+          <path d="M79 87h26l-25 38v6a17 17 0 0 1-34 0v-6z" fill="url(#awning)" />
+          <path d="M105 87h27l-18 38v6a17 17 0 0 1-34 0v-6z" fill="#5985f6" />
+          <path d="M132 87h27l-11 38v6a17 17 0 0 1-34 0v-6z" fill="url(#awning)" />
+          <path d="M159 87h27l-4 38v6a17 17 0 0 1-34 0v-6z" fill="#5985f6" />
+          <path d="M186 87h27l3 38v6a17 17 0 0 1-34 0v-6z" fill="url(#awning)" />
+          <path d="M213 87h27l10 38v6a17 17 0 0 1-34 0v-6z" fill="#5985f6" />
+          <path d="M240 87h28l16 38v6a17 17 0 0 1-34 0v-6z" fill="url(#awning)" />
+          <path d="M46 125h261" />
+          <path d="M95 220v-27a4 4 0 0 1 4-4h18a4 4 0 0 1 4 4v27z" fill="#ffd28a" />
+          <path d="M102 189v-4a6 6 0 0 1 12 0v4" />
+          <path d="M128 220v-36h40v36z" fill="#fff" />
+          <path d="M139 185v-4a9 9 0 0 1 18 0v4" />
+          <path d="m143 202 4 4 8-9" stroke="#2859eb" />
+          <path
+            d="M46 235c-12-1-23-11-24-26 13 1 26 9 26 26m3 0c0-16 6-28 19-33 1 13-6 26-19 33Z"
+            fill="#8ae5cc"
+          />
+          <path d="M34 234h33l-5 26H39z" fill="#ffd28a" />
+        </g>
+        <path
+          d="M267 36q2 14 15 15-13 2-15 15-2-13-15-15 13-1 15-15M57 57q2 9 10 10-8 2-10 10-2-8-10-10 8-1 10-10"
+          fill="#ffe3a5"
+        />
+      </svg>
+      @switch (page) {
+        @case ('registro') {
+          <div class="caption">Tu primera sucursal</div>
+          <p>Configura tu tienda y crea la cuenta que administrará tu equipo.</p>
+        }
+        @case ('recuperar') {
+          <div class="caption">Recupera el acceso</div>
+          <p>Necesitarás el correo y el celular que verificaste en Point.</p>
+        }
+        @case ('vincular') {
+          <div class="caption">Protege tu cuenta</div>
+          <p>Agrega un correo y un celular para recuperar tu contraseña si la olvidas.</p>
+        }
+        @default {
+          <div class="caption">Punto de venta</div>
+          <p>Abre tu caja, registra ventas y consulta el inventario de tu sucursal.</p>
+        }
+      }
+    </div>
+
+    <div class="content">
+      <div class="wordmark">
+        <img src="point.svg" alt="" />Point
+        <point-theme />
+      </div>
+      <div class="intro">
+        @if (page === 'registro' && config?.verification) {
+          <div class="steps">Paso {{ stage + 1 }} de 3</div>
+        }
+        <h1 tabindex="-1" id="access-title">{{ heading }}</h1>
+        @if (social) {
+          <p>
+            Completa el acceso en tu navegador y escribe aquí el código de 8 dígitos. Tendrás dos minutos
+            para usarlo.
+          </p>
+        } @else if (challenge) {
+          <p>
+            Ingresa los códigos que solicitaste para {{ email }} y el celular terminado en
+            {{ contact.phone.slice(-4) }}. Vencen en 10 minutos.
+          </p>
+          @if (local) {
+            <p class="test-note">
+              Prueba local. Consulta los códigos en <code>.tools/identity-codes.jsonl</code>.
+            </p>
+          }
+        } @else if (supported) {
+          @switch (page) {
+            @case ('login') {
+              <p>Usa los datos de acceso de tu equipo.</p>
+            }
+            @case ('registro') {
+              <p>
+                {{
+                  stage === 0
+                    ? 'Elige un identificador para tu negocio y da de alta la primera sucursal.'
+                    : 'Usaremos ambos medios de contacto para verificar tu identidad.'
+                }}
+              </p>
+            }
+            @case ('recuperar') {
+              <p>Indica tu cuenta y los datos de contacto que verificaste al registrarte.</p>
+            }
+            @case ('vincular') {
+              <p>
+                Si tu cuenta aún no tiene datos verificados, agrega tu correo y celular. Necesitarás tu
+                contraseña actual.
+              </p>
+            }
+          }
+        }
+      </div>
+
+      @if (notice) {
+        <p role="status" class="success">{{ notice }}</p>
+      }
+      @if (supported) {
+        <form (ngSubmit)="submit()" ngNativeValidate [attr.aria-busy]="busy">
+          <fieldset [disabled]="busy">
+            @if (social) {
+              @if (!desktop) {
+                <a [href]="social.url" class="link" rel="noopener noreferrer" target="_blank"
+                  >Volver a abrir {{ providerName[social.provider] }} <pt-icon name="arrow-up-right"
+                /></a>
+              }
+              <label
+                >Código de acceso
+                <input
+                  name="socialCode"
+                  inputmode="numeric"
+                  autocomplete="one-time-code"
+                  maxlength="8"
+                  required
+                  pattern="[0-9]{8}"
+                  [(ngModel)]="socialCode"
+                />
+              </label>
+            } @else if (challenge) {
+              <div class="pair">
+                <label
+                  >Código del correo
+                  <input
+                    name="emailCode"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    maxlength="6"
+                    required
+                    pattern="[0-9]{6}"
+                    placeholder="6 dígitos"
+                    [(ngModel)]="emailCode"
+                  />
+                </label>
+                <label
+                  >Código del SMS
+                  <input
+                    name="smsCode"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    maxlength="6"
+                    required
+                    pattern="[0-9]{6}"
+                    placeholder="6 dígitos"
+                    [(ngModel)]="smsCode"
+                  />
+                </label>
+              </div>
+              @if (canResend) {
+                <button class="link resend" type="button" (click)="sendCodes()">
+                  Solicitar nuevos códigos
+                </button>
+              } @else {
+                <small class="resend">Podrás pedir nuevos códigos después de un minuto.</small>
+              }
+            } @else {
+              @if (page !== 'registro' || stage === 0) {
+                <label
+                  >{{ page === 'registro' ? 'Identificador del negocio' : 'Negocio' }}
+                  <input
+                    name="tenant"
+                    placeholder="mi-tienda"
+                    autocomplete="organization"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    required
+                    minlength="3"
+                    maxlength="64"
+                    [(ngModel)]="tenant"
+                  />
+                  @if (page === 'registro') {
+                    <small
+                      >Tu equipo lo usará para acceder. Escribe al menos 3 caracteres sin espacios ni
+                      acentos.</small
+                    >
+                  }
+                </label>
+              }
+              @if (page === 'registro' && stage === 0) {
+                <label
+                  >Nombre de la sucursal
+                  <input
+                    name="branchName"
+                    placeholder="Centro"
+                    required
+                    maxlength="80"
+                    [(ngModel)]="branchName"
+                  />
+                </label>
+              }
+              @if (page === 'registro' && (stage === 1 || legacy)) {
+                @if (legacy) {
+                  <div class="steps owner-step">Cuenta del propietario</div>
+                }
+                <label
+                  >Tu nombre
+                  <input name="owner" autocomplete="name" required maxlength="80" [(ngModel)]="owner" />
+                </label>
+              }
+              @if (page !== 'registro' || stage === 1 || legacy) {
+                <label
+                  >Usuario
+                  <input
+                    name="login"
+                    autocomplete="username"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    required
+                    minlength="3"
+                    maxlength="64"
+                    [(ngModel)]="login"
+                  />
+                </label>
+                @if (page !== 'login' && config?.verification) {
+                  <label
+                    >Correo electrónico
+                    <input
+                      name="email"
+                      type="email"
+                      autocomplete="email"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      required
+                      maxlength="254"
+                      [(ngModel)]="email"
+                    />
+                  </label>
+                  <label
+                    >Celular de México
+                    <input
+                      name="phone"
+                      type="tel"
+                      autocomplete="tel"
+                      inputmode="tel"
+                      placeholder="10 dígitos"
+                      required
+                      maxlength="25"
+                      [(ngModel)]="phone"
+                    />
+                  </label>
+                }
+              }
+            }
+            @if (!social && (page === 'login' || challenge || (page === 'registro' && legacy))) {
+              @let current = page === 'login' || page === 'vincular';
+              <div class="password">
+                <label for="pos-password">{{
+                  page === 'recuperar'
+                    ? 'Nueva contraseña'
+                    : page === 'vincular'
+                      ? 'Contraseña actual'
+                      : 'Contraseña'
+                }}</label>
+                <input
+                  id="pos-password"
+                  name="password"
+                  [type]="showPassword ? 'text' : 'password'"
+                  required
+                  minlength="15"
+                  maxlength="256"
+                  [attr.autocomplete]="current ? 'current-password' : 'new-password'"
+                  [(ngModel)]="password"
+                />
+                <button
+                  class="reveal"
+                  type="button"
+                  [attr.aria-pressed]="showPassword"
+                  aria-controls="pos-password"
+                  (click)="showPassword = !showPassword"
+                >
+                  {{ showPassword ? 'Ocultar' : 'Mostrar' }}
+                </button>
+                @if (!current) {
+                  <small>Usa una frase de al menos 15 caracteres.</small>
+                }
+              </div>
+              @if (page === 'login') {
+                <button type="button" class="link forgot" (click)="navigate('recuperar')">
+                  ¿Olvidaste tu contraseña?
+                </button>
+              }
+            }
+            @if (error || pos.loginError) {
+              <p role="alert" class="error">{{ error || pos.loginError }}</p>
+            }
+            <button type="submit" class="primary">
+              {{ button }}
+              @if (!busy) {
+                <pt-icon name="arrow-right" />
+              }
+            </button>
+            @if (stage || social) {
+              <button type="button" class="link" (click)="previous()">
+                {{ social ? 'Volver a la contraseña' : 'Modificar datos' }}
+              </button>
+            }
+            @if (page === 'login' && !social && (config?.apple || config?.google)) {
+              <div class="separator">O usa tu correo verificado</div>
+              <div class="providers">
+                @for (provider of providers; track provider) {
+                  @if (config?.[provider]) {
+                    <button
+                      type="button"
+                      class="btn"
+                      (click)="startProvider(provider)"
+                      [attr.aria-label]="'Continuar con ' + providerName[provider]"
+                    >
+                      {{ providerName[provider] }}
+                    </button>
+                  }
+                }
+              </div>
+              <small>Escribe tu negocio y usuario antes de continuar.</small>
+            }
+          </fieldset>
+        </form>
+      } @else if (configuring) {
+        <p role="status">Comprobando disponibilidad…</p>
+      } @else {
+        <p role="status">
+          La verificación por correo y SMS no está disponible en este momento. Inténtalo de nuevo o
+          contacta al administrador de tu negocio.
+        </p>
+        <button class="btn" type="button" (click)="configure()">Volver a intentar</button>
+      }
+      @if (page === 'login' && !social) {
+        <div class="next">
+          ¿Eres propietario?
+          <button class="link" [disabled]="busy" type="button" (click)="navigate('registro')">
+            Crear un negocio
+          </button>
+        </div>
+        @if (config?.verification) {
+          <button class="link" [disabled]="busy" type="button" (click)="navigate('vincular')">
+            Verificar mi correo y celular
+          </button>
+        }
+      } @else if (page !== 'login') {
+        <button class="link next" [disabled]="busy" type="button" (click)="navigate('login')">
+          Volver al inicio de sesión
+        </button>
+      }
+    </div>
+  </div>
+  @if (!release && !desktop && page === 'login') {
+    <a class="pos-demo" href="?demo=1#inicio"
+      >Explorar la demo por separado <pt-icon name="arrow-up-right"
+    /></a>
+  }
+</div>

@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'store.dart';
+import 'theme.dart';
 
 class PausedSales extends StatefulWidget {
   final Store db;
@@ -34,6 +35,7 @@ class _PausedSalesState extends State<PausedSales> {
       ),
     );
     if (remove != true || !mounted) return;
+    db.send('paused', {'action': 'discard', 'id': draft['id']});
     setState(() => db.paused.remove(draft));
     widget.save();
     if (db.paused.isEmpty) Navigator.pop(context);
@@ -156,7 +158,7 @@ class _PausedSalesState extends State<PausedSales> {
                 items.isEmpty
                     ? 'Sin existencias'
                     : 'Revisa los nuevos precios o cantidades.',
-                style: const TextStyle(color: Color(0xff944710)),
+                style: TextStyle(color: context.warning),
               ),
             Row(
               children: [

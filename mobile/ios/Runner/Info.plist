@@ -13,6 +13,8 @@
             <array><string>point</string></array>
         </dict>
     </array>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Usa Face ID para desbloquear tu sesión de Point en este dispositivo.</string>
     <key>NSCameraUsageDescription</key>
     <string>Point usa la cámara para leer códigos de productos y el QR de tu caja.</string>
     <key>NSLocalNetworkUsageDescription</key>

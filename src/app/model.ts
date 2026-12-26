@@ -71,6 +71,7 @@ export function assignReference(b: Branch, s: Sale) {
       .toUpperCase());
 }
 export type Sale = {
+  walletLinked?: boolean;
   rewardStep?: number;
   layawayId?: number;
   deposit?: number;
@@ -94,7 +95,14 @@ export type Sale = {
 };
 export type Change = { at: number; name: string; qty: number; reason: string };
 export type Till = { name: string; open: boolean; float: number; cash: number };
-export type Paused = { id: number; box: string; at: number; lines: Line[]; wallet?: WalletLink };
+export type Paused = {
+  walletLinked?: boolean;
+  id: number;
+  box: string;
+  at: number;
+  lines: Line[];
+  wallet?: WalletLink;
+};
 export type Branch = OperationsData &
   SalesTools &
   StocktakeFields &
@@ -286,7 +294,7 @@ export function checkout(
   )
     throw Error('Revisa las cantidades y el stock del ticket');
   const sale: Sale = {
-    id: 9001 + b.sales.length,
+    id: b.sales.reduce((n, s) => Math.max(n, s.id), 9000) + 1,
     at: Date.now(),
     box: box.name,
 

@@ -39,7 +39,7 @@ export type WalletTicket = {
   brand?: string;
   sample?: boolean;
 };
-export type Profile = { name: string; phone: string; code: string; demo: boolean };
+export type Profile = { name: string; phone: string; code: string; demo: boolean; verified?: boolean };
 export type WalletData = {
   profile: Profile;
   tickets: WalletTicket[];

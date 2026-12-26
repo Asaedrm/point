@@ -1,8 +1,9 @@
 import { credited, installationId, remaining, type Sale } from './model';
 import type { WalletLink, WalletTicket } from '../../wallet/src/types';
+import { release, gateway } from '../connection';
 import { walletApi } from '../wallet-origins';
 
-const base = walletApi(location.origin);
+const base = release ? gateway + '/mock/' : walletApi(location.origin);
 const prefix = 'point.wallet.pending.';
 const inProgress = new Set<string>();
 export async function request<T>(path: string, body: object): Promise<T> {

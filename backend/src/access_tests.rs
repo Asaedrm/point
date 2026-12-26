@@ -1,0 +1,530 @@
+use super::*;
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const KEY: &str = "service-test";
+const PASSWORD: &str = "un ejemplo largo para la prueba";
+struct Client {
+    router: Router,
+    session: String,
+    branch: String,
+}
+
+impl Client {
+    fn new(path: &Path) -> Self {
+        Self {
+            router: app(Database::open(path).unwrap(), KEY),
+            session: String::new(),
+            branch: String::new(),
+        }
+    }
+    fn with_session(&self, session: &str) -> Self {
+        Self {
+            router: self.router.clone(),
+            session: session.into(),
+            branch: String::new(),
+        }
+    }
+    async fn call(&self, path: &str, body: Value, status: u16) -> Value {
+        let mut req = if body.is_null() {
+            Request::get(path)
+        } else {
+            Request::post(path)
+        };
+        if !self.session.is_empty() {
+            req = req.header("x-point-session", &self.session);
+        }
+        if !self.branch.is_empty() {
+            req = req.header("x-point-branch", &self.branch);
+        }
+        let req = req
+            .header("Authorization", format!("Bearer {KEY}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = self.router.clone().oneshot(req).await.unwrap();
+        let code = response.status();
+        let bytes = to_bytes(response.into_body(), 5 * 1024 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(code, status, "{path}: {}", String::from_utf8_lossy(&bytes));
+        serde_json::from_slice(&bytes).unwrap()
+    }
+    async fn pos(&self, action: &str, body: Value, status: u16) -> Value {
+        self.call(&format!("/v1/pos/{action}"), body, status).await
+    }
+    async fn register(&mut self, tenant: &str) -> String {
+        let result=self.pos("register",json!({"tenant":tenant,"login":"ana","name":"Ana","password":PASSWORD,"branchName":"Centro"}),200).await;
+        self.session = result["session"].as_str().unwrap().to_owned();
+        result["scope"]["branch"].as_str().unwrap().to_owned()
+    }
+}
+
+#[tokio::test]
+async fn roles_revocation_tenant_isolation_and_audit_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut owner = Client::new(&dir.path().join("access.sqlite"));
+    owner.pos("catalog", json!({}), 401).await;
+    let home = owner.register("centro").await;
+    let branch = owner.pos("branches", json!({"name":"Norte"}), 200).await;
+    let mut other = owner.with_session("");
+    other.branch = other.register("otra").await;
+    other.branch = home.clone();
+    other.pos("me", Value::Null, 403).await;
+    let mut input = json!({"name":"Leo","login":"leo","password":PASSWORD,"active":true,"branch":home,"role":"cashier"});
+    let member = owner.pos("staff", input.clone(), 200).await;
+    let login = owner
+        .pos(
+            "login",
+            json!({"tenant":"centro","login":"leo","password":PASSWORD}),
+            200,
+        )
+        .await;
+    let mut cashier = owner.with_session(login["session"].as_str().unwrap());
+    for path in ["staff", "audit", "overview", "finance"] {
+        cashier.pos(path, Value::Null, 403).await;
+    }
+    cashier
+        .pos("products", json!({"requestId":"cashier-try"}), 403)
+        .await;
+    cashier.pos("catalog", json!({}), 200).await;
+    cashier.branch = branch["id"].as_str().unwrap().to_owned();
+    cashier.pos("catalog", json!({}), 403).await;
+    cashier.branch.clear();
+    input["id"] = member["id"].clone();
+    input["version"] = json!(1);
+    input["active"] = json!(false);
+    input.as_object_mut().unwrap().remove("password");
+    owner.pos("staff", input.clone(), 200).await;
+    owner.pos("staff", input, 409).await;
+    cashier.pos("catalog", json!({}), 401).await;
+    let audit = owner.pos("audit", Value::Null, 200).await;
+    assert!(
+        audit["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["action"] == "staff.disable")
+    );
+    let next = owner
+        .pos(
+            &format!("audit?after={}", audit["cursor"]),
+            Value::Null,
+            200,
+        )
+        .await;
+    assert_eq!(next["events"], json!([]));
+    let profile = owner.pos("me", Value::Null, 200).await;
+    assert_eq!(profile["branches"].as_array().unwrap().len(), 2);
+    owner.pos("logout", json!({}), 200).await;
+    owner.pos("me", Value::Null, 401).await;
+}
+
+#[tokio::test]
+async fn migration_keeps_legacy_orders_and_uses_versioned_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("migration.sqlite");
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(include_str!("schema.sql")).unwrap();
+        c.execute_batch(
+            r#"PRAGMA user_version=1;
+            INSERT INTO stores VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',x'01','{}');
+            INSERT INTO orders(code,body,fingerprint) VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                '{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","status":"Nuevo"}',x'01');"#,
+        )
+        .unwrap();
+    }
+    let mut pos = Client::new(&path);
+    let order = pos
+        .call(
+            "/v1/track",
+            json!({"code":"a".repeat(32),"id":"b".repeat(32)}),
+            200,
+        )
+        .await;
+    assert_eq!(order["status"], "Nuevo");
+    pos.register("prueba").await;
+    let update = json!({"pickup":"Módulo B","open":true,"hidden":[],"version":0});
+    pos.pos("settings", update.clone(), 200).await;
+    pos.pos("settings", update, 409).await;
+    assert_eq!(pos.pos("settings", Value::Null, 200).await["version"], 1);
+}
+
+#[tokio::test]
+async fn settings_retries_are_scoped_and_never_reapply_or_expose_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pos = Client::new(&dir.path().join("settings.sqlite"));
+    pos.register("ajustes").await;
+    let update = json!({"requestId":"settings-001","version":0,"open":true,
+        "pickup":"Mostrador","hidden":[12],"receiptNote":"Gracias"});
+    let mut invalid = update.clone();
+    invalid["requestId"] = json!("corta");
+    pos.pos("settings", invalid, 400).await;
+
+    let (saved, retry) = tokio::join!(
+        pos.pos("settings", update.clone(), 200),
+        pos.pos("settings", update.clone(), 200)
+    );
+    assert_eq!(saved, retry);
+    assert_eq!(saved["version"], 1);
+    assert!(saved.get("requestId").is_none());
+    assert_eq!(pos.pos("settings", Value::Null, 200).await, saved);
+
+    let mut edited = update.clone();
+    edited["version"] = json!(1);
+    edited["open"] = json!(false);
+    pos.pos("settings", edited.clone(), 409).await;
+    pos.pos("products", json!({"requestId":"settings-001"}), 409)
+        .await;
+    edited["requestId"] = json!("settings-002");
+    let latest = pos.pos("settings", edited, 200).await;
+    assert_eq!(latest["version"], 2);
+    assert_eq!(pos.pos("settings", update.clone(), 200).await, saved);
+    assert_eq!(pos.pos("settings", Value::Null, 200).await, latest);
+    let audit = pos.pos("audit", Value::Null, 200).await;
+    assert_eq!(
+        audit["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["action"] == "settings.save")
+            .count(),
+        2
+    );
+
+    let other = pos.pos("branches", json!({"name":"Sur"}), 200).await;
+    pos.branch = other["id"].as_str().unwrap().to_owned();
+    assert_eq!(pos.pos("settings", update, 200).await, saved);
+}
+
+#[tokio::test]
+async fn orders_require_atomic_checkout_and_concurrent_tills_share_inventory() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pos = Client::new(&dir.path().join("order.sqlite"));
+    pos.register("caja").await;
+    let product=pos.pos("products",json!({"requestId":"new-product","name":"Café","code":"12345","category":"Bebidas","stock":2,"price":3500,"cost":800}),200).await;
+    let id = &product["id"];
+    pos.pos(
+        "settings",
+        json!({"pickup":"Caja","open":true,"hidden":[],"version":0}),
+        200,
+    )
+    .await;
+    let store = pos.pos("publish", json!({}), 200).await;
+    let catalog = pos.call("/v1/store", store.clone(), 200).await;
+    assert_eq!(catalog["products"][0]["id"], *id);
+    assert!(catalog["products"][0].get("cost").is_none());
+    let folio = "f".repeat(32);
+    let lines = json!([{"id":id,"qty":1,"price":3500}]);
+    let order = json!({"code":store["code"],"id":folio,"lines":lines,"channel":"WhatsApp"});
+    pos.call("/v1/place", order.clone(), 200).await;
+    pos.pos("order-status", json!({"id":folio,"status":"Listo"}), 409)
+        .await;
+    for status in ["En preparación", "Listo"] {
+        pos.pos("order-status", json!({"id":folio,"status":status}), 200)
+            .await;
+    }
+    let sale = json!({"box":"Caja","requestId":"order-001","orderId":folio,"lines":lines,"payments":{"Efectivo":3500},"received":3500});
+    pos.pos("sales", sale.clone(), 409).await;
+    assert_eq!(
+        pos.call("/v1/track", order.clone(), 200).await["status"],
+        "Listo"
+    );
+    pos.pos(
+        "tills",
+        json!({"action":"open","box":"Caja","amount":5000,"requestId":"open-001"}),
+        200,
+    )
+    .await;
+    let first = pos.pos("sales", sale.clone(), 200).await;
+    assert_eq!(first, pos.pos("sales", sale, 200).await);
+    assert_eq!(
+        pos.call("/v1/track", order, 200).await["status"],
+        "Entregado"
+    );
+    assert_eq!(
+        pos.call("/v1/store", store.clone(), 200).await["products"][0]["stock"],
+        1
+    );
+    let other = pos
+        .pos(
+            "login",
+            json!({"tenant":"caja","login":"ana","password":PASSWORD}),
+            200,
+        )
+        .await;
+    let second = pos.with_session(other["session"].as_str().unwrap());
+    let purchase = |key: &str| json!({"box":"Caja","requestId":key,"lines":lines,"payments":{"Efectivo":3500},"received":3500});
+    let (r1, r2) = tokio::join!(
+        pos.pos_status(purchase("order-002")),
+        second.pos_status(purchase("order-003"))
+    );
+    assert!(matches!((r1, r2), (200, 409) | (409, 200)));
+    assert_eq!(pos.pos("summary", json!({}), 200).await["total"], 7000);
+    assert_eq!(
+        pos.call("/v1/store", store, 200).await["products"],
+        json!([])
+    );
+}
+
+impl Client {
+    async fn pos_status(&self, body: Value) -> u16 {
+        self.router
+            .clone()
+            .oneshot(
+                Request::post("/v1/pos/sales")
+                    .header("Authorization", format!("Bearer {KEY}"))
+                    .header("Content-Type", "application/json")
+                    .header("x-point-session", &self.session)
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+}
+
+#[tokio::test]
+async fn backup_discards_sessions_and_password_change_revokes_other_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("sessions.sqlite");
+    let copy = dir.path().join("snapshot.sqlite");
+    let mut owner = Client::new(&source);
+    owner.register("punto").await;
+    let account = json!({"tenant":"punto","login":"ana","password":PASSWORD});
+    let device = owner.pos("login", account.clone(), 200).await;
+    let other = owner.with_session(device["session"].as_str().unwrap());
+    let buyer = owner
+        .call(
+            "/v1/login",
+            json!({"phone":"5512349876","name":"Luz","pin":"483792"}),
+            200,
+        )
+        .await;
+    let read = json!({"session":buyer["session"]});
+    db::backup(&source, &copy).unwrap();
+    let restored = Client::new(&copy).with_session(&owner.session);
+    restored.pos("me", Value::Null, 401).await;
+    restored.call("/v1/read", read.clone(), 401).await;
+    owner.call("/v1/read", read, 200).await;
+    other.pos("me", Value::Null, 200).await;
+    let new = "frase diferente de al menos 15";
+    owner
+        .pos(
+            "password",
+            json!({"oldPassword":PASSWORD,"password":new}),
+            200,
+        )
+        .await;
+    other.pos("me", Value::Null, 401).await;
+    owner.pos("me", Value::Null, 401).await;
+    owner.pos("login", account, 401).await;
+    owner
+        .pos(
+            "login",
+            json!({"tenant":"punto","login":"ana","password":new}),
+            200,
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn staff_order_repricing_never_leaks_cost_or_changes_quantity() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pos = Client::new(&dir.path().join("manual.sqlite"));
+    pos.register("tienda").await;
+    let product=pos.pos("products",json!({"requestId":"product01","name":"Té","category":"Bebidas","code":"TE01","price":3000,"stock":5,"cost":500}),200).await;
+    let id = product["id"].clone();
+    let mut order = json!({"id":"e".repeat(32),"lines":[{"id":id,"qty":2,"price":3000}]});
+    let saved = pos.pos("orders", order.clone(), 200).await;
+    assert_eq!(saved["channel"], "WhatsApp");
+    assert_eq!(pos.pos("orders", order.clone(), 200).await, saved);
+    pos.pos(
+        "products",
+        json!({"id":id,"requestId":"update01","price":3200,"version":product["version"]}),
+        200,
+    )
+    .await;
+    let prepare = json!({"id":order["id"],"status":"En preparación"});
+    pos.pos("order-status", prepare.clone(), 409).await;
+    pos.pos("orders/reprice", order.clone(), 409).await;
+    order["lines"][0]["price"] = json!(3200);
+    let reviewed = pos.pos("orders/reprice", order.clone(), 200).await;
+    assert_eq!(reviewed["lines"][0]["price"], 3200);
+    assert!(reviewed["lines"][0].get("cost").is_none());
+    order["lines"][0]["qty"] = json!(1);
+    pos.pos("orders/reprice", order, 400).await;
+    assert_eq!(
+        pos.pos("orders", Value::Null, 200).await["orders"],
+        json!([reviewed])
+    );
+    pos.pos("order-status", prepare.clone(), 200).await;
+    pos.pos(
+        "stock",
+        json!({"id":id,"requestId":"out-stock","action":"out","qty":5,"reason":"Retiro"}),
+        200,
+    )
+    .await;
+    pos.pos("order-status", prepare.clone(), 200).await;
+    pos.pos(
+        "order-status",
+        json!({"id":prepare["id"],"status":"Listo"}),
+        409,
+    )
+    .await;
+    assert_eq!(
+        pos.pos("orders", Value::Null, 200).await["orders"][0]["status"],
+        "En preparación"
+    );
+    pos.pos(
+        "order-status",
+        json!({"id":prepare["id"],"status":"Cancelado"}),
+        200,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn service_metrics_contain_only_aggregate_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = Client::new(&dir.path().join("status.sqlite"));
+    client.pos("staff", Value::Null, 401).await;
+    let req = |path: &str| {
+        Request::get(path)
+            .header("Authorization", format!("Bearer {KEY}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        client
+            .router
+            .clone()
+            .oneshot(req("/health"))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    let response = client.router.oneshot(req("/metrics")).await.unwrap();
+    let data =
+        String::from_utf8(to_bytes(response.into_body(), 2048).await.unwrap().to_vec()).unwrap();
+    assert!(data.contains("point_http_requests_total{result=\"rejected\"} 1"));
+    assert!(!data.contains(KEY));
+    assert!(!data.contains("staff"));
+}
+
+#[tokio::test]
+async fn live_versions_follow_commits_and_enforce_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ana = Client::new(&dir.path().join("live.sqlite"));
+    let branch = ana.register("centro").await;
+    let mut other = ana.with_session("");
+    let foreign = other.register("otra").await;
+    let watches = json!([
+        {"kind":"admin","session":ana.session},
+        {"kind":"pos","session":ana.session,"branch":branch},
+        {"kind":"pos","session":other.session},
+        {"kind":"pos","session":ana.session,"branch":foreign},
+        {"kind":"wallet","session":ana.session}
+    ]);
+    let path = "/v1/live/versions";
+    let before = ana.call(path, watches.clone(), 200).await;
+    assert!(before[0].is_string() && before[1].is_string() && before[2].is_string());
+    assert!(before[3].is_null() && before[4].is_null());
+    let cursor = ana.call("/v1/live/wait", json!(0), 200).await;
+    ana.pos(
+        "settings",
+        json!({"version":0,"open":true,"pickup":"Centro","hidden":[],"receiptNote":""}),
+        200,
+    )
+    .await;
+    assert_ne!(cursor, ana.call("/v1/live/wait", cursor.clone(), 200).await);
+    let after = ana.call(path, watches.clone(), 200).await;
+    assert_ne!(before[0], after[0]);
+    assert_ne!(before[1], after[1]);
+    assert_eq!(before[2], after[2]);
+    ana.pos("logout", json!({}), 200).await;
+    let closed = other.call(path, watches, 200).await;
+    assert!(closed[0].is_null() && closed[1].is_null());
+}
+
+#[tokio::test]
+async fn recovery_requires_both_verified_contacts_and_same_provider_subject() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::new(&dir.path().join("identity.sqlite"));
+    client.register("tienda").await;
+    let target = json!({"app":"pos","tenant":"tienda","login":"ana"});
+    let contact = json!({"email":"ana@example.test","phone":"525500001234"});
+    let contacts = "/v1/identity/contacts";
+    let social = "/v1/identity/social";
+    let proof =
+        json!({"target":target,"email":contact["email"],"provider":"google","subject":"one"});
+    client.call(social, proof.clone(), 401).await;
+    let link = json!({"action":"link","target":target,"contact":contact,"secret":PASSWORD});
+    client.call(contacts, link.clone(), 200).await;
+    client.call(contacts, link, 409).await;
+    let login = client.call(social, proof.clone(), 200).await;
+    let mut mismatch = proof;
+    mismatch["subject"] = json!("two");
+    client.call(social, mismatch, 401).await;
+    let mut reset = json!({"action":"reset","target":target,"contact":contact,"secret":"otra contraseña de prueba"});
+    reset["contact"]["phone"] = json!("525500004321");
+    client.call(contacts, reset.clone(), 401).await;
+    client.pos("me", Value::Null, 200).await;
+    reset["contact"] = contact;
+    client.call(contacts, reset, 200).await;
+    client.pos("me", Value::Null, 401).await;
+    client
+        .with_session(login["session"].as_str().unwrap())
+        .pos("me", Value::Null, 401)
+        .await;
+}
+
+#[tokio::test]
+async fn wallet_reset_revokes_passkeys_and_preserves_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = Client::new(&dir.path().join("keys.sqlite"));
+    let contact = json!({"phone":"525500001111","email":"cliente@example.test"});
+    let target = json!({"app":"wallet","phone":contact["phone"]});
+    let buyer = c
+        .call(
+            "/v1/identity/signup",
+            json!({"app":"wallet","contact":contact,
+        "data":{"phone":contact["phone"],"pin":"719283","name":"Cliente"}}),
+            200,
+        )
+        .await;
+    assert_eq!(buyer["profile"]["verified"], true);
+    let key = "/v1/identity/key";
+    let add = json!({"op":"add","session":buyer["session"],"id":"id","public":"key","handle":"handle","counter":0});
+    c.call(key, add.clone(), 200).await;
+    c.call(key, add, 409).await;
+    let login = json!({"op":"login","id":"id","public":"key","previous":0,"counter":1});
+    let signed = c.call(key, login.clone(), 200).await;
+    c.call(key, login, 401).await;
+    assert_eq!(signed["profile"]["code"], buyer["profile"]["code"]);
+    c.call(
+        "/v1/identity/contacts",
+        json!({"action":"reset","contact":contact,"target":target,"secret":"962437"}),
+        200,
+    )
+    .await;
+    c.call("/v1/read", json!({"session":signed["session"]}), 401)
+        .await;
+    c.call(key, json!({"op":"get","id":"id"}), 401).await;
+    let result = c
+        .call(
+            "/v1/login",
+            json!({"phone":contact["phone"],"pin":"962437"}),
+            200,
+        )
+        .await;
+    assert_eq!(result["profile"]["code"], buyer["profile"]["code"]);
+}

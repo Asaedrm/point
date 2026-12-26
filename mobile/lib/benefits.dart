@@ -69,6 +69,12 @@ extension Benefits on Store {
         p['name'].length > 100) {
       throw StateError('Revisa el importe, los puntos y el producto.');
     }
+    send('reward-rule', {
+      'active': enabled,
+      'step': step,
+      'threshold': threshold,
+      'gift': p['id'],
+    });
     rewards.addAll({
       'enabled': enabled,
       'step': step,
@@ -84,6 +90,14 @@ extension Benefits on Store {
   }
 
   Future<void> _checkPending() async {
+    if (pos != null && pos!.queue.isNotEmpty) {
+      await pos!.sync();
+      if (pos!.queue.isNotEmpty) {
+        throw StateError(
+          'Sincroniza los movimientos pendientes antes del canje.',
+        );
+      }
+    }
     bool pending() =>
         rows(shop['sales']).any((s) => s['walletPending'] != null);
     if (pending()) await syncWallet();
@@ -160,6 +174,11 @@ extension Benefits on Store {
         throw StateError('Primero confirma el canje pendiente.');
       }
       final request = pendingRedemption!;
+      if (pos != null && (!await pos!.persist() || pos!.queue.isNotEmpty)) {
+        throw StateError(
+          'Sincroniza los movimientos pendientes antes del canje.',
+        );
+      }
       final result = await walletApi.post('redeem', {...request});
       if (shop != current ||
           result?['ok'] is! bool ||
@@ -171,7 +190,11 @@ extension Benefits on Store {
       if (result!['ok'] != true) {
         current.remove('pendingRedemption');
         await save();
-        throw StateError('Saldo insuficiente. Consulta los puntos de nuevo.');
+        throw StateError(
+          pos == null
+              ? 'Saldo insuficiente. Consulta los puntos de nuevo.'
+              : 'Canje rechazado. Actualiza los puntos y el stock.',
+        );
       }
       if (available(product) < 1) {
         throw StateError('Revisa el stock antes de completar este canje.');
@@ -219,6 +242,11 @@ extension Benefits on Store {
         'Indica de 1 a 1095 días y condiciones de hasta 160 caracteres.',
       );
     }
+    send('policies', {
+      'productId': p['id'],
+      'days': days,
+      if (days > 0) 'terms': terms,
+    });
     if (days == 0) {
       p.remove('warrantyDays');
       p.remove('warrantyTerms');
@@ -266,7 +294,7 @@ extension Benefits on Store {
       );
     }
     claims.insert(0, <String, dynamic>{
-      'id': claims.length + 1,
+      'id': nextId(claims.length + 1),
       'ticket': ticket['id'],
       'product': item['id'],
       'name': item['name'],
@@ -274,6 +302,15 @@ extension Benefits on Store {
       'reason': reason,
       'status': 'Abierta',
     });
+    send('claims', {
+      'ticket': ticket['id'],
+      'productId': item['id'],
+      'reason': switch (reason) {
+        'Piezas faltantes' => 'Accesorio faltante',
+        'Daño al abrir el empaque' => 'Producto dañado',
+        _ => reason,
+      },
+    }, local: claims.first['id']);
     logAction(
       'Solicitud de garantía',
       "Ticket #${ticket['id']} · ${item['name']} · $reason",
@@ -287,6 +324,7 @@ extension Benefits on Store {
         'La solicitud ya se atendió o corresponde a otra sucursal.',
       );
     }
+    send('claims', {'id': claim['id'], 'accept': accepted});
     claim['status'] = accepted ? 'Resuelta' : 'Rechazada';
     claim['closed'] = DateTime.now().millisecondsSinceEpoch;
     logAction(

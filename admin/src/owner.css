@@ -1,0 +1,16 @@
+main { width:min(1180px,92%);margin:auto;padding:24px 0 64px; }
+header { margin-bottom:40px; }
+p,dt { color:var(--secondary);margin-top:6px; }
+article,form {background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:22px;overflow-wrap:anywhere}
+form { width:min(440px,100%);margin:10vh auto 0;padding:clamp(20px,5vw,40px); }
+label {display:block;margin-top:20px;font-weight:600}
+input,form button,.refresh {display:block;width:100%;padding:12px;border-radius:10px;border:1px solid var(--border);margin-top:6px}
+form button,.refresh {background:var(--action);color:white;margin-top:24px}
+.refresh {width:auto;margin:0}
+.metrics,.stores {display:grid;gap:14px;margin:26px 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+.stores {grid-template-columns:repeat(auto-fit,minmax(min(100%,305px),1fr))}
+strong {display:block;font-size:24px;letter-spacing:-.04em;margin-top:10px}
+.metrics article:first-child {color:var(--blue);background:var(--pale)}
+dl {display:grid;grid-template-columns:1fr auto;border-top:1px solid var(--line);padding-top:10px;margin:16px 0 0}
+dd {margin:6px 0 0;font-weight:650}
+[role=alert] {color:var(--red)}

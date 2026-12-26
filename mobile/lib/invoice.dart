@@ -60,6 +60,7 @@ extension Invoicing on Store {
       ],
     };
     invoices.insert(0, invoice);
+    send('invoices', {'ticket': sale['id']});
     logAction(
       'Factura demo',
       "${invoice['folio']} · Ticket #${sale['id']} · ${money(net['total'])}",

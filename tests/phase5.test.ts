@@ -74,6 +74,39 @@ test('El conteo descarta ajustes parciales si una venta cambia el stock y proteg
   expect(b.stocktake).toBeUndefined();
   expect(() => applyCount(s)).toThrow();
 });
+test('Un cambio de versión con stock idéntico exige recuento y bloquea todos los ajustes', () => {
+  const state = initial();
+  const b = state.branches[0];
+  const p = Object.assign(b.products[0], { version: 4 });
+  const q = b.products[1];
+  const expected = q.stock;
+  setCount(state, q, expected + 1);
+  const draft = setCount(state, p, p.stock);
+  expect(draft.version).toBe(4);
+  addLot(b, p.id, 'L', dateKey(), 1);
+  p.version++;
+  expect(reviewCount(state).rows[0].stale).toBe(true);
+  expect(() => setCount(state, p, p.stock)).toThrow();
+  expect(() => applyCount(state)).toThrow();
+  expect(q.stock).toBe(expected);
+  const refreshed = setCount(state, p, p.stock, true);
+  expect(refreshed.version).toBe(5);
+  expect(reviewCount(state).blocked).toBe(false);
+  expect(applyCount(state)).toBe(1);
+  expect(q.stock).toBe(expected + 1);
+});
+
+test('El borrador conserva la versión al recargar y respeta el aviso de conteo obsoleto', () => {
+  const state = initial();
+  const p = Object.assign(state.branches[0].products[0], { version: 1 });
+  setCount(state, p, p.stock).stale = true;
+  const loaded = readRegister(JSON.stringify(state));
+  expect(reviewCount(loaded).blocked).toBe(true);
+  setCount(loaded, loaded.branches[0].products[0], p.stock, true);
+  expect(reviewCount(loaded).blocked).toBe(false);
+  expect(loaded.branches[0].stocktake![0].version).toBe(1);
+});
+
 test('Conteo reanudable, códigos con ceros iniciales y permisos', () => {
   const s = initial(),
     p = s.branches[0].products[0];

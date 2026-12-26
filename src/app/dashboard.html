@@ -57,7 +57,7 @@
         />
         <path
           [attr.d]="data.current"
-          stroke="#3263fa"
+          stroke="var(--chart-blue)"
           stroke-width="3"
           fill="none"
           stroke-linecap="round"
@@ -101,7 +101,7 @@
     </div>
     <div class="donut">
       <svg viewBox="0 0 120 120" aria-hidden="true">
-        <circle cx="60" cy="60" r="50" fill="none" stroke="#eef1f7" stroke-width="16" />
+        <circle cx="60" cy="60" r="50" fill="none" stroke="var(--line)" stroke-width="16" />
         @for (m of data.payments; track m.method) {
           @if (m.pct > 0) {
             <circle

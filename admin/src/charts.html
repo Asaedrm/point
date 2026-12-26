@@ -1,0 +1,118 @@
+<section class="panel trend">
+  <div class="between">
+    <h2>{{ caption }}</h2>
+    <label class="pick">
+      {{ metric === 'volume' ? 'Ventas' : stats[metric][0] }} <pt-icon name="chevron-down" />
+      <select aria-label="Métrica de la gráfica" (change)="plot($any($event.target).value)">
+        @for (key of metrics; track key) {
+          <option [value]="key" [selected]="metric === key">{{ stats[key][0] }}</option>
+        }
+      </select>
+    </label>
+  </div>
+  <div class="legends row">
+    <span>Periodo actual</span>
+    <span>Periodo anterior</span>
+  </div>
+  <div class="plot" (mouseleave)="hover = -1" (focusout)="hover = -1">
+    @for (n of steps; track n; let i = $index) {
+      <div class="grid-line" [style.top.%]="(100 * i) / (steps.length - 1)">
+        <span>{{ axis(n) }}</span>
+      </div>
+    }
+    <svg class="lines" viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="fill" x2="0" y2="1">
+          <stop stop-color="#407aff" stop-opacity=".24" />
+          <stop offset="1" stop-color="#407aff" stop-opacity=".015" />
+        </linearGradient>
+      </defs>
+      <path [attr.d]="currentPath + 'L600 200H0Z'" fill="url(#fill)" />
+      <path [attr.d]="previousPath" stroke="#b3c1de" stroke-width="2.2" stroke-dasharray="5 6" />
+      <path [attr.d]="currentPath" stroke="var(--chart-blue)" stroke-width="3" />
+    </svg>
+    @for (i of ticks; track i) {
+      <span class="tick" [style.left.%]="x(i)">{{ date(data.current.daily[i].at) }}</span>
+    }
+    @for (day of data.current.daily; track day.at; let i = $index) {
+      <button
+        class="probe"
+        [style.width.%]="100 / (data.current.daily.length - 1)"
+        [style.left.%]="x(i)"
+        (mouseenter)="hover = i"
+        (focus)="hover = i"
+        (click)="hover = i"
+        [attr.aria-label]="date(day.at) + ' ' + value(day)"
+        [attr.tabindex]="hover === i || (hover === -1 && i === 0) ? 0 : -1"
+        (keydown.arrowright)="$any($event.target).nextElementSibling?.focus()"
+        (keydown.arrowleft)="$any($event.target).previousElementSibling?.focus()"
+      ></button>
+    }
+    @let selected = hover === -1 ? data.current.daily.length - 1 : hover;
+    <i class="dot" [style.left.%]="x(selected)" [style.top.%]="y(data.current.daily[selected])"></i>
+    @if (hover >= 0) {
+      @let now = data.current.daily[hover];
+      @let prior = data.previous.daily[hover];
+      <div class="marker" [style.left.%]="x(hover)">
+        <div class="tooltip" [class.left]="x(hover) > 50">
+          <div class="between">
+            {{ date(now.at) }} <b>{{ value(now) }}</b>
+          </div>
+          <div class="between">
+            {{ date(prior.at) }} <b>{{ value(prior) }}</b>
+          </div>
+        </div>
+      </div>
+    }
+  </div>
+</section>
+<section class="panel split">
+  <h2>
+    {{
+      breakdown === 'plans'
+        ? 'Comercios por plan'
+        : breakdown === 'channels'
+          ? 'Canales de venta'
+          : 'Métodos de pago'
+    }}
+  </h2>
+  <div class="ring">
+    <svg viewBox="0 0 128 128" aria-hidden="true">
+      <circle cx="64" cy="64" r="54" stroke="var(--line)" />
+      @for (p of parts; track p.name; let i = $index) {
+        @if (p.pct) {
+          <circle
+            cx="64"
+            cy="64"
+            r="54"
+            pathLength="100"
+            [attr.stroke]="colors[i]"
+            [attr.stroke-dasharray]="(p.pct > 0.65 ? p.pct - 0.65 : p.pct) + ' 100'"
+            [attr.stroke-dashoffset]="-p.start"
+            (mouseenter)="slice = i"
+            (mouseleave)="slice = -1"
+            [class.fade]="slice >= 0 && slice !== i"
+          />
+        }
+      }
+    </svg>
+    <strong>{{ number(slice === -1 ? total : parts[slice].count) }}</strong>
+    <small>{{
+      slice === -1 ? (breakdown === 'plans' ? 'Activos' : 'Transacciones') : parts[slice].name
+    }}</small>
+  </div>
+  @for (p of parts; track p.name; let i = $index) {
+    <button
+      class="part"
+      [class.fade]="slice >= 0 && slice !== i"
+      (mouseenter)="slice = i"
+      (mouseleave)="slice = -1"
+      (focus)="slice = i"
+      (blur)="slice = -1"
+      (click)="slice = i"
+      [title]="money(p.amount)"
+    >
+      <span [style.background]="colors[i]"></span>{{ p.name }} <b>{{ p.pct.toFixed(1) }}%</b>
+    </button>
+  }
+</section>

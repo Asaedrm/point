@@ -1,0 +1,259 @@
+.login {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 100dvh;
+  background: var(--surface);
+  position: relative;
+}
+header {
+  position: absolute;
+  inset: 36px 3.5vw auto;
+  z-index: 1;
+}
+.brand {
+  color: white;
+}
+.brand img {
+  filter: brightness(0) invert(1);
+}
+.brand span {
+  background: #ffffff21;
+  border: 1px solid #ffffff4f;
+  color: white;
+}
+.intro {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(ellipse at 49% 44%, #5096ff, transparent 57%),
+    linear-gradient(145deg, #2e61f1 0%, #204fef 58%, #1234ba);
+  color: white;
+  text-align: center;
+  padding: 80px 0;
+}
+.intro:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.18;
+  background-image:
+    linear-gradient(30deg, transparent 49.5%, #b6ebff 50%, transparent 50.5%),
+    linear-gradient(-30deg, transparent 49.5%, #b6ebff 50%, transparent 50.5%);
+  background-size: 120px 69.28px;
+  background-position: center;
+  mask-image: linear-gradient(transparent 0%, #000 35%, #000 61%, transparent 86%);
+}
+.network {
+  width: min(100%, 88vh, 830px);
+  margin-top: -3%;
+}
+.intro h2 {
+  font-size: clamp(25px, 2.4vw, 42px);
+  letter-spacing: -0.045em;
+  font-weight: 700;
+}
+.intro p {
+  font-size: clamp(15px, 1.19vw, 19px);
+  line-height: 1.55;
+  color: #e0ebff;
+  max-width: 25em;
+  margin: 13px 24px 0;
+  text-wrap: balance;
+}
+.access {
+  display: grid;
+  place-items: center;
+  padding: 110px 36px 96px;
+  position: relative;
+}
+form {
+  width: 100%;
+  max-width: 404px;
+}
+h1 {
+  font-size: 34px;
+  font-weight: 730;
+  letter-spacing: -0.045em;
+}
+p {
+  color: var(--muted);
+  font-size: 16px;
+  margin: 8px 0 34px;
+}
+label {
+  font-weight: 600;
+  display: block;
+  margin: 22px 0 8px;
+}
+.field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px 0 15px;
+  color: var(--muted);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 3px #14255504;
+}
+.field:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--pale);
+}
+.field input {
+  width: 100%;
+  height: 48px;
+  font-size: 15px;
+  color: var(--ink);
+  outline: none;
+}
+.glyph {
+  flex: none;
+  fill: none;
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+input[type='password'] {
+  letter-spacing: 0.15em;
+}
+.keep {
+  display: flex;
+  font-weight: 470;
+  font-size: 14px;
+  color: var(--secondary);
+  margin: 19px 0 26px;
+  cursor: pointer;
+  width: max-content;
+}
+.keep input {
+  height: 16px;
+  width: 16px;
+  accent-color: var(--blue);
+  margin: 0;
+  cursor: pointer;
+}
+.enter {
+  width: 100%;
+  height: 50px;
+  font-size: 15px;
+  gap: 12px;
+  box-shadow: 0 4px 9px #2455df22;
+}
+.hint {
+  margin-top: 26px;
+  padding: 17px 20px;
+  border-radius: 12px;
+  color: var(--blue);
+  background: var(--pale);
+  border: 1px solid var(--border);
+}
+.hint strong {
+  font-weight: 650;
+}
+.details {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--secondary);
+  margin: 9px 0 0 29px;
+}
+.details div {
+  display: grid;
+  grid-template-columns: 95px 1fr;
+}
+.details b {
+  font-weight: 550;
+  color: var(--secondary);
+}
+.link {
+  margin: 10px 0 0 29px;
+  font-size: 13px;
+}
+footer {
+  position: absolute;
+  bottom: 33px;
+  color: var(--muted);
+  font-size: 13px;
+}
+footer pt-icon {
+  font-size: 16px;
+}
+.error {
+  color: var(--red);
+  font-size: 14px;
+  margin: 12px 0 0;
+}
+@media (max-width: 900px) {
+  .login {
+    grid-template-columns: 43fr 57fr;
+  }
+  .intro h2 {
+    max-width: 90%;
+    text-wrap: balance;
+  }
+  .intro p {
+    font-size: 14px;
+  }
+}
+@media (max-width: 730px) {
+  .login {
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    inset: 24px 6vw auto;
+  }
+  .intro {
+    display: none;
+  }
+  .brand {
+    color: var(--ink);
+    font-size: 24px;
+  }
+  .brand span {
+    background: var(--pale);
+    color: var(--blue);
+  }
+  .brand img {
+    filter: none;
+    width: 32px;
+  }
+  .access {
+    flex: 1;
+    padding: 108px 6vw 86px;
+  }
+  h1 {
+    font-size: 30px;
+  }
+  p {
+    font-size: 15px;
+  }
+  .field input {
+    font-size: 16px;
+  }
+  .hint {
+    padding: 16px 12px;
+  }
+  .details {
+    margin-left: 0;
+  }
+  footer {
+    font-size: 12px;
+    bottom: 24px;
+    gap: 6px;
+  }
+}
+@media (max-width: 390px) {
+  .demo {
+    display: none;
+  }
+}

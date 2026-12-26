@@ -1,5 +1,5 @@
 // Cache the deployable front end, including the PDF and QR chunks. Never cache API responses.
-const dir = 'dist/wallet/browser';
+const dir = Bun.argv.includes('--rust') ? 'dist/wallet-rust/browser' : 'dist/wallet/browser';
 const paths = Array.from(new Bun.Glob('**/*').scanSync({ cwd: dir, onlyFiles: true }))
   .filter((p) => p !== 'sw.js' && !p.endsWith('.map'))
   .map((p) => '/' + p);

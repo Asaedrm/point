@@ -49,9 +49,9 @@ class _WarrantyPageState extends State<WarrantyPage> {
       (ctx, _) => [
         Text(p['name'], style: bold(19)),
         Form(key: key, child: WarrantyFields(draft)),
-        const Text(
+        Text(
           'Solo cambia la cobertura de nuevas compras.',
-          style: _muted,
+          style: context.note,
         ),
         _gap,
         FilledButton(
@@ -75,7 +75,7 @@ class _WarrantyPageState extends State<WarrantyPage> {
       context,
       (ctx, refresh) => [
         Text('Solicitud de garantía', style: bold(21)),
-        Text("Ticket #${ticket['id']} · ${item['name']}", style: _muted),
+        Text("Ticket #${ticket['id']} · ${item['name']}", style: context.note),
         _gap,
         Text('Motivo', style: bold(16)),
         for (final choice in warrantyReasons)
@@ -84,8 +84,8 @@ class _WarrantyPageState extends State<WarrantyPage> {
             onTap: () => refresh(() => selected = choice),
             title: Text(choice),
             trailing: selected == choice
-                ? const Icon(Icons.check_circle, color: blue)
-                : const Icon(Icons.circle_outlined, color: muted),
+                ? Icon(Icons.check_circle, color: context.accent)
+                : Icon(Icons.circle_outlined, color: context.muted),
           ),
         _gap,
         FilledButton(
@@ -110,12 +110,15 @@ class _WarrantyPageState extends State<WarrantyPage> {
       context,
       (ctx, _) => [
         Text("Solicitud G${claim['id']}", style: bold(22)),
-        Text("Ticket #${claim['ticket']} · ${claim['name']}", style: _muted),
+        Text(
+          "Ticket #${claim['ticket']} · ${claim['name']}",
+          style: context.note,
+        ),
         _gap,
         Text(claim['reason'], style: bold(16)),
-        const Text(
+        Text(
           'Cerrar la solicitud deja sin cambios el inventario y los cobros.',
-          style: _muted,
+          style: context.note,
         ),
         _gap,
         FilledButton(
@@ -148,10 +151,10 @@ class _WarrantyPageState extends State<WarrantyPage> {
         style: bold(
           15,
           status == 'Vigente'
-              ? blue
+              ? context.accent
               : status == 'En revisión'
-              ? orange
-              : muted,
+              ? context.warning
+              : context.muted,
         ),
       ),
       if (item['warrantyDays'] != null) ...[
@@ -161,7 +164,7 @@ class _WarrantyPageState extends State<WarrantyPage> {
         ),
         Text('Hasta el ${warrantyDate(ticket, item)}'),
         const SizedBox(height: 6),
-        Text(item['warrantyTerms'], style: _muted),
+        Text(item['warrantyTerms'], style: context.note),
         if (pending != null) ...[
           _gap,
           Text("G${pending['id']} · ${pending['reason']}", style: bold(14)),
@@ -208,10 +211,10 @@ class _WarrantyPageState extends State<WarrantyPage> {
           ),
         ),
         _gap,
-        if (warning != null) Text(warning!, style: _warning),
-        const Text(
+        if (warning != null) Text(warning!, style: context.errorText),
+        Text(
           'Usa el QR del ticket o su folio para consultar las condiciones originales de cada producto.',
-          style: _muted,
+          style: context.note,
         ),
       ] else ...[
         Wrap(
@@ -225,7 +228,7 @@ class _WarrantyPageState extends State<WarrantyPage> {
             ),
           ],
         ),
-        Text(date(ticket['at']), style: _muted),
+        Text(date(ticket['at']), style: context.note),
         _gap,
         for (final item in rows(ticket['lines'])) coverage(ticket, item),
       ],
@@ -234,7 +237,7 @@ class _WarrantyPageState extends State<WarrantyPage> {
 
   List<Widget> claimsTab() => [
     if (db.claims.isEmpty)
-      const Text('Sin solicitudes en esta sucursal.', style: _muted),
+      Text('Sin solicitudes en esta sucursal.', style: context.note),
     for (final claim in db.claims)
       _panel([
         Wrap(
@@ -246,11 +249,14 @@ class _WarrantyPageState extends State<WarrantyPage> {
             ),
             Text(
               claim['status'],
-              style: bold(14, claim['status'] == 'Abierta' ? orange : muted),
+              style: bold(
+                14,
+                claim['status'] == 'Abierta' ? context.warning : context.muted,
+              ),
             ),
           ],
         ),
-        Text(date(claim['at']), style: _muted),
+        Text(date(claim['at']), style: context.note),
         _gap,
         Text(claim['name'], style: bold(16)),
         Text(claim['reason']),
@@ -285,15 +291,15 @@ class _WarrantyPageState extends State<WarrantyPage> {
       ),
       _gap,
       if (covered.isEmpty)
-        const Text(
+        Text(
           'Activa una garantía para que su vigencia y condiciones aparezcan en el ticket y en Point Wallet.',
-          style: _muted,
+          style: context.note,
         ),
       for (final p in covered)
         _panel([
           Text(p['name'], style: bold(17)),
-          Text(warrantyDuration(p), style: bold(15, blue)),
-          Text(p['warrantyTerms'], style: _muted),
+          Text(warrantyDuration(p), style: bold(15, context.accent)),
+          Text(p['warrantyTerms'], style: context.note),
           TextButton(
             onPressed: () => edit(p),
             child: const Text('Editar garantía'),

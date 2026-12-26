@@ -1,0 +1,6 @@
+{
+  "build": {
+    "beforeBuildCommand": "bun run build:release",
+    "frontendDist": "../dist/release/point/browser"
+  }
+}

@@ -7,12 +7,6 @@ import 'quotes_pdf.dart';
 import 'store.dart';
 import 'theme.dart';
 
-const _note = TextStyle(color: muted, fontSize: 14);
-const _alert = TextStyle(
-  color: orange,
-  fontSize: 14,
-  fontWeight: FontWeight.w600,
-);
 const _space = SizedBox(height: 14);
 
 Future<T?> _sheet<T>(BuildContext context, Widget child) =>
@@ -34,52 +28,61 @@ Future<T?> _sheet<T>(BuildContext context, Widget child) =>
       ),
     );
 
-Widget _pair(String label, String amount, {bool strong = false}) => Wrap(
-  alignment: WrapAlignment.spaceBetween,
-  spacing: 8,
-  crossAxisAlignment: WrapCrossAlignment.center,
-  children: [
-    Text(label, style: strong ? bold(18) : _note),
-    Text(amount, style: strong ? bold(21, blue) : bold(15)),
-  ],
+Widget _pair(String label, String amount, {bool strong = false}) => Builder(
+  builder: (context) => Wrap(
+    alignment: WrapAlignment.spaceBetween,
+    spacing: 8,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(label, style: strong ? bold(18) : context.note),
+      Text(amount, style: strong ? bold(21, context.accent) : bold(15)),
+    ],
+  ),
 );
 
 Widget _item(RecordMap initial, {RecordMap? current, bool comparing = false}) {
   final item = comparing ? current : initial;
   final changedPrice = item != null && initial['price'] != item['price'];
   final changedDeal = item != null && initial['promotion'] != item['promotion'];
-  return Padding(
-    padding: const EdgeInsets.symmetric(vertical: 7),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(item?['name'] ?? initial['name'], style: bold(15)),
-        if (item == null)
-          Text(
-            "Sin existencias · Se omiten ${initial['qty']} uds.",
-            style: _alert,
-          )
-        else ...[
-          _pair(
-            "${item['qty']} × ${money(item['price'])}",
-            money(item['total']),
-          ),
-          if (initial['qty'] != item['qty'])
+  return Builder(
+    builder: (context) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(item?['name'] ?? initial['name'], style: bold(15)),
+          if (item == null)
             Text(
-              "Solo hay ${item['qty']} de ${initial['qty']} uds.",
-              style: _alert,
-            ),
-          if (changedPrice)
-            Text("Antes ${money(initial['price'])} por unidad", style: _alert),
-          if (item['promotion'] != null)
-            Text(
-              item['promotion'],
-              style: changedDeal ? _alert : bold(14, blue),
+              "Sin existencias · Se omiten ${initial['qty']} uds.",
+              style: context.alertText,
             )
-          else if (changedDeal)
-            const Text('Ya no aplica la promoción.', style: _alert),
+          else ...[
+            _pair(
+              "${item['qty']} × ${money(item['price'])}",
+              money(item['total']),
+            ),
+            if (initial['qty'] != item['qty'])
+              Text(
+                "Solo hay ${item['qty']} de ${initial['qty']} uds.",
+                style: context.alertText,
+              ),
+            if (changedPrice)
+              Text(
+                "Antes ${money(initial['price'])} por unidad",
+                style: context.alertText,
+              ),
+            if (item['promotion'] != null)
+              Text(
+                item['promotion'],
+                style: changedDeal
+                    ? context.alertText
+                    : bold(14, context.accent),
+              )
+            else if (changedDeal)
+              Text('Ya no aplica la promoción.', style: context.alertText),
+          ],
         ],
-      ],
+      ),
     ),
   );
 }
@@ -127,13 +130,13 @@ Future<bool> _load(
                     : review.template
                     ? '${review.status}. Se usará como plantilla con precios de hoy.'
                     : 'Precios y existencias de hoy. El cobro se hace en Vender.',
-                style: _note,
+                style: context.note,
               ),
               if (review.changed) ...[
                 _space,
-                const Text(
+                Text(
                   'Revisa los cambios de precio, promoción o existencias.',
-                  style: _alert,
+                  style: context.alertText,
                 ),
               ],
               const Divider(height: 24),
@@ -148,16 +151,16 @@ Future<bool> _load(
               _pair('Total actual', money(total(review.current)), strong: true),
               _space,
               if (blocked != null)
-                Text(blocked, style: _alert)
+                Text(blocked, style: context.alertText)
               else ...[
                 if (review.hasActive) ...[
-                  const Text(
+                  Text(
                     'Se pausará el ticket actual para que puedas retomarlo después.',
-                    style: _alert,
+                    style: context.alertText,
                   ),
                   _space,
                 ],
-                if (error != null) Text(error!, style: _alert),
+                if (error != null) Text(error!, style: context.alertText),
                 FilledButton(
                   onPressed: () {
                     if (accepted) return;
@@ -214,7 +217,7 @@ Future<RecordMap?> createQuote(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('Nueva cotización', style: bold(22)),
-          Text(db.shop['name'], style: _note),
+          Text(db.shop['name'], style: context.note),
           const Divider(height: 22),
           for (final item in items) _item(item),
           const Divider(height: 22),
@@ -230,7 +233,7 @@ Future<RecordMap?> createQuote(
                     Text('Vigencia', style: bold(15)),
                     Text(
                       'Hasta el ${quoteDate(afterDays(days).millisecondsSinceEpoch)}',
-                      style: _note,
+                      style: context.note,
                     ),
                   ],
                 ),
@@ -250,13 +253,13 @@ Future<RecordMap?> createQuote(
             ],
           ),
           _space,
-          const Text(
+          Text(
             'Al guardar se vacía el ticket sin cobrar ni reservar productos. Puedes abrirlo en Más › Cotizaciones.',
-            style: _note,
+            style: context.note,
           ),
           if (db.wallet != null)
-            const Text('Se desvinculará la Wallet actual.', style: _alert),
-          if (error != null) Text(error!, style: _alert),
+            Text('Se desvinculará la Wallet actual.', style: context.alertText),
+          if (error != null) Text(error!, style: context.alertText),
           _space,
           FilledButton(
             onPressed: () {
@@ -337,12 +340,21 @@ Future<bool> _detail(
               Text('Cotización $id', style: bold(22)),
               Text(
                 '$status · ${doc['shop']}',
-                style: bold(15, status == 'Vencida' ? orange : blue),
+                style: bold(
+                  15,
+                  status == 'Vencida' ? context.warning : context.accent,
+                ),
               ),
-              Text("Emitida el ${date(doc['at'])}", style: _note),
-              Text("Válida hasta el ${quoteDate(doc['until'])}", style: _note),
+              Text("Emitida el ${date(doc['at'])}", style: context.note),
+              Text(
+                "Válida hasta el ${quoteDate(doc['until'])}",
+                style: context.note,
+              ),
               if (doc['loaded'] != null)
-                Text("Última carga · ${date(doc['loaded'])}", style: _note),
+                Text(
+                  "Última carga · ${date(doc['loaded'])}",
+                  style: context.note,
+                ),
               _space,
               _pair('Total cotizado', money(doc['total']), strong: true),
               if (discount > 0) _pair('Ahorro incluido', money(discount)),
@@ -358,7 +370,7 @@ Future<bool> _detail(
                 label: const Text('Imprimir'),
               ),
               if (busy) const LinearProgressIndicator(),
-              if (error != null) Text(error!, style: _alert),
+              if (error != null) Text(error!, style: context.alertText),
               TextButton.icon(
                 onPressed: busy
                     ? null
@@ -371,9 +383,9 @@ Future<bool> _detail(
                   status == 'Vigente' ? 'Pasar a venta' : 'Usar como plantilla',
                 ),
               ),
-              const Text(
+              Text(
                 'Sin reserva de inventario. Al cargar se revisarán precios, promociones y existencias.',
-                style: _note,
+                style: context.note,
               ),
               const Divider(height: 26),
               for (final item in rows(doc['lines'])) _item(item),
@@ -471,7 +483,7 @@ class _QuotesPageState extends State<QuotesPage> {
                         query.isEmpty
                             ? 'Agrega productos en Vender y toca Cotizar para preparar tu primer PDF.'
                             : 'Sin coincidencias.',
-                        style: _note,
+                        style: context.note,
                       ),
                     )
                   : ListView.separated(
@@ -497,17 +509,17 @@ class _QuotesPageState extends State<QuotesPage> {
                                 "${quoteDate(doc['at'])} · ${rows(doc['lines']).map((l) => l['name']).join(', ')}",
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: _note,
+                                style: context.note,
                               ),
                               Text(
                                 status,
                                 style: bold(
                                   14,
                                   status == 'Vencida'
-                                      ? orange
+                                      ? context.warning
                                       : status == 'Vigente'
-                                      ? blue
-                                      : muted,
+                                      ? context.accent
+                                      : context.muted,
                                 ),
                               ),
                             ],

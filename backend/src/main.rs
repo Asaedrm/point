@@ -1,0 +1,200 @@
+mod auth;
+mod catalog;
+mod commerce;
+mod db;
+mod identity;
+mod live;
+mod market;
+mod operations;
+mod sales;
+mod snapshot;
+mod terminal;
+mod wallet;
+
+use axum::{
+    Router,
+    extract::{DefaultBodyLimit, State},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use db::Database;
+use std::{
+    env,
+    net::Ipv4Addr,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
+    time::{Duration, Instant},
+};
+use subtle::ConstantTimeEq;
+use tokio::{net::TcpListener, signal, sync::Semaphore, time::timeout};
+
+async fn ready(State(db): State<Database>) -> Result<StatusCode, market::Error> {
+    if !db.write.available() {
+        return Err(market::Error::Busy);
+    }
+    db.read
+        .run(|conn| {
+            conn.prepare_cached("SELECT 1 FROM staff_sessions LIMIT 1")?
+                .exists([])?;
+            Ok(StatusCode::NO_CONTENT)
+        })
+        .await
+}
+
+#[derive(Default)]
+struct Metrics {
+    ok: AtomicU64,
+    rejected: AtomicU64,
+    failed: AtomicU64,
+    micros: AtomicU64,
+}
+
+impl Metrics {
+    fn record(&self, status: StatusCode, start: Instant) {
+        let count = if status.is_success() {
+            &self.ok
+        } else if status.is_server_error() {
+            &self.failed
+        } else {
+            &self.rejected
+        };
+        count.fetch_add(1, Relaxed);
+        self.micros
+            .fetch_add(start.elapsed().as_micros() as u64, Relaxed);
+    }
+    fn render(&self) -> String {
+        format!(
+            concat!(
+                "# TYPE point_http_requests_total counter\n",
+                "point_http_requests_total{{result=\"ok\"}} {}\n",
+                "point_http_requests_total{{result=\"rejected\"}} {}\n",
+                "point_http_requests_total{{result=\"failed\"}} {}\n",
+                "# TYPE point_http_duration_seconds_total counter\n",
+                "point_http_duration_seconds_total {}\n"
+            ),
+            self.ok.load(Relaxed),
+            self.rejected.load(Relaxed),
+            self.failed.load(Relaxed),
+            self.micros.load(Relaxed) as f64 / 1_000_000.0
+        )
+    }
+}
+
+#[derive(Clone)]
+struct Guard {
+    authorization: Arc<str>,
+    capacity: Arc<Semaphore>,
+    metrics: Arc<Metrics>,
+}
+
+async fn private_api(
+    State(guard): State<Guard>,
+    req: axum::extract::Request,
+    next: Next,
+) -> Response {
+    let start = Instant::now();
+    let authorized = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .is_some_and(|value| bool::from(value.as_bytes().ct_eq(guard.authorization.as_bytes())));
+    if !authorized || req.headers().contains_key(header::ORIGIN) {
+        guard.metrics.record(StatusCode::UNAUTHORIZED, start);
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Ok(_permit) = guard.capacity.try_acquire() else {
+        guard.metrics.record(StatusCode::SERVICE_UNAVAILABLE, start);
+        return market::Error::Busy.into_response();
+    };
+    let mut response = timeout(Duration::from_secs(4), next.run(req))
+        .await
+        .unwrap_or_else(|_| market::Error::Busy.into_response());
+    guard.metrics.record(response.status(), start);
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+fn app(db: Database, token: &str) -> Router {
+    let metrics = Arc::new(Metrics::default());
+    let guard = Guard {
+        authorization: format!("Bearer {token}").into(),
+        capacity: Arc::new(Semaphore::new(32)),
+        metrics: metrics.clone(),
+    };
+    let pos = commerce::routes()
+        .merge(snapshot::routes())
+        .merge(sales::routes())
+        .merge(operations::routes());
+    let mut api = Router::new()
+        .merge(wallet::routes())
+        .merge(identity::routes())
+        .nest("/v1/pos", auth::routes(db.clone(), pos))
+        .route("/v1/live/wait", post(live::wait))
+        .route("/v1/live/versions", post(live::versions))
+        .route("/health", get(ready))
+        .route("/metrics", get(move || async move { metrics.render() }))
+        .route("/v1/store", post(market::store))
+        .route("/v1/place", post(market::place))
+        .route("/v1/track", post(market::track));
+    if cfg!(test) || env::var("POINT_WALLET_DEMO").as_deref() == Ok("1") {
+        api = api
+            .route("/v1/publish", post(market::publish))
+            .route("/v1/orders", post(market::orders))
+            .route("/v1/order-status", post(market::update));
+    }
+    api.layer(DefaultBodyLimit::max(256 * 1024))
+        .layer(middleware::from_fn_with_state(guard, private_api))
+        .with_state(db)
+}
+
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        let mut term =
+            signal::unix::signal(signal::unix::SignalKind::terminate()).expect("SIGTERM");
+        tokio::select! {
+            _ = signal::ctrl_c() => {},
+            _ = term.recv() => {},
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = signal::ctrl_c().await;
+}
+
+#[tokio::main(worker_threads = 2)]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = env::var_os("POINT_API_DB").unwrap_or_else(|| "point.sqlite".into());
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [cmd, target] if cmd == "backup" => return db::backup(Path::new(&path), Path::new(target)),
+        [] => {}
+        _ => return Err("Uso: point-api [backup destino.sqlite]".into()),
+    }
+    let token = env::var("POINT_API_TOKEN").unwrap_or_default();
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Configura POINT_API_TOKEN con 32 bytes aleatorios en hexadecimal".into());
+    }
+    let port: u16 = env::var("POINT_API_PORT")
+        .unwrap_or_else(|_| "4300".into())
+        .parse()?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let db = Database::open(Path::new(&path))?;
+    println!("Point API · http://{}", listener.local_addr()?);
+    axum::serve(listener, app(db, &token))
+        .with_graceful_shutdown(shutdown())
+        .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod access_tests;

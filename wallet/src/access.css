@@ -1,0 +1,244 @@
+:host {
+  display: block;
+}
+.entry {
+  max-width: 976px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(370px, 454px);
+  gap: clamp(24px, 7vw, 96px);
+  align-items: center;
+  min-height: calc(100svh - 208px);
+}
+aside {
+  max-width: 410px;
+}
+aside h2 {
+  font-size: clamp(32px, 4vw, 47px);
+  line-height: 1.09;
+  letter-spacing: -0.05em;
+}
+aside p {
+  font-size: 17px;
+  margin-top: 15px;
+  max-width: 365px;
+  line-height: 1.55;
+}
+.illustration {
+  position: relative;
+  width: 275px;
+  height: 228px;
+  margin: 0 0 32px 6px;
+}
+.card,
+.slip {
+  position: absolute;
+  border-radius: 17px;
+  box-shadow: 0 14px 23px -10px #122e8052;
+}
+.card {
+  left: 0;
+  bottom: 0;
+  transform: rotate(-7deg);
+  background: linear-gradient(120deg, #102f8c, #2353e6 60%, #4d84fc);
+  width: 216px;
+  height: 131px;
+  overflow: hidden;
+  color: white;
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  padding: 20px;
+}
+.card span {
+  align-self: start;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 19px;
+  font-weight: 750;
+  letter-spacing: -0.035em;
+}
+.card > wi {
+  font-size: 38px;
+  padding: 4px;
+  border-radius: 7px;
+  box-sizing: content-box;
+  background: white;
+  color: #152039;
+}
+.card svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: #b3f7ff59;
+  stroke-width: 1.1;
+  z-index: -1;
+}
+.slip {
+  width: 162px;
+  height: 188px;
+  transform: rotate(13deg);
+  background: white;
+  border: 1px solid #d8e2f5;
+  right: 13px;
+  top: 7px;
+  padding: 22px;
+  color: #193579;
+}
+.slip > wi {
+  font-size: 29px;
+}
+.print {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.print i {
+  background: #d8e2f5;
+  border-radius: 5px;
+  height: 6px;
+}
+.print i:nth-child(2) {
+  width: 69%;
+}
+.print i:last-child {
+  width: 77%;
+}
+.stamp {
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  background: #def6e9;
+  color: #087853;
+  position: absolute;
+  right: 22px;
+  top: 20px;
+}
+.access.paper {
+  padding: clamp(24px, 3.5vw, 40px);
+  box-shadow: 0 13px 36px -25px #122e8033;
+  overflow-wrap: anywhere;
+}
+.access h1 {
+  font-size: 31px;
+}
+.access p {
+  margin-top: 9px;
+}
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+form label {
+  margin-top: 18px;
+  font-size: 14px;
+}
+form input {
+  font-size: 16px;
+  min-height: 47px;
+}
+form input[readonly] {
+  background: var(--subtle);
+}
+.pair,
+.providers {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+}
+.pair > *,
+.providers > * {
+  flex: 1;
+  min-width: 0;
+}
+.access [role='alert'] {
+  color: var(--red);
+  background: var(--danger-bg);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  margin-top: 14px;
+}
+.back {
+  margin-bottom: 12px;
+}
+.resend,
+.forgot {
+  margin-top: 12px;
+}
+.separator {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  color: var(--grey);
+  font-size: 13px;
+  margin: 18px 0 0;
+}
+.separator:before,
+.separator:after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.alternative {
+  min-height: 46px;
+  width: 100%;
+  border: 1px solid var(--border);
+  font-weight: 640;
+  border-radius: 12px;
+  margin-top: 12px;
+}
+.alternative:hover {
+  background: var(--hover);
+}
+form small {
+  margin-top: 14px;
+  text-align: center;
+}
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+  margin-top: 22px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--grey);
+}
+.explore {
+  font-size: 13px;
+  margin: 14px auto 0;
+  display: flex;
+  min-height: 26px;
+  color: var(--grey);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 800px) {
+  .entry {
+    display: block;
+    max-width: 440px;
+  }
+  aside {
+    display: none;
+  }
+  .access.paper {
+    padding: clamp(20px, 6vw, 32px);
+  }
+  .access h1 {
+    font-size: 28px;
+  }
+}
+@media (max-width: 360px) {
+  .pair {
+    display: block;
+  }
+}

@@ -1,0 +1,46 @@
+<main>
+  <header class="between">
+    <div class="brand"><img src="point.svg" alt="" />Point <span>Admin</span></div>
+    <div class="row"><point-theme />@if(data){<button (click)="leave()">Salir</button>}</div>
+  </header>
+  @if(data; as d){
+    <section class="between">
+      <div><h1>Mis sucursales</h1><p>Ventas netas en MXN · Actualizado a las {{updated}}</p></div>
+      <button class="refresh" (click)="refresh()" [disabled]="busy">Actualizar</button>
+    </section>
+    @if(error){<p role="alert">{{error}}</p>}
+    <div class="metrics">
+      <article>Ventas de hoy<strong>{{money(d.total)}}</strong></article>
+      <article>Esta semana<strong>{{money(d.week)}}</strong></article>
+      <article>Este mes<strong>{{money(d.month)}}</strong></article>
+      <article>Tickets de hoy<strong>{{number(d.count)}}</strong></article>
+      <article>Cajas abiertas<strong>{{number(d.open)}}</strong></article>
+    </div>
+    <section class="stores">
+      @for(b of d.branches; track b.id){
+        <article>
+          <h2>{{b.name}}</h2>
+          <strong>{{money(b.total)}}</strong>
+          <p>{{number(b.count)}} tickets hoy · {{number(b.open)}} cajas abiertas</p>
+          <dl>
+            <dt>Stock bajo</dt><dd>{{number(b.low)}}</dd>
+            <dt>Lotes vencidos</dt><dd>{{number(b.expired)}}</dd>
+            <dt>Por vencer en 7 días</dt><dd>{{number(b.expiring)}}</dd>
+            <dt>Compras pendientes</dt><dd>{{number(b.pending)}}</dd>
+            <dt>Apartados con plazo cumplido</dt><dd>{{number(b.due)}}</dd>
+          </dl>
+        </article>
+      }
+    </section>
+  } @else {
+    <form (ngSubmit)="refresh(true)" ngNativeValidate>
+      <h1>Acceso de propietario</h1>
+      <p>Consulta las ventas y el inventario de tu negocio.</p>
+      <label>Negocio<input required name="tenant" [(ngModel)]="tenant" autocomplete="organization" /></label>
+      <label>Usuario<input required name="login" [(ngModel)]="login" autocomplete="username" /></label>
+      <label>Contraseña<input required name="password" type="password" [(ngModel)]="password" autocomplete="current-password" /></label>
+      @if(error){<p role="alert">{{error}}</p>}
+      <button [disabled]="busy">{{busy?'Conectando…':'Entrar al panel'}}</button>
+    </form>
+  }
+</main>

@@ -1,0 +1,308 @@
+@if (!signedIn) {
+  <admin-login (enter)="login($event)" />
+} @else {
+  <div class="shell" [class.compact]="compact" [class.open]="drawer">
+    @if (drawer) {
+      <button class="scrim" (click)="closeDrawer()" aria-label="Cerrar navegación"></button>
+    }
+    <aside>
+      <a class="brand" href="#resumen" (click)="closeDrawer()"
+        ><img src="point.svg" alt="" /><span class="name">Point</span><span>Admin</span></a
+      >
+      <nav aria-label="Administración">
+        @for (item of pages; track item.id) {
+          @if (item.section) {
+            <div class="group">{{ item.section }}</div>
+          }
+          <a
+            [href]="'#' + item.id"
+            [attr.aria-current]="page === item ? 'page' : null"
+            (click)="closeDrawer()"
+            [title]="item.label"
+            [attr.aria-label]="item.label"
+          >
+            <pt-icon [name]="item.icon" /><span>{{ item.label }}</span>
+            @if (item.id === 'alertas' && alerts.length) {
+              <small>{{ alerts.length }}</small>
+            }
+          </a>
+        }
+      </nav>
+      <div class="account row">
+        <div class="avatar">AM</div>
+        <div>Alex Medina<small>Superadmin</small></div>
+        <button class="icon-btn" (click)="logout()" aria-label="Cerrar sesión" title="Cerrar sesión">
+          <svg
+            viewBox="0 0 24 24"
+            width="19"
+            height="19"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5" />
+          </svg>
+        </button>
+      </div>
+    </aside>
+    <div class="workspace" [inert]="drawer">
+      <header class="between">
+        <div class="row">
+          <button
+            class="icon-btn collapse"
+            aria-label="Alternar barra lateral"
+            (click)="compact = !compact"
+          >
+            <pt-icon name="panel-left" />
+          </button>
+          <button class="icon-btn mobile" aria-label="Abrir menú" (click)="drawer = true">
+            <pt-icon name="menu" />
+          </button>
+          <a class="mobile brand" href="#resumen"><img src="point.svg" alt="" />Point</a>
+          <button class="search" (click)="openSearch()" aria-label="Buscar">
+            <pt-icon name="search" /><span>Buscar en Point</span><kbd>{{ shortcut }}</kbd>
+          </button>
+        </div>
+        <div class="row info">
+          <a class="row health" href="#sistema"><i></i>Sistema operativo</a>
+          <point-theme />
+          <a
+            class="icon-btn bell"
+            href="#alertas"
+            [attr.aria-label]="alerts.length + ' alertas pendientes'"
+            ><pt-icon name="bell" />
+            @if (alerts.length) {
+              <i></i>
+            }
+          </a>
+          <div class="demo">Modo demo</div>
+        </div>
+      </header>
+      <main>
+        @let id = page.id;
+        @if (id === 'sistema' || id === 'alertas' || id === 'auditoria') {
+          <h1>{{ title }}</h1>
+          <admin-system
+            [page]="id"
+            [alerts]="alerts"
+            (alertsChange)="reviewed($event)"
+            [events]="events"
+          />
+        } @else {
+          <div class="between heading">
+            <div>
+              <h1>{{ title }}</h1>
+              <p>{{ id === 'inventario' ? 'Existencias actuales' : period }} · MXN</p>
+            </div>
+            <div class="filters row">
+              <label class="pick">
+                <pt-icon name="store" /><span>{{ names.get(merchantId) || 'Todos los comercios' }}</span
+                ><pt-icon name="chevron-down" />
+                <select aria-label="Comercio" [(ngModel)]="merchantId" (ngModelChange)="refresh()">
+                  <option value="">Todos los comercios</option>
+                  @for (m of merchants; track m.id) {
+                    <option [value]="m.id">{{ m.name }}</option>
+                  }
+                </select>
+              </label>
+              @if (id !== 'inventario') {
+                <label class="pick">
+                  <pt-icon name="calendar-days" /><span>Últimos {{ days }} días</span
+                  ><pt-icon name="chevron-down" />
+                  <select aria-label="Periodo" [ngModel]="days" (ngModelChange)="setDays($event)">
+                    @for (d of [7, 30, 90]; track d) {
+                      <option [value]="d">Últimos {{ d }} días</option>
+                    }
+                  </select>
+                </label>
+              }
+              <button class="btn primary" aria-label="Exportar" title="Exportar CSV" (click)="export()">
+                <pt-icon name="download" /><span>Exportar</span>
+              </button>
+            </div>
+          </div>
+          <admin-analytics
+            [page]="id"
+            [data]="data"
+            [merchantId]="merchantId"
+            (inspect)="inspect($event)"
+          />
+        }
+      </main>
+    </div>
+  </div>
+  <dialog
+    #searchDialog
+    aria-label="Buscar en Point"
+    (click)="$event.target === searchDialog ? searchDialog.close() : null"
+  >
+    <div class="dialog-body">
+      <div class="row searchbox">
+        <pt-icon name="search" /><input
+          type="search"
+          placeholder="Buscar sección, comercio o ciudad"
+          autofocus
+          [(ngModel)]="search"
+          aria-label="Buscar sección o comercio"
+        />
+        <button class="icon-btn" (click)="searchDialog.close()" aria-label="Cerrar">
+          <pt-icon name="x" />
+        </button>
+      </div>
+      @let result = matches;
+      @if (result.pages.length) {
+        <div class="group">Secciones</div>
+      }
+      @for (p of result.pages; track p.id) {
+        <a class="result" [href]="'#' + p.id" (click)="searchDialog.close()"
+          ><pt-icon [name]="p.icon" />{{ p.label }}</a
+        >
+      }
+      @if (result.merchants.length) {
+        <div class="group">Comercios</div>
+      }
+      @for (m of result.merchants; track m.id) {
+        <button class="result" (click)="inspect({ store: m })">
+          <pt-icon name="store" />{{ m.name }} <small>{{ m.city }}</small>
+        </button>
+      }
+      @if (!result.pages.length && !result.merchants.length) {
+        <p>Sin resultados para esta búsqueda.</p>
+      }
+    </div>
+  </dialog>
+  <dialog #detail aria-label="Detalle" (click)="$event.target === detail ? detail.close() : null">
+    <div class="dialog-body">
+      <button class="icon-btn close" aria-label="Cerrar" (click)="detail.close()">
+        <pt-icon name="x" />
+      </button>
+      @if (info && 'store' in info) {
+        @let m = info.store;
+        @let paused = suspended.has(m.id);
+        <div class="row dialog-title">
+          <span class="avatar">{{ initials(m.name) }}</span>
+          <div>
+            <h2>{{ m.name }}</h2>
+            <small>{{ m.id }} · {{ m.city }}</small>
+          </div>
+        </div>
+        <div class="between">
+          Estado<span class="status" [class.negative]="paused">{{
+            paused ? 'Suspendido' : 'Activo'
+          }}</span>
+        </div>
+        <div class="between">
+          Titular<b>{{ m.owner }}</b>
+        </div>
+        <div class="between">
+          Giro<b>{{ m.category }}</b>
+        </div>
+        <div class="between">
+          Plan {{ m.plan }}<b>{{ money(m.fee) }} / mes</b>
+        </div>
+        <h3>Sucursales · {{ period }}</h3>
+        @for (b of branches; track b) {
+          <details>
+            <summary class="between">
+              <span>
+                <b>{{ b.name }}</b>
+                <small
+                  >{{ b.tills.length }} {{ b.tills.length === 1 ? 'caja' : 'cajas' }} ·
+                  {{ number(b.count) }} ventas</small
+                >
+              </span>
+              <b>{{ money(b.volume) }}</b>
+              <pt-icon name="chevron-down" />
+            </summary>
+            @for (t of b.tills; track t.name) {
+              <div class="between till">
+                <span>{{ t.name }} · {{ number(t.count) }} ventas</span>
+                <b>{{ money(t.volume) }}</b>
+              </div>
+            }
+          </details>
+        }
+        @if (confirming) {
+          <p>
+            {{
+              paused
+                ? 'Al reactivar este comercio se sumará su cuota a los ingresos mensuales.'
+                : 'Al suspender este comercio se excluirá su cuota de los ingresos mensuales.'
+            }}
+            El historial se conservará en la demo.
+          </p>
+          <div class="actions row">
+            <button class="btn" (click)="confirming = false">Cancelar</button>
+            <button class="btn primary" [class.danger]="!paused" (click)="toggleMerchant(m)">
+              {{ paused ? 'Confirmar reactivación' : 'Confirmar suspensión' }}
+            </button>
+          </div>
+        } @else {
+          <div class="actions row">
+            <button class="btn" [class.red]="!paused" (click)="confirming = true">
+              {{ paused ? 'Reactivar comercio' : 'Suspender comercio' }}
+            </button>
+            <button class="btn primary" (click)="seeSales(m.id)">
+              Ver ventas <pt-icon name="arrow-right" />
+            </button>
+          </div>
+        }
+      } @else if (info && 'sale' in info) {
+        @let s = info.sale;
+        <div class="dialog-title">
+          <h2>Ticket {{ s.id }}</h2>
+          <small>{{ stamp(s.at) }}</small>
+        </div>
+        <div class="between">
+          Comercio<b>{{ names.get(s.merchantId) }}</b>
+        </div>
+        <div class="between">
+          Sucursal<b>{{ s.branch }} · {{ s.till }}</b>
+        </div>
+        <div class="between">
+          Canal<b>{{ s.channel }}</b>
+        </div>
+        @if (s.orderId) {
+          <div class="between">
+            Pedido<b>{{ s.orderId }}</b>
+          </div>
+        }
+        @if (s.walletId) {
+          <div class="between">
+            Point Wallet<b>{{ s.walletId }}</b>
+          </div>
+        }
+        <div class="between">
+          Método de pago<b>{{ s.method }}</b>
+        </div>
+        <div class="between">
+          Estado<span class="status" [class.negative]="s.status === 'Devuelta'">{{ s.status }}</span>
+        </div>
+        <div class="between">
+          Importe del ticket<b>{{ money(s.total) }}</b>
+        </div>
+      } @else if (info && 'wallet' in info) {
+        @let w = info.wallet;
+        <div class="dialog-title">
+          <h2>Wallet {{ w.id }}</h2>
+          <small>{{ period }}</small>
+        </div>
+        <div class="between">
+          Compras<b>{{ money(w.amount) }}</b>
+        </div>
+        <h3>Tickets en Wallet</h3>
+        @for (t of w.tickets; track t.id) {
+          <button class="between wallet" (click)="inspect({ sale: t })">
+            <div>
+              <b>{{ names.get(t.merchantId) }}</b><small>{{ t.id }} · {{ stamp(t.at) }}</small>
+            </div>
+            {{ money(t.total) }}<pt-icon name="chevron-right" />
+          </button>
+        }
+      }
+    </div>
+  </dialog>
+}

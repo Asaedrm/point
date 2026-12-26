@@ -16,6 +16,8 @@ class CountLine {
   int get delta => quantity - original;
   bool get stale =>
       product == null ||
+      entry['stale'] == true ||
+      entry['version'] != product!['version'] ||
       product!['stock'] != original ||
       product!['code'] != entry['code'];
   String? get issue {
@@ -76,6 +78,19 @@ extension Stocktake on Store {
       for (final key in ['id', 'stock', 'name', 'code']) key: product[key],
       'qty': qty,
     };
+    if (pos != null) {
+      entry['version'] = product['version'];
+      send('counts', {
+        'action': 'save',
+        'lines': [
+          <String, dynamic>{
+            'id': product['id'],
+            'qty': qty,
+            'version': product['version'],
+          },
+        ],
+      });
+    }
     list.insert(0, entry);
     if (last != null && last.stale) {
       logAction('Producto recontado', "${product['name']} · $qty uds.");
@@ -88,13 +103,18 @@ extension Stocktake on Store {
     if (stocktake == null) return;
     final list = rows(stocktake!['lines']);
     list.removeWhere((e) => e['id'] == id);
-    if (list.isEmpty) discardCount();
+    if (list.isEmpty) {
+      discardCount();
+    } else {
+      send('counts', {'action': 'remove', 'id': id});
+    }
   }
 
   void discardCount() {
     requireManagement();
     final draft = stocktake;
     if (draft == null) return;
+    send('counts', {'action': 'discard'});
     shop.remove('stocktake');
     logAction('Conteo descartado', "C${draft['id']} · Sin ajustes");
   }
@@ -117,6 +137,7 @@ extension Stocktake on Store {
     }
     final summary =
         'C$id · ${lines.length} productos · ${changes.length} ajustes';
+    send('counts', {'action': 'apply'});
     logAction('Conteo confirmado', summary);
     shop['lastStocktake'] = {
       'at': DateTime.now().millisecondsSinceEpoch,

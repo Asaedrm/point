@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'store.dart';
+import 'theme.dart';
 
 // One selection UI for the local ticket and a snapshot from a linked till.
 Future<Map<int, int>?> pickItems(BuildContext context, List<RecordMap> lines) {
@@ -85,7 +86,9 @@ Future<Map<int, int>?> pickItems(BuildContext context, List<RecordMap> lines) {
                           n = picked[id] ?? 0;
                       void toggle() => choose(id, n > 0 ? 0 : qty);
                       return Material(
-                        color: n > 0 ? const Color(0xfffff3ef) : Colors.white,
+                        color: n > 0
+                            ? context.scheme.errorContainer
+                            : context.surface,
                         child: InkWell(
                           onTap: toggle,
                           child: Padding(
@@ -156,7 +159,8 @@ Future<Map<int, int>?> pickItems(BuildContext context, List<RecordMap> lines) {
                           ? null
                           : () => Navigator.pop(ctx, picked),
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xffb13327),
+                        backgroundColor: context.scheme.error,
+                        foregroundColor: context.scheme.onError,
                       ),
                       child: Text(
                         units == 0

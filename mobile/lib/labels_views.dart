@@ -205,8 +205,8 @@ class _LabelsState extends State<LabelsPage> {
                             Text(p['name'], style: bold(15)),
                             Text(
                               "${p['code']} · ${money(p['price'])}",
-                              style: const TextStyle(
-                                color: muted,
+                              style: TextStyle(
+                                color: context.muted,
                                 fontSize: 13,
                               ),
                             ),
@@ -233,9 +233,7 @@ class _LabelsState extends State<LabelsPage> {
                                 'Usa de 1 a 40 caracteres ASCII imprimibles.',
                               );
                         return Container(
-                          color: count > 0
-                              ? const Color(0xffeef3ff)
-                              : Colors.white,
+                          color: count > 0 ? context.pale : context.surface,
                           padding: const EdgeInsets.fromLTRB(16, 12, 6, 12),
                           child:
                               MediaQuery.sizeOf(context).width < 370 ||
@@ -265,7 +263,7 @@ class _LabelsState extends State<LabelsPage> {
                     Text(
                       'A4 · ${wide ? 190 : 95} × 34 mm · Imprime al 100 %',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(color: muted, fontSize: 13),
+                      style: TextStyle(color: context.muted, fontSize: 13),
                     ),
                     const SizedBox(height: 8),
                     FilledButton.icon(

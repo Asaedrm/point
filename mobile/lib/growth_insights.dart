@@ -75,6 +75,11 @@ class _ForecastState extends State<_ForecastPage> {
   Future<void> review() async {
     final items = draft;
     if (items.isEmpty || submitted) return;
+    if (db.suppliers.isEmpty) {
+      final added = await _newSupplier(context, db, widget.save);
+      if (!mounted || added == null) return;
+      supplier = added;
+    }
     final confirmed = await _sheet<bool>(
       context,
       (ctx) => [
@@ -99,9 +104,9 @@ class _ForecastState extends State<_ForecastPage> {
         const Divider(height: 24),
         _item('Total estimado', money(total(items))),
         _gap,
-        const Text(
+        Text(
           'Se guardará como pedido pendiente en Compras. El stock cambia al recibirlo.',
-          style: _subtle,
+          style: context.note,
         ),
         _gap,
         FilledButton(
@@ -193,9 +198,9 @@ class _ForecastState extends State<_ForecastPage> {
                             style: bold(15),
                           ),
                           const SizedBox(height: 8),
-                          const Text(
+                          Text(
                             'Se proyectan las ventas netas de 14 días y se descuentan las existencias vigentes y las compras pendientes.',
-                            style: _subtle,
+                            style: context.note,
                           ),
                         ]),
                         Wrap(
@@ -226,9 +231,9 @@ class _ForecastState extends State<_ForecastPage> {
                           ],
                         ),
                         if (visible.isEmpty)
-                          const Text(
+                          Text(
                             'La cobertura prevista está completa. Revisa los pedidos en Compras.',
-                            style: _subtle,
+                            style: context.note,
                           ),
                       ],
                     );
@@ -241,7 +246,7 @@ class _ForecastState extends State<_ForecastPage> {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Material(
-                      color: Colors.white,
+                      color: context.surface,
                       clipBehavior: Clip.antiAlias,
                       borderRadius: BorderRadius.circular(16),
                       child: InkWell(
@@ -276,7 +281,7 @@ class _ForecastState extends State<_ForecastPage> {
                               _item('Demanda prevista', '${f.demand} uds.'),
                               LinearProgressIndicator(
                                 value: coverage,
-                                backgroundColor: const Color(0xffe3ecff),
+                                backgroundColor: context.pale,
                                 minHeight: 6,
                                 borderRadius: BorderRadius.circular(5),
                                 semanticsLabel: 'Cobertura sin nuevas compras',
@@ -284,12 +289,12 @@ class _ForecastState extends State<_ForecastPage> {
                               const SizedBox(height: 8),
                               Text(
                                 '${f.stock} disponibles · ${f.pending} en camino',
-                                style: _subtle,
+                                style: context.note,
                               ),
                               _item(
                                 qty > 0 ? 'Pedir $qty uds.' : 'Omitido',
                                 money(qty * f.product['cost']),
-                                color: qty > 0 ? blue : muted,
+                                color: qty > 0 ? context.accent : context.muted,
                               ),
                             ],
                           ),
@@ -398,9 +403,9 @@ class _AdvisorState extends State<_AdvisorPage> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
             Text(db.shop['name'], style: bold(21)),
-            const Text(
+            Text(
               'IA simulada · Cálculos locales con datos de esta sucursal.',
-              style: _subtle,
+              style: context.note,
             ),
             _gap,
             TextField(
@@ -412,14 +417,14 @@ class _AdvisorState extends State<_AdvisorPage> {
                 suffixIcon: IconButton(
                   onPressed: () => ask(question.text),
                   tooltip: 'Consultar',
-                  icon: const Icon(Icons.arrow_forward, color: blue),
+                  icon: Icon(Icons.arrow_forward, color: context.accent),
                 ),
               ),
               onSubmitted: ask,
             ),
             if (result != null) ...[
               _panel([
-                Text(request, style: _subtle),
+                Text(request, style: context.note),
                 const SizedBox(height: 8),
                 Semantics(
                   liveRegion: true,
@@ -441,7 +446,7 @@ class _AdvisorState extends State<_AdvisorPage> {
             for (final q in samples)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text(q, style: bold(15, blue)),
+                title: Text(q, style: bold(15, context.accent)),
                 trailing: const Icon(Icons.chevron_right, size: 18),
                 onTap: () => ask(q),
               ),

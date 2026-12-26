@@ -8,12 +8,18 @@ const products = require('../mobile/assets/catalog.json');
 
 (async () => {
   const folder = fs.mkdtempSync(require('node:os').tmpdir() + '/point-test-');
-  const port = String(16000 + (process.pid % 15000));
+  const rust = process.env.POINT_RUST_E2E === '1';
+  const origin = rust ? 'http://localhost:4301/?demo=1' : 'http://localhost:4200/';
+  const number = rust ? String(require('node:crypto').randomInt(10000000, 99999999)) : '67893213';
+  const phone = '55 ' + number.slice(0, 4) + ' ' + number.slice(4);
+  const port = rust ? '4303' : String(16000 + (process.pid % 15000));
   const url = 'http://127.0.0.1:' + port + '/';
-  const server = spawn('bun', ['scripts/wallet-demo.ts'], {
-    env: { ...process.env, POINT_WALLET_PORT: port, POINT_WALLET_FILE: folder + '/data.json' },
-    stdio: 'inherit',
-  });
+  const server = rust
+    ? undefined
+    : spawn('bun', ['scripts/wallet-demo.ts'], {
+        env: { ...process.env, POINT_WALLET_PORT: port, POINT_WALLET_FILE: folder + '/data.json' },
+        stdio: 'inherit',
+      });
   const browser = await chromium.launch({ channel: 'chrome' });
   const errors = [];
   const open = async (width = 1280) => {
@@ -53,8 +59,9 @@ const products = require('../mobile/assets/catalog.json');
     other = await open(320);
   let offline = false;
   try {
-    await pos.route('http://127.0.0.1:4203/mock/**', async (route) => {
+    await pos.route('http://127.0.0.1:' + (rust ? port : '4203') + '/mock/**', async (route) => {
       if (offline && route.request().url().endsWith('deliver')) return route.abort();
+      if (rust) return route.continue();
       const response = await route.fetch({
         url: route
           .request()
@@ -63,7 +70,7 @@ const products = require('../mobile/assets/catalog.json');
       });
       return route.fulfill({ response });
     });
-    await pos.goto('http://localhost:4200/#vender');
+    await pos.goto(origin + '#vender');
     await pos.locator('.cart .wallet-action').waitFor();
     await shot(pos, 'wallet-pos');
     await pos.locator('.cart .wallet-action').click();
@@ -71,7 +78,7 @@ const products = require('../mobile/assets/catalog.json');
     const signup = await qr(pos.locator('.signup img'));
     assert.ok(signup.endsWith(':' + port + '/#registro'));
     await buyer.goto(url + '#registro');
-    await register(buyer, '55 6789 3213');
+    await register(buyer, phone);
     await buyer.locator('[name=name]').fill('Nora Prueba');
     await btn(buyer, 'Crear mi cuenta');
     const personal = await qr(buyer.locator('.pass img'));
@@ -95,7 +102,10 @@ const products = require('../mobile/assets/catalog.json');
     assert.ok(original.wallet.token);
     assert.deepEqual(Object.keys(original.wallet), ['token']);
     assert.ok(!('clients' in (await state(pos))));
-    assert.doesNotMatch(JSON.stringify(await state(pos)), /Nora Prueba|5567893213|PW1[A-F0-9]{20}/);
+    assert.doesNotMatch(
+      JSON.stringify(await state(pos)),
+      new RegExp('Nora Prueba|55' + number + '|PW1[A-F0-9]{20}'),
+    );
     await buyer.locator('.ticket-row').first().waitFor();
     await buyer.locator('.ticket-row').first().click();
     assert.equal(await qr(buyer.locator('.return-qr')), original.ref);
@@ -135,7 +145,7 @@ const products = require('../mobile/assets/catalog.json');
     await pos.getByText(/Se enviará el ticket/).waitFor();
     await pos.locator('.buyer').getByText('Quitar').click();
     await pos.getByRole('button', { name: /Asignar por celular/ }).click();
-    await pos.locator('[name=buyerPhone]').fill('+52 55 6789 3213');
+    await pos.locator('[name=buyerPhone]').fill('+52 ' + phone);
     await pos.getByText(/Se enviará el ticket/).waitFor();
     offline = true;
     await pay(pos);
@@ -147,14 +157,14 @@ const products = require('../mobile/assets/catalog.json');
     await btn(pos, 'Listo');
     const second = await sale(pos, 1);
     assert.notEqual(second.wallet.token, original.wallet.token);
-    assert.doesNotMatch(JSON.stringify(await state(pos)), /Nora Prueba|5567893213/);
+    assert.doesNotMatch(JSON.stringify(await state(pos)), new RegExp('Nora Prueba|55' + number));
     await scan(pos, products[2].code);
     await pos.keyboard.press('F4');
     await pay(pos);
     await btn(pos, 'Listo');
     assert.equal((await sale(pos, 1)).wallet, undefined);
     await other.goto(url + '#registro');
-    await other.locator('[name=phone]').fill('5567893213');
+    await other.locator('[name=phone]').fill('55' + number);
     await btn(other, 'Continuar');
     await other.locator('[name=pin]').fill('123456');
     await btn(other, 'Verificar');
@@ -171,7 +181,7 @@ const products = require('../mobile/assets/catalog.json');
     await btn(other, 'Cuenta');
     await btn(other, 'Cerrar sesión');
     await btn(other, 'Crear cuenta o ingresar');
-    await register(other, '5567893277');
+    await register(other, rust ? '56' + number : '5567893277');
     await other.locator('[name=name]').fill('Beto Demo');
     await btn(other, 'Crear mi cuenta');
     await other.locator('.pass img').waitFor();
@@ -184,14 +194,14 @@ const products = require('../mobile/assets/catalog.json');
     await buyer.locator('.offline').waitFor();
     assert.equal(await buyer.locator('.ticket-row').count(), 3);
     await buyer.context().setOffline(false);
-    await pos.goto('http://localhost:4200/#promociones');
+    await pos.goto(origin + '#promociones');
     await btn(pos, 'Nueva promoción');
     await pos.locator('dialog[open] [name=promo]').fill('Par de refrescos');
     await pos.locator('dialog[open] [name=product]').selectOption({ label: products[0].name });
     await pos.locator('dialog[open] [name=percent]').fill('25');
     await pos.locator('dialog[open] [name=min]').fill('2');
     await btn(pos, 'Guardar promoción');
-    await pos.goto('http://localhost:4200/#vender');
+    await pos.goto(origin + '#vender');
     await scan(pos, products[0].code);
     await scan(pos, products[0].code);
     await scan(pos, personal);
@@ -227,7 +237,7 @@ const products = require('../mobile/assets/catalog.json');
     throw e;
   } finally {
     await browser.close();
-    server.kill();
+    server?.kill();
     fs.rmSync(folder, { recursive: true, force: true });
   }
 })();

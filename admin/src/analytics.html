@@ -1,0 +1,221 @@
+@if (page === 'resumen') {
+  <admin-stats [data]="data" />
+  <admin-charts [data]="data" />
+  <div class="summary">
+    <section class="panel">
+      <div class="heading between">
+        <h2>Comercios con más ventas</h2>
+        <a href="#comercios" class="link row">Ver todos <pt-icon name="arrow-right" /></a>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Comercio</th>
+              <th>Transacciones</th>
+              <th>Ventas</th>
+              <th>Variación</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (item of top; track item.store.id; let i = $index) {
+              @let m = item.store;
+              <tr (click)="inspect.emit({ store: m })" class="action">
+                <td>
+                  <button>
+                    <span class="avatar" [attr.data-color]="i">{{ initials(m.name) }}</span
+                    ><span
+                      >{{ m.name
+                      }}<small class="count">{{ number(m.current.transactions) }} ventas</small></span
+                    >
+                  </button>
+                </td>
+                <td>{{ number(m.current.transactions) }}</td>
+                <td>
+                  <b>{{ whole(m.current.volume) }}</b>
+                </td>
+                <td>
+                  <span class="delta" [class.negative]="item.delta !== null && item.delta < 0">{{
+                    item.delta === null ? 'Nuevo' : (item.delta > 0 ? '+' : '') + item.delta + '%'
+                  }}</span>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel activity">
+      <div class="between heading">
+        <h2>Actividad reciente</h2>
+        <a href="#ventas" class="row link">Ver ventas <pt-icon name="arrow-right" /></a>
+      </div>
+      @for (sale of data.current.sales.slice(0, 5); track sale.id) {
+        @let refund = sale.status === 'Devuelta';
+        <button class="feed" (click)="inspect.emit({ sale })">
+          <span class="avatar" [attr.data-color]="refund ? 4 : sale.orderId ? 3 : sale.walletId ? 2 : 0"
+            ><pt-icon
+              [name]="
+                refund
+                  ? 'undo-2'
+                  : sale.orderId
+                    ? 'shopping-bag'
+                    : sale.walletId
+                      ? 'wallet'
+                      : 'receipt-text'
+              "
+          /></span>
+          <span
+            >{{ names.get(sale.merchantId)
+            }}<small>{{
+              refund
+                ? 'Devolución'
+                : sale.orderId
+                  ? 'Pedido'
+                  : sale.walletId
+                    ? 'Ticket Wallet'
+                    : 'Venta en caja'
+            }}</small></span
+          >
+          <span
+            >{{ money(sale.total) }}<small>{{ stamp(sale.at) }}</small></span
+          >
+        </button>
+      } @empty {
+        <p class="empty">Sin actividad durante este periodo.</p>
+      }
+    </section>
+  </div>
+} @else {
+  @if (page === 'ventas') {
+    <admin-stats [data]="data" [keys]="['volume', 'transactions', 'ticket', 'refunded']" />
+    <admin-charts
+      [data]="data"
+      breakdown="channels"
+      [metrics]="['volume', 'transactions', 'orders']"
+      title="Evolución diaria"
+    />
+  } @else if (page === 'crecimiento') {
+    <admin-stats [data]="data" [keys]="['mrr', 'active', 'wallets', 'orders']" />
+    <admin-charts
+      [data]="data"
+      [metrics]="['mrr', 'active', 'wallets', 'orders']"
+      breakdown="plans"
+      title="Evolución diaria"
+    />
+  } @else if (page === 'suscripciones') {
+    <admin-stats [data]="data" [keys]="['mrr', 'active', 'newMerchants']" />
+    <p class="note">
+      El ingreso mensual recurrente se calcula con las cuotas de los comercios activos al cierre del
+      periodo.
+    </p>
+  } @else {
+    <div class="figures">
+      @for (stat of highlights[page]; track stat[0]) {
+        <article class="panel">
+          <span>{{ stat[0] }}</span
+          ><strong>{{ stat[1] }}</strong>
+        </article>
+      }
+    </div>
+  }
+  <section class="panel catalogue">
+    <div class="between heading">
+      <h2>{{ list.title }}</h2>
+      <div class="row tools">
+        <label class="find"
+          ><pt-icon name="search" /><input
+            type="search"
+            [placeholder]="list.placeholder"
+            [attr.aria-label]="list.placeholder"
+            [(ngModel)]="query"
+            (ngModelChange)="apply()"
+        /></label>
+        @if (list.filter) {
+          <label class="pick"
+            >{{ filter || list.filter }}<pt-icon name="chevron-down" />
+            <select [(ngModel)]="filter" (ngModelChange)="apply()" [attr.aria-label]="list.filter">
+              <option value="">{{ list.filter }}</option>
+              @for (option of options; track option) {
+                <option>{{ option }}</option>
+              }
+            </select>
+          </label>
+        }
+      </div>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            @for (header of list.headers; track header) {
+              <th>{{ header }}</th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows.slice(index, index + size); track row) {
+            <tr [class.action]="row.info" (click)="row.info && inspect.emit(row.info)">
+              <td>
+                @if (row.info) {
+                  <button>
+                    @if ('store' in row.info) {
+                      <span class="avatar" [attr.data-color]="$index % 5">{{
+                        initials(row.label)
+                      }}</span>
+                    }
+                    <span
+                      >{{ row.label }}<small>{{ row.detail }}</small></span
+                    >
+                  </button>
+                } @else {
+                  <b>{{ row.label }}</b><small>{{ row.detail }}</small>
+                }
+              </td>
+              @for (value of row.values; track $index) {
+                <td [attr.data-label]="list.headers[$index + 1]">{{ value }}</td>
+              }
+              @if (row.badge) {
+                <td class="badge">
+                  <span
+                    class="status"
+                    [class.warn]="row.badge === 'Stock bajo'"
+                    [class.negative]="['Devuelta', 'Agotado', 'Suspendido'].includes(row.badge)"
+                    >{{ row.badge }}</span
+                  >
+                </td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    @if (!rows.length) {
+      <p class="empty">No hay registros para estos filtros.</p>
+    }
+    <div class="pagination between">
+      <span
+        >{{ rows.length ? number(index + 1) : '0' }} –
+        {{ number(index + rows.slice(index, index + size).length) }} de {{ number(rows.length) }}</span
+      >
+      <div class="row">
+        <button
+          class="btn"
+          [disabled]="index === 0"
+          (click)="index = index - size"
+          aria-label="Página anterior"
+        >
+          <pt-icon class="back" name="chevron-right" />
+        </button>
+        <button
+          class="btn"
+          [disabled]="index + size >= rows.length"
+          (click)="index = index + size"
+          aria-label="Página siguiente"
+        >
+          <pt-icon name="chevron-right" />
+        </button>
+      </div>
+    </div>
+  </section>
+}

@@ -1,0 +1,18 @@
+services:
+  point-web:
+    image: point-web-staging:6d86933efbbf
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    expose:
+      - "8080"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.75
+    pids_limit: 64

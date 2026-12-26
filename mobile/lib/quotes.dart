@@ -66,6 +66,7 @@ extension SalesTools on Store {
     }
     final int id = product['id'];
     if (!favorites.remove(id)) favorites.add(id);
+    send('favorites', {'productId': id, 'active': favorites.contains(id)});
   }
 
   List<RecordMap> get quotes => rows(shop['quotes'] ??= <RecordMap>[]);
@@ -85,7 +86,7 @@ extension SalesTools on Store {
       throw StateError('Revisa los precios y existencias antes de cotizar.');
     }
     final document = <String, dynamic>{
-      'id': quotes.length + 1,
+      'id': nextId(quotes.length + 1),
       'at': DateTime.now().millisecondsSinceEpoch,
       'until': afterDays(days).millisecondsSinceEpoch,
       'shop': shop['name'],
@@ -93,6 +94,10 @@ extension SalesTools on Store {
       'total': total(items),
     };
     quotes.insert(0, document);
+    send('quotes', {
+      'days': days,
+      'lines': posLines(items),
+    }, local: document['id']);
     logAction(
       'Cotización creada',
       "C${document['id']} · ${money(document['total'])}",
@@ -167,6 +172,9 @@ extension SalesTools on Store {
     cart.addAll(fresh.quantities);
     review._applied = true;
     final doc = fresh.source;
+    if (!fresh.repeat && !fresh.template && !fresh.changed) {
+      send('quotes', {'action': 'load', 'id': doc['id']});
+    }
     if (!fresh.repeat) doc['loaded'] = DateTime.now().millisecondsSinceEpoch;
     logAction(
       fresh.repeat ? 'Venta repetida' : 'Cotización al carrito',

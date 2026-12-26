@@ -72,7 +72,7 @@ class _PurchasesState extends State<_Purchases> {
   bool suppliers = false;
 
   Future<void> add([String? supplier]) async {
-    if (suppliers && supplier == null) {
+    if ((suppliers || db.suppliers.isEmpty) && supplier == null) {
       final result = await _newSupplier(context, db, widget.save);
       if (mounted && result != null) setState(() {});
       return;
@@ -98,21 +98,24 @@ class _PurchasesState extends State<_Purchases> {
       (ctx) => [
         Text("Pedido #${order['id']} · ${order['status']}", style: bold(22)),
         Text(order['supplier'], style: bold(16)),
-        Text("Creado ${date(order['at'])}", style: _subtle),
+        Text("Creado ${date(order['at'])}", style: context.note),
         if (order['closed'] != null)
-          Text("${order['status']} ${date(order['closed'])}", style: _subtle),
+          Text(
+            "${order['status']} ${date(order['closed'])}",
+            style: context.note,
+          ),
         const Divider(height: 30),
         for (final l in items) ...[
           _item(l['name'], money(l['total'])),
-          Text("${l['qty']} uds. × ${money(l['cost'])}", style: _subtle),
+          Text("${l['qty']} uds. × ${money(l['cost'])}", style: context.note),
           _gap,
         ],
         _item('Total del pedido', money(total(items))),
         if (order['status'] == 'Pendiente') ...[
           _gap,
-          const Text(
+          Text(
             'Al recibir el pedido, se sumarán las unidades al inventario y se actualizará el costo de cada producto.',
-            style: _subtle,
+            style: context.note,
           ),
           _gap,
           FilledButton(
@@ -168,9 +171,9 @@ class _PurchasesState extends State<_Purchases> {
         .where((p) => p['id'] == lines.first['id'])
         .firstOrNull;
     final statusColor = switch (order['status']) {
-      'Pendiente' => orange,
-      'Recibido' => blue,
-      _ => muted,
+      'Pendiente' => context.warning,
+      'Recibido' => context.accent,
+      _ => context.muted,
     };
     return InkWell(
       onTap: () => details(order),
@@ -188,7 +191,7 @@ class _PurchasesState extends State<_Purchases> {
               ],
             ),
             _item(order['supplier'], money(total(lines))),
-            Text(date(order['at']), style: _subtle),
+            Text(date(order['at']), style: context.note),
             const Divider(height: 24),
             Row(
               children: [
@@ -210,7 +213,7 @@ class _PurchasesState extends State<_Purchases> {
                         lines.length == 1
                             ? '$units uds.'
                             : '+ ${lines.length - 1} más · $units uds. en total',
-                        style: _subtle,
+                        style: context.note,
                       ),
                     ],
                   ),
@@ -256,7 +259,7 @@ class _PurchasesState extends State<_Purchases> {
                       itemBuilder: (_, i) {
                         final record = records[i];
                         return Material(
-                          color: Colors.white,
+                          color: context.surface,
                           borderRadius: BorderRadius.circular(14),
                           clipBehavior: Clip.antiAlias,
                           child: suppliers
@@ -324,7 +327,7 @@ class _NewOrderState extends State<_NewOrder> {
         Text(product['name'], style: bold(21)),
         Text(
           "Hay ${product['stock']} uds. · Mínimo ${product['min']}",
-          style: _subtle,
+          style: context.note,
         ),
         _gap,
         Form(
@@ -484,9 +487,9 @@ class _NewOrderState extends State<_NewOrder> {
                     ),
                   ),
                   if (results.isEmpty)
-                    const Text(
+                    Text(
                       'Sin más productos para agregar.',
-                      style: _subtle,
+                      style: context.note,
                     ),
                   for (final p in results)
                     ListTile(
@@ -495,7 +498,7 @@ class _NewOrderState extends State<_NewOrder> {
                       title: Text(p['name']),
                       subtitle: Text(
                         "${p['stock']} uds. · Costo ${money(p['cost'])}",
-                        style: _subtle,
+                        style: context.note,
                       ),
                       trailing: const Icon(Icons.add),
                       onTap: () => edit(p),

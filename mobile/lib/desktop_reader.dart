@@ -6,6 +6,7 @@ import 'scan_view.dart';
 import 'wallet.dart';
 import 'remove_items.dart';
 import 'store.dart';
+import 'theme.dart';
 
 class DesktopReader extends StatefulWidget {
   final PairCode? invitation;
@@ -214,7 +215,7 @@ class _DesktopReaderState extends State<DesktopReader> {
             ] else
               Row(
                 children: [
-                  const Icon(Icons.check_circle, color: Color(0xff087853)),
+                  Icon(Icons.check_circle, color: context.success),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -252,7 +253,7 @@ class _DesktopReaderState extends State<DesktopReader> {
                 child: Text(
                   status,
                   style: Theme.of(context).textTheme.titleLarge
-                      ?.copyWith(color: error ? const Color(0xffb13327) : null),
+                      ?.copyWith(color: error ? context.scheme.error : null),
                 ),
               ),
             if (detail.isNotEmpty)

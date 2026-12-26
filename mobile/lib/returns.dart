@@ -6,19 +6,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'scan_view.dart';
 import 'store.dart';
+import 'theme.dart';
 import 'team.dart';
 import 'ticket.dart';
 
-const _blue = Color(0xff2859eb),
-    _ink = Color(0xff182137),
-    _muted = Color(0xff59687e),
-    _green = Color(0xff087853);
-const _title = TextStyle(
-  fontSize: 16,
-  color: _ink,
-  fontWeight: FontWeight.w700,
-);
-const _small = TextStyle(fontSize: 13, color: _muted);
+const _title = TextStyle(fontSize: 16, fontWeight: FontWeight.w700);
 
 class Returns extends StatefulWidget {
   final Store db;
@@ -164,7 +156,7 @@ class _ReturnsState extends State<Returns> {
                   .where((l) => picked.containsKey(l['id']))
                   .map((l) => "${picked[l['id']]} × ${l['name']}")
                   .join(' · '),
-              style: _small,
+              style: context.small,
             ),
             const SizedBox(height: 12),
             SizedBox(
@@ -183,7 +175,7 @@ class _ReturnsState extends State<Returns> {
             ),
             for (final id in next.keys.toList().reversed)
               Material(
-                color: Colors.white,
+                color: context.surface,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 10, 8, 4),
                   child: Column(
@@ -207,7 +199,7 @@ class _ReturnsState extends State<Returns> {
                           Expanded(
                             child: Text(
                               "${money(db.quote(db.find(id), next[id]!)['price'])} c/u",
-                              style: _small,
+                              style: context.small,
                             ),
                           ),
                           IconButton(
@@ -252,29 +244,26 @@ class _ReturnsState extends State<Returns> {
         ),
       ),
       Material(
-        color: Colors.white,
+        color: context.surface,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (warning != null)
-                Text(
-                  warning!,
-                  style: const TextStyle(color: Color(0xff9d321f)),
-                ),
+                Text(warning!, style: TextStyle(color: context.scheme.error)),
               Row(
                 children: [
-                  const Expanded(
-                    child: Text('Productos nuevos', style: _small),
+                  Expanded(
+                    child: Text('Productos nuevos', style: context.small),
                   ),
                   Text(money(newValue)),
                 ],
               ),
               Row(
                 children: [
-                  const Expanded(
-                    child: Text('Valor de lo devuelto', style: _small),
+                  Expanded(
+                    child: Text('Valor de lo devuelto', style: context.small),
                   ),
                   Text('− ${money(value)}'),
                 ],
@@ -291,7 +280,10 @@ class _ReturnsState extends State<Returns> {
                     ),
                     Text(
                       money(difference.abs()),
-                      style: _title.copyWith(fontSize: 22, color: _blue),
+                      style: _title.copyWith(
+                        fontSize: 22,
+                        color: context.accent,
+                      ),
                     ),
                   ],
                 ),
@@ -301,7 +293,7 @@ class _ReturnsState extends State<Returns> {
                   !saving)
                 Text(
                   paymentSummary(db.refundPayments(s, -difference)),
-                  style: _small,
+                  style: context.small,
                 ),
               const SizedBox(height: 6),
               FilledButton(
@@ -399,7 +391,7 @@ class _ReturnsState extends State<Returns> {
     return ListView(
       padding: const EdgeInsets.all(22),
       children: [
-        const Icon(Icons.lock_outline, size: 40, color: _blue),
+        Icon(Icons.lock_outline, size: 40, color: context.accent),
         const SizedBox(height: 12),
         Text(
           "Ticket #${ticket['id']}",
@@ -420,13 +412,13 @@ class _ReturnsState extends State<Returns> {
           pending
               ? 'El propietario puede aprobar esta operación en su panel. Cuando lo haga, vuelve a abrir el ticket.'
               : 'Solicita permiso al propietario para realizar una devolución o un cambio en este ticket.',
-          style: _small,
+          style: context.small,
         ),
         if (state == 'Rechazada')
-          const Text('La última solicitud se rechazó.', style: _small),
+          Text('La última solicitud se rechazó.', style: context.small),
         const SizedBox(height: 18),
         if (warning != null)
-          Text(warning!, style: const TextStyle(color: Color(0xff9d321f))),
+          Text(warning!, style: TextStyle(color: context.scheme.error)),
         if (!pending)
           FilledButton(
             onPressed: saving
@@ -486,10 +478,7 @@ class _ReturnsState extends State<Returns> {
       if (warning != null)
         Padding(
           padding: const EdgeInsets.only(top: 16),
-          child: Text(
-            warning!,
-            style: const TextStyle(color: Color(0xffac4218)),
-          ),
+          child: Text(warning!, style: TextStyle(color: context.scheme.error)),
         ),
       TextButton(
         onPressed: () => Navigator.pop(context),
@@ -508,7 +497,7 @@ class _ReturnsState extends State<Returns> {
         padding: const EdgeInsets.all(26),
         child: Column(
           children: [
-            const Icon(Icons.check_circle_rounded, color: _green, size: 62),
+            Icon(Icons.check_circle_rounded, color: context.success, size: 62),
             const SizedBox(height: 14),
             Text(
               delta != null
@@ -522,7 +511,7 @@ class _ReturnsState extends State<Returns> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            Text("Ticket #${s['id']} · ${s['method']}", style: _small),
+            Text("Ticket #${s['id']} · ${s['method']}", style: context.small),
             const SizedBox(height: 16),
             if (delta != null) Text(settlement(delta), style: _title),
             Text(
@@ -554,11 +543,11 @@ class _ReturnsState extends State<Returns> {
                   "Entrega ${next.entries.map((e) => "${e.value} × ${db.find(e.key)['name']}").join(' · ')}",
                   textAlign: TextAlign.center,
                 ),
-              Text('Operación simulada · ${db.till}', style: _small),
+              Text('Operación simulada · ${db.till}', style: context.small),
               if (!db.returned(s))
                 Text(
                   "Saldo de la compra · ${money(s['total'] - db.credited(s))}",
-                  style: _small,
+                  style: context.small,
                 ),
             ],
             for (final e in db.refunds(s))
@@ -579,12 +568,12 @@ class _ReturnsState extends State<Returns> {
 
   Widget item(RecordMap l) {
     final int max = left(l), n = picked[l['id']] ?? 0;
-    final p = db.find(l['id']);
+    final p = db.products.where((v) => v['id'] == l['id']).firstOrNull;
     final prev = l['qty'] - max;
     final selected = n > 0;
     void toggle() => setCount(l, selected ? 0 : 1);
     return Material(
-      color: selected ? const Color(0xfff2f6ff) : Colors.white,
+      color: selected ? context.pale : context.surface,
       child: InkWell(
         onTap: max == 0 || saving ? null : toggle,
         child: Padding(
@@ -597,11 +586,13 @@ class _ReturnsState extends State<Returns> {
                     value: selected,
                     onChanged: max == 0 || saving ? null : (_) => toggle(),
                   ),
-                  if (p['image'] != '') ...[
+                  if (p != null && p['image'] != '') ...[
                     Image.asset(
                       "assets/products/${p['image']}",
                       width: 34,
                       height: 42,
+                      errorBuilder: (_, _, _) =>
+                          const Icon(Icons.inventory_2_outlined),
                     ),
                     const SizedBox(width: 10),
                   ],
@@ -613,19 +604,21 @@ class _ReturnsState extends State<Returns> {
                           l['name'],
                           style: _title.copyWith(
                             fontSize: 14,
-                            color: max == 0 ? _muted : _ink,
+                            color: max == 0 ? context.muted : context.ink,
                           ),
                         ),
                         Text(
                           "${l['qty']} × ${money(l['price'])}",
-                          style: _small,
+                          style: context.small,
                         ),
                         if (prev > 0)
                           Text(
                             max == 0
                                 ? 'Ya devuelto'
                                 : "Devueltas · $prev de ${l['qty']}",
-                            style: _small.copyWith(color: _green),
+                            style: context.small.copyWith(
+                              color: context.success,
+                            ),
                           ),
                       ],
                     ),
@@ -635,7 +628,7 @@ class _ReturnsState extends State<Returns> {
                     money((selected ? n : max) * l['price']),
                     style: _title.copyWith(
                       fontSize: 14,
-                      color: selected ? _blue : _muted,
+                      color: selected ? context.accent : context.muted,
                     ),
                   ),
                 ],
@@ -645,10 +638,12 @@ class _ReturnsState extends State<Returns> {
                   padding: const EdgeInsets.only(left: 14, top: 8),
                   child: Row(
                     children: [
-                      Expanded(child: Text('$n de $max uds.', style: _small)),
+                      Expanded(
+                        child: Text('$n de $max uds.', style: context.small),
+                      ),
                       DecoratedBox(
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: context.surface,
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Row(
@@ -708,14 +703,17 @@ class _ReturnsState extends State<Returns> {
                 ],
               ),
               const SizedBox(height: 5),
-              Text("$when · Caja 0${s['box'] + 1}", style: _small),
-              Text("${db.shop['name']} · ${s['method']}", style: _small),
+              Text("$when · Caja 0${s['box'] + 1}", style: context.small),
+              Text("${db.shop['name']} · ${s['method']}", style: context.small),
               if (prior > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 10),
                   child: Text(
                     'Devuelto anteriormente · ${money(prior)}',
-                    style: _title.copyWith(color: _green, fontSize: 14),
+                    style: _title.copyWith(
+                      color: context.success,
+                      fontSize: 14,
+                    ),
                   ),
                 ),
               for (final e in db.refunds(s))
@@ -767,7 +765,10 @@ class _ReturnsState extends State<Returns> {
                     for (final l in lines) ...[
                       item(l),
                       if (l != lines.last)
-                        const Divider(height: 1, color: Color(0xffdee6f3)),
+                        Divider(
+                          height: 1,
+                          color: context.scheme.outlineVariant,
+                        ),
                     ],
                   ],
                 ),
@@ -775,13 +776,13 @@ class _ReturnsState extends State<Returns> {
               const SizedBox(height: 12),
               Text(
                 'Se aplican los precios originales. Solo las unidades elegidas vuelven al inventario.',
-                style: _small,
+                style: context.small,
               ),
             ],
           ),
         ),
         Material(
-          color: Colors.white,
+          color: context.surface,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(
@@ -790,7 +791,7 @@ class _ReturnsState extends State<Returns> {
                 if (!db.open || warning != null)
                   Text(
                     warning ?? 'Abre la caja para confirmar.',
-                    style: const TextStyle(color: Color(0xff9d321f)),
+                    style: TextStyle(color: context.scheme.error),
                   ),
                 Row(
                   children: [
@@ -799,7 +800,7 @@ class _ReturnsState extends State<Returns> {
                         swapping
                             ? "Valor a favor"
                             : "Reembolso · ${s['method']}",
-                        style: _small,
+                        style: context.small,
                       ),
                     ),
                     Text(money(value), style: _title.copyWith(fontSize: 22)),
@@ -808,7 +809,7 @@ class _ReturnsState extends State<Returns> {
                 if (s['method'] == 'Mixto' && !swapping && units > 0 && !saving)
                   Text(
                     paymentSummary(db.refundPayments(s, value)),
-                    style: _small,
+                    style: context.small,
                   ),
                 const SizedBox(height: 8),
                 FilledButton(

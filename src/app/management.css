@@ -135,7 +135,7 @@ dialog input[type='date'] {
   background: var(--pale);
   border-radius: 9px;
   padding: 13px 15px;
-  color: #1e48b9;
+  color: var(--blue);
 }
 .preview b {
   font-size: 17px;

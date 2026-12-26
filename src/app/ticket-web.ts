@@ -1,3 +1,5 @@
+import { themeControl } from '../theme';
+import { setPageTitle } from '../build-profile';
 import { validPayments } from './payments';
 import { strToU8, strFromU8, zlibSync, unzlibSync } from 'fflate';
 import type { Receipt } from './ticket-pdf';
@@ -74,12 +76,12 @@ export function decodeTicket(hash: string): Receipt {
   return r;
 }
 export async function displayReceipt() {
-  document.title = 'Point · Ticket digital';
+  setPageTitle('Point · Ticket digital');
   const surface = document.createElement('section');
   surface.style.cssText =
-    'background:white;padding:32px 24px;margin:10vh auto;max-width:360px;font:16px/1.55 system-ui;color:#182137;text-align:center;border:1px solid #dce2ec;border-radius:16px';
-  document.body.style.background = '#f5f7fc';
-  document.body.replaceChildren(surface);
+    'background:var(--surface);padding:32px 24px;margin:10vh auto;max-width:360px;font:16px/1.55 system-ui;color:var(--ink);text-align:center;border:1px solid var(--border);border-radius:16px';
+  document.body.style.background = 'var(--bg)';
+  document.body.replaceChildren(themeControl(), surface);
   surface.textContent = 'Preparando tu ticket…';
   try {
     const r = decodeTicket(location.hash);
@@ -91,9 +93,9 @@ export async function displayReceipt() {
       el.style.cssText = style;
       surface.append(el);
     }
-    label('Point', 'color:#2859eb;font-weight:bold;font-size:28px');
+    label('Point', 'color:var(--blue);font-weight:bold;font-size:28px');
     label('Ticket #' + r.number + ' · ' + r.branch, 'margin-top:20px;overflow-wrap:anywhere');
-    label(r.date, 'font-size:14px;color:#59687e');
+    label(r.date, 'font-size:14px;color:var(--muted)');
     label(price(sum(r)) + ' MXN', 'font-weight:bold;font-size:26px;margin:16px 0');
     if (r.savings) label('Ahorraste ' + price(r.savings));
     if (r.layawayId && r.deposit)
@@ -114,7 +116,7 @@ export async function displayReceipt() {
     link.style.cssText =
       'display:block;background:#2859eb;color:white;font-weight:600;text-decoration:none;border-radius:12px;padding:14px;margin:20px 0';
     surface.append(link);
-    label('Comprobante de demostración', 'color:#59687e;font-size:13px');
+    label('Comprobante de demostración', 'color:var(--muted);font-size:13px');
   } catch {
     surface.textContent = 'No se pudo abrir el ticket. Solicita un nuevo QR en la caja.';
   }

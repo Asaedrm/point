@@ -27,7 +27,7 @@ class _LotsPageState extends State<LotsPage> {
       context,
       (ctx, refresh) => [
         Text('Asignar lote', style: bold(21)),
-        Text("${p['name']} · $free uds. sin lote", style: _hint),
+        Text("${p['name']} · $free uds. sin lote", style: context.note),
         _gap,
         TextFormField(
           textCapitalization: TextCapitalization.characters,
@@ -44,11 +44,11 @@ class _LotsPageState extends State<LotsPage> {
           past: true,
         ),
         if (expires.isBefore(today()))
-          const Text(
+          Text(
             'El lote ya venció. Se bloquearán estas unidades para la venta.',
-            style: _warning,
+            style: context.errorText,
           ),
-        if (error != null) Text(error!, style: _warning),
+        if (error != null) Text(error!, style: context.errorText),
         _gap,
         FilledButton(
           onPressed: () {
@@ -90,7 +90,7 @@ class _LotsPageState extends State<LotsPage> {
       final int max = selected?['qty'] ?? free;
       return [
         Text('Registrar merma', style: bold(21)),
-        Text(p['name'], style: _hint),
+        Text(p['name'], style: context.note),
         _gap,
         if (from.isNotEmpty)
           DropdownButtonFormField<int>(
@@ -129,8 +129,12 @@ class _LotsPageState extends State<LotsPage> {
           ),
           maxLength: 120,
         ),
-        _pair('Pérdida a costo', money(_quantity(qty) * cost), color: orange),
-        if (error != null) Text(error!, style: _warning),
+        _pair(
+          'Pérdida a costo',
+          money(_quantity(qty) * cost),
+          color: context.warning,
+        ),
+        if (error != null) Text(error!, style: context.errorText),
         _gap,
         FilledButton(
           onPressed: () {
@@ -173,7 +177,10 @@ class _LotsPageState extends State<LotsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(p['name'], style: bold(16)),
-                Text("Lote ${lot['code']} · ${lot['qty']} uds.", style: _hint),
+                Text(
+                  "Lote ${lot['code']} · ${lot['qty']} uds.",
+                  style: context.note,
+                ),
               ],
             ),
           ),
@@ -185,17 +192,17 @@ class _LotsPageState extends State<LotsPage> {
         style: bold(
           15,
           overdue
-              ? _warning.color!
+              ? context.errorText.color!
               : soon
-              ? orange
-              : blue,
+              ? context.warning
+              : context.accent,
         ),
       ),
       Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Text(_day(expires), style: _hint),
+          Text(_day(expires), style: context.note),
           TextButton(
             onPressed: () => loss(lot),
             child: const Text('Registrar merma'),
@@ -238,11 +245,14 @@ class _LotsPageState extends State<LotsPage> {
               _pair(
                 'Pérdida acumulada',
                 money(total(db.losses)),
-                color: orange,
+                color: context.warning,
               ),
               _gap,
               if (db.losses.isEmpty)
-                const Text('Aún no hay mermas en esta sucursal.', style: _hint),
+                Text(
+                  'Aún no hay mermas en esta sucursal.',
+                  style: context.note,
+                ),
               for (final loss in db.losses)
                 _panel([
                   _pair(loss['name'], money(loss['total'])),
@@ -252,7 +262,7 @@ class _LotsPageState extends State<LotsPage> {
                   ),
                   Text(
                     "${loss['lot'] ?? 'Sin lote'} · ${date(loss['at'])}",
-                    style: _hint,
+                    style: context.note,
                   ),
                 ]),
             ] else ...[
@@ -265,25 +275,25 @@ class _LotsPageState extends State<LotsPage> {
               _pair(
                 'Lotes vencidos',
                 '$blocked',
-                color: blocked > 0 ? orange : muted,
+                color: blocked > 0 ? context.warning : context.muted,
               ),
               _pair(
                 'Vencen en 7 días o antes',
                 '${db.expiringLots.length - blocked}',
-                color: blue,
+                color: context.accent,
               ),
               _gap,
-              const Text(
+              Text(
                 'Point vende primero los lotes que vencen antes y bloquea los caducados.',
-                style: _hint,
+                style: context.note,
               ),
               _gap,
               if (current.isEmpty)
                 _panel([
                   Text('Sin lotes con existencias', style: bold(17)),
-                  const Text(
+                  Text(
                     'Asigna fechas a las unidades de tu inventario para recibir alertas.',
-                    style: _hint,
+                    style: context.note,
                   ),
                 ]),
               for (final lot in current) batch(lot),

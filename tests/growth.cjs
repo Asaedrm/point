@@ -83,7 +83,7 @@ const { randomBytes } = require('node:crypto');
       .waitFor();
     await capture('asistente');
     await btn('Ver ventas');
-    await p.waitForURL('**/#ventas');
+    await p.waitForURL(origin + '#ventas');
     await p.setViewportSize({ width: 320, height: 780 });
     for (const view of ['pedidos', 'reabastecimiento', 'asistente', 'tienda']) {
       await go(view);
@@ -100,7 +100,9 @@ const { randomBytes } = require('node:crypto');
       await link.waitFor();
       const code = (await link.getAttribute('href')).split('/').at(-1);
       const post = async (path, data) => {
-        const resp = await p.request.post('http://localhost:4203/mock/' + path, {
+        const wallet = process.env.POINT_WALLET_ORIGIN || 'http://localhost:4203';
+        const resp = await p.request.post(wallet + '/mock/' + path, {
+          headers: { Origin: wallet },
           data: { code, ...data },
         });
         assert(resp.ok());

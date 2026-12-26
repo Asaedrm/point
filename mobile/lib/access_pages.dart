@@ -1,0 +1,700 @@
+part of 'main.dart';
+
+enum _AccessMode {
+  signup('/registro', 'Registrar un negocio'),
+  reset('/recuperar', 'Recuperar contraseña'),
+  link('/verificar', 'Verificar correo y celular'),
+  google('/google', 'Google'),
+  apple('/apple', 'Apple');
+
+  const _AccessMode(this.route, this.label);
+  final String route, label;
+  bool get social => this == google || this == apple;
+}
+
+class _IdentityOptions {
+  final bool verification, legacy;
+  final List<_AccessMode> providers;
+
+  _IdentityOptions.from(RecordMap data, Uri origin)
+    : verification = data['verification'] == true,
+      legacy =
+          !kReleaseMode && origin.scheme == 'http' && data['legacy'] == true,
+      providers = [
+        if (data['google'] == true) _AccessMode.google,
+        if (data['apple'] == true) _AccessMode.apple,
+      ];
+
+  bool get canRegister => verification || legacy;
+}
+
+class _AccessScaffold extends StatelessWidget {
+  final String title, subtitle;
+  final List<Widget> children;
+  final int? step;
+  final int steps;
+  final VoidCallback? back;
+  const _AccessScaffold({
+    required this.title,
+    required this.subtitle,
+    required this.children,
+    this.step,
+    this.steps = 0,
+    this.back,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final current = step;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 456),
+              child: Material(
+                color: context.surface,
+                shape: RoundedRectangleBorder(
+                  side: BorderSide(color: context.scheme.outlineVariant),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.all(
+                    MediaQuery.sizeOf(context).width < 390 ? 16 : 24,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          if (current != null)
+                            IconButton(
+                              onPressed: back,
+                              tooltip: 'Volver',
+                              icon: const Icon(Icons.arrow_back),
+                            ),
+                          Icon(Icons.layers, color: context.accent, size: 30),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Point',
+                              style: bold(24, context.accent),
+                            ),
+                          ),
+                          const ThemeButton(),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      if (current != null) ...[
+                        Row(
+                          children: [
+                            Text(
+                              'Paso $current de $steps',
+                              style: context.small,
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: LinearProgressIndicator(
+                                value: current / steps,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      Semantics(
+                        header: true,
+                        child: Text(title, style: bold(25)),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(subtitle, style: context.note),
+                      const SizedBox(height: 10),
+                      ...children,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AccessMessage extends StatelessWidget {
+  final String text;
+  final bool warning;
+  const _AccessMessage(this.text, {this.warning = false});
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Text(
+        text,
+        style: warning ? context.errorText : bold(14, context.success),
+      ),
+    ),
+  );
+}
+
+class _BiometricOption extends StatelessWidget {
+  final bool selected, busy;
+  final ValueChanged<bool> onChanged;
+  const _BiometricOption(this.selected, this.busy, this.onChanged);
+  @override
+  Widget build(BuildContext context) => CheckboxListTile(
+    contentPadding: EdgeInsets.zero,
+    title: const Text('Usar huella o rostro'),
+    subtitle: const Text(
+      'Solo en tu dispositivo personal. La caja se bloquea al salir de la app.',
+    ),
+    value: selected,
+    onChanged: busy ? null : (value) => onChanged(value == true),
+  );
+}
+
+enum _Input {
+  tenant('Identificador del negocio', Icons.storefront_outlined),
+  branch('Sucursal', Icons.place_outlined),
+  name('Tu nombre', Icons.badge_outlined),
+  login('Usuario', Icons.person_outline),
+  password('Contraseña', Icons.lock_outline),
+  email('Correo electrónico', Icons.mail_outline),
+  phone('Celular en México', Icons.phone_android),
+  emailCode('Código del correo', Icons.mail_outline),
+  smsCode('Código del SMS', Icons.sms_outlined),
+  newPassword('Nueva contraseña', Icons.lock_outline),
+  confirm('Confirmar contraseña', Icons.lock_outline),
+  socialCode('Código de acceso', Icons.key_outlined);
+
+  const _Input(this.label, this.icon);
+  final String label;
+  final IconData icon;
+
+  bool get secret => this == password || this == newPassword || this == confirm;
+  int get digits => this == socialCode
+      ? 8
+      : this == emailCode || this == smsCode
+      ? 6
+      : 0;
+  String? get hint => switch (this) {
+    _Input.login => AutofillHints.username,
+    _Input.password => AutofillHints.password,
+    _Input.newPassword || _Input.confirm => AutofillHints.newPassword,
+    _Input.email => AutofillHints.email,
+    _Input.phone => AutofillHints.telephoneNumber,
+    _Input.name => AutofillHints.name,
+    _Input.smsCode => AutofillHints.oneTimeCode,
+    _ => null,
+  };
+  TextInputType get keyboard => switch (this) {
+    _Input.email => TextInputType.emailAddress,
+    _Input.phone => TextInputType.phone,
+    _Input.name => TextInputType.name,
+    _ when secret => TextInputType.visiblePassword,
+    _ when digits > 0 => TextInputType.number,
+    _ => TextInputType.text,
+  };
+
+  String? validate(String raw) {
+    final value = raw.trim();
+    if (value.isEmpty) return 'Campo obligatorio';
+    if (digits > 0 && value.length != digits) {
+      return 'Escribe los $digits dígitos';
+    }
+    if (this == tenant || this == login) {
+      if (!RegExp(r'^[a-zA-Z0-9@_.-]{3,64}$').hasMatch(value)) {
+        return 'Usa entre 3 y 64 letras, números o @ _ . -';
+      }
+    } else if (this == email) {
+      if (value.length > 254 ||
+          !RegExp(
+            r"^[A-Za-z0-9_+.%'-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$",
+          ).hasMatch(value)) {
+        return 'Escribe un correo válido';
+      }
+    } else if (this == phone) {
+      if (!RegExp(r'^52\d{10}$').hasMatch(phoneKey(value))) {
+        return 'Escribe los 10 dígitos del celular';
+      }
+    } else if (secret) {
+      if (this == newPassword && value.runes.length < 15) {
+        return 'Mínimo 15 caracteres';
+      }
+      if (utf8.encode(raw).length > 256) return 'Contraseña demasiado larga';
+    } else if (value.length > 80) {
+      return 'Máximo 80 caracteres';
+    }
+    return null;
+  }
+}
+
+class _AccessInput extends StatefulWidget {
+  final _Input kind;
+  final TextEditingController controller;
+  final bool busy;
+  final VoidCallback? onDone;
+  final String? help;
+  final TextEditingController? match;
+  _AccessInput(
+    this.kind,
+    this.controller,
+    this.busy, {
+    this.onDone,
+    this.help,
+    this.match,
+  }) : super(key: ValueKey(kind));
+
+  @override
+  State<_AccessInput> createState() => _AccessInputState();
+}
+
+class _AccessInputState extends State<_AccessInput> {
+  bool visible = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = widget.kind;
+    final hint = kind.hint;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: TextFormField(
+        controller: widget.controller,
+        obscureText: kind.secret && !visible,
+        enabled: !widget.busy,
+        autocorrect: false,
+        enableSuggestions: false,
+        keyboardType: kind.keyboard,
+        autofillHints: hint == null ? null : [hint],
+        textInputAction: widget.onDone == null
+            ? TextInputAction.next
+            : TextInputAction.done,
+        onFieldSubmitted: widget.onDone == null
+            ? null
+            : (_) => widget.onDone!(),
+        inputFormatters: kind.digits == 0
+            ? null
+            : [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(kind.digits),
+              ],
+        decoration: InputDecoration(
+          labelText: kind.label,
+          helperMaxLines: 3,
+          errorMaxLines: 3,
+          helperText: widget.help,
+          prefixIcon: Icon(kind.icon),
+          suffixIcon: kind.secret
+              ? IconButton(
+                  onPressed: widget.busy
+                      ? null
+                      : () => setState(() => visible = !visible),
+                  tooltip: visible
+                      ? 'Ocultar contraseña'
+                      : 'Mostrar contraseña',
+                  icon: Icon(
+                    visible
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                  ),
+                )
+              : null,
+        ),
+        validator: (raw) {
+          final issue = kind.validate(raw ?? '');
+          if (issue != null) return issue;
+          if (widget.match != null && raw != widget.match!.text) {
+            return 'Las contraseñas no coinciden';
+          }
+          return null;
+        },
+      ),
+    );
+  }
+}
+
+class _AccessResult {
+  final String tenant, login;
+  final bool protect;
+  final PosApi? session;
+  const _AccessResult(this.tenant, this.login, this.protect, this.session);
+}
+
+class _AccessPage extends StatefulWidget {
+  final _AccessMode mode;
+  final PosApi api;
+  final _IdentityOptions options;
+  final String initialTenant, initialLogin;
+  final bool canProtect, protect;
+  const _AccessPage({
+    required this.mode,
+    required this.api,
+    required this.options,
+    required this.initialTenant,
+    required this.initialLogin,
+    required this.canProtect,
+    required this.protect,
+  });
+
+  @override
+  State<_AccessPage> createState() => _AccessPageState();
+}
+
+class _AccessPageState extends State<_AccessPage> {
+  static const browser = MethodChannel('point/sign-in');
+  final form = GlobalKey<FormState>();
+  final fields = {
+    for (final kind in _Input.values) kind: TextEditingController(),
+  };
+  late bool protect = widget.protect;
+  _AccessMode get mode => widget.mode;
+  bool get signup => mode == _AccessMode.signup;
+  bool get linking => mode == _AccessMode.link;
+  bool get verifiedFlow => !mode.social && widget.options.verification;
+  bool busy = false, local = false;
+  String? error, challenge, request;
+  int step = 1, secondsLeft = 0;
+  Timer? cooldown;
+  int get steps => signup ? 3 : 2;
+  bool get finalStep => step == steps;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!signup) {
+      fields[_Input.tenant]!.text = widget.initialTenant;
+      fields[_Input.login]!.text = widget.initialLogin;
+    }
+  }
+
+  @override
+  void dispose() {
+    cooldown?.cancel();
+    for (final field in fields.values) {
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  String value(_Input kind) => fields[kind]!.text.trim();
+  RecordMap get identifiers => {
+    'tenant': value(_Input.tenant),
+    'login': value(_Input.login),
+  };
+  RecordMap get contact => {
+    'email': value(_Input.email).toLowerCase(),
+    'phone': '+${phoneKey(value(_Input.phone))}',
+  };
+  RecordMap get proof => {
+    ...contact,
+    'challenge': challenge,
+    'emailCode': value(_Input.emailCode),
+    'smsCode': value(_Input.smsCode),
+  };
+
+  void back() {
+    if (busy) return;
+    if (step == 1) {
+      Navigator.pop(context);
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    for (final field in _Input.values.where((i) => i.secret || i.digits > 0)) {
+      fields[field]!.clear();
+    }
+    cooldown?.cancel();
+    setState(() {
+      step--;
+      challenge = request = error = null;
+      local = false;
+    });
+  }
+
+  Future<void> send() async {
+    final response = await widget.api.request('identity', {
+      'action': 'send',
+      'purpose': mode.name,
+      ...identifiers,
+      ...contact,
+    });
+    if (!mounted) return;
+    final id = response['challenge'];
+    if (id is! String || id.isEmpty) throw const PosFailure(503);
+    fields[_Input.emailCode]!.clear();
+    fields[_Input.smsCode]!.clear();
+    challenge = id;
+    local =
+        !kReleaseMode &&
+        widget.api.origin.scheme == 'http' &&
+        response['local'] == true;
+    secondsLeft = 60;
+    cooldown?.cancel();
+    cooldown = Timer.periodic(const Duration(seconds: 1), (timer) {
+      setState(() => secondsLeft--);
+      if (secondsLeft == 0) timer.cancel();
+    });
+  }
+
+  Future<void> openProvider() async {
+    final result = await widget.api.request('identity', {
+      'action': 'social',
+      'provider': mode.name,
+      ...identifiers,
+    });
+    if (!mounted) return;
+    final pending = result['request'];
+    final uri = Uri.tryParse(result['url'] is String ? result['url'] : '');
+    final host = mode == _AccessMode.google
+        ? 'accounts.google.com'
+        : 'appleid.apple.com';
+    if (pending is! String ||
+        pending.isEmpty ||
+        uri == null ||
+        uri.scheme != 'https' ||
+        uri.host != host ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasPort ||
+        uri.hasFragment) {
+      throw const PosFailure(503);
+    }
+    if (await browser.invokeMethod<bool>('open', uri.toString()) != true) {
+      throw const PosFailure(503);
+    }
+    request = pending;
+  }
+
+  Future<PosApi?> finish() async {
+    if (mode.social) {
+      return widget.api.login({
+        'request': request,
+        'code': value(_Input.socialCode),
+      });
+    }
+    final data = {
+      ...identifiers,
+      if (verifiedFlow) ...proof,
+      'password': fields[linking ? _Input.password : _Input.newPassword]!.text,
+    };
+    if (signup) {
+      return widget.api.login({
+        ...data,
+        'name': value(_Input.name),
+        'branchName': value(_Input.branch),
+      }, register: true);
+    }
+    final reply = await widget.api.request('identity', {
+      'action': mode.name,
+      ...data,
+    });
+    if (reply['ok'] != true) throw const PosFailure(401);
+    return null;
+  }
+
+  Future<void> submit({bool resend = false}) async {
+    if (busy || !resend && !form.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      if (resend) {
+        await send();
+      } else if (finalStep) {
+        final session = await finish();
+        if (!mounted) return;
+        Navigator.pop(
+          context,
+          _AccessResult(
+            value(_Input.tenant),
+            value(_Input.login),
+            protect,
+            session,
+          ),
+        );
+      } else {
+        if (mode.social) {
+          await openProvider();
+        } else if (verifiedFlow && step == steps - 1) {
+          await send();
+        }
+        if (mounted) step++;
+      }
+    } on PosFailure catch (e) {
+      error = switch (e.status) {
+        400 || 422 => 'Revisa los datos e inténtalo de nuevo.',
+        401 || 403 =>
+          mode.social
+              ? 'No se pudo validar el acceso. Revisa la cuenta y el código.'
+              : 'Revisa los datos y los códigos o solicita otros.',
+        409 =>
+          signup
+              ? 'Ese negocio o contacto ya está registrado.'
+              : 'No se pudieron verificar los datos.',
+        429 => 'Demasiados intentos. Espera un minuto para reintentar.',
+        _ => 'Servicio no disponible. Revisa la conexión e inténtalo de nuevo.',
+      };
+    } on PlatformException {
+      error = 'No se pudo abrir el navegador del dispositivo.';
+    } catch (_) {
+      error = 'No se pudo completar la operación. Vuelve a intentarlo.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  String get title {
+    if (mode.social) return 'Entrar con ${mode.label}';
+    if (signup && step == 2) return 'Cuenta del propietario';
+    if (finalStep && !linking) {
+      return signup ? 'Protege tu cuenta' : 'Nueva contraseña';
+    }
+    return mode.label;
+  }
+
+  String get subtitle {
+    if (mode.social) {
+      return finalStep
+          ? 'Escribe los ocho dígitos del navegador antes de que pasen dos minutos.'
+          : 'Usa el mismo correo que verificaste en Point. Te llevaremos a ${mode.label} en tu navegador.';
+    }
+    if (finalStep) {
+      if (!verifiedFlow) {
+        return 'Crea una contraseña para administrar tu negocio.';
+      }
+      return linking
+          ? 'Escribe los códigos de tu correo y celular y confirma tu contraseña actual.'
+          : 'Introduce los códigos del correo y del SMS y elige una contraseña. Los códigos caducan en 10 minutos.';
+    }
+    if (signup) {
+      if (step == 1) {
+        return 'Elige un identificador para entrar a Point y nombra tu primera sucursal.';
+      }
+      return verifiedFlow
+          ? 'Verificaremos tu correo y tu celular para que puedas recuperar el acceso.'
+          : 'Elige cómo quieres entrar a Point.';
+    }
+    return linking
+        ? 'Vincula tus datos a tu cuenta para recuperar el acceso y entrar con tu correo verificado.'
+        : 'Escribe el correo y el celular que verificaste en Point. Necesitas tener acceso a ambos.';
+  }
+
+  String get action {
+    if (mode.social) return finalStep ? 'Entrar' : 'Abrir ${mode.label}';
+    if (!finalStep) {
+      return verifiedFlow && step == steps - 1 ? 'Enviar códigos' : 'Continuar';
+    }
+    if (signup) return 'Crear cuenta';
+    return linking ? 'Verificar datos' : 'Guardar contraseña';
+  }
+
+  Widget input(_Input kind, {String? help, bool done = false}) => _AccessInput(
+    kind,
+    fields[kind]!,
+    busy,
+    help: help,
+    onDone: done ? submit : null,
+    match: kind == _Input.confirm ? fields[_Input.newPassword] : null,
+  );
+
+  @override
+  Widget build(BuildContext context) => PopScope<_AccessResult>(
+    canPop: !busy && step == 1,
+    onPopInvokedWithResult: (didPop, result) {
+      if (!didPop) back();
+    },
+    child: _AccessScaffold(
+      title: title,
+      subtitle: subtitle,
+      step: step,
+      steps: steps,
+      back: busy ? null : back,
+      children: [
+        AutofillGroup(
+          key: ValueKey(step),
+          onDisposeAction: AutofillContextAction.cancel,
+          child: Form(
+            key: form,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!finalStep) ...[
+                  if (step == 1)
+                    input(
+                      _Input.tenant,
+                      help: signup
+                          ? 'Por ejemplo, mercado-centro. Tu equipo también usará este identificador.'
+                          : null,
+                    ),
+                  if (signup && step == 1)
+                    input(_Input.branch, done: true)
+                  else ...[
+                    if (signup) input(_Input.name),
+                    input(_Input.login, done: !verifiedFlow),
+                    if (verifiedFlow) ...[
+                      input(_Input.email),
+                      input(
+                        _Input.phone,
+                        help: '10 dígitos con o sin +52',
+                        done: true,
+                      ),
+                    ],
+                  ],
+                ] else ...[
+                  if (mode.social) input(_Input.socialCode, done: true),
+                  if (verifiedFlow) ...[
+                    if (local)
+                      const _AccessMessage(
+                        'Prueba local. Consulta los códigos en .tools/identity-codes.jsonl.',
+                      ),
+                    input(_Input.emailCode),
+                    input(_Input.smsCode),
+                    TextButton(
+                      onPressed: busy || secondsLeft > 0
+                          ? null
+                          : () => submit(resend: true),
+                      child: Text(
+                        secondsLeft > 0
+                            ? 'Reenviar en ${secondsLeft}s'
+                            : 'Reenviar códigos',
+                      ),
+                    ),
+                  ],
+                  if (linking)
+                    input(_Input.password, done: true)
+                  else if (!mode.social) ...[
+                    input(_Input.newPassword, help: 'Mínimo 15 caracteres'),
+                    input(_Input.confirm, done: true),
+                  ],
+                  if ((signup || mode.social) && widget.canProtect)
+                    _BiometricOption(
+                      protect,
+                      busy,
+                      (next) => setState(() => protect = next),
+                    ),
+                ],
+                if (error != null) _AccessMessage(error!, warning: true),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: busy ? null : submit,
+                  child: Text(action),
+                ),
+                if (busy) const LinearProgressIndicator(),
+                TextButton(
+                  onPressed: busy ? null : back,
+                  child: Text(
+                    step == 1 ? 'Volver al inicio de sesión' : 'Paso anterior',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}

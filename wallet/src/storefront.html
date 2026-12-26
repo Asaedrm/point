@@ -1,156 +1,137 @@
 <div class="shop">
   <div class="shop-head">
     <a href="/"><img src="/icon-192.png" alt="" />Point</a>
+    <point-theme />
     @if (previous && !ticket) {
-      <button (click)="track()" [disabled]="busy">Mi pedido <wi name="right" /></button>
+    <button (click)="track()" [disabled]="busy">Mi pedido <wi name="right" /></button>
     } @else {
-      <span>Catálogo de prueba</span>
+    <span>Catálogo de prueba</span>
     }
   </div>
   @if (error) {
-    <p class="warning" role="alert">
-      {{ error }} <button (click)="ticket ? track() : load()">Reintentar</button>
-    </p>
-  }
-  @if (store; as shop) {
-    @if (ticket; as t) {
-      <section class="receipt" aria-live="polite">
-        <wi name="basket" />
-        <h1>Pedido {{ orderCode(t.id) }}</h1>
-        <p>{{ shop.name }} · {{ t.channel }}</p>
-        @if (t.status === 'Cancelado') {
-          <p class="warning">Pedido cancelado por la tienda</p>
-        } @else {
-          <ol>
-            @for (step of stages; track step) {
-              <li
-                [class.done]="$index <= stages.indexOf(t.status)"
-                [attr.aria-current]="step === t.status ? 'step' : null"
-              >
-                {{ step }}
-              </li>
-            }
-          </ol>
-          <h2>
-            {{
-              t.status === 'Entregado'
-                ? 'Pedido entregado'
-                : t.status === 'Listo'
-                  ? 'Ya puedes recoger tu pedido'
-                  : t.status === 'Nuevo'
-                    ? 'Esperando confirmación de la tienda'
-                    : 'Están preparando tu pedido'
-            }}
-          </h2>
-          @if (t.status !== 'Entregado') {
-            <p>Presenta el folio en caja. {{ shop.pickup }}</p>
-          }
-        }
-        @for (l of t.lines; track l.id) {
-          <div class="sum">
-            <span>{{ l.qty }} × {{ l.name }}</span
-            ><b>{{ money(l.qty * l.price) }}</b>
-          </div>
-        }
-        <div class="sum">
-          <b>Total estimado</b><strong>{{ money(orderTotal(t.lines)) }}</strong>
-        </div>
-        @if (!['Entregado', 'Cancelado'].includes(t.status)) {
-          <button class="primary wide" [disabled]="busy" (click)="track()">
-            <wi name="sync" />Actualizar estado
-          </button>
-        }
-        <button class="back" [disabled]="busy" (click)="ticket = undefined; load()">
-          Volver al catálogo
-        </button>
-      </section>
+  <p class="warning" role="alert">
+    {{ error }} <button (click)="ticket ? track() : load()">Reintentar</button>
+  </p>
+  } @if (store; as shop) { @if (ticket; as t) {
+  <section class="receipt" aria-live="polite">
+    <wi name="basket" />
+    <h1>Pedido {{ orderCode(t.id) }}</h1>
+    <p>{{ shop.name }} · {{ t.channel }}</p>
+    @if (t.status === 'Cancelado') {
+    <p class="warning">Pedido cancelado por la tienda</p>
     } @else {
-      <h1>{{ shop.name }}</h1>
-      <p>{{ shop.pickup }}</p>
-      @if (shop.open) {
-        <div class="pick">
-          <label
-            ><wi name="search" /><input
-              type="search"
-              aria-label="Buscar producto"
-              placeholder="Buscar en la tienda"
-              [(ngModel)]="query"
-          /></label>
-          <div class="categories">
-            <button [class.chosen]="!category" [attr.aria-pressed]="!category" (click)="category = ''">
-              Todo
-            </button>
-            @for (c of categories; track c) {
-              <button
-                [class.chosen]="category === c"
-                [attr.aria-pressed]="category === c"
-                (click)="category = c"
-              >
-                {{ c }}
-              </button>
-            }
-          </div>
-        </div>
-        <section class="shelves" aria-label="Catálogo">
-          @for (p of items; track p.id) {
-            <article>
-              <div class="image">
-                @if (p.image) {
-                  <img [src]="'/products/' + p.image" alt="" />
-                } @else {
-                  <wi name="shop" />
-                }
-              </div>
-              @if (promo(p); as off) {
-                <small class="offer"
-                  >−{{ off.percent }}%{{ off.min > 1 ? ' desde ' + off.min + ' uds.' : '' }}</small
-                >
-              }
-              <b>{{ p.name }}</b>
-              <strong>{{ money(price(p, qty[p.id] || 1)) }}</strong>
-              @if (qty[p.id]) {
-                <div class="qty">
-                  <button [attr.aria-label]="'Quitar ' + p.name" (click)="adjust(p, -1)">−</button
-                  ><b>{{ qty[p.id] }}</b
-                  ><button
-                    [disabled]="qty[p.id] >= p.stock"
-                    [attr.aria-label]="'Sumar ' + p.name"
-                    (click)="adjust(p, 1)"
-                  >
-                    +
-                  </button>
-                </div>
-              } @else {
-                <button
-                  class="add"
-                  [attr.aria-label]="'Agregar ' + p.name"
-                  (click)="adjust(p, 1)"
-                  [disabled]="!p.stock"
-                >
-                  {{ p.stock ? 'Agregar' : 'Agotado' }}
-                </button>
-              }
-            </article>
-          } @empty {
-            <p>
-              {{ query || category ? 'No hay coincidencias.' : 'Aún no hay productos disponibles.' }}
-            </p>
-          }
-        </section>
-        @if (count) {
-          <div class="foot">
-            <button class="primary wide" (click)="error = ''; basket.showModal()">
-              <wi name="basket" />Ver pedido ({{ count }}) <b>{{ money(total) }}</b>
-            </button>
-          </div>
-        }
-      } @else {
-        <h2>La tienda pausó los pedidos</h2>
-        <button (click)="load()">Actualizar catálogo</button>
+    <ol>
+      @for (step of stages; track step) {
+      <li
+        [class.done]="$index <= stages.indexOf(t.status)"
+        [attr.aria-current]="step === t.status ? 'step' : null"
+      >
+        {{ step }}
+      </li>
       }
+    </ol>
+    <h2>
+      {{ t.status === 'Entregado' ? 'Pedido entregado' : t.status === 'Listo' ? 'Ya puedes recoger tu
+      pedido' : t.status === 'Nuevo' ? 'Esperando confirmación de la tienda' : 'Están preparando tu
+      pedido' }}
+    </h2>
+    @if (t.status !== 'Entregado') {
+    <p>Presenta el folio en caja. {{ shop.pickup }}</p>
+    } } @for (l of t.lines; track l.id) {
+    <div class="sum"><span>{{ l.qty }} × {{ l.name }}</span><b>{{ money(l.qty * l.price) }}</b></div>
     }
-  } @else if (busy) {
-    <p role="status">Abriendo tienda…</p>
+    <div class="sum"><b>Total estimado</b><strong>{{ money(orderTotal(t.lines)) }}</strong></div>
+    @if (!['Entregado', 'Cancelado'].includes(t.status)) {
+    <button class="primary wide" [disabled]="busy" (click)="track()">
+      <wi name="sync" />Actualizar estado
+    </button>
+    }
+    <button class="back" [disabled]="busy" (click)="ticket = undefined; load()">
+      Volver al catálogo
+    </button>
+  </section>
+  } @else {
+  <h1>{{ shop.name }}</h1>
+  <p>{{ shop.pickup }}</p>
+  @if (shop.open) {
+  <div class="pick">
+    <label
+      ><wi name="search" /><input
+        type="search"
+        aria-label="Buscar producto"
+        placeholder="Buscar en la tienda"
+        [(ngModel)]="query"
+    /></label>
+    <div class="categories">
+      <button [class.chosen]="!category" [attr.aria-pressed]="!category" (click)="category = ''">
+        Todo
+      </button>
+      @for (c of categories; track c) {
+      <button
+        [class.chosen]="category === c"
+        [attr.aria-pressed]="category === c"
+        (click)="category = c"
+      >
+        {{ c }}
+      </button>
+      }
+    </div>
+  </div>
+  <section class="shelves" aria-label="Catálogo">
+    @for (p of items; track p.id) {
+    <article>
+      <div class="image">
+        @if (p.image) {
+        <img [src]="'/products/' + p.image" alt="" />
+        } @else {
+        <wi name="shop" />
+        }
+      </div>
+      @if (promo(p); as off) {
+      <small class="offer"
+        >−{{ off.percent }}%{{ off.min > 1 ? ' desde ' + off.min + ' uds.' : '' }}</small
+      >
+      }
+      <b>{{ p.name }}</b>
+      <strong>{{ money(price(p, qty[p.id] || 1)) }}</strong>
+      @if (qty[p.id]) {
+      <div class="qty">
+        <button [attr.aria-label]="'Quitar ' + p.name" (click)="adjust(p, -1)">−</button
+        ><b>{{ qty[p.id] }}</b
+        ><button
+          [disabled]="qty[p.id] >= p.stock"
+          [attr.aria-label]="'Sumar ' + p.name"
+          (click)="adjust(p, 1)"
+        >
+          +
+        </button>
+      </div>
+      } @else {
+      <button
+        class="add"
+        [attr.aria-label]="'Agregar ' + p.name"
+        (click)="adjust(p, 1)"
+        [disabled]="!p.stock"
+      >
+        {{ p.stock ? 'Agregar' : 'Agotado' }}
+      </button>
+      }
+    </article>
+    } @empty {
+    <p>{{ query || category ? 'No hay coincidencias.' : 'Aún no hay productos disponibles.' }}</p>
+    }
+  </section>
+  @if (count) {
+  <div class="foot">
+    <button class="primary wide" (click)="error = ''; basket.showModal()">
+      <wi name="basket" />Ver pedido ({{ count }}) <b>{{ money(total) }}</b>
+    </button>
+  </div>
+  } } @else {
+  <h2>La tienda pausó los pedidos</h2>
+  <button (click)="load()">Actualizar catálogo</button>
+  } } } @else if (busy) {
+  <p role="status">Abriendo tienda…</p>
   }
 </div>
 <dialog #basket aria-label="Revisar pedido" (cancel)="busy && $event.preventDefault()">
@@ -160,38 +141,31 @@
       <button (click)="basket.close()" [disabled]="busy" aria-label="Cerrar"><wi name="close" /></button>
     </div>
     @for (l of lines; track l.id) {
-      <div class="sum">
-        <span>{{ l.qty }} × {{ l.name }}</span
-        ><b>{{ money(l.qty * l.price) }}</b>
-      </div>
+    <div class="sum"><span>{{ l.qty }} × {{ l.name }}</span><b>{{ money(l.qty * l.price) }}</b></div>
+    } @if (saved) {
+    <div class="sum saved">Ahorro <b>{{ money(saved) }}</b></div>
     }
-    @if (saved) {
-      <div class="sum saved">
-        Ahorro <b>{{ money(saved) }}</b>
-      </div>
-    }
-    <div class="sum">
-      <b>Total estimado</b><strong>{{ money(total) }}</strong>
-    </div>
+    <div class="sum"><b>Total estimado</b><strong>{{ money(total) }}</strong></div>
+    @if (!release) {
     <div class="channels">
       @for (c of ['Tienda en línea', 'WhatsApp']; track c) {
-        <button
-          [class.chosen]="channel === c"
-          [attr.aria-pressed]="channel === c"
-          [disabled]="busy"
-          (click)="channel = c === 'WhatsApp' ? 'WhatsApp' : 'Tienda en línea'"
-        >
-          {{ c }}
-        </button>
+      <button
+        [class.chosen]="channel === c"
+        [attr.aria-pressed]="channel === c"
+        [disabled]="busy"
+        (click)="channel = c === 'WhatsApp' ? 'WhatsApp' : 'Tienda en línea'"
+      >
+        {{ c }}
+      </button>
       }
     </div>
     @if (channel === 'WhatsApp') {
-      <p class="message">{{ message }}</p>
-      <small>Simulación local. No se enviarán mensajes externos.</small>
-    }
+    <p class="message">{{ message }}</p>
+    <small>Simulación local. No se enviarán mensajes externos.</small>
+    } }
     <p>Recoge y paga en caja. El precio y la disponibilidad se confirman en mostrador.</p>
     @if (error) {
-      <p class="warning" role="alert">{{ error }}</p>
+    <p class="warning" role="alert">{{ error }}</p>
     }
     <button class="primary wide" [disabled]="busy" (click)="place()">
       {{ busy ? 'Enviando…' : channel === 'WhatsApp' ? 'Simular envío por WhatsApp' : 'Enviar pedido' }}

@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:app_links/app_links.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'store.dart';
+import 'biometrics.dart';
 import 'team.dart';
 import 'invoice.dart';
 import 'business_views.dart';
@@ -23,9 +25,28 @@ import 'labels_views.dart';
 import 'desktop_reader.dart';
 import 'reader_link.dart';
 
+part 'pos_views.dart';
+part 'access_pages.dart';
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kReleaseMode && !posUrl.startsWith('https://')) {
+    runApp(
+      const MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: Text('Configura POINT_POS_URL con HTTPS para usar Point.'),
+          ),
+        ),
+      ),
+    );
+    return;
+  }
   final prefs = await SharedPreferences.getInstance();
+  if (posUrl.isNotEmpty) {
+    runApp(Point.online(prefs, links: AppLinks().stringLinkStream));
+    return;
+  }
   final items = rows(
     jsonDecode(await rootBundle.loadString('assets/catalog.json')),
   );
@@ -35,49 +56,25 @@ Future<void> main() async {
 }
 
 class Point extends StatelessWidget {
-  final Store store;
+  final Store? store;
+  final SharedPreferences? prefs;
   final Stream<String>? links;
-  const Point(this.store, {super.key, this.links});
+  const Point(Store db, {super.key, this.links}) : store = db, prefs = null;
+  const Point.online(this.prefs, {super.key, this.links}) : store = null;
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Point',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      scaffoldBackgroundColor: background,
-      colorScheme: ColorScheme.fromSeed(seedColor: blue)
-          .copyWith(primary: blue, surface: Colors.white, onSurface: ink),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.white,
-        foregroundColor: ink,
-      ),
-      navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: Colors.white,
-        indicatorColor: Color(0xffdce7ff),
-        height: 70,
-        labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12)),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(60, 50),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
-    ),
-    home: Home(store, links: links),
+  Widget build(BuildContext context) => PointAppearance(
+    prefs: prefs ?? store!.prefs,
+    home: store == null
+        ? PosGate(prefs!, links: links)
+        : Home(store!, links: links),
   );
 }
 
 class Home extends StatefulWidget {
   final Store store;
   final Stream<String>? links;
-  const Home(this.store, {super.key, this.links});
+  final Future<void> Function(bool)? leave;
+  const Home(this.store, {super.key, this.links, this.leave});
   @override
   State<Home> createState() => _HomeState();
 }
@@ -90,11 +87,48 @@ class _HomeState extends State<Home> {
   final focus = FocusNode();
   StreamSubscription<String>? invitations;
   Timer? walletTimer;
+  Timer? _deferred;
+  PosLive? _live;
+
+  void _refreshLive() {
+    _deferred?.cancel();
+    final pos = db.pos!;
+    if (!mounted || pos.locked || !pos.canRetry) return;
+    if (pos.refreshing ||
+        pos.syncing ||
+        db.cart.isNotEmpty ||
+        db.wallet != null ||
+        db.pendingRedemption != null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      _deferred = Timer(const Duration(seconds: 2), _refreshLive);
+      return;
+    }
+    unawaited(
+      pos.refresh().then((_) {
+        if (mounted) setState(() {});
+      }),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     if (!db.canManage) tab = 1;
     invitations = widget.links?.listen(invite);
+    if (db.pos != null) {
+      db.pos!.addListener(sessionChanged);
+      _live = db.pos!.api.listenForChanges(_refreshLive, () {
+        if (!mounted) return;
+        db.pos!.failure = 401;
+        sessionChanged();
+      });
+      walletTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        final pos = db.pos!;
+        if (pos.queue.isNotEmpty && pos.canRetry) unawaited(pos.sync());
+        _refreshLive();
+      });
+      return;
+    }
     unawaited(db.syncWallet());
     walletTimer = Timer.periodic(
       const Duration(seconds: 15),
@@ -136,9 +170,21 @@ class _HomeState extends State<Home> {
     );
   }
 
+  void sessionChanged() {
+    if (!mounted || db.pos!.stopped || !db.pos!.locked) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || db.pos!.stopped) return;
+      widget.leave?.call(true);
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    });
+  }
+
   @override
   void dispose() {
+    db.pos?.removeListener(sessionChanged);
     walletTimer?.cancel();
+    _live?.stop();
+    _deferred?.cancel();
     invitations?.cancel();
     query.dispose();
     focus.dispose();
@@ -207,7 +253,7 @@ class _HomeState extends State<Home> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text('Ticket #${s['id']}', style: bold(24)),
-              if (s['wallet'] != null)
+              if (s['wallet'] != null || s['walletLinked'] == true)
                 Text(
                   s['walletPending'] != null
                       ? 'Envío a Wallet pendiente'
@@ -216,9 +262,9 @@ class _HomeState extends State<Home> {
               if (s['rewardStep'] != null)
                 Text(
                   'Puntos del ticket · ${awardedPoints(s, db.credited(s))}',
-                  style: bold(14, blue),
+                  style: bold(14, context.accent),
                 ),
-              Text('${date(s['at'])} · Caja 0${s['box'] + 1}'),
+              Text('${date(s['at'])} · ${db.tillAt(s['box'])}'),
               if (s['layawayId'] != null)
                 Text(
                   "Apartado A${s['layawayId']} · Anticipos ${money(s['deposit'])}",
@@ -226,7 +272,7 @@ class _HomeState extends State<Home> {
               if (savings(rows(s['lines'])) > 0)
                 Text(
                   "Ahorro en promociones · ${money(savings(rows(s['lines'])))}",
-                  style: bold(14, blue),
+                  style: bold(14, context.accent),
                 ),
               if (s['exchangeOf'] != null)
                 Text(
@@ -241,7 +287,7 @@ class _HomeState extends State<Home> {
                       ? null
                       : Text(
                           "Garantía · ${db.warrantyStatus(s, l)}\nHasta el ${warrantyDate(s, l)}",
-                          style: const TextStyle(color: muted),
+                          style: TextStyle(color: context.muted),
                         ),
                   trailing: Text(money(l['total'])),
                 ),
@@ -281,7 +327,8 @@ class _HomeState extends State<Home> {
                     );
                   },
                 ),
-              if (!returned || db.invoiceFor(s) != null)
+              if (!posUrl.startsWith('https://') &&
+                  (!returned || db.invoiceFor(s) != null))
                 OutlinedButton.icon(
                   icon: const Icon(Icons.description_outlined),
                   label: Text(
@@ -305,7 +352,8 @@ class _HomeState extends State<Home> {
                     Text(
                       paymentSummary(paymentsOf(event, fallback: s['method'])),
                     ),
-                  if (event['replacement'] != null)
+                  if (event['replacement'] != null &&
+                      db.history.any((t) => t['id'] == event['replacement']))
                     TextButton(
                       onPressed: () => showTicket(
                         ctx,
@@ -347,6 +395,15 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> location() async {
+    if (db.pos != null) {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (_) => _PosLocation(db, update, widget.leave),
+      );
+      return;
+    }
     await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -450,6 +507,19 @@ class _HomeState extends State<Home> {
       // behind them at full height while the cashier enters an amount.
       resizeToAvoidBottomInset: ModalRoute.isCurrentOf(context) == true,
       appBar: AppBar(
+        bottom: db.pos == null
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(50),
+                child: _SyncBar(
+                  db.pos!,
+                  onRefresh: () async {
+                    await db.pos!.refresh();
+                    if (mounted) setState(() {});
+                  },
+                  leave: widget.leave,
+                ),
+              ),
         titleSpacing: 12,
         title: InkWell(
           onTap: location,
@@ -471,7 +541,7 @@ class _HomeState extends State<Home> {
                       "${db.till} · ${db.open ? 'Abierta' : 'Cerrada'}",
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: muted),
+                      style: TextStyle(fontSize: 12, color: context.muted),
                     ),
                   ],
                 ),
@@ -481,7 +551,7 @@ class _HomeState extends State<Home> {
           ),
         ),
         actions: [
-          if (tab == 0 || tab == 1)
+          if (db.pos == null && (tab == 0 || tab == 1))
             IconButton(
               tooltip: 'Registro en Point Wallet',
               onPressed: () => showWalletSignup(context, db),
@@ -562,6 +632,7 @@ class _HomeState extends State<Home> {
               ),
               1 => SaleDesk(
                 db,
+                key: db.pos == null ? null : ObjectKey(db.shop),
                 save: update,
                 selectBox: location,
                 onReturn: (code) => startReturn(code: code),
@@ -583,19 +654,22 @@ class _HomeState extends State<Home> {
                   ? Badge.count(
                       isLabelVisible: tab != 1 && units > 0,
                       count: units,
-                      backgroundColor: ink,
+                      backgroundColor: context.ink,
+                      textColor: context.surface,
                       offset: const Offset(3, -3),
                       child: Container(
                         height: 32,
                         width: compact ? 48 : 60,
                         decoration: BoxDecoration(
-                          color: tab == 1 ? null : blue,
+                          color: tab == 1 ? null : context.accent,
                           borderRadius: BorderRadius.circular(18),
                         ),
                         child: Icon(
                           tab == 1 ? Icons.shopping_cart_rounded : icons[i],
                           size: 22,
-                          color: tab == 1 ? blue : Colors.white,
+                          color: tab == 1
+                              ? context.accent
+                              : context.scheme.onPrimary,
                         ),
                       ),
                     )
@@ -692,7 +766,7 @@ class _HomeState extends State<Home> {
                   itemBuilder: (_, i) {
                     final p = products[i];
                     return ListTile(
-                      tileColor: Colors.white,
+                      tileColor: context.surface,
                       leading: thumbnail(p),
                       title: Text(p['name'], style: bold(15)),
                       subtitle: Text(
@@ -700,7 +774,9 @@ class _HomeState extends State<Home> {
                             ? "${p['code']} · ${db.available(p)} de ${p['stock']} disponibles"
                             : "${p['code']} · ${p['stock']} uds.",
                         style: TextStyle(
-                          color: db.available(p) <= p['min'] ? orange : muted,
+                          color: db.available(p) <= p['min']
+                              ? context.warning
+                              : context.muted,
                         ),
                       ),
                       trailing: const Icon(Icons.chevron_right),
@@ -747,7 +823,7 @@ class _HomeState extends State<Home> {
                         .refunds(s)
                         .any((e) => e['replacement'] != null);
                     return ListTile(
-                      tileColor: Colors.white,
+                      tileColor: context.surface,
                       leading: const Icon(Icons.receipt_long_outlined),
                       title: Text(
                         "#${s['id']} · ${hasExchange
@@ -805,8 +881,9 @@ class Dashboard extends StatelessWidget {
         qty[l['id']] = (qty[l['id']] ?? 0) + (l['qty'] as int);
       }
     }
-    final leaders = qty.keys.toList()
-      ..sort((a, b) => qty[b]!.compareTo(qty[a]!));
+    final leaders =
+        qty.keys.where((id) => db.products.any((p) => p['id'] == id)).toList()
+          ..sort((a, b) => qty[b]!.compareTo(qty[a]!));
     final dates = List.generate(7, (i) => now.subtract(Duration(days: 6 - i)));
     final values = dates
         .map(
@@ -823,7 +900,7 @@ class Dashboard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(name, style: const TextStyle(color: muted)),
+          Text(name, style: TextStyle(color: context.muted)),
           FittedBox(child: Text(money(cents), style: bold(21))),
         ],
       ),
@@ -831,7 +908,7 @@ class Dashboard extends StatelessWidget {
     Widget card(List<Widget> children) => Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Material(
-        color: Colors.white,
+        color: context.surface,
         borderRadius: BorderRadius.circular(16),
         child: Padding(
           padding: const EdgeInsets.all(18),
@@ -862,11 +939,11 @@ class Dashboard extends StatelessWidget {
         PanelColumns(
           first: [
             card([
-              const Text('Ventas de hoy', style: TextStyle(color: muted)),
+              Text('Ventas de hoy', style: TextStyle(color: context.muted)),
               Text(money(gross), style: bold(32)),
               Text(
                 '${current.length} ventas · Ticket promedio ${money(current.isEmpty ? 0 : (gross / current.length).round())}',
-                style: const TextStyle(color: muted),
+                style: TextStyle(color: context.muted),
               ),
               const SizedBox(height: 16),
               Row(
@@ -882,7 +959,11 @@ class Dashboard extends StatelessWidget {
                               height: high == 0 ? 1 : 1 + 80 * values[i] / high,
                               width: 22,
                               decoration: BoxDecoration(
-                                color: i == 6 ? blue : const Color(0xffb5cbff),
+                                color: i == 6
+                                    ? context.accent
+                                    : (context.isDark
+                                          ? const Color(0xff496499)
+                                          : const Color(0xffb5cbff)),
                                 borderRadius: const BorderRadius.vertical(
                                   top: Radius.circular(5),
                                 ),
@@ -891,8 +972,8 @@ class Dashboard extends StatelessWidget {
                             const SizedBox(height: 6),
                             Text(
                               i == 6 ? 'Hoy' : '${dates[i].day}',
-                              style: const TextStyle(
-                                color: muted,
+                              style: TextStyle(
+                                color: context.muted,
                                 fontSize: 12,
                               ),
                             ),
@@ -936,14 +1017,14 @@ class Dashboard extends StatelessWidget {
                   title: Text(p['name']),
                   trailing: Text(
                     "${db.available(p)} ${db.available(p) == 1 ? 'ud.' : 'uds.'}",
-                    style: bold(14, orange),
+                    style: bold(14, context.warning),
                   ),
                   onTap: () => edit(p),
                 ),
             ]),
             card([
               Text('Productos más vendidos', style: bold(18)),
-              const Text('Últimos 7 días', style: TextStyle(color: muted)),
+              Text('Últimos 7 días', style: TextStyle(color: context.muted)),
               if (leaders.isEmpty) const Text('Sin ventas en el periodo'),
               for (final id in leaders.take(5))
                 ListTile(
@@ -955,10 +1036,12 @@ class Dashboard extends StatelessWidget {
             ]),
           ],
         ),
-        const Center(
+        Center(
           child: Text(
-            'Point · Datos de prueba en MXN',
-            style: TextStyle(color: muted),
+            db.pos == null
+                ? 'Point · Datos de prueba en MXN'
+                : 'Point · ${db.shop['name']} · MXN',
+            style: TextStyle(color: context.muted),
           ),
         ),
       ],

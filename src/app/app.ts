@@ -1,4 +1,9 @@
+import { release } from '../connection';
+import { setPageTitle } from '../build-profile';
+import { ThemeButton, ThemePreference } from '../theme-button';
 import { Stocktake } from './stocktake';
+import { RegisterSync, remoteId, rustRegister } from './pos-sync';
+import { PointAccess } from './point-access';
 import {
   type Quote,
   createQuote,
@@ -26,6 +31,7 @@ import { Management } from './management';
 import { expiredReservation, reserve, settle, type Layaway } from './layaways';
 import {
   afterNextRender,
+  effect,
   Injector,
   Component,
   ElementRef,
@@ -53,6 +59,7 @@ import { ReturnScan } from './return-scan';
 import { posterImage, printPoster } from './poster';
 import { TicketShare } from './ticket-share';
 import {
+  installationId,
   readRegister,
   hold,
   inspectHold,
@@ -131,6 +138,8 @@ const blank = (): Product => ({
   selector: 'point-app',
   templateUrl: './app.html',
   imports: [
+    PointAccess,
+    ThemeButton,
     CommonModule,
     FormsModule,
     Icon,
@@ -153,7 +162,21 @@ export class App {
   @ViewChild('scanner') scanner?: ElementRef<HTMLInputElement>;
   private readonly injector = inject(Injector);
   cd = inject(ChangeDetectorRef);
+  readonly release = release;
   readonly desktop = isTauri();
+
+  constructor() {
+    if (this.desktop) {
+      const theme = inject(ThemePreference);
+      effect(() => {
+        const mode = theme.dark() ? 'dark' : 'light';
+        void import('@tauri-apps/api/window')
+          .then(({ getCurrentWindow }) => getCurrentWindow().setTheme(mode))
+          .catch((error) => console.warn('No se pudo cambiar el tema de la ventana', error));
+      });
+    }
+  }
+
   private cartVersion = 0;
   choosing = false;
   picked = new Set<number>();
@@ -297,7 +320,7 @@ export class App {
     else this.go(id);
   }
   can(page: string) {
-    return allowed(this.me.role, page);
+    return !(release && page==='facturas') && allowed(this.me.role, page);
   }
   get pendingRequests() {
     return this.state.requests.filter((r) => r.status === 'Pendiente').length;
@@ -338,6 +361,7 @@ export class App {
     this.invoiceTicket = s.id;
   }
   switchUser(id: number) {
+    if (this.pos) return;
     const target = this.state.team.find((e) => e.active && e.id === id);
     if (!target || id === this.me.id) return;
     const openCart = Object.entries(this.carts).find(([, lines]) => lines.length);
@@ -470,7 +494,93 @@ export class App {
   money = money;
   methods = methods;
   today = new Date();
-  state = readRegister(localStorage.getItem(KEY));
+  state = readRegister(rustRegister ? null : localStorage.getItem(KEY));
+  private resumedPause?: number;
+  private wasConnected = false;
+  readonly pos = rustRegister
+    ? new RegisterSync(
+        () => {
+          if (this.wasConnected && !this.pos?.connected) {
+            this.wasConnected = false;
+            history.replaceState(null, '', '#login');
+            this.dialog?.nativeElement.close();
+            this.page = this.modal = this.savedSnapshot = this.notice = '';
+            this.carts = {};
+            this.resetBuyer();
+            this.selected = undefined;
+            this.history = [];
+            this.state = readRegister(null);
+          }
+          this.cd.markForCheck();
+        },
+        (state) => {
+          this.state = state;
+          this.fixtures = [];
+          this.history = [...this.shop.sales];
+          this.savedSnapshot = JSON.stringify(state);
+          this.storageError = false;
+          this.refresh(this.days);
+          if (!this.wasConnected) {
+            this.wasConnected = true;
+            this.route();
+          }
+          this.cd.markForCheck();
+        },
+        () =>
+          !this.modal &&
+          !document.querySelector('dialog[open]') &&
+          !this.walletBusy &&
+          !this.wallet &&
+          !Object.values(this.carts).some((cart) => cart.length),
+        (id, token) => {
+          if (id === this.resumedPause && !this.wallet && this.cart.length) {
+            this.wallet = { token };
+            this.resumedPause = undefined;
+          }
+        },
+      )
+    : undefined;
+  signOut() {
+    if (Object.values(this.carts).some((cart) => cart.length)) {
+      this.error = 'Pausa o termina tus carritos antes de salir.';
+      return;
+    }
+    void this.pos?.logout();
+  }
+  async resolveConflict() {
+    if (!this.pos || !this.pos.conflict) return;
+    if (
+      !confirm(
+        'Se quitarán de este dispositivo todos los cambios pendientes de esta cuenta, incluidos los cobros sin confirmar. Revisa y guarda sus datos antes de continuar. ¿Recargar la copia del servidor?',
+      )
+    )
+      return;
+    try {
+      await this.pos.reconcile();
+      if (this.pos.conflict) throw Error();
+      this.carts = {};
+      this.resetBuyer();
+      this.close();
+    } catch {
+      this.error = 'No se pudo actualizar. Los pendientes se conservan.';
+    }
+    this.cd.markForCheck();
+  }
+  async createBranch(name: string) {
+    if (!this.pos || this.pos.busy) return;
+    this.pos.busy = true;
+    try {
+      await this.pos.call('branches', { name });
+      this.close();
+      await this.pos.sync(true);
+      this.toast('Sucursal creada');
+    } catch (err) {
+      this.error = (err as Error).message;
+    } finally {
+      this.pos.busy = false;
+      this.cd.markForCheck();
+    }
+  }
   page = '';
   compact = false;
   drawer = false;
@@ -512,10 +622,15 @@ export class App {
   @HostListener('window:online')
   @HostListener('window:focus')
   async sendWallet() {
+    if (this.pos) {
+      await this.pos.sync();
+      return;
+    }
     await flush();
     this.cd.markForCheck();
   }
   sendToWallet(s: Sale) {
+    if (this.pos) return;
     if (!s.wallet || this.storageError) return;
     try {
       enqueue(s, this.shop.name);
@@ -558,7 +673,9 @@ export class App {
     let message = 'No se encontró una Wallet. Revisa los datos o crea una cuenta.';
     let result: WalletLink | null = null;
     try {
-      result = await resolveWallet(value, this.state.active);
+      result = this.pos
+        ? await this.pos.call('resolve', { value }, remoteId(this.shop))
+        : await resolveWallet(value, this.state.active);
     } catch {
       message = 'Wallet sin conexión. Reintenta o cobra sin cliente.';
       if (n === this.lookupNumber) this.walletOffline = true;
@@ -579,6 +696,7 @@ export class App {
   }
   enteringPhone = false;
   resetBuyer() {
+    this.resumedPause = undefined;
     this.cancelLookup();
     this.wallet = undefined;
     this.phone = this.error = '';
@@ -604,7 +722,8 @@ export class App {
   readonly inspectHold = inspectHold;
   readonly paymentsOf = paymentsOf;
   readonly registerCurrent = (state = this.state) =>
-    state === this.state && localStorage.getItem(KEY) === this.savedSnapshot;
+    state === this.state &&
+    (this.pos ? this.pos.isCurrent : localStorage.getItem(KEY) === this.savedSnapshot);
   get operationPage() {
     if (this.page === 'compras') return 'Compras';
     if (this.page === 'finanzas') return 'Finanzas';
@@ -756,7 +875,8 @@ export class App {
     if (this.cart.length && !this.acceptPause) throw Error('Confirma la pausa del ticket.');
     if (!this.cart.length && this.wallet) throw Error('Quita la Wallet antes de continuar.');
     const paused = this.cart.length ? hold(this.shop, this.box, this.cart, this.wallet) : null;
-    if (doc) doc.loaded = Date.now();
+    if (doc && (!this.pos || (this.reviewedStatus !== 'Vencida' && !fresh.changed)))
+      doc.loaded = Date.now();
     logEvent(
       this.state,
       doc ? 'Cotización al carrito' : 'Venta repetida',
@@ -784,6 +904,19 @@ export class App {
           normalized('#' + s.id + ' ' + s.box + ' ' + s.lines.map((l) => l.name).join(' ')).includes(q)),
     );
   }
+  async olderSales() {
+    if (!this.pos || this.pos.busy) return;
+    this.pos.busy = true;
+    try {
+      if (await this.pos.olderSales(this.shop)) this.limit = this.history.length;
+      else this.toast('Llegaste al inicio del historial.');
+    } catch (error) {
+      this.toast((error as Error).message);
+    } finally {
+      this.pos.busy = false;
+      this.cd.markForCheck();
+    }
+  }
   get movements() {
     return this.shop.changes.filter((m) =>
       normalized(m.name + ' ' + m.reason).includes(normalized(this.query)),
@@ -803,7 +936,7 @@ export class App {
       this.posterSrc = await posterImage(url, this.shop.name);
     } catch {
       if (this.modal === 'Cartel de registro')
-        this.error = 'Revisa la conexión con la demo de Point Wallet y vuelve a intentarlo.';
+        this.error = 'Revisa la conexión con Point Wallet y vuelve a intentarlo.';
     }
     this.cd.markForCheck();
   }
@@ -816,6 +949,18 @@ export class App {
     }
   }
   ngOnInit() {
+    if (this.pos) {
+      if ((location.port === '4301' || location.protocol === 'https:') && 'serviceWorker' in navigator)
+        void navigator.serviceWorker.register('/sw.js').catch(() => {
+          this.pos!.issue = 'No se pudo guardar la aplicación para trabajar sin red.';
+          this.cd.markForCheck();
+        });
+      void this.pos.restore();
+      window.setInterval(() => {
+        if (!document.hidden || this.pos?.queue.length) void this.pos?.sync();
+      }, 12000);
+      return;
+    }
     void this.sendWallet();
     window.setInterval(() => {
       if (!document.hidden) void this.sendWallet();
@@ -826,7 +971,7 @@ export class App {
   }
   load() {
     this.fixtures = sampleSales(this.shop, this.state.anchor);
-    if (!localStorage.getItem(KEY)) {
+    if (!this.pos && !localStorage.getItem(KEY)) {
       for (const b of this.state.branches) {
         b.boxes[0].cash = sampleSales(b, this.state.anchor)
           .filter((s) => s.at >= day() && s.box === 'Caja 01' && s.method === methods[0])
@@ -837,8 +982,9 @@ export class App {
   }
   save() {
     try {
+      this.pos?.commit(this.state);
       const data = JSON.stringify(this.state);
-      localStorage.setItem(KEY, data);
+      if (!this.pos) localStorage.setItem(KEY, data);
       this.savedSnapshot = data;
       this.storageError = false;
     } catch {
@@ -869,7 +1015,11 @@ export class App {
       this.refresh(this.days);
     }
   }
+  @HostListener('window:offline') disconnected() {
+    if (this.pos) this.pos.online = false;
+  }
   @HostListener('window:hashchange') route() {
+    if (this.pos && !this.pos.connected) return;
     const page = location.hash.slice(1);
     if (!this.page || this.page !== page) this.go(pages.some((p) => p[0] === page) ? page : 'inicio');
   }
@@ -894,8 +1044,10 @@ export class App {
     this.buffer = '';
     this.resetBuyer();
     window.scrollTo(0, 0);
-    if (location.hash !== '#' + page) location.hash = page;
-    document.title = this.title + ' · Point';
+    if (this.pos && PointAccess.isAccessPage(location.hash)) {
+      history.replaceState(null, '', '#' + page);
+    } else if (location.hash !== '#' + page) location.hash = page;
+    setPageTitle(this.title + ' · Point');
     requestAnimationFrame(() =>
       document.querySelector('aside nav a.selected')?.scrollIntoView({ block: 'nearest' }),
     );
@@ -934,6 +1086,7 @@ export class App {
     this.resumePayment = false;
     this.modal = this.error = '';
     this.dialog?.nativeElement.close();
+    if (this.pos?.connected && this.pos.pendingReview) void this.pos.sync();
     if (this.page === 'vender') this.focusScan();
   }
   toast(text: string) {
@@ -975,6 +1128,7 @@ export class App {
     this.done(this.box.name + ' seleccionada');
   }
   @HostListener('window:keydown', ['$event']) key(e: KeyboardEvent) {
+    if (this.pos && !this.pos.connected) return;
     if (
       (e.ctrlKey || e.metaKey) &&
       e.key.toLowerCase() === 'k' &&
@@ -1162,6 +1316,7 @@ export class App {
     if (!discard) {
       this.resetBuyer();
       this.wallet = ticket.wallet;
+      if (this.pos && ticket.walletLinked && !this.wallet) this.resumedPause = ticket.id;
       this.cart.splice(0, this.cart.length, ...lines);
       this.cartVersion++;
       this.choose(false);
@@ -1183,10 +1338,53 @@ export class App {
     const draft = this.payment;
     if (draft.stage === 'waiting' || !draft.ready || draft.total !== this.total) return;
     if (!draft.current) return this.completePayment();
+    if (this.pos && this.pos.card !== 'demo') {
+      if(this.pos.card!=='sandbox' || draft.method!=='Tarjeta') {
+        this.error='Este entorno solo admite efectivo' + (this.pos.card==='sandbox'?' o tarjeta sin dividir.':'.');
+        return;
+      }
+      draft.stage='waiting';
+      void this.payTerminal(draft);
+      return;
+    }
     draft.stage = 'waiting';
     this.dialog.nativeElement.scrollTop = 0;
   }
+  private async payTerminal(draft:PaymentDraft) {
+    const pos=this.pos!;
+    const branch=remoteId(this.shop);
+    const lines=this.cart.map(({id,qty,price})=>({id,qty,price}));
+    const current=()=>this.payment===draft && this.modal==='Cobrar venta' && draft.stage==='waiting' &&
+      pos.connected && remoteId(this.shop)===branch;
+    try {
+      for(let i=0;i<15 && current();i++) {
+        const result=await pos.call('terminal',{attempt:draft.attempt,amount:draft.total,lines,order:draft.order},branch);
+        if(!current()) return;
+        draft.order=result.order;
+        if(result.state==='approved'){
+          if(this.total!==draft.total || JSON.stringify(lines)!==JSON.stringify(this.cart.map(({id,qty,price})=>({id,qty,price})))) throw Error();
+          draft.reference='MP-'+result.order;
+          this.completePayment();
+          return;
+        }
+        if(result.state!=='pending') {
+          draft.attempt=installationId();
+          draft.order=undefined;
+          draft.stage='rejected';
+          return;
+        }
+        await new Promise(resolve=>setTimeout(resolve,1000));
+      }
+      throw Error();
+    } catch {
+      if(current()){
+        draft.stage='edit';
+        this.error='No se confirmó la orden de prueba. Revisa la conexión, sincroniza la caja y reintenta.';
+      }
+    } finally { this.cd.markForCheck(); }
+  }
   respond(ok: boolean) {
+    if(this.pos && this.pos.card!=='demo') return;
     const draft = this.payment;
     if (draft.stage !== 'waiting' || this.modal !== 'Cobrar venta') return;
     if (!ok) {
@@ -1228,6 +1426,10 @@ export class App {
     }
   }
   pay() {
+    if (this.resumedPause !== undefined) {
+      this.toast('Recupera la conexión para vincular la Wallet de esta venta.');
+      return;
+    }
     if (this.walletBusy) {
       this.toast('Buscando Point Wallet…');
       return;
@@ -1256,7 +1458,7 @@ export class App {
   }
   share(s: Sale) {
     if (!s.ref) {
-      if (localStorage.getItem(KEY) !== this.savedSnapshot) {
+      if (!this.registerCurrent()) {
         this.error = 'La caja cambió. Actualiza la página para obtener la compra actual.';
         return;
       }
@@ -1270,9 +1472,31 @@ export class App {
     this.sharing = true;
     this.dialog.nativeElement.scrollTop = 0;
   }
-  lookupReturn(value: string): ScanResult {
+  lookupReturn(value: string): ScanResult | Promise<ScanResult> {
     const code = value.trim().toUpperCase();
     const sale = this.history.find((s) => s.ref === code);
+    if (!sale && this.pos?.hasMore(this.shop, 'sales') && isReceiptCode(code)) {
+      const branch = remoteId(this.shop);
+      const modal = this.modal;
+      return this.pos
+        .olderSales(this.shop, code)
+        .then(() => {
+          if (
+            modal !== this.modal ||
+            branch !== remoteId(this.shop) ||
+            !this.history.some((s) => s.ref === code)
+          )
+            throw Error();
+          return this.lookupReturn(code);
+        })
+        .catch(() => {
+          const message = 'No se pudo consultar ese ticket. Revisa la sucursal y la conexión.';
+          if (this.modal) this.error = message;
+          else this.toast(message);
+          this.cd.markForCheck();
+          return { ok: false, message };
+        });
+    }
     if (!sale) {
       const message = 'Ticket no encontrado. Revisa la sucursal y el equipo donde se cobró.';
       if (this.modal) this.error = message;
@@ -1303,7 +1527,7 @@ export class App {
     if (this.success || !this.selected || this.modal !== 'Devolución') return;
     this.error = '';
     try {
-      if (localStorage.getItem(KEY) !== this.savedSnapshot)
+      if (!this.registerCurrent())
         throw Error('Hay cambios en otra ventana. Actualiza la caja y vuelve a escanear.');
       const sale = this.selected;
       if (!this.canRefund) throw Error('La devolución requiere una autorización vigente.');
@@ -1372,7 +1596,7 @@ export class App {
           if (item) cart[cart.indexOf(item)] = priced(this.shop, p, item.qty);
         }
     } else {
-      p.id = this.shop.products.length + 1;
+      p.id = this.shop.products.reduce((max, p) => Math.max(max, p.id), 0) + 1;
       this.shop.products.unshift(p);
       if (p.stock)
         this.shop.changes.unshift({
@@ -1398,7 +1622,7 @@ export class App {
       const target = this.state.branches[this.destination];
       let other = target.products.find((x) => x.code === p.code);
       if (!other) {
-        other = { ...p, stock: 0, id: target.products.length + 1 };
+        other = { ...p, stock: 0, id: target.products.reduce((max, p) => Math.max(max, p.id), 0) + 1 };
         target.products.unshift(other);
       }
       other.archived = false;
@@ -1444,8 +1668,7 @@ export class App {
             throw Error('No se encontró una Wallet. Revisa el número o pulsa Omitir.');
           if (raw && !phoneKey(raw))
             throw Error('Revisa el celular o pulsa Omitir para cobrar sin cliente.');
-          if (localStorage.getItem(KEY) !== this.savedSnapshot)
-            throw Error('Hay cambios en otra ventana. Actualiza la caja.');
+          if (!this.registerCurrent()) throw Error('Hay cambios en otra ventana. Actualiza la caja.');
           this.startPayment();
           break;
         }
@@ -1486,6 +1709,10 @@ export class App {
         case 'Nueva sucursal':
           if (!name || this.state.branches.some((b) => normalized(b.name) === normalized(name)))
             throw Error('Escribe un nombre nuevo');
+          if (this.pos) {
+            void this.createBranch(name);
+            break;
+          }
           this.state.branches.push(branch(name));
           this.done('Sucursal creada');
           break;
@@ -1516,6 +1743,7 @@ export class App {
           this.done('Caja abierta', this.till.name + ' · Fondo ' + money(this.till.float));
           break;
         case 'Restablecer demo':
+          if (this.pos) return;
           localStorage.removeItem(KEY);
           location.href = location.pathname;
           break;

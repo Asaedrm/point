@@ -124,13 +124,13 @@ button.entry:last-child {
 }
 .notice {
   padding: 14px var(--g);
-  background: #edf9f3;
+  background: var(--success-bg);
   color: var(--green);
   flex-wrap: wrap;
 }
 .notice.warn {
-  background: #fff2dc;
-  color: #8d4d08;
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 .notice small {
   color: inherit;
@@ -166,7 +166,7 @@ button.entry:last-child {
   padding: 0 8px;
 }
 .heads {
-  background: #f9fafc;
+  background: var(--subtle);
   color: var(--secondary);
   font-size: 13px;
   padding-block: 9px;

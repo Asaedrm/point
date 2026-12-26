@@ -93,7 +93,7 @@ type ReaderEvent =
       .online {
         color: var(--green);
         border-color: #9edfc5;
-        background: #effcf7;
+        background: var(--success-bg);
       }
       dialog {
         font-size: 14px;

@@ -4,9 +4,9 @@ Future<void> _shareStore(BuildContext context, String link) => _sheet<void>(
   context,
   (ctx) => [
     Text('Enlace de compra', style: bold(22)),
-    const Text(
+    Text(
       'Escanea para elegir productos y pedir en esta sucursal. El pago se hace al recoger.',
-      style: _subtle,
+      style: context.note,
     ),
     _gap,
     Center(
@@ -18,7 +18,7 @@ Future<void> _shareStore(BuildContext context, String link) => _sheet<void>(
       ),
     ),
     _gap,
-    SelectableText(link, style: _subtle),
+    SelectableText(link, style: context.note),
     _gap,
     FilledButton.icon(
       icon: const Icon(Icons.copy),
@@ -103,7 +103,7 @@ class _StoreSettingsState extends State<_StoreSettings> {
         _gap,
         _item('Folio', pickupCode(order)),
         _item('Pagar al recoger', money(order['total'])),
-        Text(db.storefront['pickup'], style: _subtle),
+        Text(db.storefront['pickup'], style: context.note),
         _gap,
         FilledButton(
           onPressed: () {
@@ -163,7 +163,7 @@ class _StoreSettingsState extends State<_StoreSettings> {
                             ),
                             subtitle: Text(
                               '$count productos disponibles',
-                              style: _subtle,
+                              style: context.note,
                             ),
                             value: open,
                             onChanged: busy
@@ -176,7 +176,7 @@ class _StoreSettingsState extends State<_StoreSettings> {
                           if (db.storefront['pending'] == true)
                             Text(
                               'Cambios pendientes de publicar',
-                              style: bold(14, orange),
+                              style: bold(14, context.warning),
                             ),
                           if (busy) const LinearProgressIndicator(),
                           const SizedBox(height: 8),
@@ -199,21 +199,23 @@ class _StoreSettingsState extends State<_StoreSettings> {
                             icon: const Icon(Icons.qr_code),
                           ),
                           if (dirty)
-                            const Text(
+                            Text(
                               'Guarda los cambios para probar la tienda.',
-                              style: _subtle,
+                              style: context.note,
                             )
                           else
-                            const Text(
-                              'La vista simula un pedido local. El enlace usa el conector de Point Wallet.',
-                              style: _subtle,
+                            Text(
+                              db.pos == null
+                                  ? 'La vista simula un pedido local. El enlace usa el conector de Point Wallet.'
+                                  : 'Los pedidos registrados en esta vista se envían a la sucursal.',
+                              style: context.note,
                             ),
                         ]),
                         _gap,
                         TextField(
                           controller: name,
-                          maxLength: 60,
-                          enabled: !busy,
+                          maxLength: db.pos == null ? 60 : 80,
+                          enabled: !busy && db.pos == null,
                           decoration: const InputDecoration(
                             labelText: 'Nombre público',
                           ),
@@ -231,9 +233,9 @@ class _StoreSettingsState extends State<_StoreSettings> {
                           onChanged: (_) => setState(() => dirty = true),
                         ),
                         Text('Productos visibles', style: bold(18)),
-                        const Text(
+                        Text(
                           'Los productos agotados se ocultan automáticamente.',
-                          style: _subtle,
+                          style: context.note,
                         ),
                         _gap,
                         TextField(
@@ -245,7 +247,7 @@ class _StoreSettingsState extends State<_StoreSettings> {
                               setState(() => query = normalizeSearch(v)),
                         ),
                         if (catalog.isEmpty)
-                          const Text('Sin coincidencias', style: _subtle),
+                          Text('Sin coincidencias', style: context.note),
                       ],
                     );
                   }
@@ -336,11 +338,11 @@ class _BuyerCartState extends State<_BuyerCart> {
           _item("${l['qty']} × ${l['name']}", money(l['total'])),
         const Divider(height: 28),
         _item('Pago en efectivo', money(total(items))),
-        Text(db.storefront['pickup'], style: _subtle),
+        Text(db.storefront['pickup'], style: context.note),
         _gap,
-        const Text(
+        Text(
           'Pedido de prueba. El inventario se descuenta al recoger.',
-          style: _subtle,
+          style: context.note,
         ),
         _gap,
         FilledButton(
@@ -394,7 +396,7 @@ class _BuyerCartState extends State<_BuyerCart> {
         IconButton(
           tooltip: 'Agregar ${p['name']}',
           icon: const Icon(Icons.add_circle_outline),
-          color: blue,
+          color: context.accent,
           onPressed: qty >= db.available(p)
               ? null
               : () => setState(() => counts[id] = qty + 1),
@@ -434,21 +436,24 @@ class _BuyerCartState extends State<_BuyerCart> {
                       children: [
                         if (message && example.isNotEmpty)
                           _panel([
-                            Text('Mensaje de prueba', style: bold(14, muted)),
+                            Text(
+                              'Mensaje de prueba',
+                              style: bold(14, context.muted),
+                            ),
                             const SizedBox(height: 6),
                             Text(
                               'Hola, ¿me preparan este pedido?\n$example',
                               style: bold(16),
                             ),
                             const SizedBox(height: 6),
-                            const Text(
+                            Text(
                               'Ajusta las cantidades antes de registrarlo.',
-                              style: _subtle,
+                              style: context.note,
                             ),
                           ])
                         else ...[
                           Text('Recoge y paga en tienda', style: bold(21)),
-                          Text(db.storefront['pickup'], style: _subtle),
+                          Text(db.storefront['pickup'], style: context.note),
                         ],
                         _gap,
                         TextField(
@@ -460,9 +465,9 @@ class _BuyerCartState extends State<_BuyerCart> {
                               setState(() => query = normalizeSearch(s)),
                         ),
                         if (products.isEmpty)
-                          const Text(
+                          Text(
                             'Sin productos disponibles.',
-                            style: _subtle,
+                            style: context.note,
                           ),
                       ],
                     );
@@ -487,7 +492,9 @@ class _BuyerCartState extends State<_BuyerCart> {
                                 money(l['price']),
                                 style: bold(
                                   16,
-                                  l['percent'] != null ? blue : ink,
+                                  l['percent'] != null
+                                      ? context.accent
+                                      : context.ink,
                                 ),
                               ),
                               if (offer != null)
@@ -495,7 +502,7 @@ class _BuyerCartState extends State<_BuyerCart> {
                                   l['percent'] != null
                                       ? "−${l['percent']} % aplicado"
                                       : "−${offer['percent']} % desde ${offer['min']} uds.",
-                                  style: bold(13, blue),
+                                  style: bold(13, context.accent),
                                 ),
                             ],
                           ),
@@ -615,25 +622,25 @@ class _PickupState extends State<_PickupPage> {
       context,
       (ctx) => [
         Text('Pedido ${pickupCode(order)}', style: bold(22)),
-        Text("${order['channel']} · ${order['status']}", style: _subtle),
+        Text("${order['channel']} · ${order['status']}", style: context.note),
         _gap,
         for (final l in lines)
           _item("${l['qty']} × ${l['name']}", money(l['total'])),
         const Divider(height: 24),
         _item(active ? 'Por cobrar' : 'Total', money(order['total'])),
         if (order['pending'] == true)
-          const Text(
+          Text(
             'Estado pendiente de enviar. Reintenta con Traer pedidos.',
-            style: _subtle,
+            style: context.note,
           ),
         _gap,
         if (active) ...[
           if (error != null)
-            Text(error, style: bold(15, orange))
+            Text(error, style: bold(15, context.warning))
           else if (updated != null) ...[
             Text(
               'Los precios cambiaron. Confirma el nuevo total con quien hizo el pedido.',
-              style: bold(15, orange),
+              style: bold(15, context.warning),
             ),
             _item('Nuevo total', money(total(updated))),
             FilledButton(
@@ -645,7 +652,7 @@ class _PickupState extends State<_PickupPage> {
               db.open
                   ? 'Recibe el importe exacto en efectivo antes de entregar.'
                   : 'Abre la caja para cobrar el pedido.',
-              style: _subtle,
+              style: context.note,
             ),
             _gap,
             FilledButton(
@@ -763,16 +770,18 @@ class _PickupState extends State<_PickupPage> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  FilledButton.icon(
-                    onPressed: busy ? null : message,
-                    icon: const Icon(Icons.chat_bubble_outline),
-                    label: const Text('Simular mensaje'),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Prueba un pedido de WhatsApp sin enviar mensajes ni guardar teléfonos.',
-                    style: _subtle,
-                  ),
+                  if (!posUrl.startsWith('https://')) ...[
+                    FilledButton.icon(
+                      onPressed: busy ? null : message,
+                      icon: const Icon(Icons.chat_bubble_outline),
+                      label: const Text('Simular mensaje'),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Prueba un pedido de WhatsApp sin enviar mensajes ni guardar teléfonos.',
+                      style: context.note,
+                    ),
+                  ],
                   OutlinedButton.icon(
                     onPressed: busy ? null : sync,
                     icon: const Icon(Icons.sync),
@@ -781,7 +790,7 @@ class _PickupState extends State<_PickupPage> {
                   if (pending > 0)
                     Text(
                       'Estados sin enviar · $pending',
-                      style: bold(14, orange),
+                      style: bold(14, context.warning),
                     ),
                   _gap,
                   SegmentedButton<bool>(
@@ -823,9 +832,9 @@ class _PickupState extends State<_PickupPage> {
                         style: bold(17),
                       ),
                       if (!archived && query.isEmpty)
-                        const Text(
+                        Text(
                           'Los pedidos de la tienda en línea llegan al tocar Traer pedidos. Se cobran en efectivo al recoger.',
-                          style: _subtle,
+                          style: context.note,
                         ),
                     ]),
                 ],
@@ -836,7 +845,7 @@ class _PickupState extends State<_PickupPage> {
             return Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Material(
-                color: Colors.white,
+                color: context.surface,
                 borderRadius: BorderRadius.circular(16),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
@@ -855,13 +864,15 @@ class _PickupState extends State<_PickupPage> {
                               order['status'],
                               style: bold(
                                 15,
-                                activePickup(order) ? blue : muted,
+                                activePickup(order)
+                                    ? context.accent
+                                    : context.muted,
                               ),
                             ),
                           ],
                         ),
                         _item(order['channel'], money(order['total'])),
-                        Text(date(order['at']), style: _subtle),
+                        Text(date(order['at']), style: context.note),
                         const Divider(height: 22),
                         Row(
                           children: [
@@ -878,11 +889,14 @@ class _PickupState extends State<_PickupPage> {
                           ],
                         ),
                         if (order['ticket'] != null)
-                          Text("Ticket #${order['ticket']}", style: _subtle),
+                          Text(
+                            "Ticket #${order['ticket']}",
+                            style: context.note,
+                          ),
                         if (order['pending'] == true)
                           Text(
                             'Pendiente de sincronizar',
-                            style: bold(13, orange),
+                            style: bold(13, context.warning),
                           ),
                       ],
                     ),

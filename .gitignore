@@ -8,3 +8,17 @@ src-tauri/gen/
 
 # Local receipt exports
 output/pdf/
+
+# Point API
+backend/target/
+backend/*.sqlite*
+backend/.point-backup-*
+
+# Configuración local y credenciales
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.p8

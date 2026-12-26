@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 720 540" fill="none">
+  <defs>
+    <linearGradient id="edge">
+      <stop stop-color="#bbf3ff"/><stop offset=".028" stop-color="#509dff"/><stop offset=".38" stop-color="#2456ea"/><stop offset=".475" stop-color="#578aff"/><stop offset=".5" stop-color="#8ed8ff"/><stop offset=".53" stop-color="#448aff"/><stop offset=".74" stop-color="#1438cd"/><stop offset=".98" stop-color="#316ef4"/><stop offset="1" stop-color="#8fcbff"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".85" y2="1">
+      <stop stop-color="#65eaff"/><stop offset=".35" stop-color="#5ba0ff"/><stop offset=".72" stop-color="#376bff"/><stop offset="1" stop-color="#84bbff"/>
+    </linearGradient>
+    <linearGradient id="surface" x1="0" y1=".05" x2=".72" y2="1">
+      <stop stop-color="#affaff"/><stop offset=".35" stop-color="#77cbff"/><stop offset=".7" stop-color="#528bff"/><stop offset="1" stop-color="#88aeff"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".4" y2="1">
+      <stop stop-color="#fff"/><stop offset=".5" stop-color="#bdfaff"/><stop offset=".72" stop-color="#79baff"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#b3eaff" stop-opacity=".56"/><stop offset=".5" stop-color="#629aff" stop-opacity=".26"/><stop offset="1" stop-color="#9edfff" stop-opacity=".44"/>
+    </linearGradient>
+    <linearGradient id="wire">
+      <stop stop-color="#78baff"/><stop offset=".25" stop-color="#eaffff"/><stop offset=".5" stop-color="#458aff"/><stop offset=".82" stop-color="#eaffff"/><stop offset="1" stop-color="#78baff"/>
+    </linearGradient>
+    <filter id="blur" x="-80%" y="-100%" width="260%" height="300%"><feGaussianBlur stdDeviation="14"/></filter>
+    <filter id="glow" x="-90%" y="-90%" width="280%" height="280%"><feGaussianBlur stdDeviation="4"/></filter>
+    <path id="deck" d="M-144 -13 -23 -82Q0 -95 23 -82L144 -13Q167 0 144 13L23 82Q0 95 -23 82L-144 13Q-167 0 -144 -13Z"/>
+    <path id="side" d="M-155.5 0V22Q-155.5 29 -144 35L-23 104Q0 117 23 104L144 35Q155.5 29 155.5 22V0Z"/>
+    <g id="layer">
+      <use xlink:href="#side" fill="url(#edge)" stroke="#affaff" stroke-width="1"/>
+      <use xlink:href="#deck" fill="url(#glass)" stroke="url(#rim)" stroke-width="2"/>
+      <use xlink:href="#deck" fill="#051cae" transform="translate(0 -12) scale(.9)" filter="url(#blur)"/>
+      <path d="m-77 66 4 2.3m4 2.3 4 2.3m4 2.3 4 2.3" stroke="#eaffff" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <g id="light">
+      <circle r="12" fill="#51edff" opacity=".76" filter="url(#glow)"/>
+      <circle r="4" fill="white"/>
+    </g>
+    <g id="tile">
+      <rect x="-42" y="-37" width="84" height="84" rx="23" fill="#092dae" opacity=".55" filter="url(#blur)"/>
+      <rect x="-42" y="-42" width="84" height="84" rx="23" stroke="url(#rim)" stroke-width="1.3" fill="url(#badge)"/>
+    </g>
+    <path id="point" d="M-69 -20 0 -59 69 -20 0 19ZM-69 -6 -60 -11 0 23 60 -11 69 -6V1L0 40 -69 1ZM-69 9 0 48 69 9V20L0 59 -69 20Z"/>
+    <path id="star" d="M0-9Q1 0 9 0Q0 1 0 9Q-1 0-9 0Q0-1 0-9" fill="#defaff"/>
+  </defs>
+  <g stroke="#81ccff" stroke-opacity=".45" stroke-width="1.2" stroke-dasharray="5 6">
+    <use xlink:href="#deck" transform="translate(360 316) scale(2.1)"/>
+    <use xlink:href="#deck" transform="translate(360 316) scale(1.47)"/>
+  </g>
+  <g stroke="url(#wire)" stroke-width="1.8">
+    <path d="M132 168V223Q132 234 142 240L344 355Q360 364 376 355L578 240Q588 234 588 223V168"/>
+    <path d="M118 381V342Q118 333 128 327L344 204Q360 195 376 204L592 327Q602 333 602 342V381"/>
+    <path d="M276 374 180 429Q165 438 149 429L-10 339M444 374 540 429Q555 438 571 429L730 339" opacity=".6"/>
+    <path d="M311 150 250 115Q233 105 215 115L132 162M409 150 470 115Q487 105 505 115L588 162" stroke-dasharray="5 6"/>
+  </g>
+  <use xlink:href="#light" x="194" y="270"/><use xlink:href="#light" x="528" y="269"/>
+  <use xlink:href="#light" x="170" y="303"/><use xlink:href="#light" x="550" y="303"/>
+  <use xlink:href="#light" x="214" y="410"/><use xlink:href="#light" x="506" y="410"/>
+  <use xlink:href="#star" x="242" y="71"/><use xlink:href="#star" x="663" y="271"/><use xlink:href="#star" x="70" y="298"/><use xlink:href="#star" x="475" y="454"/>
+  <g transform="translate(360 319)">
+    <use xlink:href="#deck" y="47" fill="#021284" opacity=".66" filter="url(#blur)"/>
+    <use xlink:href="#deck" y="22" stroke="#4bfaff" stroke-width="8" filter="url(#glow)"/>
+    <use xlink:href="#layer"/>
+    <use xlink:href="#deck" y="-42" stroke="#73fcff" stroke-width="9" filter="url(#glow)"/>
+    <use xlink:href="#layer" y="-60"/>
+    <use xlink:href="#deck" y="-101" stroke="#73fcff" stroke-width="10" filter="url(#glow)"/>
+    <use xlink:href="#side" y="-120" fill="url(#edge)" stroke="#d8ffff" stroke-width="1.5"/>
+    <use xlink:href="#deck" y="-120" fill="url(#surface)" stroke="url(#rim)" stroke-width="2.5"/>
+    <use xlink:href="#deck" transform="translate(0 -120) scale(.95)" stroke="white" stroke-opacity=".34"/>
+    <g transform="translate(0 -126) scale(1.04 .89)">
+      <use xlink:href="#point" y="10" fill="#235ad9" opacity=".7" filter="url(#glow)"/>
+      <use xlink:href="#point" y="4" fill="#c2e5ff"/>
+      <use xlink:href="#point" fill="white"/>
+    </g>
+  </g>
+  <g stroke="white" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="translate(132 157) rotate(-9)">
+      <use xlink:href="#tile" stroke="none"/>
+      <path d="M-18 0V18H18V0M-22 -5 -16 -18H16L22 -5Q21 6 11 1Q5 7 0 1Q-5 7 -11 1Q-21 6 -22 -5ZM-4 18V9H4V18"/>
+    </g>
+    <g transform="translate(588 157) rotate(9)">
+      <use xlink:href="#tile" stroke="none"/>
+      <path d="M18 -7H-15A5 5 0 0 1-15 -17H13V-7M-20 -12V13Q-20 18 -15 18H18V-7M21 1H11A4.5 4.5 0 0 0 11 10H21Z"/>
+    </g>
+    <g transform="translate(118 381) rotate(8) scale(.9)">
+      <use xlink:href="#tile" stroke="none"/>
+      <path d="M-21 -19H-15L-9 7H14L20 -11H-13"/><circle cx="-6" cy="16" r="2"/><circle cx="12" cy="16" r="2"/>
+    </g>
+    <g transform="translate(602 381) rotate(-8) scale(.9)">
+      <use xlink:href="#tile" stroke="none"/>
+      <path d="M-17 18V5M-5 18V-4M7 18V1M19 18V-14" stroke-width="5"/>
+      <path d="m-19 -6 13 -12 12 6 11 -10"/>
+    </g>
+  </g>
+</svg>

@@ -69,24 +69,28 @@ class _InvoicePreviewState extends State<_InvoicePreview> {
           padding: const EdgeInsets.all(16),
           children: [
             _panel([
-              Text('Simulación sin validez fiscal', style: bold(16, orange)),
+              Text(
+                'Simulación sin validez fiscal',
+                style: bold(16, context.warning),
+              ),
               if (invoice != null) Text(invoice['folio'], style: bold(21)),
               _item("Ticket #${sale['id']}", money(details['total'])),
-              Text(db.shop['name'], style: _subtle),
-              if (invoice != null) Text(date(invoice['at']), style: _subtle),
+              Text(db.shop['name'], style: context.note),
+              if (invoice != null)
+                Text(date(invoice['at']), style: context.note),
               if (invoice != null &&
                   sale['total'] - db.credited(sale) != invoice['total'])
-                const Text(
+                Text(
                   'El ticket tuvo devoluciones después de la emisión.',
-                  style: _subtle,
+                  style: context.note,
                 ),
             ]),
             _gap,
             if (invoice == null) ...[
               Text('Datos fiscales ficticios', style: bold(18)),
-              const Text(
+              Text(
                 'Selecciona un ejemplo. Los datos del receptor solo aparecen en el PDF de esta sesión.',
-                style: _subtle,
+                style: context.note,
               ),
               _gap,
               DropdownButtonFormField<DemoTaxProfile>(
@@ -125,7 +129,7 @@ class _InvoicePreviewState extends State<_InvoicePreview> {
                 issued
                     ? 'Comparte el PDF ahora. Al salir se omitirán los datos ficticios del receptor.'
                     : 'La tienda conserva únicamente los datos de la compra.',
-                style: _subtle,
+                style: context.note,
               ),
               _gap,
               FilledButton.icon(
@@ -221,9 +225,9 @@ class _BillingPageState extends State<_BillingPage> {
                   ),
                   _gap,
                   if (sales.isEmpty)
-                    const Text(
+                    Text(
                       'Sin resultados para esta selección.',
-                      style: _subtle,
+                      style: context.note,
                     ),
                 ],
               );

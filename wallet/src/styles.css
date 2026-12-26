@@ -1,4 +1,5 @@
 @import '@fontsource-variable/dm-sans';
+@import '../../src/theme.css';
 .side .benefits-link {
   width: 100%;
   justify-content: flex-start;
@@ -25,7 +26,7 @@
   margin-top: 4px;
 }
 .earned {
-  color: #047356;
+  color: var(--green);
 }
 :root {
   --blue: #2656e4;
@@ -113,7 +114,7 @@ small {
   margin: auto;
 }
 .bar {
-  background: white;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 .bar .frame,
@@ -206,8 +207,8 @@ nav .active:after {
   width: 40px;
   height: 40px;
   font-weight: 750;
-  color: #214cc7;
-  background: #e4ebff;
+  color: var(--blue);
+  background: var(--pale);
 }
 main.frame {
   padding: 42px 0 90px;
@@ -227,12 +228,12 @@ main:has(.profile, .tickets, .stats) {
   border-radius: 50%;
   width: 42px;
   height: 42px;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--border);
 }
 .demo {
-  color: #516280;
-  border: 1px solid #d6deeb;
+  color: var(--secondary);
+  border: 1px solid var(--border);
   border-radius: 20px;
   padding: 6px 13px;
   font-size: 13px;
@@ -257,7 +258,7 @@ main:has(.profile, .tickets, .stats) {
   min-width: 0;
 }
 .paper {
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: 0 3px 6px #172f6103;
   padding: 24px 27px;
@@ -368,7 +369,7 @@ main:has(.profile, .tickets, .stats) {
   gap: 14px;
   flex-wrap: wrap;
   font-size: 13px;
-  color: #52607a;
+  color: var(--secondary);
   margin-top: 17px;
 }
 .legend span,
@@ -411,14 +412,14 @@ main:has(.profile, .tickets, .stats) {
   left: 26px;
   right: 26px;
   top: 0;
-  border-top: 1px solid #edf0f6;
+  border-top: 1px solid var(--line);
 }
 .ticket-row:hover,
 .option:hover,
 .filters button:hover,
 .demo:hover,
 .heading button:hover {
-  background: #edf3ff;
+  background: var(--pale);
 }
 .mark {
   display: grid;
@@ -451,7 +452,7 @@ main:has(.profile, .tickets, .stats) {
 }
 .ticket-row > wi,
 .option > wi:last-child {
-  color: #8290a8;
+  color: var(--muted);
 }
 .search,
 .filters {
@@ -492,7 +493,7 @@ main:has(.profile, .tickets, .stats) {
 }
 .filters .active {
   background: var(--ink);
-  color: white;
+  color: var(--surface);
 }
 .empty,
 .welcome,
@@ -561,7 +562,7 @@ main:has(.profile, .tickets, .stats) {
   color: var(--blue);
 }
 .exit {
-  color: #ae303c;
+  color: var(--red);
 }
 .profile-id {
   gap: 14px;
@@ -642,7 +643,7 @@ form > small {
   margin-top: 20px;
 }
 .primary {
-  background: var(--blue);
+  background: var(--action);
   color: white;
   padding: 14px 20px;
   border-radius: 13px;
@@ -659,8 +660,8 @@ form > small {
   text-align: center;
 }
 .offline {
-  background: #fff0d8;
-  color: #80500d;
+  background: var(--warning-bg);
+  color: var(--warning);
   margin-bottom: 20px;
 }
 .toast {
@@ -670,7 +671,7 @@ form > small {
   transform: translateX(-50%);
   width: max-content;
   max-width: 90%;
-  color: white;
+  color: var(--surface);
   background: var(--ink);
 }
 .app-icon {
@@ -684,19 +685,20 @@ form label {
   margin-top: 22px;
 }
 form input {
+  background: var(--surface);
   width: 100%;
   font-weight: 450;
   border-radius: 12px;
   padding: 12px 14px;
   font-size: 17px;
-  border: 1px solid #cdd5e1;
+  border: 1px solid var(--border);
   margin-top: 6px;
 }
 .fill-pin {
   margin-top: 12px;
 }
 .inner [role='alert'] {
-  color: #9a2b2b;
+  color: var(--red);
   font-size: 14px;
 }
 .welcome {
@@ -715,7 +717,7 @@ form input {
   margin-top: 16px;
 }
 .receipt {
-  border-block: 1px dashed #ccd4e1;
+  border-block: 1px dashed var(--border);
   padding: 15px 0;
   margin: 20px 0 6px;
 }
@@ -781,7 +783,7 @@ form input {
     inset: auto 0 0;
     height: auto;
     justify-content: space-evenly;
-    background: #fff;
+    background: var(--surface);
     border-top: 1px solid var(--border);
     padding-bottom: env(safe-area-inset-bottom);
     z-index: 3;
@@ -923,5 +925,16 @@ form input {
   }
   .inner h2 {
     font-size: 20px;
+  }
+}
+@media (max-width: 440px), (min-width: 801px) and (max-width: 980px) {
+  .bar .frame,
+  .user {
+    gap: 6px;
+  }
+  .join {
+    font-size: 12px;
+    max-width: 74px;
+    line-height: 1.25;
   }
 }

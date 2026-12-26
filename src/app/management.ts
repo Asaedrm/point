@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { RegisterSync, type Staff, remoteId, roleNames } from './pos-sync';
 import { isTauri, invoke } from '@tauri-apps/api/core';
 import {
   Component,
@@ -58,6 +59,7 @@ type PageDialog =
   imports: [CommonModule, FormsModule, Icon],
 })
 export class Management {
+  @Input() pos?: RegisterSync;
   @Input({ required: true }) state!: Register;
   @Input({ required: true }) history!: Sale[];
   @Input({ required: true }) page!: string;
@@ -89,7 +91,9 @@ export class Management {
   report!: ReturnType<typeof ownerOverview>;
   request!: Approval;
   requestedSale?: Sale;
-  employee!: Employee;
+  employee!: Staff;
+  secret = '';
+  remoteId = remoteId;
   promotion!: Promotion;
   productId = 0;
   lotId = 0;
@@ -181,10 +185,38 @@ export class Management {
   }
 
   editEmployee(e?: Employee) {
+    this.secret = '';
     this.employee = e ? { ...e } : { id: 0, name: '', role: 'Cajero', active: true };
+    if (this.pos) this.employee.branch ??= remoteId(this.b);
     this.show(e ? 'Editar empleado' : 'Nuevo empleado');
   }
-  updateEmployee() {
+  async updateEmployee() {
+    if (this.pos) {
+      if (this.busy) return;
+      this.busy = true;
+      try {
+        const e = this.employee;
+        await this.pos.call('staff', {
+          id: e.remoteId,
+          version: e.version,
+          login: e.login,
+          name: e.name,
+          branch: e.branch,
+          active: e.active,
+          role: Object.keys(roleNames).find((key) => roleNames[key] === e.role),
+          ...(this.secret ? { password: this.secret } : {}),
+        });
+        this.dismiss();
+        await this.pos.sync(true);
+      } catch (error) {
+        this.error = (error as Error).message;
+      } finally {
+        this.secret = '';
+        this.busy = false;
+        this.cd.markForCheck();
+      }
+      return;
+    }
     this.save('Equipo actualizado', () => saveEmployee(this.state, this.employee));
   }
   get actions() {

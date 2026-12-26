@@ -65,7 +65,12 @@ export function issueInvoice(state: Register, s: Sale, history: Sale[]): Invoice
   if (b.invoices?.some((i) => i.ticket === s.id)) throw Error('Este ticket ya tiene una factura demo.');
   const total = s.total - credited(s);
   if (total <= 0 || !Number.isSafeInteger(total)) throw Error('No queda un saldo facturable.');
-  const invoice = { id: (b.invoices?.length ?? 0) + 1, ticket: s.id, total, at: Date.now() };
+  const invoice = {
+    id: (b.invoices ?? []).reduce((n, x) => Math.max(n, x.id), 0) + 1,
+    ticket: s.id,
+    total,
+    at: Date.now(),
+  };
   (b.invoices ??= []).unshift(invoice);
   logEvent(state, 'Factura demo', 'Folio DEMO-' + invoice.id + ' · Ticket #' + s.id);
   return invoice;

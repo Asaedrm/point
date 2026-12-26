@@ -27,7 +27,6 @@ part 'invoice_views.dart';
 part 'reconciliation.dart';
 
 const _gap = SizedBox(height: 16);
-const _subtle = TextStyle(color: muted, fontSize: 14);
 
 Future<T?> _sheet<T>(
   BuildContext context,
@@ -54,7 +53,6 @@ Future<T?> _sheet<T>(
 );
 
 Widget _panel(List<Widget> children) => Material(
-  color: Colors.white,
   borderRadius: BorderRadius.circular(16),
   child: Padding(
     padding: const EdgeInsets.all(16),
@@ -65,16 +63,18 @@ Widget _panel(List<Widget> children) => Material(
   ),
 );
 
-Widget _item(String title, String value, {Color color = ink}) => Padding(
-  padding: const EdgeInsets.symmetric(vertical: 4),
-  child: Wrap(
-    spacing: 8,
-    alignment: WrapAlignment.spaceBetween,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    children: [
-      Text(title, style: _subtle),
-      Text(value, style: bold(16, color)),
-    ],
+Widget _item(String title, String value, {Color? color}) => Builder(
+  builder: (context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Wrap(
+      spacing: 8,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(title, style: context.note),
+        Text(value, style: bold(16, color)),
+      ],
+    ),
   ),
 );
 
@@ -114,9 +114,9 @@ class BusinessMenu extends StatelessWidget {
             horizontal: 16,
             vertical: 4,
           ),
-          leading: Icon(icon, color: blue),
+          leading: Icon(icon, color: context.accent),
           title: Text(title, style: bold(16)),
-          subtitle: Text(subtitle, style: _subtle),
+          subtitle: Text(subtitle, style: context.note),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.push(
             context,
@@ -131,7 +131,7 @@ class BusinessMenu extends StatelessWidget {
           Text(name, style: bold(16)),
           const SizedBox(height: 8),
           Material(
-            color: Colors.white,
+            color: context.surface,
             borderRadius: BorderRadius.circular(16),
             clipBehavior: Clip.antiAlias,
             child: Column(
@@ -151,15 +151,27 @@ class BusinessMenu extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Mi negocio', style: bold(25)),
+          Row(
+            children: [
+              Expanded(child: Text('Mi negocio', style: bold(25))),
+              const ThemeButton(),
+            ],
+          ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(db.actor, style: bold(16)),
-            subtitle: Text('${db.role} · Perfil demo', style: _subtle),
-            trailing: TextButton(
-              onPressed: () => _chooseOperator(context, db, save),
-              child: const Text('Cambiar operador'),
+            subtitle: Text(
+              db.pos == null
+                  ? '${db.role} · Perfil demo'
+                  : '${db.role} · ${db.shop['name']}',
+              style: context.note,
             ),
+            trailing: db.pos != null
+                ? null
+                : TextButton(
+                    onPressed: () => _chooseOperator(context, db, save),
+                    child: const Text('Cambiar operador'),
+                  ),
           ),
           PanelColumns(
             first: [
@@ -170,15 +182,25 @@ class BusinessMenu extends StatelessWidget {
                     'Modo propietario',
                     requests > 0
                         ? '$requests por autorizar'
-                        : 'Todas las sucursales',
+                        : db.pos == null
+                        ? 'Todas las sucursales'
+                        : db.shop['name'],
                     _OwnerPage(db, save),
                   ),
-                  entry(
-                    Icons.people_outline,
-                    'Equipo y permisos',
-                    '${db.team.where((e) => e['active']).length} perfiles activos',
-                    _TeamPage(db, save),
-                  ),
+                  if (db.pos != null)
+                    entry(
+                      Icons.people_outline,
+                      'Equipo y permisos',
+                      'Cuentas y sucursales',
+                      _Accounts(db),
+                    )
+                  else
+                    entry(
+                      Icons.people_outline,
+                      'Equipo y permisos',
+                      '${db.team.where((e) => e['active']).length} perfiles activos',
+                      _TeamPage(db, save),
+                    ),
                   entry(
                     Icons.history,
                     'Auditoría',
@@ -190,7 +212,7 @@ class BusinessMenu extends StatelessWidget {
                 entry(
                   Icons.shopping_bag_outlined,
                   pickupTitle,
-                  'WhatsApp y tienda · ${db.awaitingPickup.length} abiertos',
+                  'Pedidos de tienda · ${db.awaitingPickup.length} abiertos',
                   _PickupPage(db, save),
                 ),
                 if (db.canManage)
@@ -247,12 +269,13 @@ class BusinessMenu extends StatelessWidget {
                   '${db.openLayaways.length} activos',
                   LayawaysPage(db, save: save),
                 ),
-                entry(
-                  Icons.description_outlined,
-                  'Facturación',
-                  '${db.invoices.length} emitidas · Demo',
-                  _BillingPage(db, save),
-                ),
+                if (!posUrl.startsWith('https://'))
+                  entry(
+                    Icons.description_outlined,
+                    'Facturación',
+                    '${db.invoices.length} emitidas · Demo',
+                    _BillingPage(db, save),
+                  ),
                 if (db.canManage) ...[
                   entry(
                     Icons.sell_outlined,
@@ -307,11 +330,12 @@ class BusinessMenu extends StatelessWidget {
                 ]),
             ],
           ),
-          const Text(
-            'Point · Datos de prueba en MXN',
-            style: _subtle,
-            textAlign: TextAlign.center,
-          ),
+          if (db.pos == null)
+            Text(
+              'Point · Datos de prueba en MXN',
+              style: context.note,
+              textAlign: TextAlign.center,
+            ),
         ],
       ),
     );
@@ -328,7 +352,7 @@ class _Legend extends StatelessWidget {
     children: [
       ColoredBox(color: color, child: const SizedBox.square(dimension: 9)),
       const SizedBox(width: 5),
-      Text(name, style: const TextStyle(color: muted, fontSize: 12)),
+      Text(name, style: TextStyle(color: context.muted, fontSize: 12)),
     ],
   );
 }
@@ -390,9 +414,9 @@ class _FinancesState extends State<_Finances> {
                 onSaved: (v) => amount = asCents(v!),
               ),
               _gap,
-              const Text(
+              Text(
                 'Se registra hoy como gasto operativo de la sucursal. No modifica el efectivo en caja.',
-                style: _subtle,
+                style: context.note,
               ),
               _gap,
               FilledButton(
@@ -436,21 +460,21 @@ class _FinancesState extends State<_Finances> {
             ),
             _gap,
             _panel([
-              const Text('Utilidad estimada', style: _subtle),
+              Text('Utilidad estimada', style: context.note),
               Align(
                 alignment: Alignment.centerLeft,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
                     money(net),
-                    style: bold(32, net < 0 ? orange : ink),
+                    style: bold(32, net < 0 ? context.warning : context.ink),
                   ),
                 ),
               ),
               if (margin != null)
                 Text(
                   'Margen operativo de ${margin.toStringAsFixed(1)} %',
-                  style: _subtle,
+                  style: context.note,
                 ),
               if (profit.sales > 0 && net >= 0) ...[
                 const SizedBox(height: 16),
@@ -463,8 +487,8 @@ class _FinancesState extends State<_Finances> {
                         if (net > 0)
                           Expanded(
                             flex: net,
-                            child: const ColoredBox(
-                              color: blue,
+                            child: ColoredBox(
+                              color: context.accent,
                               child: SizedBox.expand(),
                             ),
                           ),
@@ -508,7 +532,7 @@ class _FinancesState extends State<_Finances> {
                 Wrap(
                   spacing: 12,
                   children: [
-                    const _Legend('Utilidad', blue),
+                    _Legend('Utilidad', context.accent),
                     const _Legend('Costo', Color(0xffa7c0ff)),
                     if (profit.shrinkage > 0)
                       const _Legend('Mermas', Color(0xffcc635a)),
@@ -528,9 +552,9 @@ class _FinancesState extends State<_Finances> {
               _item('Gastos operativos', money(-profit.spent)),
             ]),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Se descuentan las devoluciones de las ventas del periodo. Las compras se reflejan al vender los productos.',
-              style: _subtle,
+              style: context.note,
             ),
             _gap,
             Wrap(
@@ -546,7 +570,7 @@ class _FinancesState extends State<_Finances> {
               ],
             ),
             if (profit.expenses.isEmpty)
-              const Text('Sin gastos en este periodo.', style: _subtle)
+              Text('Sin gastos en este periodo.', style: context.note)
             else
               _panel([
                 for (final (i, exp) in profit.expenses.indexed) ...[
@@ -554,7 +578,7 @@ class _FinancesState extends State<_Finances> {
                   _item(exp['concept'], money(exp['total'])),
                   Text(
                     "${exp['category']} · ${date(exp['at'])}",
-                    style: _subtle,
+                    style: context.note,
                   ),
                 ],
               ]),

@@ -1,0 +1,293 @@
+<div class="entry">
+  <aside aria-hidden="true">
+    <div class="illustration">
+      <div class="slip">
+        <wi name="coffee" />
+        <div class="print"><i></i><i></i><i></i><i></i></div>
+        <div class="stamp"><wi name="check" /></div>
+      </div>
+      <div class="card">
+        <svg viewBox="0 0 320 180" preserveAspectRatio="none">
+          @for (n of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]; track n) {
+            <path
+              [attr.transform]="'translate(' + n * 6 + ' ' + n * 4 + ')'"
+              d="M-50 116C100 320 86 -54 390 0"
+            />
+          }
+        </svg>
+        <span><wi name="point" />Point</span>
+        <wi name="qr" />
+      </div>
+    </div>
+    <h2>Todos tus tickets<br />en un solo lugar.</h2>
+    <p>
+      Presenta tu QR al pagar y consulta tus compras, puntos y garantías desde cualquier dispositivo.
+    </p>
+  </aside>
+  <section class="access paper" [attr.aria-busy]="busy || pending">
+    @if (stage !== 'details' && stage !== 'done') {
+      <button class="link back" (click)="reset()" [disabled]="busy || pending">
+        <wi name="left" />Volver
+      </button>
+    }
+    <h1 aria-live="polite">{{ heading }}</h1>
+    @if (stage === 'done') {
+      <p>Vuelve a entrar con tu nuevo PIN de seis dígitos.</p>
+      <a href="#login" class="primary wide">Iniciar sesión</a>
+    } @else if (page !== 'login' && !options.verification && !(signup && legacy)) {
+      <p role="status">
+        La verificación por celular y correo no está disponible en este momento. Inténtalo más tarde.
+      </p>
+    } @else {
+      <form (ngSubmit)="submit()" ngNativeValidate>
+        <fieldset [disabled]="busy || pending">
+          @switch (stage) {
+            @case ('details') {
+              @if (page === 'login') {
+                <p>Accede a Point Wallet con tu celular y tu PIN.</p>
+              } @else if (signup) {
+                <p>
+                  {{
+                    legacy
+                      ? 'Usa un número ficticio para probar Wallet.'
+                      : 'Verifica tu celular y tu correo para
+          recibir tus tickets.'
+                  }}
+                </p>
+                @if (!legacy) {
+                  <label
+                    >Nombre<input
+                      name="name"
+                      autocomplete="name"
+                      placeholder="Nombre y apellido"
+                      maxlength="50"
+                      [(ngModel)]="name"
+                      required
+                  /></label>
+                }
+              } @else if (linking) {
+                <p>
+                  Confirma tus datos para recuperar tu PIN o entrar con una cuenta vinculada a tu correo.
+                </p>
+              } @else {
+                <p>Escribe el celular y el correo que verificaste al crear tu Wallet.</p>
+              }
+              <label
+                >Celular<input
+                  name="phone"
+                  [attr.name]="legacy && page === 'login' ? 'loginPhone' : 'phone'"
+                  type="tel"
+                  [attr.autocomplete]="page === 'login' ? 'username' : 'tel'"
+                  [(ngModel)]="phone"
+                  placeholder="10 dígitos en México"
+                  maxlength="24"
+                  [readOnly]="linking"
+                  required
+              /></label>
+              @if (page === 'login') {
+                <label
+                  >PIN de Wallet<input
+                    name="pin"
+                    type="password"
+                    inputmode="numeric"
+                    autocomplete="current-password"
+                    placeholder="6 dígitos"
+                    maxlength="6"
+                    [(ngModel)]="pin"
+                    required
+                /></label>
+                @if (demoNumber) {
+                  <button type="button" class="fill-pin" (click)="pin = '123456'">
+                    Usar PIN de ejemplo 123456
+                  </button>
+                }
+                @if (options.verification) {
+                  <a class="link forgot" href="#recuperar">Olvidé mi PIN</a>
+                }
+              } @else if (!legacy) {
+                <label
+                  >Correo electrónico<input
+                    name="email"
+                    type="email"
+                    autocomplete="email"
+                    maxlength="254"
+                    [(ngModel)]="email"
+                    placeholder="nombre@ejemplo.com"
+                    required
+                /></label>
+              }
+            }
+            @case ('legacyPin') {
+              <p>
+                {{ phone }} · Si ya tienes cuenta, escribe tu PIN. Para registrarte, elige uno nuevo.
+              </p>
+              <label
+                >PIN de Wallet<input
+                  type="password"
+                  autocomplete="off"
+                  inputmode="numeric"
+                  name="pin"
+                  placeholder="6 dígitos"
+                  maxlength="6"
+                  [(ngModel)]="pin"
+                  required
+              /></label>
+              @if (demoNumber) {
+                <button type="button" class="fill-pin" (click)="pin = '123456'">
+                  Usar PIN de ejemplo 123456
+                </button>
+              }
+            }
+            @case ('legacyName') {
+              <p>Tu nombre aparecerá en los tickets que descargues desde Wallet.</p>
+              <label
+                >Nombre<input
+                  name="name"
+                  autocomplete="name"
+                  placeholder="Nombre y apellido"
+                  maxlength="50"
+                  [(ngModel)]="name"
+                  required
+              /></label>
+            }
+            @case ('codes') {
+              @if (local) {
+                <p>Prueba local. Consulta los códigos en <code>.tools/identity-codes.jsonl</code>.</p>
+              } @else {
+                <p>
+                  Revisa el SMS de {{ phone }} y el mensaje en {{ email }}. Los códigos duran 10 minutos.
+                </p>
+              }
+              <div class="pair">
+                <label
+                  >Código SMS<input
+                    name="smsCode"
+                    type="text"
+                    autocomplete="one-time-code"
+                    inputmode="numeric"
+                    maxlength="6"
+                    placeholder="6 dígitos"
+                    [(ngModel)]="smsCode"
+                    required
+                /></label>
+                <label
+                  >Código de correo<input
+                    name="emailCode"
+                    type="text"
+                    autocomplete="off"
+                    inputmode="numeric"
+                    maxlength="6"
+                    placeholder="6 dígitos"
+                    [(ngModel)]="emailCode"
+                    required
+                /></label>
+              </div>
+              <button class="link resend" type="button" [disabled]="!!seconds" (click)="resend()">
+                Reenviar códigos{{ seconds ? ' en ' + seconds + ' s' : '' }}
+              </button>
+              <div [class.pair]="!linking">
+                <label
+                  >{{ linking ? 'PIN actual' : 'Nuevo PIN'
+                  }}<input
+                    type="password"
+                    [attr.autocomplete]="linking ? 'current-password' : 'new-password'"
+                    inputmode="numeric"
+                    name="pin"
+                    placeholder="6 dígitos"
+                    maxlength="6"
+                    [(ngModel)]="pin"
+                    required
+                /></label>
+                @if (!linking) {
+                  <label
+                    >Confirma tu PIN<input
+                      type="password"
+                      autocomplete="new-password"
+                      inputmode="numeric"
+                      name="confirm"
+                      placeholder="6 dígitos"
+                      maxlength="6"
+                      [(ngModel)]="confirm"
+                      required
+                  /></label>
+                }
+              </div>
+            }
+            @case ('social') {
+              <p>
+                Introduce el código de un solo uso que aparece al terminar de ingresar con
+                {{ provider }}.
+              </p>
+              <a class="link" [href]="socialUrl" target="_blank" rel="noopener noreferrer"
+                >Abrir {{ provider }} de nuevo</a
+              >
+              <label
+                >Código de acceso<input
+                  name="code"
+                  type="text"
+                  autocomplete="one-time-code"
+                  inputmode="numeric"
+                  maxlength="8"
+                  placeholder="8 dígitos"
+                  [(ngModel)]="code"
+                  required
+              /></label>
+            }
+          }
+          @if (error || message) {
+            <p role="alert">{{ error || message }}</p>
+          }
+          <button type="submit" class="primary wide">
+            {{ busy || pending ? 'Un momento…' : next }}<wi name="arrow" />
+          </button>
+          @if (
+            page === 'login' &&
+            stage === 'details' &&
+            (hasPasskeySupport || options.google || options.apple)
+          ) {
+            <div class="separator">Otras formas de entrar</div>
+            @if (hasPasskeySupport) {
+              <button type="button" class="alternative" (click)="passkey()">
+                <wi name="fingerprint" />Usar llave de acceso
+              </button>
+            }
+            @if (options.google || options.apple) {
+              <small>Escribe tu celular y elige la cuenta de tu correo verificado.</small>
+              <div class="providers">
+                @if (options.google) {
+                  <button type="button" class="alternative" (click)="social('google')">Google</button>
+                }
+                @if (options.apple) {
+                  <button type="button" class="alternative" (click)="social('apple')">Apple</button>
+                }
+              </div>
+            }
+          }
+        </fieldset>
+      </form>
+    }
+    @if (stage !== 'done') {
+      <footer>
+        @if (linking) {
+          <a class="link" href="#cuenta">Volver a mi cuenta</a>
+        } @else if (page === 'login') {
+          @if (legacy) {
+            <button class="link" (click)="create.emit()">Crear cuenta o ingresar</button>
+          } @else {
+            <span>¿Aún no tienes Wallet?</span> <a class="link" href="#registro">Crear cuenta</a>
+          }
+        } @else {
+          @if (signup) {
+            <span>¿Ya tienes cuenta?</span>
+          }
+          <a class="link" href="#login">Iniciar sesión</a>
+        }
+      </footer>
+      @if (!release && !linking && stage === 'details') {
+        <button class="explore" [disabled]="busy || pending" (click)="demo.emit()">
+          Explorar con datos de prueba
+        </button>
+      }
+    }
+  </section>
+</div>

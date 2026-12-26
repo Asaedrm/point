@@ -1,0 +1,1386 @@
+// All writes run in a Database worker savepoint, including stock movements,
+// receipts, drawer totals, audit records and the idempotent response.
+use crate::{
+    auth::{Scope, now_ms},
+    db::Database,
+    market::Error,
+};
+use axum::{Extension, Json, Router, extract::State, routing::post};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, Error>;
+type Action = fn(&Connection, &Scope, &Value) -> Result<Value>;
+const MAX: i64 = (1 << 53) - 1;
+const QTY: i64 = 999_999;
+const PRICE: i64 = 99_999_999_999;
+const METHODS: [&str; 4] = ["Efectivo", "Tarjeta", "Transferencia", "NFC"];
+
+pub fn routes() -> Router<Database> {
+    let mut app = Router::new();
+    let writes: &[(&'static str, Action)] = &[
+        ("/products", product_write),
+        ("/stock", stock),
+        ("/counts", count),
+        ("/transfers", transfer),
+        ("/lots", lot),
+        ("/promotions", promotion),
+        ("/tills", till),
+        ("/sales", checkout),
+        ("/refunds", refund),
+        ("/approvals", approval),
+        ("/paused", paused),
+    ];
+    for &(path, op) in writes {
+        app = app.route(
+            path,
+            post(
+                move |State(db): State<Database>,
+                      Extension(s): Extension<Scope>,
+                      Json(body): Json<Value>| async move {
+                    db.write
+                        .run(move |conn| {
+                            execute(conn, &s, path, op, &body).map(|mut out| {
+                                if s.role == "cashier" {
+                                    hide_costs(&mut out)
+                                }
+                                out
+                            })
+                        })
+                        .await
+                        .map(Json)
+                },
+            ),
+        );
+    }
+    let reads: &[(&str, Action)] = &[
+        ("/catalog", catalog),
+        ("/history", history),
+        ("/export", export),
+        ("/summary", summary),
+        ("/movements", movements),
+        ("/registers", registers),
+        ("/quote", quote_request),
+        ("/stocktake", stocktake),
+        ("/pending", pending),
+    ];
+    for &(path, op) in reads {
+        app = app.route(
+            path,
+            post(
+                move |State(db): State<Database>,
+                      Extension(s): Extension<Scope>,
+                      Json(body): Json<Value>| async move {
+                    db.read
+                        .run(move |conn| {
+                            let tx = conn.unchecked_transaction()?;
+                            let mut result = op(&tx, &s, &body)?;
+                            if s.role == "cashier" {
+                                hide_costs(&mut result)
+                            }
+                            tx.commit()?;
+                            Ok(result)
+                        })
+                        .await
+                        .map(Json)
+                },
+            ),
+        );
+    }
+    app
+}
+
+fn execute(c: &Connection, s: &Scope, action: &str, op: Action, v: &Value) -> Result<Value> {
+    let key = text(&v["requestId"], 100)?;
+    if key.len() < 8
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    {
+        return Err(Error::Invalid);
+    }
+    let digest: [u8; 32] = Sha256::digest(serde_json::to_vec(&json!([action, s.role, v]))?).into();
+    if let Some((original,reply))=c.prepare_cached(
+        "SELECT digest,result FROM pos_requests WHERE tenant=? AND branch=? AND actor=? AND request_id=?"
+    )?.query_row(params![s.tenant,s.branch,s.user,key],|r| Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,String>(1)?))).optional()? {
+        if original!=digest {return Err(Error::Conflict)}
+        return Ok(serde_json::from_str(&reply)?)
+    }
+    let result = op(c, s, v)?;
+    let id = result["id"]
+        .as_i64()
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().simple().to_string());
+    s.audit(c, &format!("pos{action}"), &id)?;
+    c.prepare_cached("INSERT INTO pos_requests VALUES(?,?,?,?,?,?,?,?)")?
+        .execute(params![
+            s.tenant,
+            s.branch,
+            s.user,
+            key,
+            action,
+            digest,
+            result.to_string(),
+            now_ms()
+        ])?;
+    Ok(result)
+}
+fn text(v: &Value, max: usize) -> Result<&str> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|t| {
+            !t.is_empty() && t.encode_utf16().count() <= max && !t.chars().any(char::is_control)
+        })
+        .ok_or(Error::Invalid)
+}
+fn number(v: &Value, min: i64, max: i64) -> Result<i64> {
+    v.as_i64()
+        .filter(|x| (min..=max).contains(x))
+        .ok_or(Error::Invalid)
+}
+fn id(v: &Value) -> Result<i64> {
+    number(v, 1, MAX)
+}
+fn quantity(v: &Value) -> Result<i64> {
+    number(v, 1, QTY)
+}
+fn lines(v: &Value) -> Result<&[Value]> {
+    let items = v
+        .as_array()
+        .filter(|xs| (1..=500).contains(&xs.len()))
+        .ok_or(Error::Invalid)?;
+    let mut seen = HashSet::new();
+    for item in items {
+        if !seen.insert(id(&item["id"])?) {
+            return Err(Error::Invalid);
+        }
+        quantity(&item["qty"])?;
+    }
+    Ok(items)
+}
+fn amount(items: &[Value]) -> Result<i64> {
+    let mut total = 0;
+    for line in items {
+        let n = quantity(&line["qty"])? * number(&line["price"], 1, PRICE)?;
+        if n > MAX - total {
+            return Err(Error::Invalid);
+        }
+        total += n;
+    }
+    Ok(total)
+}
+fn day(c: &Connection) -> Result<String> {
+    Ok(c.prepare_cached("SELECT date('now','localtime')")?
+        .query_row([], |r| r.get(0))?)
+}
+fn valid_day(c: &Connection, d: &str) -> Result<()> {
+    if d.len() != 10
+        || !c
+            .prepare_cached("SELECT 1 WHERE date(?1,'+0 days')=?1")?
+            .exists([d])?
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+fn check(changed: usize) -> Result<()> {
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(Error::Conflict)
+    }
+}
+fn barcode(code: &str) -> &str {
+    if code.len() == 13 && code.starts_with('0') && code.bytes().all(|c| c.is_ascii_digit()) {
+        &code[1..]
+    } else {
+        code
+    }
+}
+fn product_row(r: &Row<'_>) -> rusqlite::Result<Value> {
+    Ok(
+        json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"code":r.get::<_,String>(2)?,
+        "category":r.get::<_,String>(3)?,"stock":r.get::<_,i64>(4)?,"price":r.get::<_,i64>(5)?,
+        "cost":r.get::<_,i64>(6)?,"min":r.get::<_,i64>(7)?,"image":r.get::<_,String>(8)?,
+        "archived":r.get::<_,bool>(9)?,"version":r.get::<_,i64>(10)?}),
+    )
+}
+fn product(c: &Connection, s: &Scope, p: i64) -> Result<Value> {
+    c.prepare_cached("SELECT id,name,code,category,stock,price,cost,min,image,archived,version FROM pos_products WHERE tenant=? AND branch=? AND id=?")?
+        .query_row(params![s.tenant,s.branch,p],product_row).optional()?.ok_or(Error::NotFound)
+}
+fn active(c: &Connection, s: &Scope, p: i64) -> Result<Value> {
+    let value = product(c, s, p)?;
+    if value["archived"] == true {
+        return Err(Error::Conflict);
+    }
+    Ok(value)
+}
+fn untracked(c: &Connection, s: &Scope, p: i64) -> Result<i64> {
+    Ok(c.prepare_cached("SELECT stock - coalesce((SELECT sum(qty) FROM pos_lots WHERE product=?3 AND tenant=?1 AND branch=?2),0)
+        FROM pos_products WHERE tenant=?1 AND branch=?2 AND id=?3")?.query_row(params![s.tenant,s.branch,p],|r|r.get(0))?)
+}
+fn movement(
+    c: &Connection,
+    s: &Scope,
+    p: i64,
+    delta: i64,
+    reason: &str,
+    lot_id: Option<i64>,
+) -> Result<()> {
+    check(c.prepare_cached(
+        "UPDATE pos_products SET stock=stock+?1,version=version+1 WHERE tenant=?2 AND branch=?3 AND id=?4 AND stock+?1 BETWEEN 0 AND 999999"
+    )?.execute(params![delta,s.tenant,s.branch,p])?)?;
+    c.prepare_cached("INSERT INTO pos_movements(tenant,branch,product,at,qty,stock,reason,actor,cost,lot)
+        SELECT tenant,branch,id,?1,?2,stock,?3,?4,coalesce((SELECT cost FROM pos_lots WHERE id=?5 AND tenant=?6 AND branch=?7),cost),?5
+        FROM pos_products WHERE tenant=?6 AND branch=?7 AND id=?8")?.execute(
+            params![now_ms(),delta,reason,s.user,lot_id,s.tenant,s.branch,p])?;
+    Ok(())
+}
+pub fn receive_stock(
+    c: &Connection,
+    s: &Scope,
+    p: i64,
+    qty: i64,
+    cost: i64,
+    reason: &str,
+) -> Result<()> {
+    if !(1..=QTY).contains(&qty) || !(0..=PRICE).contains(&cost) {
+        return Err(Error::Invalid);
+    }
+    check(
+        c.prepare_cached(
+            "UPDATE pos_products SET cost=? WHERE tenant=? AND branch=? AND id=? AND archived=0",
+        )?
+        .execute(params![cost, s.tenant, s.branch, p])?,
+    )?;
+    movement(c, s, p, qty, reason, None)
+}
+fn product_write(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    s.require_management()?;
+    let existing = if v.get("id").is_some() {
+        Some(product(c, s, id(&v["id"])?)?)
+    } else {
+        None
+    };
+    let mut data = existing
+        .clone()
+        .unwrap_or_else(|| json!({"min":0,"image":"","archived":false}));
+    for field in [
+        "code", "name", "price", "cost", "category", "image", "min", "archived",
+    ] {
+        if let Some(value) = v.get(field) {
+            data[field] = value.clone()
+        }
+    }
+    let name = text(&data["name"], 100)?;
+    let code = text(&data["code"], 100)?;
+    let cat = text(&data["category"], 100)?;
+    let min = number(&data["min"], 0, QTY)?;
+    let image = data["image"]
+        .as_str()
+        .filter(|x| {
+            x.len() <= 100
+                && x.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        })
+        .ok_or(Error::Invalid)?;
+    let price = number(&data["price"], 1, PRICE)?;
+    let cost = number(&data["cost"], 0, PRICE)?;
+    let archived = data["archived"].as_bool().ok_or(Error::Invalid)?;
+    let prior = v.get("id").map(id).transpose()?.unwrap_or(0);
+    if c.prepare_cached(
+        "SELECT 1 FROM pos_products WHERE tenant=? AND branch=? AND barcode=? AND id<>?",
+    )?
+    .exists(params![s.tenant, s.branch, barcode(code), prior])?
+    {
+        return Err(Error::Conflict);
+    }
+    let p = if let Some(old) = existing {
+        if v.get("stock").is_some() && v["stock"] != old["stock"] {
+            return Err(Error::Invalid);
+        }
+        let version = id(&v["version"])?;
+        check(c.prepare_cached(
+            "UPDATE pos_products SET name=?,code=?,barcode=?,category=?,price=?,cost=?,min=?,image=?,archived=?,version=version+1
+             WHERE tenant=? AND branch=? AND id=? AND version=?"
+        )?.execute(params![name,code,barcode(code),cat,price,cost,min,image,archived,s.tenant,s.branch,prior,version])?)?;
+        prior
+    } else {
+        c.prepare_cached(
+            "INSERT INTO pos_products(tenant,branch,name,code,barcode,category,price,cost,min,image,archived) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+        )?.execute(params![s.tenant,s.branch,name,code,barcode(code),cat,price,cost,min,image,archived])?;
+        let p = c.last_insert_rowid();
+        if let Some(stock) = v.get("stock") {
+            let initial = number(stock, 0, QTY)?;
+            if initial > 0 {
+                movement(c, s, p, initial, "Stock inicial", None)?;
+            }
+        }
+        p
+    };
+    product(c, s, p)
+}
+fn stock(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    s.require_management()?;
+    let p = id(&v["id"])?;
+    let old = active(c, s, p)?;
+    let reason = text(&v["reason"], 160)?;
+    let qty = quantity(&v["qty"])?;
+    let mut lot = None;
+    let delta = match v["action"].as_str() {
+        Some("in") => qty,
+        Some("out") | Some("waste") => {
+            if let Some(l) = v.get("lotId") {
+                if v["action"] != "waste" {
+                    return Err(Error::Invalid);
+                }
+                lot = Some(id(l)?);
+                check(c.prepare_cached("UPDATE pos_lots SET qty=qty-?1 WHERE tenant=?2 AND branch=?3 AND product=?4 AND id=?5 AND qty>=?1")?
+                    .execute(params![qty,s.tenant,s.branch,p,lot])?)?;
+            } else if qty > untracked(c, s, p)? {
+                return Err(Error::Conflict);
+            }
+            -qty
+        }
+        _ => return Err(Error::Invalid),
+    };
+    if let Some(version) = v.get("version")
+        && version != &old["version"]
+    {
+        return Err(Error::Conflict);
+    }
+    let msg = if v["action"] == "waste" {
+        format!("Merma · {reason}")
+    } else {
+        reason.to_owned()
+    };
+    movement(c, s, p, delta, &msg, lot)?;
+    if v["action"] == "waste" {
+        c.execute(
+            "UPDATE pos_movements SET waste=1 WHERE tenant=? AND branch=? AND id=?",
+            params![s.tenant, s.branch, c.last_insert_rowid()],
+        )?;
+    }
+    product(c, s, p)
+}
+fn transfer(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    s.require_owner()?;
+    let target = text(&v["destination"], 100)?;
+    let p = id(&v["id"])?;
+    let qty = quantity(&v["qty"])?;
+    active(c, s, p)?;
+    if target == s.branch
+        || !c
+            .prepare_cached("SELECT 1 FROM branches WHERE tenant=? AND id=?")?
+            .exists(params![s.tenant, target])?
+    {
+        return Err(Error::Invalid);
+    }
+    if qty > untracked(c, s, p)? {
+        return Err(Error::Conflict);
+    }
+    let dest:i64=c.prepare_cached("INSERT INTO pos_products(tenant,branch,name,code,barcode,category,price,cost,min,image)
+        SELECT tenant,?1,name,code,barcode,category,price,cost,min,image FROM pos_products WHERE tenant=?2 AND branch=?3 AND id=?4
+        ON CONFLICT(tenant,branch,barcode) DO UPDATE SET archived=0 RETURNING id")?
+        .query_row(params![target,s.tenant,s.branch,p],|r|r.get(0))?;
+    let mut other = s.clone();
+    other.branch = target.to_owned();
+    movement(c, s, p, -qty, &format!("Hacia {target}"), None)?;
+    movement(c, &other, dest, qty, &format!("Desde {}", s.branch), None)?;
+    other.audit(c, "pos/transfer-in", &dest.to_string())?;
+    Ok(json!({"id":p,"destination":target,"productId":dest,"qty":qty}))
+}
+fn lot(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    s.require_management()?;
+    let p = id(&v["productId"])?;
+    let code = text(&v["code"], 80)?.to_uppercase();
+    let expiry = text(&v["expiry"], 10)?;
+    valid_day(c, expiry)?;
+    let qty = quantity(&v["qty"])?;
+    active(c, s, p)?;
+    if qty > untracked(c, s, p)? {
+        return Err(Error::Conflict);
+    }
+    check(
+        c.prepare_cached(
+            "INSERT INTO pos_lots(tenant,branch,product,code,expiry,qty,cost)
+        SELECT tenant,branch,id,?,?,?,cost FROM pos_products WHERE tenant=? AND branch=? AND id=?
+        ON CONFLICT(tenant,branch,product,code) DO NOTHING",
+        )?
+        .execute(params![code, expiry, qty, s.tenant, s.branch, p])?,
+    )?;
+    let lot_id = c.last_insert_rowid();
+    c.execute(
+        "UPDATE pos_products SET version=version+1 WHERE tenant=? AND branch=? AND id=?",
+        params![s.tenant, s.branch, p],
+    )?;
+    Ok(json!({"id":lot_id,"productId":p,"code":code,"expiry":expiry,"qty":qty}))
+}
+fn promotion(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    s.require_management()?;
+    let p = id(&v["productId"])?;
+    active(c, s, p)?;
+    let name = text(&v["name"], 100)?;
+    let min = quantity(&v["min"])?;
+    let percent = number(&v["percent"], 1, 99)?;
+    let start = text(&v["start"], 10)?;
+    let end = text(&v["end"], 10)?;
+    valid_day(c, start)?;
+    valid_day(c, end)?;
+    if end < start {
+        return Err(Error::Invalid);
+    }
+    let enabled = v["active"].as_bool().ok_or(Error::Invalid)?;
+    let promo = if let Some(value) = v.get("id") {
+        let entry = id(value)?;
+        check(c.execute("UPDATE pos_promotions SET product=?,name=?,min=?,percent=?,start=?,end=?,active=? WHERE tenant=? AND branch=? AND id=?",
+            params![p,name,min,percent,start,end,enabled,s.tenant,s.branch,entry])?)?;
+        entry
+    } else {
+        c.execute("INSERT INTO pos_promotions(tenant,branch,product,name,min,percent,start,end,active) VALUES(?,?,?,?,?,?,?,?,?)",
+            params![s.tenant,s.branch,p,name,min,percent,start,end,enabled])?;
+        c.last_insert_rowid()
+    };
+    Ok(
+        json!({"id":promo,"productId":p,"name":name,"min":min,"percent":percent,"start":start,"end":end,"active":enabled}),
+    )
+}
+
+fn count(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    s.require_management()?;
+    match v["action"].as_str() {
+        Some("save") => {
+            let input = v["lines"]
+                .as_array()
+                .filter(|a| (1..=500).contains(&a.len()))
+                .ok_or(Error::Invalid)?;
+            let mut seen = HashSet::new();
+            for line in input {
+                let p = id(&line["id"])?;
+                if !seen.insert(p) {
+                    return Err(Error::Invalid);
+                }
+                let qty = number(&line["qty"], 0, QTY)?;
+                let version = id(&line["version"])?;
+                check(c.prepare_cached("INSERT INTO pos_counts(tenant,branch,product,version,expected,qty,code)
+                    SELECT tenant,branch,id,version,stock,?1,code FROM pos_products
+                    WHERE tenant=?2 AND branch=?3 AND id=?4 AND version=?5 AND archived=0
+                    ON CONFLICT(tenant,branch,product) DO UPDATE SET version=excluded.version,expected=excluded.expected,
+                    qty=excluded.qty,code=excluded.code")?.execute(params![qty,s.tenant,s.branch,p,version])?)?;
+            }
+            if c.prepare_cached(
+                "SELECT 1 FROM pos_counts WHERE tenant=? AND branch=? LIMIT 1 OFFSET 500",
+            )?
+            .exists(params![s.tenant, s.branch])?
+            {
+                return Err(Error::Full);
+            }
+            stocktake(c, s, v)
+        }
+        Some("remove") => {
+            check(c.execute(
+                "DELETE FROM pos_counts WHERE tenant=? AND branch=? AND product=?",
+                params![s.tenant, s.branch, id(&v["id"])?],
+            )?)?;
+            stocktake(c, s, v)
+        }
+        Some("discard" | "apply") => {
+            let mut adjusted = 0;
+            if v["action"] == "apply" {
+                let current = stocktake(c, s, v)?;
+                let rows = current["lines"].as_array().ok_or(Error::Internal)?;
+                if rows.is_empty() {
+                    return Err(Error::Conflict);
+                }
+                for row in rows {
+                    if row["stale"] == true || row["qty"].as_i64() < row["floor"].as_i64() {
+                        return Err(Error::Conflict);
+                    }
+                    let delta = number(&row["qty"], 0, QTY)? - number(&row["expected"], 0, QTY)?;
+                    if delta != 0 {
+                        movement(c, s, id(&row["id"])?, delta, "Conteo físico", None)?;
+                        adjusted += 1;
+                    }
+                }
+            }
+            c.execute(
+                "DELETE FROM pos_counts WHERE tenant=? AND branch=?",
+                params![s.tenant, s.branch],
+            )?;
+            Ok(json!({"adjustments":adjusted}))
+        }
+        _ => Err(Error::Invalid),
+    }
+}
+fn stocktake(c: &Connection, s: &Scope, _: &Value) -> Result<Value> {
+    s.require_management()?;
+    let mut stmt=c.prepare_cached("SELECT t.product,t.version,t.expected,t.qty,t.code,p.name,p.version<>t.version OR p.archived,
+            (SELECT coalesce(sum(qty),0) FROM pos_lots WHERE tenant=t.tenant AND branch=t.branch AND product=t.product)
+        FROM pos_counts t JOIN pos_products p ON p.id=t.product AND p.tenant=t.tenant AND p.branch=t.branch
+        WHERE t.tenant=? AND t.branch=? ORDER BY t.product")?;
+    let rows=stmt.query_map(params![s.tenant,s.branch],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"version":r.get::<_,i64>(1)?,
+        "expected":r.get::<_,i64>(2)?,"qty":r.get::<_,i64>(3)?,"code":r.get::<_,String>(4)?,"name":r.get::<_,String>(5)?,
+        "stale":r.get::<_,bool>(6)?,"floor":r.get::<_,i64>(7)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"lines":rows}))
+}
+fn till(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    s.require_management()?;
+    let name = text(&v["box"], 100)?;
+    match v["action"].as_str() {
+        Some("create" | "open") => {
+            let open = v["action"] == "open";
+            let float = if open {
+                number(&v["amount"], 0, MAX)?
+            } else {
+                0
+            };
+            check(c.prepare_cached("INSERT INTO pos_tills(tenant,branch,name,open,float,cash) VALUES(?,?,?,?,?,0)
+                ON CONFLICT(tenant,branch,name) DO UPDATE SET open=1,float=excluded.float,cash=0 WHERE open=0 AND excluded.open=1")?
+                .execute(params![s.tenant,s.branch,name,open,float])?)?;
+            Ok(json!({"name":name,"open":open,"float":float,"cash":0}))
+        }
+        Some("close") => {
+            let count = number(&v["amount"], 0, MAX)?;
+            let expected:i64=c.prepare_cached("SELECT float+cash FROM pos_tills WHERE tenant=? AND branch=? AND name=? AND open=1")?
+                .query_row(params![s.tenant,s.branch,name],|r|r.get(0)).optional()?.ok_or(Error::Conflict)?;
+            if count - expected > MAX {
+                return Err(Error::Invalid);
+            }
+            let at = now_ms();
+            c.execute("INSERT INTO pos_cuts(tenant,branch,name,at,expected,count,actor) VALUES(?,?,?,?,?,?,?)",
+                params![s.tenant,s.branch,name,at,expected,count,s.user])?;
+            let cut = c.last_insert_rowid();
+            c.execute(
+                "UPDATE pos_tills SET open=0,float=0,cash=0 WHERE tenant=? AND branch=? AND name=?",
+                params![s.tenant, s.branch, name],
+            )?;
+            c.execute(
+                "UPDATE pos_approvals SET status='Vencida' WHERE tenant=? AND branch=? AND box=?
+                 AND status IN ('Pendiente','Aprobada')",
+                params![s.tenant, s.branch, name],
+            )?;
+            Ok(
+                json!({"id":cut,"name":name,"at":at,"open":false,"count":count,"expected":expected,"difference":count-expected}),
+            )
+        }
+        _ => Err(Error::Invalid),
+    }
+}
+pub fn apply_cash(c: &Connection, s: &Scope, name: &str, amount: i64) -> Result<()> {
+    if !(-MAX..=MAX).contains(&amount) {
+        return Err(Error::Invalid);
+    }
+    check(
+        c.prepare_cached(
+            "UPDATE pos_tills SET cash=cash+?1 WHERE tenant=?2 AND branch=?3 AND name=?4 AND open=1
+        AND abs(cash+?1)<=?5 AND abs(float+cash+?1)<=?5",
+        )?
+        .execute(params![amount, s.tenant, s.branch, name, MAX])?,
+    )
+}
+fn registers(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    let mut stmt = c.prepare_cached(
+        "SELECT name, open,float,cash FROM pos_tills WHERE tenant=? AND branch=? ORDER BY name",
+    )?;
+    let tills = stmt
+        .query_map(params![s.tenant, s.branch], |r| {
+            let mut result = json!({"name":r.get::<_,String>(0)?,"open":r.get::<_,bool>(1)?});
+            if s.role != "cashier" {
+                result["float"] = json!(r.get::<_, i64>(2)?);
+                result["cash"] = json!(r.get::<_, i64>(3)?);
+            }
+            Ok(result)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut result = json!({"boxes":tills});
+    if s.role != "cashier" {
+        let mut stmt=c.prepare_cached("SELECT id,name,at,expected,count,actor FROM pos_cuts WHERE tenant=? AND branch=? AND id<? ORDER BY id DESC LIMIT 100")?;
+        let cuts=stmt.query_map(params![s.tenant,s.branch,before(v)?],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
+            "at":r.get::<_,i64>(2)?,"expected":r.get::<_,i64>(3)?,"count":r.get::<_,i64>(4)?,"actor":r.get::<_,String>(5)?})))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        result["cuts"] = json!(cuts);
+    }
+    Ok(result)
+}
+
+fn quote_request(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    quote(c, s, &v["lines"])
+}
+pub fn quote(c: &Connection, s: &Scope, input: &Value) -> Result<Value> {
+    let mut result = cart(c, s, input, None)?;
+    if s.role == "cashier" {
+        hide_costs(&mut result)
+    }
+    Ok(result)
+}
+pub fn reserve(c: &Connection, s: &Scope, input: &Value, due: &str) -> Result<Value> {
+    valid_day(c, due)?;
+    if due < day(c)?.as_str() {
+        return Err(Error::Invalid);
+    }
+    cart(c, s, input, Some((due, "Apartado")))
+}
+// Select sellable lots first by expiry, then use unlabelled inventory.
+fn cart(c: &Connection, s: &Scope, input: &Value, take: Option<(&str, &str)>) -> Result<Value> {
+    let today = day(c)?;
+    let date = take.map(|x| x.0).unwrap_or(&today);
+    let mut result = Vec::new();
+    let mut promos = c.prepare_cached(
+        "SELECT name,percent FROM pos_promotions WHERE tenant=?1 AND branch=?2 AND product=?3
+        AND active=1 AND min<=?4 AND start<=?5 AND end>=?5 ORDER BY percent DESC,id DESC LIMIT 1",
+    )?;
+    let mut lots=c.prepare_cached("SELECT id,qty,expiry FROM pos_lots WHERE tenant=? AND branch=? AND product=? AND expiry>=? AND qty>0 ORDER BY expiry,id")?;
+    for item in lines(input)? {
+        let p = id(&item["id"])?;
+        let qty = quantity(&item["qty"])?;
+        let product = active(c, s, p)?;
+        let base = number(&product["price"], 1, PRICE)?;
+        let promo = promos
+            .query_row(params![s.tenant, s.branch, p, qty, today], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })
+            .optional()?;
+        let mut line =
+            json!({"id":p,"name":product["name"],"price":base,"cost":product["cost"],"qty":qty});
+        if let Some((name, percent)) = promo {
+            let price = ((base * (100 - percent) + 50) / 100).max(1);
+            if price < base {
+                line["price"] = json!(price);
+                line["promotion"] = json!(name);
+                line["regularPrice"] = json!(base);
+            }
+        }
+        if (take.is_some() || item.get("price").is_some()) && item["price"] != line["price"] {
+            return Err(Error::Conflict);
+        }
+        let mut allocations = Vec::new();
+        let mut remaining = qty;
+        {
+            let mut rows = lots.query(params![s.tenant, s.branch, p, date])?;
+            while remaining > 0
+                && let Some(row) = rows.next()?
+            {
+                let part = row.get::<_, i64>(1)?.min(remaining);
+                allocations.push(
+                    json!({"id":row.get::<_,i64>(0)?,"qty":part,"expiry":row.get::<_,String>(2)?}),
+                );
+                remaining -= part;
+            }
+        }
+        if remaining > 0 && remaining > untracked(c, s, p)? {
+            return Err(Error::Conflict);
+        }
+        if let Some((_, reason)) = take {
+            for a in &allocations {
+                check(c.prepare_cached("UPDATE pos_lots SET qty=qty-? WHERE tenant=? AND branch=? AND product=? AND id=?")?
+                    .execute(params![quantity(&a["qty"])?,s.tenant,s.branch,p,id(&a["id"])?])?)?;
+            }
+            movement(c, s, p, -qty, reason, None)?;
+            line["allocations"] = json!(allocations);
+        }
+        result.push(line);
+    }
+    Ok(json!({"total":amount(&result)?,"lines":result}))
+}
+fn restock(
+    c: &Connection,
+    s: &Scope,
+    line: &Value,
+    mut skip: i64,
+    qty: i64,
+    reason: &str,
+) -> Result<()> {
+    let p = id(&line["id"])?;
+    let mut remaining = qty;
+    if let Some(allocations) = line["allocations"].as_array() {
+        for a in allocations {
+            let part = quantity(&a["qty"])?;
+            let n = (part - skip).clamp(0, remaining);
+            if n > 0 {
+                check(c.prepare_cached("UPDATE pos_lots SET qty=qty+? WHERE tenant=? AND branch=? AND product=? AND id=?")?
+                    .execute(params![n,s.tenant,s.branch,p,id(&a["id"])?])?)?;
+                remaining -= n;
+            }
+            skip = (skip - part).max(0);
+            if remaining == 0 {
+                break;
+            }
+        }
+    }
+    c.prepare_cached("UPDATE pos_products SET archived=0 WHERE tenant=? AND branch=? AND id=?")?
+        .execute(params![s.tenant, s.branch, p])?;
+    movement(c, s, p, qty, reason, None)
+}
+pub fn restore(c: &Connection, s: &Scope, input: &Value) -> Result<()> {
+    for line in lines(input)? {
+        restock(
+            c,
+            s,
+            line,
+            0,
+            quantity(&line["qty"])?,
+            "Cancelación de apartado",
+        )?;
+    }
+    Ok(())
+}
+
+fn hide_costs(v: &mut Value) {
+    if let Some(obj) = v.as_object_mut() {
+        obj.remove("cost");
+        obj.remove("allocations");
+        for child in obj.values_mut() {
+            hide_costs(child)
+        }
+    } else if let Some(a) = v.as_array_mut() {
+        for child in a {
+            hide_costs(child)
+        }
+    }
+}
+fn valid_payments(parts: &Value, total: i64, received: i64) -> Result<&str> {
+    let obj = parts
+        .as_object()
+        .filter(|p| !p.is_empty())
+        .ok_or(Error::Invalid)?;
+    let mut paid = 0;
+    for (key, part) in obj {
+        if !METHODS.contains(&key.as_str()) {
+            return Err(Error::Invalid);
+        }
+        paid += id(part)?;
+    }
+    if paid != total || received < total || (received > total && !obj.contains_key("Efectivo")) {
+        return Err(Error::Invalid);
+    }
+    Ok(if obj.len() > 1 {
+        "Mixto"
+    } else {
+        obj.keys().next().ok_or(Error::Invalid)?
+    })
+}
+fn allocate(balance: &mut Value, mut total: i64) -> Result<Value> {
+    let mut result = json!({});
+    for key in METHODS {
+        let available = balance[key].as_i64().unwrap_or(0);
+        let take = available.min(total);
+        if take > 0 {
+            result[key] = json!(take);
+            if take == available {
+                balance.as_object_mut().ok_or(Error::Internal)?.remove(key);
+            } else {
+                balance[key] = json!(available - take)
+            }
+            total -= take;
+        }
+    }
+    if total != 0 {
+        return Err(Error::Conflict);
+    }
+    Ok(result)
+}
+fn wallet_token(v: &Value) -> Result<Option<&str>> {
+    v.get("walletToken")
+        .map(|value| {
+            let t = text(value, 32)?;
+            if !crate::catalog::valid_id(t) {
+                return Err(Error::Invalid);
+            }
+            Ok(t)
+        })
+        .transpose()
+}
+fn wallet_delivery(c: &Connection, s: &Scope, sale: &Value, token: &str) -> Result<()> {
+    let mut ticket = sale.clone();
+    ticket["shop"] = json!(
+        c.prepare_cached("SELECT name FROM branches WHERE tenant=? AND id=?")?
+            .query_row(params![s.tenant, s.branch], |r| r.get::<_, String>(0))?
+    );
+    ticket["returned"] = json!(sale.get("returned").is_some());
+    ticket["credited"] = json!(sale["credited"].as_i64().unwrap_or(0));
+    let mut clean = Vec::new();
+    for line in lines(&sale["lines"])? {
+        let mut item = json!({"name":line["name"],"qty":line["qty"],"price":line["price"]});
+        for k in ["regularPrice", "warrantyDays", "warrantyTerms"] {
+            if let Some(value) = line.get(k) {
+                item[k] = value.clone()
+            }
+        }
+        if item.get("warrantyDays").is_some() {
+            item["activeQty"] = json!(left(line)?);
+        }
+        clean.push(item);
+    }
+    ticket["lines"] = json!(clean);
+    ticket
+        .as_object_mut()
+        .ok_or(Error::Internal)?
+        .remove("refunds");
+    crate::wallet::deliver_for_merchant(c, &s.merchant(c)?, token, ticket)?;
+    Ok(())
+}
+fn save_sale(
+    c: &Connection,
+    s: &Scope,
+    mut sale: Value,
+    token: Option<&str>,
+    offline_ref: Option<&Value>,
+) -> Result<Value> {
+    let at = now_ms();
+    // A receipt printed offline must still resolve after the server assigns the
+    // numeric folio. A reference never authorizes a refund on its own.
+    let reference = match offline_ref {
+        Some(value) => {
+            let raw = value.as_str().ok_or(Error::Invalid)?;
+            if raw.len() != 35
+                || !raw.starts_with("PT1")
+                || !raw[3..].bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(Error::Invalid);
+            }
+            raw.to_ascii_uppercase()
+        }
+        None => format!(
+            "PT1{}",
+            Uuid::new_v4().simple().to_string().to_ascii_uppercase()
+        ),
+    };
+    let total = amount(lines(&sale["lines"])?)?;
+    let received = id(&sale["received"])?;
+    let method = valid_payments(&sale["payments"], total, received)?.to_owned();
+    sale["method"] = json!(method);
+    sale["at"] = json!(at);
+    sale["total"] = json!(total);
+    sale["ref"] = json!(reference);
+    check(c.prepare_cached(
+        "INSERT INTO pos_sales(tenant,branch,ref,at,body,total) VALUES(?,?,?,?,'{}',?) ON CONFLICT(ref) DO NOTHING",
+    )?
+    .execute(params![s.tenant, s.branch, reference, at, total])?)?;
+    let ticket = c.last_insert_rowid();
+    sale["id"] = json!(ticket);
+    crate::operations::stamp(c, s, &mut sale)?;
+    if let Some(t) = token {
+        wallet_delivery(c, s, &sale, t)?;
+        c.execute(
+            "INSERT INTO pos_wallet_links VALUES(?,?,?,?)",
+            params![s.tenant, s.branch, ticket, t],
+        )?;
+    }
+    persist(c, s, &sale)?;
+    Ok(sale)
+}
+fn persist(c: &Connection, s: &Scope, sale: &Value) -> Result<()> {
+    check(
+        c.prepare_cached(
+            "UPDATE pos_sales SET body=?,credited=? WHERE tenant=? AND branch=? AND id=?",
+        )?
+        .execute(params![
+            sale.to_string(),
+            sale["credited"].as_i64().unwrap_or(0),
+            s.tenant,
+            s.branch,
+            id(&sale["id"])?
+        ])?,
+    )
+}
+pub fn finish_layaway(
+    c: &Connection,
+    s: &Scope,
+    box_name: &str,
+    document: &Value,
+    layaway_id: i64,
+    paid: i64,
+    offline_ref: Option<&Value>,
+) -> Result<Value> {
+    let input = &document["lines"];
+    let total = amount(lines(input)?)?;
+    if paid < 1 || paid >= total {
+        return Err(Error::Invalid);
+    }
+    save_sale(
+        c,
+        s,
+        json!({"box":box_name,"lines":input,"received":total,"payments":{"Efectivo":total},"layawayId":layaway_id,"deposit":paid}),
+        document["walletToken"].as_str(),
+        offline_ref,
+    )
+}
+fn checkout(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    let name = text(&v["box"], 100)?;
+    let token = wallet_token(v)?;
+    let draft = cart(c, s, &v["lines"], Some((&day(c)?, "Venta")))?;
+    let total = id(&draft["total"])?;
+    let received = id(&v["received"])?;
+    valid_payments(&v["payments"], total, received)?;
+    if std::env::var("POINT_RELEASE").as_deref() == Ok("1") && v["payments"]["Efectivo"] != total {
+        return Err(Error::Forbidden);
+    }
+    crate::terminal::settle(c, s, v, total)?;
+    let mut data =
+        json!({"box":name,"lines":draft["lines"],"payments":v["payments"],"received":received});
+    if let Some(order) = v.get("orderId") {
+        let key = text(order, 32)?;
+        crate::auth::fulfill_order(c, s, key, &draft["lines"])?;
+        data["orderId"] = json!(key);
+    }
+    if let Some(reference) = v.get("paymentRef") {
+        data["paymentRef"] = json!(text(reference, 100)?);
+    }
+    apply_cash(c, s, name, v["payments"]["Efectivo"].as_i64().unwrap_or(0))?;
+    save_sale(c, s, data, token, v.get("ref"))
+}
+fn receipt(c: &Connection, s: &Scope, reference: &str) -> Result<Value> {
+    let raw: String = c
+        .prepare_cached("SELECT body FROM pos_sales WHERE tenant=? AND branch=? AND ref=?")?
+        .query_row(
+            params![s.tenant, s.branch, reference.to_ascii_uppercase()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    Ok(serde_json::from_str(&raw)?)
+}
+fn left(line: &Value) -> Result<i64> {
+    Ok(quantity(&line["qty"])? - line["refundedQty"].as_i64().unwrap_or(0))
+}
+fn refund(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    let name = text(&v["box"], 100)?;
+    let mut sale = receipt(c, s, text(&v["ref"], 35)?)?;
+    let ticket = id(&sale["id"])?;
+    if sale.get("returned").is_some() {
+        return Err(Error::Conflict);
+    }
+    if s.role == "cashier" {
+        check(c.prepare_cached("UPDATE pos_approvals SET status='Usada' WHERE tenant=? AND branch=? AND actor=? AND box=? AND ticket=? AND status='Aprobada'")?
+            .execute(params![s.tenant,s.branch,s.user,name,ticket])?)?;
+    }
+    let wallet: Option<String> = c
+        .prepare_cached(
+            "SELECT token FROM pos_wallet_links WHERE tenant=? AND branch=? AND ticket=?",
+        )?
+        .query_row(params![s.tenant, s.branch, ticket], |r| r.get(0))
+        .optional()?;
+    // Quote and allocate replacements before restocking the returned units.
+    let next = v
+        .get("replacement")
+        .map(|items| cart(c, s, items, Some((&day(c)?, "Cambio"))))
+        .transpose()?;
+    let mut returned = vec![];
+    for item in lines(&v["lines"])? {
+        let qty = quantity(&item["qty"])?;
+        let line = sale["lines"]
+            .as_array_mut()
+            .ok_or(Error::Internal)?
+            .iter_mut()
+            .find(|x| x["id"] == item["id"])
+            .ok_or(Error::Invalid)?;
+        if qty > left(line)? {
+            return Err(Error::Conflict);
+        }
+        let skip = line["refundedQty"].as_i64().unwrap_or(0);
+        restock(c, s, line, skip, qty, &format!("Devolución #{ticket}"))?;
+        line["refundedQty"] = json!(skip + qty);
+        returned.push(json!({"id":item["id"],"name":line["name"],"qty":qty,"price":line["price"],"cost":line["cost"]}));
+    }
+    let total = amount(&returned)?;
+    let mut balance = sale["payments"].clone();
+    if let Some(prior) = sale["refunds"].as_array() {
+        for r in prior {
+            for method in METHODS {
+                if let Some(p) = r["payments"][method].as_i64() {
+                    balance[method] = json!(id(&balance[method])? - p)
+                }
+            }
+        }
+    }
+    let credit = allocate(&mut balance, total)?;
+    apply_cash(c, s, name, -credit["Efectivo"].as_i64().unwrap_or(0))?;
+    let at = now_ms();
+    let mut event = json!({"at":at,"box":name,"lines":returned,"total":total,"payments":credit});
+    let mut result = json!({});
+    if let Some(next) = next {
+        let new_total = id(&next["total"])?;
+        let diff = new_total - total;
+        let mut payment = credit;
+        if sale["method"] != "Mixto" {
+            payment = json!({(text(&sale["method"],30)?):new_total});
+        } else if diff < 0 {
+            allocate(&mut payment, -diff)?;
+        } else if diff > 0 {
+            payment["Efectivo"] = json!(payment["Efectivo"].as_i64().unwrap_or(0) + diff);
+        }
+        apply_cash(c, s, name, payment["Efectivo"].as_i64().unwrap_or(0))?;
+        let replacement = save_sale(
+            c,
+            s,
+            json!({"box":name,"lines":next["lines"],"payments":payment,
+            "received":new_total,"exchangeOf":ticket,"allowance":total}),
+            wallet.as_deref(),
+            v.get("replacementRef"),
+        )?;
+        event["replacement"] = replacement["id"].clone();
+        event["difference"] = json!(diff);
+        result["replacement"] = replacement;
+    }
+    if sale.get("refunds").is_none() {
+        sale["refunds"] = json!([])
+    }
+    sale["refunds"]
+        .as_array_mut()
+        .ok_or(Error::Internal)?
+        .push(event.clone());
+    let credited = sale["credited"].as_i64().unwrap_or(0) + total;
+    sale["credited"] = json!(credited);
+    if credited == id(&sale["total"])? {
+        sale["returned"] = json!(at)
+    }
+    persist(c, s, &sale)?;
+    crate::operations::returned(c, s, &sale)?;
+    if let Some(token) = wallet {
+        wallet_delivery(c, s, &sale, &token)?;
+    }
+    result["id"] = json!(ticket);
+    result["refund"] = event;
+    result["sale"] = sale;
+    Ok(result)
+}
+fn approval(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    match v["action"].as_str() {
+        Some("request") => {
+            if s.role != "cashier" {
+                return Err(Error::Forbidden);
+            }
+            let name = text(&v["box"], 100)?;
+            let sale = receipt(c, s, text(&v["ref"], 35)?)?;
+            if sale.get("returned").is_some() {
+                return Err(Error::Conflict);
+            }
+            let ticket = id(&sale["id"])?;
+            apply_cash(c, s, name, 0)?;
+            check(c.execute("INSERT INTO pos_approvals(tenant,branch,actor,box,ticket,at,status) VALUES(?,?,?,?,?,?,'Pendiente') ON CONFLICT DO NOTHING",
+                params![s.tenant,s.branch,s.user,name,ticket,now_ms()])?)?;
+            Ok(json!({"id":c.last_insert_rowid(),"ticket":ticket,"status":"Pendiente"}))
+        }
+        Some("approve" | "reject") => {
+            s.require_owner()?;
+            let entry = id(&v["id"])?;
+            let status = if v["action"] == "approve" {
+                "Aprobada"
+            } else {
+                "Rechazada"
+            };
+            check(c.execute("UPDATE pos_approvals SET status=? WHERE tenant=? AND branch=? AND id=? AND status='Pendiente'",
+                params![status,s.tenant,s.branch,entry])?)?;
+            Ok(json!({"id":entry,"status":status}))
+        }
+        _ => Err(Error::Invalid),
+    }
+}
+pub fn reserve_gift(c: &Connection, s: &Scope, input: &Value) -> Result<Value> {
+    cart(c, s, input, Some((&day(c)?, "Canje de puntos")))
+}
+fn paused(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    let action = text(&v["action"], 10)?;
+    if action == "hold" {
+        let name = text(&v["box"], 100)?;
+        let quote = quote(c, s, &v["lines"])?;
+        let token = wallet_token(v)?;
+        if !c
+            .prepare_cached("SELECT 1 FROM pos_tills WHERE tenant=? AND branch=? AND name=?")?
+            .exists(params![s.tenant, s.branch, name])?
+        {
+            return Err(Error::NotFound);
+        }
+        let at = now_ms();
+        c.execute(
+            "INSERT INTO pos_paused(tenant,branch,box,at,lines,wallet) VALUES(?,?,?,?,?,?)",
+            params![
+                s.tenant,
+                s.branch,
+                name,
+                at,
+                quote["lines"].to_string(),
+                token
+            ],
+        )?;
+        return Ok(json!({"id":c.last_insert_rowid(),"box":name,"at":at,"lines":quote["lines"]}));
+    }
+    let entry = id(&v["id"])?;
+    let (raw, token): (String, Option<String>) = c
+        .prepare_cached("SELECT lines,wallet FROM pos_paused WHERE tenant=? AND branch=? AND id=?")?
+        .query_row(params![s.tenant, s.branch, entry], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    let mut result = json!({"id":entry});
+    match action {
+        "discard" => {}
+        "resume" => {
+            let mut input: Value = serde_json::from_str(&raw)?;
+            for line in input.as_array_mut().ok_or(Error::Internal)? {
+                line.as_object_mut().ok_or(Error::Internal)?.remove("price");
+            }
+            let draft = quote(c, s, &input)?;
+            result["lines"] = draft["lines"].clone();
+            result["total"] = draft["total"].clone();
+            if let Some(wallet) = token {
+                result["walletToken"] = json!(wallet)
+            }
+        }
+        _ => return Err(Error::Invalid),
+    }
+    check(c.execute(
+        "DELETE FROM pos_paused WHERE tenant=? AND branch=? AND id=?",
+        params![s.tenant, s.branch, entry],
+    )?)?;
+    Ok(result)
+}
+fn before(v: &Value) -> Result<i64> {
+    v.get("before").map(id).unwrap_or(Ok(MAX))
+}
+fn after(v: &Value) -> Result<i64> {
+    v.get("after").map(|n| number(n, 0, MAX)).unwrap_or(Ok(0))
+}
+fn docs(c: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Value>> {
+    let mut stmt = c.prepare_cached(sql)?;
+    let mut rows = stmt.query(params)?;
+    let mut out = vec![];
+    let mut bytes = 0;
+    while let Some(row) = rows.next()? {
+        let raw: String = row.get(0)?;
+        bytes += raw.len();
+        if bytes > 2 * 1024 * 1024 && !out.is_empty() {
+            break;
+        }
+        out.push(serde_json::from_str(&raw)?);
+    }
+    Ok(out)
+}
+fn pending(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    let paused = docs(
+        c,
+        "SELECT json_object('id',id,'at',at,'box',box,'lines',json(lines)) FROM pos_paused
+        WHERE tenant=? AND branch=? AND id<? ORDER BY id DESC LIMIT 100",
+        params![s.tenant, s.branch, before(v)?],
+    )?;
+    let approvals=docs(c,"SELECT json_object('id',id,'ticket',ticket,'at',at,'box',box,'actor',actor,'status',status)
+        FROM pos_approvals WHERE tenant=? AND branch=? AND id<? AND (actor=? OR ?) ORDER BY id DESC LIMIT 100",
+        params![s.tenant,s.branch,before(v)?,s.user,s.role=="owner"])?;
+    Ok(json!({"paused":paused,"approvals":approvals}))
+}
+fn catalog(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    let mut products = if let Some(p) = v.get("id") {
+        vec![product(c, s, id(p)?)?]
+    } else if let Some(code) = v.get("code") {
+        vec![c.prepare_cached("SELECT id,name,code,category,stock,price,cost,min,image,archived,version FROM pos_products
+                WHERE tenant=? AND branch=? AND barcode=?")?.query_row(params![s.tenant,s.branch,barcode(text(code,100)?)],product_row)
+            .optional()?.ok_or(Error::NotFound)?]
+    } else {
+        let mut stmt=c.prepare_cached("SELECT id,name,code,category,stock,price,cost,min,image,archived,version FROM pos_products
+            WHERE tenant=? AND branch=? AND id>? AND (? OR archived=0) ORDER BY id LIMIT 500")?;
+        stmt.query_map(
+            params![s.tenant, s.branch, after(v)?, s.role != "cashier"],
+            product_row,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if products.is_empty() {
+        return Ok(json!({"products":[],"lots":[],"promotions":[]}));
+    }
+    let start = id(&products[0]["id"])?;
+    let end = id(&products.last().ok_or(Error::Internal)?["id"])?;
+    let mut available=c.prepare_cached("SELECT coalesce(sum(qty),0) FROM pos_lots WHERE tenant=? AND branch=? AND product=? AND expiry<?")?;
+    let today = day(c)?;
+    for product in &mut products {
+        if product["archived"] == true && s.role == "cashier" {
+            return Err(Error::NotFound);
+        }
+        let expired: i64 = available.query_row(
+            params![s.tenant, s.branch, id(&product["id"])?, today],
+            |r| r.get(0),
+        )?;
+        product["available"] = json!(number(&product["stock"], 0, QTY)? - expired);
+    }
+    let lots = if s.role == "cashier" {
+        vec![]
+    } else {
+        docs(c,"SELECT json_object('id',id,'productId',product,'code',code,'qty',qty,'expiry',expiry,'cost',cost)
+            FROM pos_lots WHERE tenant=? AND branch=? AND product BETWEEN ? AND ? AND id>? AND qty>0 ORDER BY id LIMIT 500",
+            params![s.tenant,s.branch,start,end,v.get("afterLot").map(id).transpose()?.unwrap_or(0)])?
+    };
+    let promotions=docs(c,"SELECT json_object('id',id,'productId',product,'name',name,'min',min,'percent',percent,'start',start,'end',end,
+            'active',json(CASE active WHEN 1 THEN 'true' ELSE 'false' END)) FROM pos_promotions
+            WHERE tenant=? AND branch=? AND product BETWEEN ? AND ? AND id>? ORDER BY id LIMIT 500",
+            params![s.tenant,s.branch,start,end,v.get("afterPromotion").map(id).transpose()?.unwrap_or(0)])?;
+    Ok(json!({"products":products,"lots":lots,"promotions":promotions,"after":end}))
+}
+fn movements(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    s.require_management()?;
+    let changes=docs(c,"SELECT json_object('id',m.id,'productId',m.product,'name',p.name,'qty',m.qty,'at',m.at,'actor',m.actor,
+        'stock',m.stock,'reason',m.reason,'cost',m.cost,'lotId',m.lot,'waste',m.waste)
+        FROM pos_movements m JOIN pos_products p ON p.tenant=m.tenant AND p.branch=m.branch AND p.id=m.product
+        WHERE m.tenant=? AND m.branch=? AND m.id>? ORDER BY m.id LIMIT 500",params![s.tenant,s.branch,after(v)?])?;
+    Ok(json!({"changes":changes,"after":changes.last().map(|x|&x["id"])}))
+}
+fn history(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    if let Some(reference) = v.get("ref") {
+        return receipt(c, s, text(reference, 35)?);
+    }
+    let sales = docs(
+        c,
+        "SELECT body FROM pos_sales WHERE tenant=? AND branch=? AND id<? ORDER BY id DESC LIMIT 100",
+        params![s.tenant, s.branch, before(v)?],
+    )?;
+    Ok(json!({"sales":sales,"before":sales.last().map(|x|&x["id"])}))
+}
+fn summary(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    s.require_management()?;
+    let from = v
+        .get("from")
+        .map(|n| number(n, 0, MAX))
+        .transpose()?
+        .unwrap_or(0);
+    let to = v.get("to").map(id).transpose()?.unwrap_or(MAX);
+    if to <= from {
+        return Err(Error::Invalid);
+    }
+    let (gross,credited,n):(i64,i64,i64)=c.prepare_cached("SELECT coalesce(sum(total),0),coalesce(sum(credited),0),count(*) FILTER(WHERE total>credited)
+        FROM pos_sales WHERE tenant=? AND branch=? AND at>=? AND at<?")?
+        .query_row(params![s.tenant,s.branch,from,to],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    if gross > MAX {
+        return Err(Error::Invalid);
+    }
+    let net = gross - credited;
+    let (units, low): (i64, i64) = c
+        .prepare_cached(
+            "SELECT coalesce(sum(p.stock),0),count(*) FILTER(WHERE p.stock-coalesce(
+               (SELECT sum(l.qty) FROM pos_lots l
+                WHERE l.tenant=p.tenant AND l.branch=p.branch AND l.product=p.id AND l.expiry<date('now','localtime')),0)<=p.min)
+             FROM pos_products p WHERE p.tenant=? AND p.branch=? AND p.archived=0",
+        )?
+        .query_row(params![s.tenant, s.branch], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(
+        json!({"gross":gross,"credited":credited,"total":net,"count":n,"average":if n==0{0}else{(net+n/2)/n},"units":units,"low":low}),
+    )
+}
+
+// Every page is generated from a single read snapshot. Refuse to combine
+// pages across different revisions of the branch.
+fn export(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    s.require_management()?;
+    let cursor = after(v)?;
+    let limit = v
+        .get("limit")
+        .map(|n| number(n, 1, 500))
+        .transpose()?
+        .unwrap_or(100);
+    let version: i64 = c
+        .prepare_cached("SELECT coalesce(max(seq),0) FROM audit_log WHERE tenant=? AND branch=?")?
+        .query_row(params![s.tenant, s.branch], |r| r.get(0))?;
+    if cursor > 0 && v["version"].as_i64() != Some(version) {
+        return Err(Error::Conflict);
+    }
+    let (header,sql)=match v["kind"].as_str(){
+        Some("inventory")=>(
+            "Código,Producto,Categoría,Costo,Precio,Stock,Mínimo",
+            "SELECT id,code,name,category,cost,price,stock,min FROM pos_products WHERE tenant=? AND branch=? AND id>? AND archived=0 ORDER BY id LIMIT ?"
+        ),
+        Some("sales")=>(
+            "Ticket,Fecha,Caja,Medio,Total original,Devuelto,Neto,Estado,Efectivo neto,Tarjeta neto,Transferencia neto,NFC neto",
+            "SELECT id,datetime(at/1000,'unixepoch','localtime'),json_extract(body,'$.box'),json_extract(body,'$.method'),total,credited,
+             json_extract(body,'$.payments'),json_extract(body,'$.exchangeOf'),
+             EXISTS(SELECT 1 FROM json_each(body,'$.refunds') WHERE json_extract(value,'$.replacement') IS NOT NULL)
+             FROM pos_sales WHERE tenant=? AND branch=? AND id>? ORDER BY id LIMIT ?"
+        ),
+        _=>return Err(Error::Invalid)
+    };
+    let mut stmt = c.prepare_cached(sql)?;
+    let mut rows = stmt.query(params![s.tenant, s.branch, cursor, limit + 1])?;
+    let mut csv = if cursor == 0 {
+        format!("\u{feff}{header}\r\n")
+    } else {
+        String::new()
+    };
+    let mut count = 0;
+    let mut last = 0;
+    let mut next = None;
+    while let Some(row) = rows.next()? {
+        if count == limit {
+            next = Some(last);
+            break;
+        }
+        last = row.get::<_, i64>(0)?;
+        let fields = if v["kind"] == "inventory" {
+            vec![
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                pesos(row.get(4)?),
+                pesos(row.get(5)?),
+                row.get::<_, i64>(6)?.to_string(),
+                row.get::<_, i64>(7)?.to_string(),
+            ]
+        } else {
+            let total: i64 = row.get(4)?;
+            let credited: i64 = row.get(5)?;
+            let mut payments: Value = serde_json::from_str(&row.get::<_, String>(6)?)?;
+            allocate(&mut payments, credited)?;
+            let status = match (
+                row.get::<_, bool>(8)?,
+                total == credited,
+                credited > 0,
+                row.get::<_, Option<i64>>(7)?,
+            ) {
+                (true, true, _, _) => "Con cambio".to_owned(),
+                (true, false, _, _) => "Cambio parcial".to_owned(),
+                (_, true, _, _) => "Devuelto".to_owned(),
+                (_, _, true, _) => "Devolución parcial".to_owned(),
+                (_, _, _, Some(old)) => format!("Cambio #{old}"),
+                _ => "Pagado".to_owned(),
+            };
+            let mut cells = vec![
+                last.to_string(),
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                pesos(total),
+                pesos(credited),
+                pesos(total - credited),
+                status,
+            ];
+            cells.extend(METHODS.map(|m| pesos(payments[m].as_i64().unwrap_or(0))));
+            cells
+        };
+        for (index, field) in fields.iter().enumerate() {
+            if index > 0 {
+                csv.push(',')
+            }
+            csv.push('"');
+            if field
+                .trim_start_matches(|ch: char| {
+                    ch.is_whitespace() || ch == '\u{feff}' || ch.is_control()
+                })
+                .starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
+            {
+                csv.push('\'');
+            }
+            csv.push_str(&field.replace('"', "\"\""));
+            csv.push('"');
+        }
+        csv.push_str("\r\n");
+        count += 1;
+    }
+    Ok(json!({"csv":csv,"rows":count,"after":next,"version":version}))
+}
+fn pesos(cents: i64) -> String {
+    format!("{}.{:02}", cents / 100, cents % 100)
+}
+
+#[cfg(test)]
+#[path = "sales_tests.rs"]
+mod tests;

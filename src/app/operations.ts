@@ -1,3 +1,4 @@
+import { release } from '../connection';
 import { CommonModule } from '@angular/common';
 import {
   Component,
@@ -47,6 +48,10 @@ type Draft = { product: Product; qty: number; cost: number };
   imports: [CommonModule, FormsModule, Icon],
 })
 export class Operations {
+  readonly release = release;
+  showInventory() {
+    location.hash = 'inventario';
+  }
   @Input({ required: true }) branch!: Branch;
   @Input({ required: true }) history!: Sale[];
   @Input({ required: true }) page!: 'Compras' | 'Finanzas' | 'Conciliación';

@@ -1,0 +1,389 @@
+use super::*;
+use axum::{
+    body::{Body, to_bytes},
+    http::{Request, header},
+};
+use tower::ServiceExt;
+
+const MERCHANT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-0";
+const OTHER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-1";
+const PHONE: &str = "5567890000";
+
+fn service() -> (tempfile::TempDir, Database, Router) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("test.sqlite")).unwrap();
+    let app = routes().with_state(db.clone());
+    (dir, db, app)
+}
+
+async fn post(app: &Router, action: &str, payload: Value, status: u16) -> Value {
+    let req = Request::post(format!("/v1/{action}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), status, "{action}");
+    let bytes = to_bytes(res.into_body(), 8 * 1024 * 1024).await.unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+async fn customer(app: &Router) -> Value {
+    post(
+        app,
+        "login",
+        json!({"phone":PHONE,"name":"  Ana   Rosa ","pin":"470268"}),
+        200,
+    )
+    .await
+}
+
+fn receipt() -> Value {
+    json!({
+        "ref":"PT1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "id":9001, "at":1728588000000i64, "box":"Caja 01",
+        "shop":"Centro", "method":"Mixto", "payments":{"Efectivo":500,"Tarjeta":1500}, "received":2000,
+        "lines":[{"name":"Pan","price":1000,"qty":2,"regularPrice":1250,"cost":200,
+                  "warrantyTerms":"Fallas", "warrantyDays":30}],
+        "credited":0,"rewardStep":100,"points":10000,"group":"fake","private":"secret"
+    })
+}
+
+#[tokio::test]
+async fn signup_authentication_throttling_and_session_revocation() {
+    let (_dir, db, app) = service();
+    assert_eq!(
+        post(&app, "login", json!({"phone":PHONE,"pin":"123456"}), 200).await["reservedPin"],
+        true
+    );
+    assert_eq!(
+        post(&app, "login", json!({"phone":PHONE,"pin":"470268"}), 200).await["needsName"],
+        true
+    );
+    let first = customer(&app).await;
+    assert_eq!(first["profile"]["phone"], "525567890000");
+    assert_eq!(first["profile"]["name"], "Ana Rosa");
+    assert_eq!(first["profile"]["demo"], false);
+    assert_eq!(first["tickets"], json!([]));
+    let session = json!({"session":first["session"]});
+    assert_eq!(post(&app, "read", session.clone(), 200).await, first);
+    let stored: (String, Vec<u8>) = db
+        .read
+        .run(|c| {
+            Ok(c.query_row(
+                "SELECT pin_hash,digest FROM wallet_accounts a
+                 JOIN wallet_sessions s ON a.id=s.account",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(stored.0.starts_with("$argon2id$"));
+    assert_eq!(stored.1, digest(first["session"].as_str().unwrap()));
+    assert_eq!(
+        post(&app, "login", json!({"phone":PHONE,"pin":"470269"}), 200).await["invalidPin"],
+        true
+    );
+    let second = post(
+        &app,
+        "login",
+        json!({"phone":"+52 55 6789-0000","pin":"470268"}),
+        200,
+    )
+    .await;
+    assert_ne!(first["session"], second["session"]);
+    post(&app, "logout", session.clone(), 200).await;
+    post(&app, "read", session, 401).await;
+    let other = json!({"session":second["session"]});
+    assert_eq!(post(&app, "read", other.clone(), 200).await, second);
+    db.write
+        .run(|c| {
+            c.execute("UPDATE wallet_sessions SET expires=0", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    post(&app, "read", other, 401).await;
+    // Alternate formatting cannot sidestep the same persisted attempt budget.
+    post(&app, "login", json!({"phone":PHONE,"pin":"222222"}), 200).await;
+    post(
+        &app,
+        "login",
+        json!({"phone":"+52 55 6789 0000","pin":"470268"}),
+        429,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn warranty_and_points_follow_only_cumulative_refunds() {
+    let (_dir, _db, app) = service();
+    let account = customer(&app).await;
+    let link = post(
+        &app,
+        "resolve",
+        json!({"merchant":MERCHANT,"value":account["profile"]["code"]}),
+        200,
+    )
+    .await;
+    assert_eq!(link.as_object().unwrap().len(), 1);
+    let next = post(
+        &app,
+        "resolve",
+        json!({"merchant":MERCHANT,"value":PHONE}),
+        200,
+    )
+    .await;
+    assert_ne!(link, next);
+    let other = post(
+        &app,
+        "resolve",
+        json!({"merchant":OTHER,"value":PHONE}),
+        200,
+    )
+    .await;
+    let original = json!({"token":link["token"],"ticket":receipt()});
+    post(&app, "deliver", original.clone(), 200).await;
+    post(
+        &app,
+        "deliver",
+        json!({"token":other["token"],"ticket":receipt()}),
+        409,
+    )
+    .await;
+    assert_eq!(post(&app, "balance", next.clone(), 200).await["points"], 20);
+    assert_eq!(post(&app, "balance", other, 200).await["points"], 0);
+    let mut update = original.clone();
+    update["ticket"]["credited"] = json!(1000);
+    update["ticket"]["lines"][0]["activeQty"] = json!(1);
+    post(&app, "deliver", update.clone(), 200).await;
+    post(&app, "deliver", original, 200).await;
+    assert_eq!(post(&app, "balance", next.clone(), 200).await["points"], 10);
+    let data = post(&app, "read", json!({"session":account["session"]}), 200).await;
+    assert_eq!(data["tickets"].as_array().unwrap().len(), 1);
+    let saved = &data["tickets"][0];
+    assert_eq!(saved["lines"][0]["activeQty"], 1);
+    assert_eq!(saved["lines"][0]["warrantyTerms"], "Fallas");
+    assert_eq!(saved["payments"]["Tarjeta"], 1500);
+    assert_ne!(saved["group"], "fake");
+    for key in ["private", "points", "cost"] {
+        assert!(saved.get(key).is_none() && saved["lines"][0].get(key).is_none());
+    }
+    let mut altered = update.clone();
+    altered["ticket"]["rewardStep"] = json!(1);
+    post(&app, "deliver", altered, 409).await;
+    update["ticket"]["credited"] = json!(2000);
+    update["ticket"]["returned"] = json!(true);
+    post(&app, "deliver", update, 200).await;
+    assert_eq!(post(&app, "balance", next, 200).await["points"], 0);
+}
+
+#[tokio::test]
+async fn concurrent_redemptions_do_not_double_spend_or_duplicate_on_retry() {
+    let (_dir, db, app) = service();
+    let account = customer(&app).await;
+    let link = post(
+        &app,
+        "resolve",
+        json!({"merchant":MERCHANT,"value":PHONE}),
+        200,
+    )
+    .await;
+    post(
+        &app,
+        "deliver",
+        json!({"token":link["token"],"ticket":receipt()}),
+        200,
+    )
+    .await;
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let app = app.clone();
+        let request = json!({"token":link["token"],"id":random(),"points":15,"shop":"Centro","product":"Pan"});
+        tasks.spawn(async move {
+            let response = post(&app, "redeem", request.clone(), 200).await;
+            (request, response)
+        });
+    }
+    let mut winners = vec![];
+    while let Some(task) = tasks.join_next().await {
+        let (request, result) = task.unwrap();
+        if result["ok"] == true {
+            winners.push(request);
+        }
+    }
+    assert_eq!(winners.len(), 1);
+    let mut retry = winners.remove(0);
+    let mut other = retry.clone();
+    other["id"] = json!(random());
+    other["points"] = json!(1);
+    assert_eq!(post(&app, "redeem", other, 200).await["ok"], false);
+    db.write
+        .run(|conn| {
+            conn.execute("UPDATE wallet_links SET issued=0", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    post(&app, "balance", link.clone(), 403).await;
+    assert_eq!(
+        post(&app, "redeem", retry.clone(), 200).await,
+        json!({"ok":true,"points":5})
+    );
+    retry["points"] = json!(1);
+    assert_eq!(post(&app, "redeem", retry, 200).await["ok"], false);
+    let profile = post(&app, "read", json!({"session":account["session"]}), 200).await;
+    assert_eq!(profile["redemptions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        profile["redemptions"][0]["group"],
+        profile["tickets"][0]["group"]
+    );
+    let mut refunded = receipt();
+    refunded["returned"] = json!(true);
+    refunded["credited"] = json!(2000);
+    post(
+        &app,
+        "deliver",
+        json!({"token":link["token"],"ticket":refunded}),
+        200,
+    )
+    .await;
+    let next = post(
+        &app,
+        "resolve",
+        json!({"merchant":MERCHANT,"value":PHONE}),
+        200,
+    )
+    .await;
+    assert_eq!(post(&app, "balance", next.clone(), 200).await["points"], 0);
+    let mut fresh = receipt();
+    fresh["ref"] = json!("PT1BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+    post(
+        &app,
+        "deliver",
+        json!({"token":next["token"],"ticket":fresh}),
+        200,
+    )
+    .await;
+    assert_eq!(post(&app, "balance", next, 200).await["points"], 5);
+}
+
+#[tokio::test]
+async fn pos_and_legacy_delivery_capabilities_are_disjoint() {
+    let (_dir, db, app) = service();
+    customer(&app).await;
+    let legacy = post(
+        &app,
+        "resolve",
+        json!({"merchant":MERCHANT,"value":PHONE}),
+        200,
+    )
+    .await;
+    let token = db
+        .write
+        .run(move |conn| {
+            conn.execute(
+            "INSERT INTO branches(tenant,id,name,merchant) VALUES ('tenant','store','Centro',?)",
+            [MERCHANT],
+        )?;
+            let auth = resolve_for_merchant(conn, MERCHANT, PHONE)?;
+            let token = auth["token"].as_str().unwrap();
+            let legacy_token = legacy["token"].as_str().unwrap();
+            assert!(balance_for_merchant(conn, MERCHANT, legacy_token).is_err());
+            assert!(deliver_for_merchant(conn, OTHER, token, receipt()).is_err());
+            deliver_for_merchant(conn, MERCHANT, token, receipt())?;
+            assert_eq!(balance_for_merchant(conn, MERCHANT, token)?["points"], 20);
+            let points =
+                redeem_for_merchant(conn, MERCHANT, token, &random(), 10, "Pan", "Centro")?;
+            assert_eq!(points, Some(10));
+            Ok(token.to_owned())
+        })
+        .await
+        .unwrap();
+    post(
+        &app,
+        "resolve",
+        json!({"merchant":MERCHANT,"value":PHONE}),
+        403,
+    )
+    .await;
+    post(&app, "balance", json!({"token":token}), 404).await;
+    post(
+        &app,
+        "deliver",
+        json!({"token":token,"ticket":receipt()}),
+        404,
+    )
+    .await;
+}
+
+#[test]
+fn validates_phone_and_receipt_arithmetic() {
+    assert_eq!(phone("+1 (555) 123-4567").as_deref(), Some("15551234567"));
+    assert!(phone("+52 55 1234").is_none());
+    for qty in [0, -1, i64::MAX] {
+        let mut input = receipt();
+        input["lines"][0]["qty"] = json!(qty);
+        let ticket: Ticket = serde_json::from_value(input).unwrap();
+        assert!(ticket.document("scope").is_err());
+    }
+    let mut input = receipt();
+    input["payments"]["Efectivo"] = json!(3000);
+    let ticket: Ticket = serde_json::from_value(input).unwrap();
+    assert!(ticket.document("scope").is_err());
+    let mut input = receipt();
+    input["method"] = json!("Tarjeta");
+    let ticket: Ticket = serde_json::from_value(input).unwrap();
+    assert!(ticket.document("scope").is_err());
+}
+
+#[tokio::test]
+async fn pages_history_and_only_syncs_modified_receipts() {
+    let (_dir, db, app) = service();
+    let account = customer(&app).await;
+    let session = account["session"].clone();
+    let token = db
+        .write
+        .run(|conn| {
+            let auth = resolve_for_merchant(conn, MERCHANT, PHONE)?;
+            let token = auth["token"].as_str().unwrap();
+            for id in 1..=101 {
+                let mut ticket = receipt();
+                ticket["ref"] = json!(format!("PT1{id:032X}"));
+                ticket["id"] = json!(id);
+                deliver_for_merchant(conn, MERCHANT, token, ticket)?;
+            }
+            Ok(token.to_owned())
+        })
+        .await
+        .unwrap();
+    let first = post(&app, "read", json!({"session":session}), 200).await;
+    assert_eq!(first["tickets"].as_array().unwrap().len(), 100);
+    assert_eq!(first["tickets"][0]["id"], 101);
+    let page = json!({"session":session,"revision":first["revision"],"before":first["next"]});
+    let last = post(&app, "read", page.clone(), 200).await;
+    assert_eq!(last["tickets"].as_array().unwrap().len(), 1);
+    assert_eq!(last["tickets"][0]["id"], 1);
+    assert!(last.get("next").is_none());
+    let since = json!({"session":session,"since":first["revision"]});
+    assert_eq!(
+        post(&app, "read", since.clone(), 200).await["tickets"],
+        json!([])
+    );
+    let mut refunded = last["tickets"][0].clone();
+    refunded["returned"] = json!(true);
+    refunded["credited"] = json!(2000);
+    db.write
+        .run(move |conn| {
+            deliver_for_merchant(conn, MERCHANT, &token, refunded)?;
+            redeem_for_merchant(conn, MERCHANT, &token, &random(), 10, "Pan", "Centro")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    post(&app, "read", page, 409).await;
+    let changes = post(&app, "read", since, 200).await;
+    assert_eq!(changes["tickets"].as_array().unwrap().len(), 1);
+    assert_eq!(changes["tickets"][0]["returned"], true);
+    assert_eq!(changes["redemptions"][0]["points"], 10);
+    assert_eq!(changes["revision"], 103);
+}

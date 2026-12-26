@@ -1,15 +1,17 @@
 @if (draft.stage === 'edit') {
   <div class="row">
     <b>Forma de pago</b>
-    <button
-      type="button"
-      class="link"
-      [attr.aria-pressed]="draft.mixed"
-      (click)="select(draft.mixed ? 'Efectivo' : 'Mixto')"
-    >
-      <pt-icon [name]="draft.mixed ? 'undo-2' : 'split'" />
-      {{ draft.mixed ? 'Un solo método' : 'Dividir pago' }}
-    </button>
+    @if (card === 'demo') {
+      <button
+        type="button"
+        class="link"
+        [attr.aria-pressed]="draft.mixed"
+        (click)="select(draft.mixed ? 'Efectivo' : 'Mixto')"
+      >
+        <pt-icon [name]="draft.mixed ? 'undo-2' : 'split'" />
+        {{ draft.mixed ? 'Un solo método' : 'Dividir pago' }}
+      </button>
+    }
   </div>
   @if (draft.mixed) {
     <div class="splits">
@@ -94,7 +96,7 @@
         {{ draft.delta < 0 ? 'Faltan' : 'Cambio'
         }}<b>{{ money(draft.delta < 0 ? -draft.delta : draft.delta) }}</b>
       </div>
-      @if (draft.delta < 0 && draft.received > 0) {
+      @if (card === 'demo' && draft.delta < 0 && draft.received > 0) {
         <button type="button" class="link" (click)="coverWithCard()">
           Completar con tarjeta <pt-icon name="arrow-right" />
         </button>
@@ -107,7 +109,11 @@
           <p>
             @switch (draft.method) {
               @case ('Tarjeta') {
-                Se enviará el importe a la terminal de {{ box }}.
+                {{
+                  card === 'sandbox'
+                    ? 'Se probará la orden con la terminal virtual de Mercado Pago.'
+                    : 'Se enviará el importe a la terminal de ' + box + '.'
+                }}
               }
               @case ('NFC') {
                 Simula el cobro con un celular como lector NFC.
@@ -121,7 +127,12 @@
       </section>
     }
   }
-  <small>Simulación · {{ box }} · Sin cargos reales</small>
+  @if (card !== 'disabled') {
+    <small
+      >{{ card === 'sandbox' ? 'Prueba de Mercado Pago' : 'Simulación' }} · {{ box }} · Sin cargos
+      reales</small
+    >
+  }
   <button class="primary" type="submit" [disabled]="!draft.ready || disabled">Confirmar cobro</button>
 } @else {
   @let channel = draft.current;
@@ -174,17 +185,22 @@
         </svg>
       }
       <h2>{{ channel === 'Transferencia' ? draft.reference : 'Esperando autorización' }}</h2>
-      <p>{{ prompts[channel] }}</p>
+      <p>{{ card === 'sandbox' ? 'Verificando la orden de prueba…' : prompts[channel] }}</p>
     }
     @for (done of draft.channels.slice(0, draft.index); track done) {
       <small class="complete">{{ done }} · {{ money(draft.applied[done]) }} aprobado</small>
     }
-    <small>Simulación · {{ box }} · Sin cargos reales</small>
+    @if (card !== 'disabled') {
+      <small
+        >{{ card === 'sandbox' ? 'Prueba de Mercado Pago' : 'Simulación' }} · {{ box }} · Sin cargos
+        reales</small
+      >
+    }
   </section>
   @if (draft.stage === 'rejected') {
     <button type="submit" class="primary">Reintentar</button>
     <button type="button" class="btn" (click)="cancelPayment.emit()">Cambiar método</button>
-  } @else {
+  } @else if (card === 'demo') {
     <button class="primary" type="button" (click)="respond.emit(true)">
       {{ channel === 'Transferencia' ? 'Simular depósito' : 'Simular aprobación' }}
     </button>

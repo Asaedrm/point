@@ -1,6 +1,18 @@
 # Point
 
-Punto de venta en español para probar el trabajo de una tienda con varias cajas y sucursales. Esta fase es exclusivamente frontend. Las ventas, los clientes y los pagos son de demostración. Los importes están en MXN y se calculan en centavos.
+Consulta el [diagnóstico y plan de producción](PRODUCCION.md) para la compilación cerrada, la biometría, los WebSockets y Mercado Pago Point en pruebas.
+
+Punto de venta en español para probar el trabajo de una tienda con varias cajas y sucursales. El [backend local en Rust](backend/README.md) incluye una API de personal, caja, inventario, compras, reportes, tienda y Wallet sobre SQLite. En el modo Rust, la web, Tauri y Flutter trabajan con la misma caja e inventario. Cada cliente conserva una copia local y una cola de cambios para operar sin red durante la sesión. Consulta el [plan y las pruebas de cobertura](backend/PLAN.md). Usa datos ficticios. Los importes están en centavos de MXN.
+
+## Acceso y registro
+
+Consulta la [guía de acceso de Point y Wallet](ACCESO.md) para probar las cuatro páginas de inicio de sesión y registro, recuperación, verificación por correo y celular, Google, Apple y llaves de acceso. Ejecuta `bun run start:identity` para usar códigos locales con datos de prueba. Las variables de distribución se comprueban con `bun run check:identity`.
+
+## Tema claro y oscuro
+
+Pulsa la luna o el sol en la barra superior de la caja web, escritorio, Point Admin, Wallet y la tienda. En la app de teléfono y tablet, abre **Más** y usa el botón junto a **Mi negocio**. También puedes cambiar el tema desde el acceso a caja. El ticket digital y las páginas de códigos de prueba tienen un botón de texto.
+
+El tema inicial es claro. Cada instalación o sitio guarda la elección localmente. Las pestañas del mismo origen se actualizan juntas. Los códigos QR y las impresiones conservan su fondo claro.
 
 ## Arranque
 
@@ -9,8 +21,18 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 | Comando | Resultado |
 | --- | --- |
 | `bun run start` | [Caja web](http://localhost:4200) y [Point Wallet](http://localhost:4203) con datos compartidos de demostración |
+| `bun run start:rust` | [Caja](http://localhost:4301) y [Wallet](http://localhost:4303) con acceso de personal, caja, inventario, pedidos y Wallet en Rust. Requiere Cargo y un compilador de C |
+| `bun run backend` | API privada independiente en el puerto 4300. Configura [la credencial de servicio](backend/README.md#api-independiente) |
+| `bun run desktop:rust` | Tauri en desarrollo con la misma caja y el servidor Rust. Arráncalo en lugar de `start:rust` si usas escritorio y web juntos |
+| `bun run mobile:rust` | Flutter con el servidor anterior. En Android por USB ejecuta primero `adb reverse tcp:4303 tcp:4303`. [Guía móvil](mobile/README.md#caja-e-inventario-con-rust) |
+| `bun run test:backend` | Pruebas de la API, el puente con Wallet, la recuperación tras una caída y la restauración de una copia |
+| `bun run test:backend:browser` | Ventas sin red, recuperación, conflictos de stock, traspasos, pedidos y Wallet en Chrome. Requiere `bun run start:rust` activo con una base de prueba |
+| `bun run bench:backend` | Medición HTTP de catálogos, pedidos y ventas autenticadas con datos temporales |
 | `bun run wallet` | Solo Wallet y el servicio de datos ficticios para probar con Tauri o Flutter |
-| `bun run build` | Caja en `dist/point/browser` y PWA en `dist/wallet/browser`, con manifiesto y caché sin conexión |
+| `bun run admin` | [Point Admin](http://localhost:4204), portal independiente de superadministración con datos ficticios |
+| `bun run build:admin` | Compila solo el portal en `dist/admin/browser` |
+| `bun run test:admin` | Prueba el flujo de administración en Chrome. Requiere `bun run admin` activo |
+| `bun run build` | Caja en `dist/point/browser`, PWA en `dist/wallet/browser` y portal en `dist/admin/browser` |
 | `bun run desktop` | Tauri en desarrollo con servidor independiente en el puerto 4201. Requiere Rust y las herramientas nativas de compilación del sistema |
 | `bun run desktop:build` | Aplicación macOS y ZIP firmado para uso local en `src-tauri/target/release/bundle/macos/` |
 | `bun run mobile` | Flutter en un teléfono o simulador disponible |
@@ -19,11 +41,31 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 | `bun run test:fase3` | Pruebas en Chrome de perfiles, permisos, lotes, promociones, apartados, auditoría, factura PDF y comunicación simulada con Tauri. Requiere la caja web en el puerto 4200 |
 | `bun run test:fase4` | Prueba en Chrome los seis módulos, el QR de garantía, la recuperación de un canje interrumpido y un pedido desde el navegador del comprador. Ejecuta primero `bun run start` |
 | `bun run test:fase5` | Prueba en Chrome los cinco flujos de caja e inventario de la fase 5 en anchos de 320 a 1920 px. Requiere la caja web en el puerto 4200 |
+| `bun run test:theme` | Comprueba temas y tamaños de pantalla en Chrome con los archivos de `bun run build`, sin servidor |
 | `bun run test:layout` | Verifica la caja en Chrome con tickets largos, lectores y cambios de tamaño. Requiere la caja en el puerto 4200. |
 | `bun run test:browser` | Prueba de interfaz con Google Chrome. Requiere la web en el puerto 4200. Usa una sesión aislada |
 | `bun run test:ticket` | Lee el QR generado por la web y descarga el PDF desde otro navegador. Requiere Chrome, `bun run start` y una dirección IPv4 privada |
 | `bun run test:registro` | Comprueba la migración de ventas antiguas, el CSV, los cobros anónimos, la separación entre caja y Wallet y el cartel reutilizable. Requiere Chrome, `bun run start` y Wi-Fi. |
 | `bun run test:wallet` | Prueba con Chrome y datos temporales independientes. Requiere la caja en el puerto 4200 y Wallet compilada. |
+
+## Point Admin
+
+Con `bun run start:rust`, abre el [panel de propietario](http://localhost:4304) y usa la cuenta de tu negocio. Las ventas y los indicadores se actualizan por WebSocket. El portal de 4204 que se describe a continuación es una demostración independiente.
+
+Ejecuta `bun run admin` y abre [Point Admin](http://localhost:4204). Pulsa **Entrar al panel** con la cuenta precargada `admin@point.mx` y la contraseña `Point2026`. El acceso es una simulación en el navegador. El portal usa datos propios de demostración y funciona con la caja, Wallet y la API apagadas.
+
+- En **Resumen** elige un comercio y un periodo de 7, 30 o 90 días para compararlo con el intervalo anterior. **Exportar** descarga el desglose diario en CSV. En las listas exporta todas las filas filtradas.
+- **Crecimiento** muestra la adopción de Wallet y pedidos. **Suscripciones** calcula el ingreso mensual recurrente con las cuotas de los comercios activos. Los importes están en MXN.
+- En **Comercios** abre una ficha para ver sus sucursales y cajas. Prueba a suspender y reactivar el comercio y revisa **Auditoría**. La operación conserva las ventas anteriores. **Inventario** muestra las existencias actuales.
+- La sesión y los cambios simulados se conservan en la pestaña al recargar. **Mantener sesión iniciada** recuerda el acceso en ese navegador hasta cerrar sesión. Las suspensiones, revisiones de alertas y acciones del administrador siguen limitadas a la pestaña.
+
+Las pruebas de cálculo se ejecutan con `bun test tests/admin-data.test.ts`. Para usar este portal con datos reales harían falta autenticación y autorización de superadministrador en el servidor.
+
+## Primera venta con Rust
+
+Inicia `bun run start:rust` y abre [la caja](http://localhost:4301). Pulsa **Crear un negocio**. Abre **Caja 01** en **Cajas**, registra un producto con existencias en **Inventario** y cóbralo en **Punto de venta**. En otra sesión entra con la misma cuenta y comprueba que la venta se actualiza por WebSocket. **Actualizar** permite repetir la consulta. La demo previa permanece separada y no se importa automáticamente.
+
+Consulta la [guía de operación sin conexión y resolución de conflictos](backend/README.md#operación-sin-conexión). Los recorridos de demostración siguientes emplean los puertos 4200 y 4203.
 
 ## Fase 5 · Caja e inventario
 

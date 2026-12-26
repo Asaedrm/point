@@ -166,6 +166,7 @@
           <option [value]="t.name">{{ t.name }}</option>
         }
       </select>
+      @if (!release) {
       <button
         type="button"
         class="btn import"
@@ -174,6 +175,7 @@
       >
         <pt-icon name="download" />Importar reporte demo
       </button>
+      }
     </div>
     <div class="columns">
       <form class="panel statement" (ngSubmit)="saveReview()" ngNativeValidate>
@@ -315,7 +317,7 @@
         <button class="primary next" (click)="show('Nuevo proveedor')">Nuevo proveedor</button>
       } @else if (!products.length) {
         <p>Registra los productos en el inventario de esta sucursal antes de pedir mercancía.</p>
-        <a class="btn next" href="#inventario">Ir al inventario</a>
+        <a class="btn next" href="#inventario" (click)="$event.preventDefault(); showInventory()">Ir al inventario</a>
       } @else {
         <form (ngSubmit)="saveOrder()" ngNativeValidate>
           <label

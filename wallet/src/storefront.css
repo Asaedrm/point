@@ -46,7 +46,7 @@ h1 + p {
 label {
   display: flex;
   align-items: center;
-  background: white;
+  background: var(--surface);
   padding: 0 16px;
   gap: 12px;
   border: 1px solid var(--border);
@@ -54,6 +54,7 @@ label {
   color: var(--grey);
 }
 input {
+  background: transparent;
   width: 100%;
   min-width: 0;
   height: 48px;
@@ -73,7 +74,7 @@ input {
   padding: 0 16px;
   white-space: nowrap;
   min-height: 42px;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 22px;
   font-weight: 550;
@@ -88,7 +89,7 @@ input {
 .categories button.chosen,
 .channels button.chosen {
   background: var(--ink);
-  color: white;
+  color: var(--surface);
   border-color: var(--ink);
 }
 .shelves {
@@ -102,7 +103,7 @@ article {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--border);
   padding: 16px;
   border-radius: 16px;
@@ -136,8 +137,8 @@ strong {
   left: 8px;
   max-width: calc(100% - 16px);
   font-size: 12px;
-  color: #08684d;
-  background: #e2f7ee;
+  color: var(--green);
+  background: var(--success-bg);
   border-radius: 6px;
   padding: 2px 6px;
   font-weight: 680;
@@ -146,7 +147,7 @@ strong {
 .qty {
   height: 44px;
   margin-top: 8px;
-  background: #eaf0ff;
+  background: var(--pale);
   color: var(--blue);
   border-radius: 10px;
   font-weight: 670;
@@ -163,7 +164,7 @@ strong {
 .foot {
   position: fixed;
   inset: auto 0 0;
-  background: white;
+  background: var(--surface);
   padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
   display: flex;
@@ -205,12 +206,12 @@ strong {
   margin: 12px 0;
 }
 .saved {
-  color: #076346;
+  color: var(--green);
 }
 p.message {
   white-space: pre-line;
-  background: #e5f6ec;
-  color: #16593f;
+  background: var(--success-bg);
+  color: var(--green);
   padding: 12px 16px;
   border-radius: 14px 14px 14px 0;
   text-align: left;
@@ -224,14 +225,14 @@ p.message {
 }
 .warning {
   padding: 12px;
-  color: #963f19;
-  background: #fff0db;
+  color: var(--warning);
+  background: var(--warning-bg);
   border-radius: 10px;
 }
 .shop .receipt {
   width: min(100%, 480px);
   margin: 20px auto;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 18px;
   text-align: center;
@@ -299,4 +300,7 @@ li.done {
   .pick {
     margin-block: 16px 8px;
   }
+}
+.shop-head point-theme {
+  margin-left: auto;
 }

@@ -114,7 +114,7 @@ export function requestApproval(state: State, ticket: number) {
   )
     throw Error('Ya hay una solicitud activa.');
   const request: Approval = {
-    id: state.requests.length + 1,
+    id: state.requests.reduce((n, x) => Math.max(n, x.id), 0) + 1,
     at: Date.now(),
     branch: b.name,
     box: b.boxes[state.till].name,
@@ -170,7 +170,8 @@ export function savePromotion(b: Branch, p: Promotion) {
   )
     throw Error('Revisa el nombre, descuento, cantidad mínima y vigencia.');
   const list = (b.promotions ??= []);
-  if (p.id === 0) list.unshift({ ...p, name: p.name.trim(), id: list.length + 1 });
+  if (p.id === 0)
+    list.unshift({ ...p, name: p.name.trim(), id: list.reduce((n, x) => Math.max(n, x.id), 0) + 1 });
   else {
     const current = list.find((v) => v.id === p.id);
     if (!current) throw Error('Promoción no encontrada.');
@@ -223,7 +224,14 @@ export function addLot(b: Branch, productId: number, code: string, expiry: strin
   const lots = (b.lots ??= []);
   if (lots.some((l) => l.productId === productId && l.code === code))
     throw Error('Ya existe este lote para el producto.');
-  lots.unshift({ id: lots.length + 1, productId, code, expiry, qty, cost: p.cost });
+  lots.unshift({
+    id: lots.reduce((n, x) => Math.max(n, x.id), 0) + 1,
+    productId,
+    code,
+    expiry,
+    qty,
+    cost: p.cost,
+  });
 }
 export function writeOff(b: Branch, productId: number, lotId: number, qty: number, reason: string) {
   const p = product(b, productId);

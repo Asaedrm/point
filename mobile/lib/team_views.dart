@@ -9,7 +9,7 @@ Future<void> _chooseOperator(
     context,
     (ctx) => [
       Text('Cambiar operador', style: bold(21)),
-      const Text('Perfiles de prueba en este dispositivo.', style: _subtle),
+      Text('Perfiles de prueba en este dispositivo.', style: context.note),
       _gap,
       for (final p in db.team.where((p) => p['active']))
         ListTile(
@@ -88,7 +88,7 @@ class _TeamPageState extends State<_TeamPage> {
                     'Todas las sucursales, equipo, auditoría y autorizaciones.',
                   managerRole => 'Operaciones de tienda, inventario, devoluciones y finanzas.',
                   _ => 'Ventas, historial, apartados y facturación. Requiere autorización para devoluciones y cambios.',
-                }, style: _subtle),
+                }, style: context.note),
                 if (employee != null)
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -97,7 +97,8 @@ class _TeamPageState extends State<_TeamPage> {
                     onChanged: (v) => refresh(() => active = v),
                   ),
                 _gap,
-                if (error != null) Text(error!, style: bold(14, orange)),
+                if (error != null)
+                  Text(error!, style: bold(14, context.warning)),
                 FilledButton(
                   onPressed: () {
                     if (!key.currentState!.validate()) return;
@@ -160,9 +161,9 @@ class _TeamPageState extends State<_TeamPage> {
                   : () => edit(person),
             ),
           _gap,
-          const Text(
+          Text(
             'El perfil principal y el operador en uso están protegidos. Para probar los permisos, cambia de operador en Más.',
-            style: _subtle,
+            style: context.note,
           ),
         ],
       ),
@@ -230,32 +231,33 @@ class _AuditPageState extends State<_AuditPage> {
                     onChanged: (v) => setState(() => branch = v!),
                   ),
                   _gap,
-                  DropdownButtonFormField<int>(
-                    initialValue: operatorId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Operador'),
-                    items: [
-                      const DropdownMenuItem(
-                        value: -1,
-                        child: Text('Todos los operadores'),
-                      ),
-                      for (final p in db.team)
-                        DropdownMenuItem<int>(
-                          value: p['id'],
-                          child: Text(
-                            p['name'],
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                  if (db.pos == null)
+                    DropdownButtonFormField<int>(
+                      initialValue: operatorId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Operador'),
+                      items: [
+                        const DropdownMenuItem(
+                          value: -1,
+                          child: Text('Todos los operadores'),
                         ),
-                    ],
-                    onChanged: (v) => setState(() => operatorId = v!),
-                  ),
+                        for (final p in db.team)
+                          DropdownMenuItem<int>(
+                            value: p['id'],
+                            child: Text(
+                              p['name'],
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setState(() => operatorId = v!),
+                    ),
                   _gap,
                   Text(
                     events.isEmpty
                         ? 'Sin eventos para estos filtros.'
                         : '${events.length} movimientos',
-                    style: _subtle,
+                    style: context.note,
                   ),
                 ],
               );
@@ -269,9 +271,9 @@ class _AuditPageState extends State<_AuditPage> {
                 const Divider(height: 20),
                 Text(
                   "${event['actor']} · ${date(event['at'])}",
-                  style: _subtle,
+                  style: context.note,
                 ),
-                Text("${event['shop']} · ${event['box']}", style: _subtle),
+                Text("${event['shop']} · ${event['box']}", style: context.note),
               ]),
             );
           },
@@ -315,30 +317,32 @@ class _OwnerPageState extends State<_OwnerPage> {
           padding: const EdgeInsets.all(16),
           children: [
             _panel([
-              const Text(
-                'Ventas de hoy · Todas las sucursales',
-                style: _subtle,
+              Text(
+                widget.db.pos == null
+                    ? 'Ventas de hoy · Todas las sucursales'
+                    : 'Ventas de hoy · ${widget.db.shop['name']}',
+                style: context.note,
               ),
               Text(money(revenue), style: bold(30)),
               Text(
                 '$count ventas · ${shops.length} sucursales',
-                style: _subtle,
+                style: context.note,
               ),
             ]),
             _gap,
             Text('Autorizaciones (${pending.length})', style: bold(19)),
             if (pending.isEmpty)
-              const Text('Sin solicitudes pendientes.', style: _subtle),
+              Text('Sin solicitudes pendientes.', style: context.note),
             for (final r in pending) ...[
               const SizedBox(height: 10),
               _panel([
                 Text("Devolución o cambio · #${r['ticket']}", style: bold(16)),
                 Text("${r['actor']} · ${r['shop']}"),
-                Text("${r['box']} · ${date(r['at'])}", style: _subtle),
+                Text("${r['box']} · ${date(r['at'])}", style: context.note),
                 _item('Hasta', money(r['amount'])),
-                const Text(
+                Text(
                   'Válida para una operación en este ticket.',
-                  style: _subtle,
+                  style: context.note,
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -372,35 +376,35 @@ class _OwnerPageState extends State<_OwnerPage> {
                       value: b['total'] / revenue,
                       borderRadius: BorderRadius.circular(4),
                       minHeight: 7,
-                      backgroundColor: const Color(0xffe7edff),
+                      backgroundColor: context.pale,
                       semanticsLabel: 'Proporción de las ventas de hoy',
                     ),
                   ),
-                Text("Cajas abiertas · ${b['open']}", style: _subtle),
+                Text("Cajas abiertas · ${b['open']}", style: context.note),
                 if (b['low'] > 0)
                   Text(
                     "${b['low']} productos con stock bajo",
-                    style: bold(14, orange),
+                    style: bold(14, context.warning),
                   ),
                 if (b['expiring'] > 0)
                   Text(
                     "Alertas de caducidad · ${b['expiring']}",
-                    style: bold(14, orange),
+                    style: bold(14, context.warning),
                   ),
                 if (b['overdue'] > 0)
                   Text(
                     "Apartados vencidos · ${b['overdue']}",
-                    style: bold(14, orange),
+                    style: bold(14, context.warning),
                   ),
                 if (b['losses'] > 0)
                   Text(
                     "Mermas de hoy · ${money(b['losses'])}",
-                    style: bold(14, orange),
+                    style: bold(14, context.warning),
                   ),
                 if (b['differences'])
                   Text(
                     'Diferencias en la última conciliación',
-                    style: bold(14, orange),
+                    style: bold(14, context.warning),
                   ),
               ]),
             ],
@@ -419,13 +423,229 @@ class _OwnerPageState extends State<_OwnerPage> {
                   ),
                 ),
             ],
-            const Text(
-              'Simulación local con los datos de este dispositivo.',
-              style: _subtle,
-            ),
+            if (db.pos == null)
+              Text(
+                'Simulación local con los datos de este dispositivo.',
+                style: context.note,
+              ),
           ],
         ),
       ),
     );
   }
+}
+
+// These administrative writes are deliberately online-only. Passwords never
+// enter the branch cache, audit records, or the retry queue.
+class _Accounts extends StatefulWidget {
+  final Store db;
+  const _Accounts(this.db);
+  @override
+  State<_Accounts> createState() => _AccountsState();
+}
+
+class _AccountsState extends State<_Accounts> {
+  PosSync get pos => widget.db.pos!;
+  List<RecordMap> staff = [];
+  List<RecordMap> get branches => rows(pos.profile['branches']);
+  bool busy = true;
+  String? error;
+  static const roles = {
+    'cashier': cashierRole,
+    'manager': managerRole,
+    'owner': ownerRole,
+  };
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  Future<void> refresh({String? path, RecordMap? body}) async {
+    widget.db.requireOwner();
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      if (path != null) await pos.api.request(path, body);
+      final response = await pos.api.request('me');
+      final members = await pos.api.request('staff');
+      pos.profile['branches'] = response['branches'];
+      staff = rows(members['staff']);
+    } on PosFailure catch (e) {
+      error = e.toString();
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> edit({bool branch = false, RecordMap? item}) async {
+    String name = item?['name'] ?? '', user = item?['login'] ?? '', pw = '';
+    String role = item?['role'] ?? 'cashier',
+        site = item?['branch'] ?? pos.api.branch!;
+    bool active = item?['active'] ?? true;
+    final key = GlobalKey<FormState>();
+    final result = await _sheet<bool>(
+      context,
+      (ctx) => [
+        Text(branch ? 'Sucursal' : 'Cuenta de empleado', style: bold(21)),
+        _gap,
+        Form(
+          key: key,
+          child: StatefulBuilder(
+            builder: (_, update) => Column(
+              children: [
+                TextFormField(
+                  initialValue: name,
+                  decoration: const InputDecoration(labelText: 'Nombre'),
+                  maxLength: 80,
+                  onChanged: (v) => name = v,
+                  validator: _required,
+                ),
+                if (!branch) ...[
+                  TextFormField(
+                    initialValue: user,
+                    decoration: const InputDecoration(labelText: 'Usuario'),
+                    autocorrect: false,
+                    maxLength: 64,
+                    onChanged: (v) => user = v,
+                    validator: (v) =>
+                        RegExp(r'^[a-zA-Z0-9@_.-]{3,64}$')
+                            .hasMatch(v?.trim() ?? '')
+                        ? null
+                        : 'Usa entre 3 y 64 letras, números o @ _ . -',
+                  ),
+                  TextFormField(
+                    decoration: InputDecoration(
+                      labelText: item == null
+                          ? 'Contraseña'
+                          : 'Cambiar contraseña (opcional)',
+                      helperText: 'Mínimo 15 caracteres',
+                    ),
+                    obscureText: true,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    onChanged: (v) => pw = v,
+                    validator: (v) =>
+                        (item != null && pw.isEmpty) ||
+                            pw.trim().runes.length >= 15
+                        ? null
+                        : 'Mínimo 15 caracteres',
+                  ),
+                  _gap,
+                  DropdownButtonFormField<String>(
+                    initialValue: role,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Rol'),
+                    items: [
+                      for (final entry in roles.entries)
+                        DropdownMenuItem(
+                          value: entry.key,
+                          child: Text(entry.value),
+                        ),
+                    ],
+                    onChanged: (v) => role = v!,
+                  ),
+                  _gap,
+                  DropdownButtonFormField<String>(
+                    initialValue: site,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Sucursal'),
+                    items: [
+                      for (final b in branches)
+                        DropdownMenuItem<String>(
+                          value: b['id'],
+                          child: Text(b['name']),
+                        ),
+                    ],
+                    onChanged: (v) => site = v!,
+                  ),
+                  SwitchListTile(
+                    title: const Text('Cuenta activa'),
+                    value: active,
+                    onChanged: (v) => update(() => active = v),
+                  ),
+                  if (item != null)
+                    const Text(
+                      'Al guardar se cerrarán las sesiones de esta cuenta.',
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        _gap,
+        FilledButton(
+          onPressed: () {
+            if (key.currentState!.validate()) Navigator.pop(ctx, true);
+          },
+          child: const Text('Guardar en Point'),
+        ),
+      ],
+    );
+    if (!mounted || result != true) return;
+    await refresh(
+      path: branch ? 'branches' : 'staff',
+      body: {
+        if (item != null) ...{'id': item['id'], 'version': item['version']},
+        'name': name.trim(),
+        if (!branch) ...{
+          'login': user.trim(),
+          'role': role,
+          'branch': site,
+          'active': active,
+          if (pw.isNotEmpty) 'password': pw,
+        },
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Equipo y permisos'),
+      actions: [
+        IconButton(
+          tooltip: 'Actualizar',
+          onPressed: busy ? null : () => refresh(),
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        if (busy) const LinearProgressIndicator(),
+        if (error != null) Text(error!, style: bold(14, context.warning)),
+        Text('Sucursales', style: bold(18)),
+        for (final b in branches)
+          ListTile(
+            title: Text(b['name']),
+            trailing: const Icon(Icons.edit_outlined),
+            onTap: busy ? null : () => edit(branch: true, item: b),
+          ),
+        OutlinedButton(
+          onPressed: busy ? null : () => edit(branch: true),
+          child: const Text('Agregar sucursal'),
+        ),
+        _gap,
+        Text('Personal', style: bold(18)),
+        for (final p in staff)
+          ListTile(
+            title: Text(p['name']),
+            subtitle: Text(
+              "${p['login']} · ${roles[p['role']]}${p['active'] ? '' : ' · Inactiva'}",
+            ),
+            onTap: busy || p['id'] == pos.profile['scope']['user']
+                ? null
+                : () => edit(item: p),
+          ),
+        FilledButton(
+          onPressed: busy ? null : () => edit(),
+          child: const Text('Agregar empleado'),
+        ),
+      ],
+    ),
+  );
 }

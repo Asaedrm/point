@@ -6,7 +6,7 @@ bool isWalletCode(String code) =>
 
 typedef WalletMap = Map<String, dynamic>;
 
-// Shared fixture for the PWA and demo registers. Android can use adb reverse.
+// Android can reach the local Rust bridge with adb reverse.
 class WalletApi {
   static const base = String.fromEnvironment(
     'POINT_WALLET_URL',
@@ -16,7 +16,13 @@ class WalletApi {
   Future<WalletMap?> post(String path, WalletMap body) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
     Future<WalletMap?> send() async {
-      final request = await client.postUrl(Uri.parse('$base/mock/$path'));
+      final uri = Uri.parse('$base/mock/$path');
+      final request = await client.postUrl(uri);
+      if (uri.origin == 'http://127.0.0.1:4303' ||
+          uri.origin == 'http://localhost:4303') {
+        request.followRedirects = false;
+        request.headers.set('X-Point-Client', 'flutter');
+      }
       request.headers.contentType = ContentType.json;
       request.add(utf8.encode(jsonEncode(body)));
       final response = await request.close();

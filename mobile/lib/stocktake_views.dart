@@ -119,9 +119,9 @@ class _StocktakeState extends State<StocktakePage> {
       ),
       Text('$entered entradas · $removed salidas'),
       const SizedBox(height: 10),
-      const Text(
+      Text(
         'Solo se actualizarán los productos contados. Las unidades nuevas quedarán sin lote.',
-        style: TextStyle(color: muted),
+        style: TextStyle(color: context.muted),
       ),
       for (final line in lines.where(
         (e) => e.delta != 0 || e.issue != null,
@@ -131,7 +131,8 @@ class _StocktakeState extends State<StocktakePage> {
         Text(
           '${line.original} → ${line.quantity} uds.  (${signed(line.delta)})',
         ),
-        if (line.issue != null) Text(line.issue!, style: bold(14, orange)),
+        if (line.issue != null)
+          Text(line.issue!, style: bold(14, context.warning)),
       ],
       const SizedBox(height: 18),
       if (blocked.isNotEmpty)
@@ -201,7 +202,7 @@ class _StocktakeState extends State<StocktakePage> {
                       Text(p['name'], style: bold(15)),
                       Text(
                         p['code'],
-                        style: const TextStyle(color: muted, fontSize: 13),
+                        style: TextStyle(color: context.muted, fontSize: 13),
                       ),
                     ],
                   ),
@@ -209,7 +210,7 @@ class _StocktakeState extends State<StocktakePage> {
               ],
             ),
             if (line?.issue != null)
-              Text(line!.issue!, style: bold(14, orange)),
+              Text(line!.issue!, style: bold(14, context.warning)),
             Row(
               children: [
                 Expanded(
@@ -218,17 +219,20 @@ class _StocktakeState extends State<StocktakePage> {
                     children: [
                       Text(
                         "Stock · ${p['stock']}",
-                        style: const TextStyle(color: muted, fontSize: 13),
+                        style: TextStyle(color: context.muted, fontSize: 13),
                       ),
                       if (lots > 0)
                         Text(
                           '$lots en lotes',
-                          style: const TextStyle(color: muted, fontSize: 13),
+                          style: TextStyle(color: context.muted, fontSize: 13),
                         ),
                       if (line != null && !line.stale)
                         Text(
                           changed ? '${signed(line.delta)} uds.' : 'Coincide',
-                          style: bold(14, changed ? orange : blue),
+                          style: bold(
+                            14,
+                            changed ? context.warning : context.accent,
+                          ),
                         ),
                     ],
                   ),
@@ -309,7 +313,7 @@ class _StocktakeState extends State<StocktakePage> {
                               ? 'Escanea o toca un producto para empezar.'
                               : "${last['summary']} · ${date(last['at'])}"
                         : "Borrador local · ${draft['actor']} · ${date(draft['at'])}",
-                    style: const TextStyle(color: muted, fontSize: 13),
+                    style: TextStyle(color: context.muted, fontSize: 13),
                   ),
                 const SizedBox(height: 10),
               ],
@@ -379,11 +383,11 @@ class _StocktakeState extends State<StocktakePage> {
                               : filter == 'Diferencias' && search.text.isEmpty
                               ? 'Sin diferencias.'
                               : 'Sin productos en esta vista.',
-                          style: const TextStyle(color: muted),
+                          style: TextStyle(color: context.muted),
                         ),
                       )
                     : Material(
-                        color: Colors.white,
+                        color: context.surface,
                         borderRadius: BorderRadius.circular(16),
                         clipBehavior: Clip.antiAlias,
                         child: ListView.separated(

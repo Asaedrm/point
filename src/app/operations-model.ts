@@ -111,7 +111,7 @@ export function order(
   if (!data.suppliers.some((s) => s.name === supplier)) throw Error('Elige un proveedor.');
   const { total, products } = validateOrder(b, lines);
   const purchase: Purchase = {
-    id: 1001 + data.orders.length,
+    id: data.orders.reduce((n, x) => Math.max(n, x.id), 1000) + 1,
     at,
     supplier,
     total,

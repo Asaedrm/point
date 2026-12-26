@@ -87,7 +87,7 @@ export function createOrder(b: Branch, channel: Channel, lines: Line[]) {
     throw Error('Los precios cambiaron. Vuelve a revisar el pedido.');
   const list = (b.customerOrders ??= []);
   const record: CustomerOrder = {
-    id: list.length + 1,
+    id: list.reduce((n, x) => Math.max(n, x.id), 0) + 1,
     channel,
     lines: rows,
     total: amount(rows),
@@ -130,7 +130,7 @@ export function importOrders(b: Branch, remote: RemoteOrder[]) {
     if (ids.has(r.id) || r.status === 'Entregado' || r.status === 'Cancelado') continue;
     ids.add(r.id);
     incoming.push({
-      id: list.length + incoming.length + 1,
+      id: list.reduce((n, x) => Math.max(n, x.id), 0) + incoming.length + 1,
       externalId: r.id,
       channel: r.channel,
       at: r.at,

@@ -23,7 +23,7 @@
                   <span class="tag">Tu cuenta</span>
                 } @else if (!e.active) {
                   <span class="tag neutral">Sin acceso</span>
-                } @else {
+                } @else if (!pos) {
                   <button
                     class="link"
                     (click)="switchUser.emit(e.id)"
@@ -32,7 +32,12 @@
                     Usar cuenta
                   </button>
                 }
-                <button class="bare" (click)="editEmployee(e)" [attr.aria-label]="'Editar a ' + e.name">
+                <button
+                  class="bare"
+                  [disabled]="pos && e.id === me.id"
+                  (click)="editEmployee(e)"
+                  [attr.aria-label]="'Editar a ' + e.name"
+                >
                   <pt-icon name="pencil" />
                 </button>
               </div>
@@ -52,7 +57,7 @@
           <div class="entry">
             <b>Cajero</b>
             <p>
-              Vende, consulta tickets, genera facturas demo y gestiona apartados. Solicita autorización
+              Vende, consulta tickets y gestiona apartados. Solicita autorización
               para cambios y devoluciones.
             </p>
           </div>
@@ -379,6 +384,35 @@
     @case ('Nuevo empleado')
     @case ('Editar empleado') {
       <form (ngSubmit)="updateEmployee()" ngNativeValidate>
+        @if (pos) {
+          <label
+            >Usuario<input
+              name="login"
+              minlength="3"
+              maxlength="64"
+              required
+              autocomplete="off"
+              [(ngModel)]="employee.login"
+          /></label>
+          <label
+            >Sucursal<select name="branch" required [(ngModel)]="employee.branch">
+              @for (branch of state.branches; track branch.name) {
+                <option [value]="remoteId(branch)">{{ branch.name }}</option>
+              }
+            </select></label
+          >
+          <label
+            >{{ employee.id ? 'Nueva contraseña (opcional)' : 'Contraseña'
+            }}<input
+              type="password"
+              name="secret"
+              minlength="15"
+              [required]="!employee.id"
+              placeholder="Al menos 15 caracteres"
+              autocomplete="new-password"
+              [(ngModel)]="secret"
+          /></label>
+        }
         <label
           >Nombre<input required data-focus name="employee" maxlength="60" [(ngModel)]="employee.name"
         /></label>
@@ -397,7 +431,7 @@
             </select></label
           >
         }
-        <button class="primary">Guardar empleado</button>
+        <button class="primary" [disabled]="busy">Guardar empleado</button>
       </form>
     }
     @case ('Revisar solicitud') {

@@ -1,0 +1,38 @@
+@for (card of cards; track card.label; let i = $index) {
+  <article class="panel kpi" [style.--accent]="colors[i]" [attr.title]="card.tooltip">
+    <div class="row">
+      <span class="symbol"><pt-icon [name]="card.icon" /></span>{{ card.label }}
+    </div>
+    <strong>{{ card.value }}</strong>
+    <div class="comparison">
+      <span
+        class="delta"
+        [class.negative]="card.delta !== null && (card.inverse ? card.delta > 0 : card.delta < 0)"
+        [class.flat]="card.delta === 0"
+      >
+        @if (card.delta) {
+          <pt-icon [name]="card.delta > 0 ? 'trending-up' : 'trending-down'" />
+        }
+        {{ card.delta === null ? 'Nuevo' : abs(card.delta) + '%' }}
+      </span>
+      <span>vs. anterior</span>
+    </div>
+    <svg viewBox="0 0 600 210" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient [attr.id]="'spark' + i" x2="0" y2="1">
+          <stop [attr.stop-color]="colors[i]" stop-opacity=".19" />
+          <stop offset="1" [attr.stop-color]="colors[i]" stop-opacity=".01" />
+        </linearGradient>
+      </defs>
+      <path [attr.d]="card.path + 'L600 210H0Z'" [attr.fill]="'url(#spark' + i + ')'" />
+      <path
+        [attr.d]="card.path"
+        fill="none"
+        stroke="var(--accent)"
+        stroke-width="2"
+        vector-effect="non-scaling-stroke"
+        stroke-linecap="round"
+      />
+    </svg>
+  </article>
+}

@@ -1,14 +1,9 @@
 @import '@fontsource-variable/dm-sans';
+@import './theme.css';
 :root {
   --ink: #182137;
-  --secondary: #47536a;
   --muted: #69758a;
-  --border: #e2e7ef;
-  --line: #edf0f5;
   --blue: #2859eb;
-  --pale: #ebf1ff;
-  --bg: #f6f8fc;
-  --green: #087853;
   --red: #c33936;
   --gap: 20px;
   --pad: 32px;
@@ -74,22 +69,22 @@ input:focus-visible,
 input,
 select,
 .search {
-  background: white;
-  border: 1px solid #dce2ec;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0 12px;
   height: 42px;
   font-weight: 400;
 }
 input::placeholder {
-  color: #707b90;
+  color: var(--muted);
 }
 select {
   appearance: none;
   cursor: pointer;
   padding-right: 36px;
-  background: white
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2345566b' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+  background: var(--surface)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238091ad' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
     no-repeat right 10px center;
 }
 select.small {
@@ -137,13 +132,13 @@ p {
   height: 40px;
   border-radius: 8px;
   padding: 0 16px;
-  border: 1px solid #dbe1ec;
-  background: white;
+  border: 1px solid var(--border);
+  background: var(--surface);
   white-space: nowrap;
   box-shadow: 0 1px 2px #10182808;
 }
 .primary {
-  background: var(--blue);
+  background: var(--action);
   color: white;
   border-color: #2453dd;
   font-weight: 600;
@@ -157,7 +152,7 @@ p {
 .option:hover,
 .rank:is(button):hover,
 tr.click:hover {
-  background: #f2f5fa;
+  background: var(--hover);
 }
 .bare {
   width: 36px;
@@ -183,8 +178,8 @@ tr.click:hover {
   color: var(--red);
 }
 .destructive {
-  background: var(--red);
-  border-color: var(--red);
+  background: var(--destructive);
+  border-color: var(--destructive);
 }
 .destructive:not(:disabled):hover {
   background: #a22b28;
@@ -215,7 +210,7 @@ tr.click:hover {
   --width: var(--side);
 }
 aside {
-  background: white;
+  background: var(--surface);
   border-right: 1px solid var(--border);
   position: fixed;
   inset: 0 auto 0 0;
@@ -292,7 +287,7 @@ kbd {
   border-radius: 5px;
   border: 1px solid var(--border);
   color: var(--muted);
-  background: #f9fafc;
+  background: var(--subtle);
 }
 nav .count,
 nav kbd {
@@ -305,8 +300,8 @@ nav kbd {
   min-width: 22px;
   text-align: center;
   border-radius: 6px;
-  background: #fff1db;
-  color: #ac5904;
+  background: var(--warning-bg);
+  color: var(--warning);
   font-weight: 650;
   padding: 0 5px;
   vertical-align: middle;
@@ -318,8 +313,8 @@ nav kbd {
   gap: 10px;
 }
 .avatar {
-  background: #dfe8ff;
-  color: #234cc0;
+  background: var(--pale);
+  color: var(--blue);
   border-radius: 50%;
   width: 38px;
   height: 38px;
@@ -337,7 +332,7 @@ nav kbd {
 header {
   height: 68px;
   padding: 0 var(--pad);
-  background: white;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -426,7 +421,7 @@ header pt-icon {
   top: 5px;
   right: 7px;
   background: #f45851;
-  border: 1px solid white;
+  border: 1px solid var(--surface);
 }
 .divider {
   height: 22px;
@@ -460,7 +455,7 @@ main {
 }
 .panel {
   min-width: 0;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 15px;
   box-shadow:
@@ -509,7 +504,7 @@ main {
   line-height: 22px;
   font-weight: 600;
   padding: 0 7px;
-  background: #e4f8ee;
+  background: var(--success-bg);
   color: var(--green);
   border-radius: 6px;
   white-space: nowrap;
@@ -518,18 +513,18 @@ main {
   font-size: 14px;
 }
 .warn {
-  background: #fff2dc;
-  color: #a35708;
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 .orange {
-  color: #ab5800;
+  color: var(--warning);
 }
 .loss {
-  background: #ffedec;
-  color: #bd312f;
+  background: var(--danger-bg);
+  color: var(--red);
 }
 .neutral {
-  background: #edf0f6;
+  background: var(--line);
   color: var(--secondary);
 }
 .charts {
@@ -556,7 +551,7 @@ main {
 .legend span:before {
   content: '';
   width: 20px;
-  border-top: 3px solid #3263fa;
+  border-top: 3px solid var(--chart-blue);
   border-radius: 1px;
 }
 .legend span + span:before {
@@ -576,7 +571,7 @@ main {
   position: absolute;
   width: 100%;
   height: 1px;
-  border-top: 1px dashed #e5e9f0;
+  border-top: 1px dashed var(--line);
 }
 .grid-line span,
 .tick {
@@ -616,12 +611,12 @@ main {
 .point {
   position: absolute;
   border-radius: 50%;
-  background: #3263fa;
+  background: var(--chart-blue);
   width: 9px;
   height: 9px;
-  border: 2px solid white;
+  border: 2px solid var(--surface);
   transform: translate(-50%, -50%);
-  box-shadow: 0 0 0 1px #3263fa;
+  box-shadow: 0 0 0 1px var(--chart-blue);
 }
 .over .point {
   box-shadow: 0 0 0 5px #3263fa29;
@@ -638,7 +633,7 @@ main {
   position: absolute;
   z-index: 2;
   background: var(--ink);
-  color: white;
+  color: var(--surface);
   border-radius: 8px;
   font-size: 12px;
   top: 8%;
@@ -717,7 +712,7 @@ h2 .count {
 }
 .rank.head,
 th {
-  background: #f9fafc;
+  background: var(--subtle);
   font-size: 12px;
   font-weight: 550;
   color: var(--muted);
@@ -740,7 +735,7 @@ th {
   object-fit: contain;
   flex: none;
   padding: 2px;
-  background: #f5f7fa;
+  background: var(--subtle);
   border-radius: 8px;
 }
 .identity > pt-icon {
@@ -897,8 +892,8 @@ td .actions {
   top: 7px;
   left: 7px;
   max-width: calc(100% - 14px);
-  color: #056349;
-  background: #ddf7ec;
+  color: var(--green);
+  background: var(--success-bg);
   padding: 3px 6px;
   font-size: 11px;
   font-weight: 700;
@@ -1064,7 +1059,7 @@ dialog .primary {
 }
 .receipt {
   padding: 16px 0;
-  border-block: 1px dashed #bcc6d5;
+  border-block: 1px dashed var(--border);
   display: grid;
   gap: 12px;
 }
@@ -1078,8 +1073,8 @@ dialog .primary {
   max-width: 90vw;
   left: 50%;
   transform: translateX(-50%);
-  background: #19243d;
-  color: white;
+  background: var(--ink);
+  color: var(--surface);
   padding: 14px 20px;
   border-radius: 10px;
   box-shadow: 0 4px 24px #0001;
@@ -1087,7 +1082,7 @@ dialog .primary {
 .error {
   padding: 12px 16px;
   border-radius: 8px;
-  background: #fff2ef;
+  background: var(--danger-bg);
 }
 @media (min-width: 1600px) {
   :root {
@@ -1544,7 +1539,7 @@ dialog .primary {
   }
   body:has(dialog[open]) {
     overflow: visible;
-    background: white;
+    background: var(--surface);
   }
   dialog[open] {
     position: static;
@@ -1554,7 +1549,7 @@ dialog .primary {
     width: 100%;
   }
   dialog::backdrop {
-    background: white;
+    background: var(--surface);
   }
 }
 .pick-line {
@@ -1578,8 +1573,8 @@ dialog .primary {
   flex: none;
 }
 .pick-line.picked {
-  background: #fff1ed;
-  color: #9f3223;
+  background: var(--danger-bg);
+  color: var(--red);
 }
 .cart .link {
   font-size: 13px;
@@ -1590,15 +1585,15 @@ dialog.returns {
 }
 .credits {
   padding: 14px;
-  background: #f1f8f6;
-  color: #125841;
+  background: var(--success-bg);
+  color: var(--green);
   border-radius: 10px;
 }
 .credits small {
   margin: 10px 0 4px;
 }
 .credits .row:last-child {
-  border-top: 1px solid #cce6de;
+  border-top: 1px solid var(--border);
   margin-top: 10px;
   padding-top: 10px;
 }
@@ -1634,7 +1629,7 @@ dialog.returns {
   display: grid;
   gap: 10px;
   padding: 13px 14px;
-  background: #f4f7fc;
+  background: var(--bg);
   border-radius: 12px;
   min-width: 0;
 }
@@ -1722,7 +1717,7 @@ dialog.returns {
   padding: 9px 12px;
   border-radius: 11px;
   background: var(--pale);
-  color: #224bc4;
+  color: var(--blue);
   font-weight: 670;
   font-size: 14px;
   width: 100%;
@@ -2013,19 +2008,19 @@ nav a.sell-link {
   top: 0;
   z-index: 2;
   min-height: 42px;
-  background: var(--blue);
+  background: var(--action);
   font-weight: 650;
   color: white;
   box-shadow:
-    0 3px 0 white,
-    0 -3px 0 white;
+    0 3px 0 var(--surface),
+    0 -3px 0 var(--surface);
 }
 nav a.sell-link:hover {
   background: #1848cb;
 }
 nav a.sell-link.selected {
   background: var(--pale);
-  color: #1747ce;
+  color: var(--blue);
 }
 .sell-link:not(.selected) kbd {
   background: #204bc6;
@@ -2036,7 +2031,7 @@ nav a.sell-link.selected {
   margin-left: auto;
   padding: 1px 6px;
   border-radius: 6px;
-  background: white;
+  background: var(--surface);
   color: var(--blue);
   font-size: 12px;
 }
@@ -2066,12 +2061,12 @@ nav a.sell-link.selected {
   font-size: 20px;
   width: 44px;
   height: 44px;
-  color: #7887a0;
+  color: var(--muted);
   border-radius: 10px;
 }
 .star[aria-checked='true'],
 .star:hover {
-  color: #1d51d7;
+  color: var(--blue);
 }
 .item .offer-label {
   max-width: calc(100% - 50px);
@@ -2124,7 +2119,7 @@ nav a.sell-link.selected {
   white-space: nowrap;
 }
 .quote-lines .orange {
-  color: #974800;
+  color: var(--warning);
 }
 .tag.neutral {
   color: var(--secondary);
@@ -2156,7 +2151,7 @@ dialog .accept input {
     flex: none;
   }
   .quick-sell b {
-    background: white;
+    background: var(--surface);
     color: var(--blue);
     border-radius: 4px;
     font-size: 12px;
@@ -2385,5 +2380,63 @@ header .short-branch {
   }
   .cart .reserve-action {
     min-height: 24px;
+  }
+}
+
+/* The sync indicator stays outside the scrollable catalog and receipt. */
+.pos-sync {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--secondary);
+  margin-bottom: 10px;
+  flex: none;
+}
+.pos-sync button.link {
+  padding: 0;
+  min-height: 20px;
+  font-size: 12px;
+}
+.pos-sync button:first-child {
+  color: var(--green);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pos-sync.attention button:first-child {
+  color: var(--warning);
+}
+.pos-sync i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pos-provisional {
+  color: var(--warning);
+  background: var(--warning-bg);
+  padding: 9px 12px;
+  border-radius: 9px;
+}
+.pending-ops {
+  max-height: 34vh;
+  overflow: auto;
+  padding-left: 22px;
+  overflow-wrap: anywhere;
+}
+.pending-ops li {
+  padding: 6px 0;
+}
+.pending-ops small {
+  display: block;
+}
+header point-theme {
+  margin-right: -8px;
+}
+@media (max-width: 740px) {
+  header point-theme {
+    margin-right: 0;
   }
 }

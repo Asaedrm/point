@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { HttpFailure, RegisterSync, remoteId } from './pos-sync';
 import {
   Component,
   Input,
@@ -36,6 +37,7 @@ import { request, resolveWallet, flush, pending } from './wallet-bridge';
   styleUrl: './benefits.css',
 })
 export class Benefits {
+  @Input() pos?: RegisterSync;
   @Input({ required: true }) state!: ReturnType<typeof initial>;
   @Input({ required: true }) page!: string;
   @Input({ required: true }) current!: (state?: ReturnType<typeof initial>) => boolean;
@@ -230,20 +232,27 @@ export class Benefits {
     try {
       this.check();
       const index = this.state.active;
-      await flush();
+      if (this.pos) {
+        await this.pos.sync();
+        if (this.pos.queue.length) throw Error();
+      } else await flush();
       if (revision !== this.revision) return;
       if (this.shop.sales.some((s) => s.wallet && pending(s))) {
         this.error =
           'Hay tickets pendientes de envío. Recupera la conexión con Wallet antes de consultar el saldo.';
         return;
       }
-      const link = await resolveWallet(value, index);
+      const link = this.pos
+        ? await this.pos.call('resolve', { value }, remoteId(this.shop))
+        : await resolveWallet(value, index);
       if (revision !== this.revision) return;
       if (!link) {
         this.error = 'No encontramos esa Wallet. Revisa el número o el QR.';
         return;
       }
-      const { points } = await request<{ points: number }>('balance', link);
+      const { points } = this.pos
+        ? await this.pos.call('balance', link, remoteId(this.shop))
+        : await request<{ points: number }>('balance', link);
       if (revision !== this.revision) return;
       this.points = points;
       this.token = link.token;
@@ -273,13 +282,22 @@ export class Benefits {
           throw Error('No se pudo reservar la unidad. Actualiza la caja.');
       }
       const { id, token, points, product } = branch.pendingGift!;
-      const result = await request<{ ok: boolean; points: number }>('redeem', {
-        id,
-        token,
-        points,
-        product,
-        shop: branch.name,
-      });
+      const result = this.pos
+        ? await this.pos
+            .call('gifts', { requestId: id, token }, remoteId(branch))
+            .then((receipt) => ({ ok: true, points: receipt.balance }))
+            .catch((error) => {
+              if (error instanceof HttpFailure && [400, 404, 409, 422].includes(error.status))
+                return { ok: false, points: 0 };
+              throw error;
+            })
+        : await request<{ ok: boolean; points: number }>('redeem', {
+            id,
+            token,
+            points,
+            product,
+            shop: branch.name,
+          });
       if (revision !== this.revision || branch !== this.shop) return;
       this.check();
       if (typeof result?.ok !== 'boolean') throw Error('Respuesta incompleta');

@@ -1,0 +1,687 @@
+use crate::{db::Database, market::Error};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use axum::{
+    Extension, Json, Router,
+    extract::{Request, State},
+    http::HeaderMap,
+    middleware::{self, Next},
+    response::Response,
+    routing::{get, post},
+};
+use rand_core::{OsRng, RngCore};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::Semaphore;
+use uuid::Uuid;
+
+type Output = Result<Json<Value>, Error>;
+const SESSION_LIFETIME: i64 = 12 * 60 * 60 * 1000;
+static HASH_SLOTS: Semaphore = Semaphore::const_new(2);
+
+pub(crate) fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+fn id() -> String {
+    Uuid::new_v4().simple().to_string()
+}
+
+fn digest(value: &str) -> [u8; 32] {
+    Sha256::digest(value.as_bytes()).into()
+}
+
+// Bound the memory used by Argon2 across both Wallet and POS. Hold the
+// permit inside the blocking task even if the HTTP request is cancelled.
+async fn password_job<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    let permit = HASH_SLOTS.acquire().await.map_err(|_| Error::Busy)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        job()
+    })
+    .await
+    .map_err(|_| Error::Internal)?
+}
+
+pub async fn hash_password(password: String) -> Result<String, Error> {
+    password_job(move || {
+        let salt = SaltString::generate(&mut OsRng);
+        Argon2::default()
+            .hash_password(password.as_bytes(), &salt)
+            .map(|v| v.to_string())
+            .map_err(|_| Error::Internal)
+    })
+    .await
+}
+
+pub async fn verify_password(password: String, hash: String) -> Result<bool, Error> {
+    password_job(move || {
+        let parsed = PasswordHash::new(&hash).map_err(|_| Error::Internal)?;
+        Ok(Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok())
+    })
+    .await
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Scope {
+    pub tenant: String,
+    pub branch: String,
+    pub user: String,
+    pub role: String,
+}
+
+impl Scope {
+    pub fn require_management(&self) -> Result<(), Error> {
+        if matches!(self.role.as_str(), "owner" | "manager") {
+            Ok(())
+        } else {
+            Err(Error::Forbidden)
+        }
+    }
+    pub fn require_owner(&self) -> Result<(), Error> {
+        if self.role == "owner" {
+            Ok(())
+        } else {
+            Err(Error::Forbidden)
+        }
+    }
+    pub fn audit(&self, conn: &Connection, action: &str, entity: &str) -> Result<(), Error> {
+        conn.prepare_cached("INSERT INTO audit_log(tenant,branch,user_id,role,at,action,entity) VALUES(?,?,?,?,?,?,?)")?
+            .execute(params![self.tenant,self.branch,self.user,self.role,now_ms(),action,entity])?;
+        Ok(())
+    }
+    pub fn merchant(&self, conn: &Connection) -> Result<String, Error> {
+        conn.prepare_cached("SELECT merchant FROM branches WHERE tenant=? AND id=?")?
+            .query_row([&self.tenant, &self.branch], |r| r.get(0))
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Session {
+    key: [u8; 32],
+    scope: Scope,
+}
+
+tokio::task_local! {
+    pub(crate) static CURRENT: Session;
+}
+
+impl Session {
+    // A queued request may outlive a logout or demotion. Check again inside the transaction.
+    pub(crate) fn recheck(&self, conn: &Connection) -> Result<(), Error> {
+        let current = lookup(conn, self.key, Some(&self.scope.branch))?;
+        if current != self.scope {
+            return Err(Error::Forbidden);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn lookup(
+    conn: &Connection,
+    key: [u8; 32],
+    selected: Option<&str>,
+) -> Result<Scope, Error> {
+    let mut scope = conn
+        .prepare_cached(
+            "SELECT u.tenant,u.branch,u.id,u.role FROM staff_sessions s JOIN staff u
+         ON s.tenant=u.tenant AND s.user_id=u.id WHERE s.digest=? AND s.expires>? AND u.active=1",
+        )?
+        .query_row(params![key, now_ms()], |r| {
+            Ok(Scope {
+                tenant: r.get(0)?,
+                branch: r.get(1)?,
+                user: r.get(2)?,
+                role: r.get(3)?,
+            })
+        })
+        .optional()?
+        .ok_or(Error::Unauthorized)?;
+    if let Some(branch) = selected.filter(|v| *v != scope.branch) {
+        scope.require_owner()?;
+        if !conn
+            .prepare_cached("SELECT 1 FROM branches WHERE tenant=? AND id=?")?
+            .exists([scope.tenant.as_str(), branch])?
+        {
+            return Err(Error::Forbidden);
+        }
+        scope.branch = branch.into();
+    }
+    Ok(scope)
+}
+
+fn session_key(headers: &HeaderMap) -> Result<[u8; 32], Error> {
+    let value = headers
+        .get("x-point-session")
+        .and_then(|v| v.to_str().ok())
+        .ok_or(Error::Unauthorized)?;
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::Unauthorized);
+    }
+    Ok(digest(value))
+}
+
+async fn authenticate(
+    State(db): State<Database>,
+    mut req: Request,
+    next: Next,
+) -> Result<Response, Error> {
+    let key = session_key(req.headers())?;
+    let branch = req
+        .headers()
+        .get("x-point-branch")
+        .map(|v| v.to_str().map(str::to_owned).map_err(|_| Error::Invalid))
+        .transpose()?;
+    let scope = db
+        .read
+        .run(move |conn| lookup(conn, key, branch.as_deref()))
+        .await?;
+    req.extensions_mut().insert(scope.clone());
+    Ok(CURRENT.scope(Session { key, scope }, next.run(req)).await)
+}
+
+pub(crate) fn issue(conn: &Connection, scope: Scope) -> Output {
+    let now = now_ms();
+    let expires = now + SESSION_LIFETIME;
+    let mut random = [0_u8; 32];
+    OsRng
+        .try_fill_bytes(&mut random)
+        .map_err(|_| Error::Internal)?;
+    let token = random
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    conn.execute("DELETE FROM staff_sessions WHERE expires<=?", [now])?;
+    conn.execute("DELETE FROM staff_sessions WHERE digest IN (
+        SELECT digest FROM staff_sessions WHERE tenant=? AND user_id=? ORDER BY expires DESC LIMIT -1 OFFSET 7
+    )", [&scope.tenant,&scope.user])?;
+    conn.execute(
+        "INSERT INTO staff_sessions(digest,tenant,user_id,expires) VALUES(?,?,?,?)",
+        params![digest(&token), scope.tenant, scope.user, expires],
+    )?;
+    scope.audit(conn, "session.open", &scope.user)?;
+    Ok(Json(
+        json!({"session":token,"expires":expires,"scope":scope}),
+    ))
+}
+
+fn account_key(value: &str) -> Result<String, Error> {
+    let value = value.trim().to_ascii_lowercase();
+    if !(3..=64).contains(&value.len())
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-@.".contains(&b))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(value)
+}
+fn name(value: &str) -> Result<String, Error> {
+    let clean = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() || clean.encode_utf16().count() > 80 || clean.chars().any(char::is_control)
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(clean)
+}
+pub(crate) fn validate_password(p: &str) -> Result<(), Error> {
+    if p.trim().chars().count() < 15 || p.len() > 256 {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Registration {
+    tenant: String,
+    login: String,
+    password: String,
+    name: String,
+    branch_name: String,
+}
+async fn register(State(db): State<Database>, Json(input): Json<Registration>) -> Output {
+    create(db, input, None).await
+}
+pub(crate) async fn create(
+    db: Database,
+    input: Registration,
+    contact: Option<crate::identity::Contact>,
+) -> Output {
+    let tenant = account_key(&input.tenant)?;
+    let login = account_key(&input.login)?;
+    let employee = name(&input.name)?;
+    let branch = name(&input.branch_name)?;
+    validate_password(&input.password)?;
+    let hash = hash_password(input.password).await?;
+    db.write.run(move |conn| {
+        if conn.prepare_cached("SELECT 1 FROM branches WHERE tenant=?")?.exists([&tenant])? {
+            return Err(Error::Conflict);
+        }
+        let scope = Scope{tenant,branch:id(),user:id(),role:"owner".into()};
+        conn.execute("INSERT INTO branches(tenant,id,name) VALUES(?,?,?)",params![scope.tenant,scope.branch,branch])?;
+        conn.execute("INSERT INTO staff(tenant,id,branch,name,login,hash,role) VALUES(?,?,?,?,?,?,'owner')",
+            params![scope.tenant,scope.user,scope.branch,employee,login,hash])?;
+        if let Some(contact) = contact {
+            contact.bind(conn, &format!("pos/{}",scope.tenant), &scope.user)?;
+        }
+        scope.audit(conn,"branch.create",&scope.branch)?;
+        issue(conn,scope)
+    }).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Credentials {
+    tenant: String,
+    login: String,
+    password: String,
+}
+
+async fn login(State(db): State<Database>, Json(input): Json<Credentials>) -> Output {
+    let tenant = account_key(&input.tenant)?;
+    let username = account_key(&input.login)?;
+    if input.password.len() > 256 {
+        return Err(Error::Invalid);
+    }
+    // Reserve the attempt before verifying. A failed response must not roll back this counter.
+    let candidate: Option<(String,String,i64)> = db.write.run(move |conn| {
+        let now = now_ms();
+        let row = conn.prepare_cached(
+            "UPDATE staff SET attempts=CASE WHEN window_start<=?1 THEN 1 ELSE attempts+1 END,
+             window_start=CASE WHEN window_start<=?1 THEN ?2 ELSE window_start END
+             WHERE tenant=?3 AND login=?4 AND active=1
+             RETURNING id,hash,attempts"
+        )?.query_row(params![now-60_000,now,tenant,username],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+        Ok(row)
+    }).await?;
+    let Some((user, hash, attempts)) = candidate else {
+        hash_password(input.password).await?;
+        return Err(Error::Unauthorized);
+    };
+    if attempts > 6 {
+        return Err(Error::Limited);
+    }
+    if !verify_password(input.password, hash.clone()).await? {
+        return Err(Error::Unauthorized);
+    }
+    let tenant = account_key(&input.tenant)?;
+    db.write.run(move |conn| {
+        let (branch,role) = conn.prepare_cached(
+            "UPDATE staff SET attempts=0 WHERE tenant=? AND id=? AND hash=? AND active=1 RETURNING branch,role"
+        )?.query_row(params![tenant,user,hash],|r| Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or(Error::Unauthorized)?;
+        issue(conn, Scope{tenant,branch,user,role})
+    }).await
+}
+
+async fn logout(
+    State(db): State<Database>,
+    Extension(scope): Extension<Scope>,
+    headers: HeaderMap,
+) -> Output {
+    let key = session_key(&headers)?;
+    db.write
+        .run(move |conn| {
+            conn.execute("DELETE FROM staff_sessions WHERE digest=?", [key])?;
+            scope.audit(conn, "session.close", &scope.user)?;
+            Ok(Json(json!({"ok":true})))
+        })
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChangePassword {
+    old_password: String,
+    password: String,
+}
+
+async fn change_password(
+    State(db): State<Database>,
+    Extension(scope): Extension<Scope>,
+    Json(input): Json<ChangePassword>,
+) -> Output {
+    validate_password(&input.password)?;
+    if input.old_password.len() > 256 || input.old_password == input.password {
+        return Err(Error::Invalid);
+    }
+    let user = scope.clone();
+    let hash: String = db
+        .read
+        .run(move |conn| {
+            Ok(conn.query_row(
+                "SELECT hash FROM staff WHERE tenant=? AND id=?",
+                [&user.tenant, &user.user],
+                |r| r.get(0),
+            )?)
+        })
+        .await?;
+    if !verify_password(input.old_password, hash).await? {
+        return Err(Error::Unauthorized);
+    }
+    let hash = hash_password(input.password).await?;
+    db.write
+        .run(move |conn| {
+            conn.execute(
+                "UPDATE staff SET hash=?,version=version+1 WHERE tenant=? AND id=?",
+                params![hash, scope.tenant, scope.user],
+            )?;
+            conn.execute(
+                "DELETE FROM staff_sessions WHERE tenant=? AND user_id=?",
+                [&scope.tenant, &scope.user],
+            )?;
+            scope.audit(conn, "staff.password", &scope.user)?;
+            Ok(Json(json!({"ok":true})))
+        })
+        .await
+}
+
+async fn profile(State(db): State<Database>, Extension(scope): Extension<Scope>) -> Output {
+    db.read.run(move |c| {
+        let mut stmt=c.prepare_cached("SELECT id,name,version FROM branches WHERE tenant=? AND (?='owner' OR id=?) ORDER BY name")?;
+        let branches=stmt.query_map([&scope.tenant,&scope.role,&scope.branch], |r| Ok(json!({
+            "id": r.get::<_,String>(0)?, "name":r.get::<_,String>(1)?, "version":r.get::<_,i64>(2)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let display:String=c.query_row("SELECT name FROM staff WHERE tenant=? AND id=?", [&scope.tenant,&scope.user],|r|r.get(0))?;
+        let verified=c.prepare_cached("SELECT 1 FROM verified_contacts WHERE realm=? AND principal=?")?.exists([format!("pos/{}",scope.tenant),scope.user.clone()])?;
+        Ok(Json(json!({"scope":scope,"name":display,"branches":branches,"verified":verified})))
+    }).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Branch {
+    id: Option<String>,
+    version: Option<i64>,
+    name: String,
+}
+
+async fn branch(
+    State(db): State<Database>,
+    Extension(s): Extension<Scope>,
+    Json(data): Json<Branch>,
+) -> Output {
+    s.require_owner()?;
+    let name = name(&data.name)?;
+    db.write.run(move |c| {
+        let (branch,version) = if let Some(branch) = data.id {
+            let old = data.version.ok_or(Error::Invalid)?;
+            let updated = c.execute("UPDATE OR IGNORE branches SET name=?,version=version+1 WHERE tenant=? AND id=? AND version=?",
+                params![name,s.tenant,branch,old])?;
+            if updated!=1 {return Err(Error::Conflict);}
+            (branch,old+1)
+        } else {
+            let branch = id();
+            let created = c.execute("INSERT OR IGNORE INTO branches(tenant,id,name) VALUES(?,?,?)",params![s.tenant,branch,name])?;
+            if created!=1 {return Err(Error::Conflict);}
+            (branch,1)
+        };
+        s.audit(c,"branch.save",&branch)?;
+        Ok(Json(json!({"id":branch,"name":name,"version":version})))
+    }).await
+}
+
+async fn staff(State(db): State<Database>, Extension(s): Extension<Scope>) -> Output {
+    s.require_owner()?;
+    db.read.run(move |c| {
+        let mut stmt = c.prepare_cached("SELECT id,name,login,role,branch,active,version FROM staff WHERE tenant=? ORDER BY name")?;
+        let rows = stmt.query_map([s.tenant], |r| Ok(json!({
+            "id":r.get::<_,String>(0)?, "name":r.get::<_,String>(1)?, "login":r.get::<_,String>(2)?,
+            "role":r.get::<_,String>(3)?, "branch":r.get::<_,String>(4)?, "active":r.get::<_,bool>(5)?,
+            "version":r.get::<_,i64>(6)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Json(json!({"staff":rows})))
+    }).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Employee {
+    id: Option<String>,
+    login: String,
+    password: Option<String>,
+    name: String,
+    role: String,
+    branch: String,
+    active: bool,
+    version: Option<i64>,
+}
+async fn save_staff(
+    State(db): State<Database>,
+    Extension(s): Extension<Scope>,
+    Json(data): Json<Employee>,
+) -> Output {
+    s.require_owner()?;
+    if !matches!(data.role.as_str(), "owner" | "manager" | "cashier")
+        || data.id.as_ref() == Some(&s.user)
+    {
+        return Err(Error::Forbidden);
+    }
+    let login = account_key(&data.login)?;
+    let name = name(&data.name)?;
+    let hash = match data.password {
+        Some(password) => {
+            validate_password(&password)?;
+            Some(hash_password(password).await?)
+        }
+        None if data.id.is_some() => None,
+        _ => return Err(Error::Invalid),
+    };
+    db.write.run(move |c| {
+        if !c.prepare_cached("SELECT 1 FROM branches WHERE tenant=? AND id=?")?.exists([&s.tenant,&data.branch])? {return Err(Error::NotFound);}
+        let (user,version)=if let Some(user)=data.id {
+            let old=data.version.ok_or(Error::Invalid)?;
+            let updated=c.execute("UPDATE OR IGNORE staff SET name=?,login=?,hash=coalesce(?,hash),role=?,active=?,branch=?,version=version+1
+                WHERE tenant=? AND id=? AND version=?",params![name,login,hash,data.role,data.active,data.branch,s.tenant,user,old])?;
+            if updated!=1 {return Err(Error::Conflict);}
+            c.execute("DELETE FROM staff_sessions WHERE tenant=? AND user_id=?", [&s.tenant,&user])?;
+            // An administrator may reassign an account. Remove the old recovery and external identities.
+            if hash.is_some() || !data.active {
+                c.execute("DELETE FROM verified_contacts WHERE realm=? AND principal=?",params![format!("pos/{}",s.tenant),user])?;
+            }
+            c.execute("UPDATE pos_approvals SET status='Vencida' WHERE tenant=? AND actor=? AND status IN ('Pendiente','Aprobada')", [&s.tenant,&user])?;
+            (user,old+1)
+        } else {
+            let user=id();
+            let created=c.execute("INSERT OR IGNORE INTO staff(tenant,id,name,login,hash,role,active,branch) VALUES(?,?,?,?,?,?,?,?)",
+                params![s.tenant,user,name,login,hash,data.role,data.active,data.branch])?;
+            if created!=1 {return Err(Error::Conflict);}
+            (user,1)
+        };
+        s.audit(c,if data.active {"staff.save"} else {"staff.disable"},&user)?;
+        Ok(Json(json!({"id":user,"version":version})))
+    }).await
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Page {
+    after: i64,
+}
+
+async fn changes(
+    State(db): State<Database>,
+    Extension(s): Extension<Scope>,
+    axum::extract::Query(page): axum::extract::Query<Page>,
+) -> Output {
+    events(db, s, page, false).await
+}
+async fn audit(
+    State(db): State<Database>,
+    Extension(s): Extension<Scope>,
+    axum::extract::Query(page): axum::extract::Query<Page>,
+) -> Output {
+    s.require_owner()?;
+    events(db, s, page, true).await
+}
+
+async fn events(db: Database, s: Scope, page: Page, owner: bool) -> Output {
+    if page.after < 0 {
+        return Err(Error::Invalid);
+    }
+    db.read.run(move |c| {
+        let sql = if owner {
+            "SELECT seq,at,action,entity,user_id,branch,role FROM audit_log WHERE tenant=?1 AND seq>?2 ORDER BY seq LIMIT 101"
+        } else {
+            "SELECT seq,at,action FROM audit_log WHERE tenant=?1 AND seq>?2 AND branch=?3 ORDER BY seq LIMIT 101"
+        };
+        let mut statement = c.prepare_cached(sql)?;
+        let mut rows=if owner { statement.query(params![s.tenant,page.after])? } else {statement.query(params![s.tenant,page.after,s.branch])?};
+        let mut events=Vec::new();
+        let mut cursor=page.after;
+        let mut more=false;
+        while let Some(row)=rows.next()? {
+            if events.len()==100 {more=true;break;}
+            cursor=row.get(0)?;
+            let mut event=json!({"seq":cursor,"at":row.get::<_,i64>(1)?,"action":row.get::<_,String>(2)?});
+            if owner {
+                for (i,k) in ["entity","user","branch","role"].iter().enumerate() {
+                    event[*k]=Value::String(row.get(i+3)?);
+                }
+            }
+            events.push(event);
+        }
+        Ok(Json(json!({"events":events,"cursor":cursor,"more":more})))
+    }).await
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Settings {
+    #[serde(default, skip_serializing)]
+    request_id: Option<String>,
+    version: i64,
+    pickup: String,
+    open: bool,
+    hidden: Vec<i64>,
+    #[serde(default)]
+    receipt_note: String,
+}
+
+async fn settings(State(db): State<Database>, Extension(s): Extension<Scope>) -> Output {
+    db.read.run(move |c| {
+        let raw:Option<String> = c.query_row("SELECT settings FROM branch_settings WHERE tenant=? AND branch=?",[s.tenant,s.branch], |r|r.get(0)).optional()?;
+        Ok(Json(match raw {
+            Some(raw)=>serde_json::from_str(&raw)?,
+            None=>json!({"version":0,"pickup":"Mostrador principal","open":false,"hidden":[],"receiptNote":""})
+        }))
+    }).await
+}
+async fn save_settings(
+    State(db): State<Database>,
+    Extension(s): Extension<Scope>,
+    Json(mut data): Json<Settings>,
+) -> Output {
+    s.require_management()?;
+    if data.pickup.trim().is_empty()
+        || data.pickup.encode_utf16().count() > 200
+        || data.receipt_note.chars().count() > 250
+        || data.hidden.len() > 500
+        || data.hidden.iter().any(|n| *n <= 0)
+        || !(0..i64::MAX).contains(&data.version)
+    {
+        return Err(Error::Invalid);
+    }
+    let keyed = if let Some(key) = data.request_id.take() {
+        if !(8..=100).contains(&key.len())
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(Error::Invalid);
+        }
+        let fingerprint: [u8; 32] =
+            Sha256::digest(serde_json::to_vec(&("/settings", &s.role, &data))?).into();
+        Some((key, fingerprint))
+    } else {
+        None
+    };
+    db.write
+        .run(move |c| {
+            // Retries must return the original response, even after later edits.
+            // A new request still needs the current optimistic version.
+            if let Some((key, fingerprint)) = &keyed {
+                let prior = c
+                    .prepare_cached(
+                        "SELECT digest,result FROM pos_requests
+                     WHERE tenant=? AND branch=? AND actor=? AND request_id=?",
+                    )?
+                    .query_row(params![s.tenant, s.branch, s.user, key], |r| {
+                        Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))
+                    })
+                    .optional()?;
+                if let Some((original, result)) = prior {
+                    if original != *fingerprint {
+                        return Err(Error::Conflict);
+                    }
+                    return Ok(Json(serde_json::from_str(&result)?));
+                }
+            }
+            let current: i64 = c
+                .query_row(
+                    "SELECT version FROM branch_settings WHERE tenant=? AND branch=?",
+                    [&s.tenant, &s.branch],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(0);
+            if current != data.version {
+                return Err(Error::Conflict);
+            }
+            data.version += 1;
+            let settings = serde_json::to_value(&data)?;
+            let result = settings.to_string();
+            c.execute(
+                "INSERT INTO branch_settings VALUES(?,?,?,?) ON CONFLICT(tenant,branch)
+                 DO UPDATE SET version=excluded.version,settings=excluded.settings",
+                params![s.tenant, s.branch, data.version, result],
+            )?;
+            s.audit(c, "settings.save", &s.branch)?;
+            if let Some((key, fingerprint)) = keyed {
+                c.prepare_cached("INSERT INTO pos_requests VALUES(?,?,?,?,?,?,?,?)")?
+                    .execute(params![
+                        s.tenant,
+                        s.branch,
+                        s.user,
+                        key,
+                        "/settings",
+                        fingerprint,
+                        result,
+                        now_ms()
+                    ])?;
+            }
+            Ok(Json(settings))
+        })
+        .await
+}
+
+pub fn routes(db: Database, modules: Router<Database>) -> Router<Database> {
+    let private = modules
+        .route("/me", get(profile))
+        .route("/internal-approval", post(crate::terminal::approve))
+        .route("/branches", get(profile).post(branch))
+        .route("/staff", get(staff).post(save_staff))
+        .route("/logout", post(logout))
+        .route("/password", post(change_password))
+        .route("/audit", get(audit))
+        .route("/changes", get(changes))
+        .route("/settings", get(settings).post(save_settings))
+        .route_layer(middleware::from_fn_with_state(db, authenticate));
+    Router::new()
+        .route("/register", post(register))
+        .route("/login", post(login))
+        .merge(private)
+}
+
+pub(crate) use crate::commerce::fulfill_order;

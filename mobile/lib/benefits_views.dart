@@ -11,19 +11,19 @@ import 'warranty_fields.dart';
 part 'warranty_views.dart';
 
 const _gap = SizedBox(height: 14);
-const _muted = TextStyle(color: muted, fontSize: 14);
-const _warning = TextStyle(color: Color(0xffa13219), fontSize: 14);
 
-Widget _panel(List<Widget> children) => Container(
-  padding: const EdgeInsets.all(16),
-  margin: const EdgeInsets.only(bottom: 14),
-  decoration: BoxDecoration(
-    color: Colors.white,
-    borderRadius: BorderRadius.circular(16),
-  ),
-  child: Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: children,
+Widget _panel(List<Widget> children) => Builder(
+  builder: (context) => Container(
+    padding: const EdgeInsets.all(16),
+    margin: const EdgeInsets.only(bottom: 14),
+    decoration: BoxDecoration(
+      color: context.surface,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
   ),
 );
 
@@ -86,7 +86,7 @@ Future<String?> _scanCode(BuildContext context, {bool wallet = false}) {
           },
         ),
       ),
-      if (error != null) Text(error!, style: _warning),
+      if (error != null) Text(error!, style: context.errorText),
       _gap,
       TextButton(
         onPressed: () => Navigator.pop(ctx),
@@ -121,7 +121,7 @@ class _RewardPageState extends State<RewardPage> {
       context,
       (ctx, refresh) => [
         Text('Programa de puntos', style: bold(22)),
-        Text(db.shop['name'], style: _muted),
+        Text(db.shop['name'], style: context.note),
         SwitchListTile(
           title: const Text('Programa activo'),
           value: enabled,
@@ -148,7 +148,7 @@ class _RewardPageState extends State<RewardPage> {
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: selected != null ? thumbnail(selected!) : null,
-          title: const Text('Producto de regalo', style: _muted),
+          title: Text('Producto de regalo', style: context.note),
           subtitle: Text(
             selected?['name'] ?? 'Elegir producto',
             style: bold(16),
@@ -160,11 +160,11 @@ class _RewardPageState extends State<RewardPage> {
             if (ctx.mounted && p != null) refresh(() => selected = p);
           },
         ),
-        const Text(
+        Text(
           'Los cambios aplican a nuevas ventas. Los tickets anteriores conservan sus puntos.',
-          style: _muted,
+          style: context.note,
         ),
-        if (warning != null) Text(warning!, style: _warning),
+        if (warning != null) Text(warning!, style: context.errorText),
         _gap,
         FilledButton(
           onPressed: () {
@@ -223,9 +223,9 @@ class _RewardPageState extends State<RewardPage> {
                   onChanged: (text) => input = text,
                 ),
               ),
-              const Text(
+              Text(
                 'El número solo se usa para consultar el saldo de esta sucursal.',
-                style: _muted,
+                style: context.note,
               ),
               _gap,
               FilledButton(
@@ -339,7 +339,7 @@ class _RewardPageState extends State<RewardPage> {
                       : 'Programa pausado',
                   style: bold(19),
                 ),
-                Text(db.shop['name'], style: _muted),
+                Text(db.shop['name'], style: context.note),
                 const Divider(height: 28),
                 Row(
                   children: [
@@ -357,7 +357,7 @@ class _RewardPageState extends State<RewardPage> {
                           ),
                           Text(
                             "${rewardPoints(requiredPoints)} · $stock ${stock == 1 ? 'disponible' : 'disponibles'}",
-                            style: _muted,
+                            style: context.note,
                           ),
                         ],
                       ),
@@ -370,13 +370,11 @@ class _RewardPageState extends State<RewardPage> {
                   padding: const EdgeInsets.only(bottom: 14),
                   child: Semantics(
                     liveRegion: true,
-                    child: Text(error!, style: _warning),
+                    child: Text(error!, style: context.errorText),
                   ),
                 ),
               if (success != null)
-                _panel([
-                  Text(success!, style: bold(16, const Color(0xff087853))),
-                ]),
+                _panel([Text(success!, style: bold(16, context.success))]),
               if (busy)
                 const LinearProgressIndicator()
               else if (pending != null)
@@ -385,9 +383,9 @@ class _RewardPageState extends State<RewardPage> {
                   Text(
                     "1 × ${pending['product']} · ${rewardPoints(pending['points'])}",
                   ),
-                  const Text(
+                  Text(
                     'Confirma el resultado antes de entregar el regalo. El reintento usa el mismo folio.',
-                    style: _muted,
+                    style: context.note,
                   ),
                   _gap,
                   FilledButton(
@@ -397,13 +395,16 @@ class _RewardPageState extends State<RewardPage> {
                 ])
               else if (balancePoints != null)
                 _panel([
-                  Text('Saldo en esta sucursal', style: _muted),
-                  Text(rewardPoints(balancePoints), style: bold(26, blue)),
+                  Text('Saldo en esta sucursal', style: context.note),
+                  Text(
+                    rewardPoints(balancePoints),
+                    style: bold(26, context.accent),
+                  ),
                   _gap,
                   LinearProgressIndicator(
                     value: (balancePoints / requiredPoints).clamp(0, 1),
-                    color: blue,
-                    backgroundColor: const Color(0xffe4edff),
+                    color: context.accent,
+                    backgroundColor: context.pale,
                     minHeight: 7,
                     borderRadius: BorderRadius.circular(4),
                   ),
@@ -415,9 +416,9 @@ class _RewardPageState extends State<RewardPage> {
                           : 'Faltan ${requiredPoints - balancePoints} puntos para el regalo.',
                     )
                   else if (stock == 0)
-                    const Text(
+                    Text(
                       'Sin unidades vigentes del regalo.',
-                      style: _warning,
+                      style: context.errorText,
                     )
                   else if (config['enabled'])
                     FilledButton(
@@ -445,9 +446,9 @@ class _RewardPageState extends State<RewardPage> {
               Text('Canjes de la sucursal', style: bold(18)),
               _gap,
               if (db.redemptions.isEmpty)
-                const Text(
+                Text(
                   'Todavía no se han entregado regalos.',
-                  style: _muted,
+                  style: context.note,
                 ),
               for (final entry in db.redemptions)
                 ListTile(

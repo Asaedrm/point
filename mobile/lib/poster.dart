@@ -10,6 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart'
     show QrCode, QrErrorCorrectLevel, QrImage, QrImageView;
 
 import 'store.dart';
+import 'theme.dart';
 
 // Use the same vector artwork at every paper size and keep the quiet zone clear.
 Future<String> posterSvg(String url, String shop) async {
@@ -81,9 +82,9 @@ Future<void> showWalletSignup(BuildContext context, Store db) {
           children: [
             Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.account_balance_wallet_outlined,
-                  color: Color(0xff2859eb),
+                  color: context.accent,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -107,11 +108,11 @@ Future<void> showWalletSignup(BuildContext context, Store db) {
               future: url,
               builder: (context, data) {
                 if (data.hasError) {
-                  return const Padding(
+                  return Padding(
                     padding: EdgeInsets.symmetric(vertical: 20),
                     child: Text(
                       'Sin conexión a Wallet. Revisa el enlace con la Mac y vuelve a intentarlo.',
-                      style: TextStyle(color: Color(0xffa44220)),
+                      style: TextStyle(color: context.scheme.error),
                     ),
                   );
                 }
@@ -248,7 +249,7 @@ class _StorePosterState extends State<_StorePoster> {
             ],
           ),
           if (error != null)
-            Text(error!, style: const TextStyle(color: Color(0xffa44220))),
+            Text(error!, style: TextStyle(color: context.scheme.error)),
           if (preview != null) ...[
             Image.memory(
               preview!,
@@ -268,10 +269,10 @@ class _StorePosterState extends State<_StorePoster> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 5),
-            const Text(
+            Text(
               'Si cambia la dirección de la demo, vuelve a imprimir el cartel.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: Color(0xff54637c)),
+              style: TextStyle(fontSize: 13, color: context.muted),
             ),
             const SizedBox(height: 18),
             FilledButton.icon(

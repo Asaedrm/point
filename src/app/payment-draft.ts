@@ -1,7 +1,10 @@
+import { installationId } from './model';
 import { methods, validPayments, type Payments } from './payments';
 
 export class PaymentDraft {
   method = 'Efectivo';
+  order?: string;
+  attempt = installationId();
   tender: number | null = null;
   parts: Record<string, number | null> = {};
   reference =

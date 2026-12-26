@@ -37,13 +37,26 @@ extension PickupStore on Store {
   void configureStore(String name, String pickup, bool open, Set<int> hidden) {
     requireManagement();
     if (name.trim().isEmpty ||
-        name.trim().length > 60 ||
+        name.trim().length > (pos == null ? 60 : 80) ||
         pickup.trim().isEmpty ||
         pickup.trim().length > 200) {
       throw StateError('Revisa el nombre y las indicaciones para recoger.');
     }
     if (open && !products.any((p) => !hidden.contains(p['id']))) {
       throw StateError('Elige al menos un producto o pausa la tienda.');
+    }
+    if (pos != null) {
+      if (hidden.length > 500) {
+        throw StateError('Puedes ocultar hasta 500 productos.');
+      }
+      send('settings', {
+        'pickup': pickup.trim(),
+        'open': open,
+        'hidden': hidden.toList(),
+        'receiptNote': storefront['receiptNote'] ?? '',
+        'version': storefront['version'],
+      });
+      storefront['version']++;
     }
     storefront.addAll({
       'name': name.trim(),
@@ -83,11 +96,17 @@ extension PickupStore on Store {
 
   Future<String> publishStore() async {
     final record = storefront, payload = publication();
-    final merchant = await merchantId();
-    final result = await walletApi.post('publish', {
-      'merchant': merchant,
-      'store': payload,
-    });
+    if (pos != null) {
+      await save();
+      await pos!.sync();
+      if (pos!.pending != 0) {
+        throw StateError('Sincroniza los movimientos antes de compartir.');
+      }
+    }
+    final result = await walletApi.post(
+      'publish',
+      pos != null ? {} : {'merchant': await merchantId(), 'store': payload},
+    );
     final link = Uri.tryParse(result?['url'] ?? '');
     if (link == null ||
         !['http', 'https'].contains(link.scheme) ||
@@ -115,7 +134,14 @@ extension PickupStore on Store {
       }
       lines.add(quote(p, entry.value));
     }
-    return _addPickup(channel, lines, DateTime.now().millisecondsSinceEpoch);
+    final id = pos == null ? null : newOrderId();
+    send('orders', {'id': id, 'channel': channel, 'lines': posLines(lines)});
+    return _addPickup(
+      channel,
+      lines,
+      DateTime.now().millisecondsSinceEpoch,
+      externalId: id,
+    );
   }
 
   RecordMap _addPickup(
@@ -125,7 +151,7 @@ extension PickupStore on Store {
     String? externalId,
   }) {
     final order = <String, dynamic>{
-      'id': 1 + pickups.length,
+      'id': nextId(1 + pickups.length),
       'channel': channel,
       'at': at,
       'status': pickupStates.first,
@@ -160,6 +186,10 @@ extension PickupStore on Store {
 
   void updatePickup(RecordMap order) {
     final latest = refreshQuote(order);
+    send('orders/reprice', {
+      'id': order['externalId'],
+      'lines': posLines(latest),
+    });
     order['lines'] = latest;
     order['total'] = total(latest);
     logAction(
@@ -199,10 +229,21 @@ extension PickupStore on Store {
         }
         sale = sellOrder(latest);
         order['ticket'] = sale['id'];
+        send('sales', {
+          'box': till,
+          'orderId': order['externalId'],
+          'ref': reference(sale),
+          'lines': posLines(latest),
+          'payments': sale['payments'],
+          'received': sale['received'],
+        }, local: sale['id']);
       }
     }
     order['status'] = target;
-    if (order['externalId'] != null) order['pending'] = true;
+    if (pos != null && sale == null) {
+      send('order-status', {'id': order['externalId'], 'status': target});
+    }
+    if (pos == null && order['externalId'] != null) order['pending'] = true;
     logAction(
       "Pedido · $target",
       "${pickupCode(order)}${sale == null ? '' : ' · Ticket #${sale['id']} · ${money(sale['total'])}'}",
@@ -225,6 +266,12 @@ extension PickupStore on Store {
   }
 
   Future<int> receiveOrders() async {
+    if (pos != null) {
+      final before = {for (final o in pickups) o['externalId']};
+      await pos!.refresh();
+      if (pos!.error != null) throw StateError(pos!.error!);
+      return pickups.where((o) => !before.contains(o['externalId'])).length;
+    }
     final current = shop;
     final merchant = await merchantId();
     final response = await walletApi.post('orders', {'merchant': merchant});
