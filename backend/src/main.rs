@@ -3,8 +3,10 @@ mod catalog;
 mod commerce;
 mod db;
 mod identity;
+mod inventory;
 mod live;
 mod market;
+mod membership;
 mod operations;
 mod sales;
 mod snapshot;
@@ -130,6 +132,8 @@ fn app(db: Database, token: &str) -> Router {
     };
     let pos = commerce::routes()
         .merge(snapshot::routes())
+        .merge(inventory::routes())
+        .merge(membership::routes())
         .merge(sales::routes())
         .merge(operations::routes());
     let mut api = Router::new()

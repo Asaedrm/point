@@ -109,6 +109,7 @@ export type Branch = OperationsData &
   GrowthFields &
   BenefitsFields &
   StockFields & {
+    lanActive?: boolean;
     layaways?: Layaway[];
     paused?: Paused[];
     lastPause?: number;

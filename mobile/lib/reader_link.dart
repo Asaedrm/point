@@ -7,11 +7,23 @@ import 'package:crypto/crypto.dart';
 class PairCode {
   final String address, fingerprint, token;
   final int port;
-  const PairCode._(this.address, this.port, this.fingerprint, this.token);
+  final bool isLan;
+  const PairCode._(
+    this.address,
+    this.port,
+    this.fingerprint,
+    this.token,
+    this.isLan,
+  );
 
-  static PairCode? parse(String value) {
+  static PairCode? parse(String value) => _parse(value, '1');
+  static PairCode? parseLan(String value) => _parse(value, '2');
+  static PairCode? parseAny(String value) =>
+      value.startsWith('point:2:') ? parseLan(value) : parse(value);
+
+  static PairCode? _parse(String value, String version) {
     final fields = value.split(':');
-    if (fields.length != 6 || fields[0] != 'point' || fields[1] != '1') {
+    if (fields.length != 6 || fields[0] != 'point' || fields[1] != version) {
       return null;
     }
     final ip = InternetAddress.tryParse(fields[2]);
@@ -33,7 +45,25 @@ class PairCode {
         !RegExp('^[a-f0-9]{32}\$').hasMatch(fields[5])) {
       return null;
     }
-    return PairCode._(ip.address, port, fields[4], fields[5]);
+    return PairCode._(ip.address, port, fields[4], fields[5], version == '2');
+  }
+
+  Future<SecureSocket> open() async {
+    bool matches(X509Certificate certificate) =>
+        sha256.convert(certificate.der).toString() == fingerprint;
+    final socket = await SecureSocket.connect(
+      address,
+      port,
+      timeout: const Duration(seconds: 5),
+      context: SecurityContext(withTrustedRoots: false),
+      onBadCertificate: matches,
+    );
+    if (socket.peerCertificate == null || !matches(socket.peerCertificate!)) {
+      socket.destroy();
+      throw const HandshakeException('Certificado de caja incorrecto');
+    }
+    socket.writeln(token);
+    return socket;
   }
 }
 
@@ -68,22 +98,10 @@ class ReaderLink {
   }
 
   static Future<ReaderLink> connect(PairCode code) async {
-    bool matches(X509Certificate certificate) =>
-        sha256.convert(certificate.der).toString() == code.fingerprint;
-    final socket = await SecureSocket.connect(
-      code.address,
-      code.port,
-      timeout: const Duration(seconds: 5),
-      context: SecurityContext(withTrustedRoots: false),
-      onBadCertificate: matches,
-    );
-    if (socket.peerCertificate == null || !matches(socket.peerCertificate!)) {
-      socket.destroy();
-      throw const HandshakeException('Certificado de caja incorrecto');
-    }
+    if (code.isLan) throw const FormatException('QR de lector inválido');
+    final socket = await code.open();
     final link = ReaderLink._(socket);
     try {
-      socket.writeln(code.token);
       link.checkout = await link._hello.future.timeout(
         const Duration(seconds: 5),
       );

@@ -1,36 +1,37 @@
 part of 'business_views.dart';
 
-Future<void> _shareStore(BuildContext context, String link) => _sheet<void>(
-  context,
-  (ctx) => [
-    Text('Enlace de compra', style: bold(22)),
-    Text(
-      'Escanea para elegir productos y pedir en esta sucursal. El pago se hace al recoger.',
-      style: context.note,
-    ),
-    _gap,
-    Center(
-      child: QrImageView(
-        data: link,
-        size: 218,
-        backgroundColor: Colors.white,
-        semanticsLabel: 'QR de tienda en línea',
-      ),
-    ),
-    _gap,
-    SelectableText(link, style: context.note),
-    _gap,
-    FilledButton.icon(
-      icon: const Icon(Icons.copy),
-      label: const Text('Copiar enlace'),
-      onPressed: () async {
-        await Clipboard.setData(ClipboardData(text: link));
-        if (ctx.mounted) Navigator.pop(ctx);
-        if (context.mounted) _notify(context, 'Enlace copiado');
-      },
-    ),
-  ],
-);
+Future<void> _shareStore(BuildContext context, String link) =>
+    showSheetForm<void>(
+      context,
+      title: 'Enlace de compra',
+      builder: (ctx, _) => [
+        Text(
+          'Escanea para elegir productos y pedir en esta sucursal. El pago se hace al recoger.',
+          style: context.note,
+        ),
+        _gap,
+        Center(
+          child: QrImageView(
+            data: link,
+            size: 218,
+            backgroundColor: Colors.white,
+            semanticsLabel: 'QR de tienda en línea',
+          ),
+        ),
+        _gap,
+        SelectableText(link, style: context.note),
+        _gap,
+        FilledButton.icon(
+          icon: const Icon(Icons.copy),
+          label: const Text('Copiar enlace'),
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: link));
+            if (ctx.mounted) Navigator.pop(ctx);
+            if (context.mounted) _notify(context, 'Enlace copiado');
+          },
+        ),
+      ],
+    );
 
 class _StoreSettings extends StatefulWidget {
   final Store db;
@@ -96,13 +97,12 @@ class _StoreSettingsState extends State<_StoreSettings> {
     );
     if (!mounted || order == null) return;
     widget.save();
-    await _sheet<void>(
+    await showSheetForm<void>(
       context,
-      (ctx) => [
-        Text('Pedido recibido', style: bold(21)),
-        _gap,
+      title: 'Pedido recibido',
+      builder: (ctx, _) => [
         _item('Folio', pickupCode(order)),
-        _item('Pagar al recoger', money(order['total'])),
+        _item('Pagar al recoger', money(order['total']), strong: true),
         Text(db.storefront['pickup'], style: context.note),
         _gap,
         FilledButton(
@@ -329,15 +329,14 @@ class _BuyerCartState extends State<_BuyerCart> {
 
   Future<void> review() async {
     final items = lines;
-    final confirm = await _sheet<bool>(
+    final confirm = await showSheetForm<bool>(
       context,
-      (ctx) => [
-        Text('Revisar pedido', style: bold(22)),
-        _gap,
+      title: 'Revisar pedido',
+      builder: (ctx, _) => [
         for (final l in items)
           _item("${l['qty']} × ${l['name']}", money(l['total'])),
         const Divider(height: 28),
-        _item('Pago en efectivo', money(total(items))),
+        _item('Pago en efectivo', money(total(items)), strong: true),
         Text(db.storefront['pickup'], style: context.note),
         _gap,
         Text(
@@ -618,16 +617,20 @@ class _PickupState extends State<_PickupPage> {
         error = e.message;
       }
     }
-    final action = await _sheet<String>(
+    final action = await showSheetForm<String>(
       context,
-      (ctx) => [
-        Text('Pedido ${pickupCode(order)}', style: bold(22)),
+      title: 'Pedido ${pickupCode(order)}',
+      builder: (ctx, _) => [
         Text("${order['channel']} · ${order['status']}", style: context.note),
         _gap,
         for (final l in lines)
           _item("${l['qty']} × ${l['name']}", money(l['total'])),
         const Divider(height: 24),
-        _item(active ? 'Por cobrar' : 'Total', money(order['total'])),
+        _item(
+          active ? 'Por cobrar' : 'Total',
+          money(order['total']),
+          strong: updated == null,
+        ),
         if (order['pending'] == true)
           Text(
             'Estado pendiente de enviar. Reintenta con Traer pedidos.',
@@ -642,7 +645,8 @@ class _PickupState extends State<_PickupPage> {
               'Los precios cambiaron. Confirma el nuevo total con quien hizo el pedido.',
               style: bold(15, context.warning),
             ),
-            _item('Nuevo total', money(total(updated))),
+            _item('Nuevo total', money(total(updated)), strong: true),
+            _gap,
             FilledButton(
               onPressed: () => Navigator.pop(ctx, 'price'),
               child: const Text('Actualizar precios'),
@@ -666,6 +670,7 @@ class _PickupState extends State<_PickupPage> {
             ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, cancelled),
+            style: TextButton.styleFrom(foregroundColor: context.scheme.error),
             child: const Text('Cancelar pedido'),
           ),
         ] else if (order['ticket'] != null)

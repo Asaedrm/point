@@ -155,3 +155,14 @@ test('Los clientes de caja y Wallet no pueden cruzar orígenes de identidad ni p
   const result = await request('/api/pos/identity', pointOrigin, 'config');
   expect(Object.keys(await result.json()).sort()).toEqual(['apple', 'google', 'legacy', 'verification']);
 });
+
+test('El canje biométrico queda fuera de la web, la caja de escritorio y las rutas GET', async () => {
+  const bridge = rustBridge(1, '1'.repeat(64), true);
+  const url = 'http://localhost/api/pos/device-session';
+  const mobile = { 'X-Point-Client': 'flutter' };
+  for (const Origin of [pointOrigin, walletOrigin, 'tauri://localhost', 'null']) {
+    const headers = { ...mobile, Origin, 'X-Point-Remember': '1' };
+    expect((await bridge(new Request(url, { method: 'POST', headers }))).status).toBe(403);
+  }
+  expect((await bridge(new Request(url, { headers: mobile }))).status).toBe(405);
+});

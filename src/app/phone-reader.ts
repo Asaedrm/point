@@ -65,7 +65,7 @@ type ReaderEvent =
       } @else {
         <ol>
           <li>Conecta el celular a la misma red que la caja.</li>
-          <li>En el celular, abre <b>Cobrario → Lector PC</b>.</li>
+          <li>En el celular, abre Cobrario y toca <b>Vincular con PC</b>.</li>
           <li>Escanea este QR con la cámara de <b>Cobrario</b>.</li>
         </ol>
         @if (qr) {

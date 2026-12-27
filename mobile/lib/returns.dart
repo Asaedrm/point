@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'scan_view.dart';
+import 'stock_tools.dart' show chooseStockProduct;
 import 'store.dart';
 import 'theme.dart';
 import 'team.dart';
@@ -54,63 +55,11 @@ class _ReturnsState extends State<Returns> {
   }
 
   Future<void> search() async {
-    var filter = '';
-    final p = await showModalBottomSheet<RecordMap>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, redraw) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            MediaQuery.viewInsetsOf(ctx).bottom + 8,
-          ),
-          child: SizedBox(
-            height: MediaQuery.sizeOf(ctx).height * .48,
-            child: Column(
-              children: [
-                TextField(
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    hintText: 'Nombre o código',
-                    prefixIcon: Icon(Icons.search),
-                  ),
-                  onChanged: (v) =>
-                      redraw(() => filter = v.toLowerCase().trim()),
-                ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      for (final product in db.products.where(
-                        (p) => "${p['name']} ${p['code']}"
-                            .toLowerCase()
-                            .contains(filter),
-                      ))
-                        ListTile(
-                          title: Text(product['name']),
-                          subtitle: Text(
-                            "${db.available(product)} disponibles",
-                          ),
-                          trailing: Text(
-                            money(
-                              db.quote(
-                                product,
-                                (next[product['id']] ?? 0) + 1,
-                              )['price'],
-                            ),
-                          ),
-                          onTap: () => Navigator.pop(ctx, product),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    final p = await chooseStockProduct(
+      context,
+      db,
+      replacementPrice: (product) =>
+          db.quote(product, (next[product['id']] ?? 0) + 1)['price'],
     );
     if (mounted && p != null) addProduct(p['code']);
   }
@@ -319,7 +268,7 @@ class _ReturnsState extends State<Returns> {
         ? null
         : !isReceipt(code)
         ? 'Escanea el QR de cambios y devoluciones al pie del PDF.'
-        : 'Compra no encontrada en esta sucursal. Usa el equipo donde se cobró o Lector PC si se vendió en la computadora.';
+        : 'Compra no encontrada en esta sucursal. Usa el equipo donde se cobró. Si fue en la computadora, toca «Vincular con PC».';
     if (sale != null) HapticFeedback.selectionClick();
   }
 

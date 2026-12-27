@@ -1,22 +1,27 @@
 ---
-import Printer from '../Printer.astro';
+import Demo from '../Demo.astro';
+import Tour from '../Tour.astro';
+import Plans from '../Plans.astro';
+import Guide from '../Guide.astro';
+import Benefits from '../Benefits.astro';
+import headings from '@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2?url';
+import body from '@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?url';
 import '../site.css';
-const title = 'Cobrario | Punto de venta e inventario para tu negocio';
-const description = 'Registra ventas en caja, controla existencias por sucursal y entrega tickets digitales con Cobrario Wallet. Prueba una venta en pesos mexicanos sin crear una cuenta.';
-const apps = [
-  ['Caja','caja','Registra ventas en efectivo, consulta existencias y haz el corte de tu turno.'],
-  ['Admin','admin','Revisa las ventas y los movimientos de cada sucursal desde el panel del propietario.'],
-  ['Wallet','wallet','Muestra tu QR al pagar. Tus tickets, garantías y puntos quedan juntos para la próxima visita.'],
-];
+
+const title = 'Punto de venta para tiendas de abarrotes | Cobrario';
+const description = 'Prueba Cobrario sin registro. Simula una venta en efectivo, revisa cómo cambia el inventario y compara los planes para tu tienda de abarrotes en México.';
 const questions = [
-  ['¿Cómo se vincula una compra a Wallet?', 'Antes de cobrar, escanea el QR personal del cliente en Caja. Al completar la venta, podrá consultar el ticket desde Cobrario Wallet. También puedes vender sin vincular a un cliente.'],
-  ['¿Puedo recibir pedidos en línea?', 'Sí. Publica el catálogo de tu tienda y comparte el enlace. Tus clientes podrán hacer pedidos desde Wallet y consultar su estado.'],
-  ['¿Qué pasa si se corta internet?', 'Con una sesión iniciada y los datos ya sincronizados, Caja puede conservar operaciones pendientes en el dispositivo. Al recuperar la conexión, revisa que se hayan sincronizado antes de cambiar de equipo.'],
-  ['¿Cómo abro una cuenta?', 'Cobrario está en pruebas. Por ahora, el acceso a las aplicaciones se limita a cuentas de prueba existentes y los cobros con tarjeta están desactivados. Puedes usar la demo de esta página sin registrarte.'],
+  ['¿Puedo probar Cobrario sin cuenta?', 'Sí. La demo de esta página te deja ajustar un pedido, registrar una venta de ejemplo y devolver productos. El registro de negocios sigue cerrado. Para entrar a Caja, Admin o Wallet necesitas una cuenta del piloto y debes usar datos ficticios.'],
+  ['¿Dónde descargo la app para escanear productos?', 'La app móvil con lector de códigos y la aplicación de escritorio se distribuyen solo para pruebas internas. Todavía no tienen una descarga pública. Con una cuenta del piloto puedes usar Caja web desde el navegador y buscar los productos por nombre o código.'],
+  ['¿Puedo cobrar con tarjeta o emitir facturas?', 'En el piloto solo puedes simular ventas en efectivo. Las opciones de tarjeta, SPEI y pago mixto que aparecen en algunas capturas están desactivadas. El ticket en PDF es un comprobante de venta. Cobrario no emite facturas fiscales timbradas.'],
+  ['¿Qué pasa si se va internet?', 'Primero inicia sesión con internet y comprueba que Caja esté al día. Mientras la sesión siga vigente, puedes registrar ventas en efectivo en ese equipo. Cuando vuelva la conexión, revisa los pendientes y resuelve las diferencias de inventario antes de cambiar de dispositivo.'],
+  ['¿Cómo hago una devolución?', 'Busca el ticket en Historial o escanea el QR de cambios y devoluciones. Elige las piezas y confirma el importe. Si eres cajero, pide autorización al propietario. El inventario recupera las piezas y la caja registra el efectivo devuelto.'],
+  ['¿Puedo recibir pedidos en línea?', 'Sí. Comparte el enlace de tu catálogo para recibir pedidos desde Wallet. Confirma las existencias y el precio antes de cobrar en efectivo al entregar. El pedido por sí solo no aparta las piezas.'],
+  ['¿Cómo se guarda un ticket en Wallet?', 'Antes de cobrar, vincula al cliente en Caja con su QR personal o su celular. Al completar la venta podrá consultar el ticket en Cobrario Wallet. También puedes vender sin identificar al comprador.'],
 ];
 const schema = {
   '@context':'https://schema.org','@type':'SoftwareApplication', name:'Cobrario',
-  applicationCategory:'BusinessApplication',operatingSystem:'Web',url:Astro.site,description,inLanguage:'es-MX',
+  applicationCategory:'BusinessApplication',operatingSystem:['Web', 'macOS', 'Android'],url:Astro.site,description,inLanguage:'es-MX',
 };
 ---
 <!doctype html>
@@ -26,7 +31,9 @@ const schema = {
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>{title}</title>
   <meta name="description" content={description}/>
-  <meta name="theme-color" content="#f6f9ff"/>
+  <meta name="theme-color" content="#ffffff"/>
+  <link rel="preload" href={headings} as="font" type="font/woff2" crossorigin="anonymous"/>
+  <link rel="preload" href={body} as="font" type="font/woff2" crossorigin="anonymous"/>
   <link rel="canonical" href={Astro.site}/>
   <link rel="icon" href="/cobrario.svg" type="image/svg+xml"/>
   <meta property="og:locale" content="es_MX"/>
@@ -36,7 +43,9 @@ const schema = {
   <meta property="og:url" content={Astro.site}/>
   <meta property="og:site_name" content="Cobrario"/>
   <meta property="og:image" content="https://cobrario.com/portada.png"/>
-  <meta property="og:image:alt" content="Cobrario, punto de venta e inventario para tu negocio"/>
+  <meta property="og:image:width" content="1200"/>
+  <meta property="og:image:height" content="630"/>
+  <meta property="og:image:alt" content="Cobrario en una tienda de abarrotes y una venta de ejemplo de 58 pesos en la app móvil"/>
   <meta name="twitter:card" content="summary_large_image"/>
   <script type="application/ld+json" set:html={JSON.stringify(schema)}></script>
 </head>
@@ -45,65 +54,84 @@ const schema = {
   <header class="wrap">
     <a class="brand" href="/" aria-label="Inicio de Cobrario"><img src="/cobrario.svg" width="40" height="40" alt=""/>Cobrario</a>
     <nav aria-label="Principal">
-      <a href="#producto">Cómo funciona</a><a href="#wallet">Wallet</a><a href="#preguntas">Preguntas</a>
+      <a href="#producto">Cómo funciona</a>
+      <a href="#funciones">Funciones</a>
+      <a href="#planes">Planes</a>
+      <a href="#instalar">Instalar<span> app web</span></a>
     </nav>
-    <a class="login" href="#accesos">Iniciar sesión <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    <a class="login" href="#accesos">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="7.5" r="4"/><path d="M4.5 21a7.5 7 0 0 1 15 0"/></svg>
+      Iniciar sesión
+    </a>
   </header>
   <main id="contenido">
     <section class="hero wrap">
-      <div>
-        <h1>Cada venta<br/>pone tu tienda<br/>al día.</h1>
-        <p>El punto de venta que actualiza tu inventario, suma el ingreso a tu caja y guarda el ticket en la Wallet de tu cliente.</p>
-        <div class="actions"><a class="cta" href="#demo">Probar una venta</a><a href="#producto">Conocer Cobrario</a></div>
-      </div>
-      <Printer/>
-    </section>
-    <section id="demo">
-      <div class="wrap demo">
-        <div class="intro">
-          <h2>Te toca cobrar.</h2>
-          <p>Estás en el turno de la mañana en Café Luna. Ajusta el pedido y mira qué cambia al confirmar la venta.</p>
-          <small>Simulación en MXN. Sin cuenta ni cobros reales.</small>
+      <div class="pitch">
+        <h1>Tu punto de venta en el celular.</h1>
+        <p>Escanea productos con la cámara y registra tus ventas en efectivo. Cobrario actualiza tu inventario y te muestra qué hace falta resurtir.</p>
+        <div class="actions">
+          <a class="cta" href="#demo">
+            <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="currentColor"><path d="M5.5 4.4a1.75 1.75 0 0 1 2.66-1.5l12.1 7.6a1.76 1.76 0 0 1 0 3L8.16 21.1a1.75 1.75 0 0 1-2.66-1.5z"/></svg>
+            Probar una venta
+          </a>
+          <a class="secondary" href="#planes">Ver planes</a>
         </div>
-        <div class="register">
-          <h3 id="order">Pedido de mostrador</h3>
-          <div id="items">
-            {['Latte','Concha'].map((name,i)=>
-              <div class="row" data-price={i?25:45} data-stock={i?12:20}>
-                <span>{name}<small>${i?25:45} por pieza</small></span>
-                <div class="stepper">
-                  <button type="button" aria-label={'Quitar una unidad de '+name}>−</button>
-                  <output>{i?1:2}</output>
-                  <button type="button" aria-label={'Añadir una unidad de '+name}>+</button>
-                </div>
-                <strong>${i?25:90}</strong>
-              </div>)}
-          </div>
-          <div id="result" role="status" hidden></div>
-          <div class="total" aria-live="polite"><span>Total</span><b>$115</b></div>
-          <button type="button" id="charge" class="cta">Simular cobro en efectivo</button>
-          <noscript>Para ajustar el pedido y simular el cobro, activa JavaScript.</noscript>
+        <small>Demo sin registro. App en prueba cerrada.</small>
+      </div>
+      <div class="storefront">
+        <img class="store" src="/tienda-abarrotes.webp" width="1254" height="1254"
+          srcset="/tienda-abarrotes-640.webp 640w, /tienda-abarrotes.webp 1254w"
+          sizes="(max-width: 800px) min(78vw, 490px), min(41vw, 552px)"
+          alt="Comerciante en el mostrador de una tienda de abarrotes" fetchpriority="high"/>
+        <a href="/capturas/venta.webp" class="handset" aria-label="Ampliar la venta de prueba de 58 pesos en la app móvil">
+          <img src="/capturas/venta-420.webp" width="420" height="909" alt="Dos refrescos y una bolsa de papas en el ticket de Caja móvil"/>
+          <svg viewBox="0 0 74 72" aria-hidden="true" stroke="currentColor" stroke-width="7" stroke-linecap="round" fill="none"><path d="m48 37-19-22m5 39L7 48m56-22L60 6"/></svg>
+        </a>
+      </div>
+    </section>
+    <Benefits/>
+    <Demo/>
+    <Tour/>
+    <Plans/>
+    <section class="wrap products" id="accesos">
+      <h2>Entra con tu cuenta de prueba</h2>
+      <p>El registro de negocios sigue cerrado. Si aún no tienes acceso, <a href="#demo">prueba una venta sin cuenta</a>.</p>
+      <article id="caja">
+        <h3>Caja web</h3>
+        <p>Registra ventas, consulta existencias y haz el corte de tu turno desde el navegador.</p>
+        <a class="cta" href="https://caja.cobrario.com/">Abrir Caja web</a>
+      </article>
+      <div id="instalar">
+        <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></svg>
+        <div>
+          <h3>Instala Caja como app web</h3>
+          <p>Con tu cuenta de prueba, abre <a href="https://caja.cobrario.com/">Caja web</a> en una ventana normal. Si tu navegador lo permite, elige <strong>Instalar aplicación</strong> o <strong>Agregar a la pantalla de inicio</strong> en su menú. Inicia sesión con internet.</p>
+          <p>La app móvil con lector de cámara y la versión de escritorio siguen en pruebas internas, sin descarga pública.</p>
         </div>
       </div>
+      <article id="admin">
+        <h3>Admin</h3>
+        <p>Como propietario, revisa las ventas y los movimientos de cada sucursal.</p>
+        <a href="https://admin.cobrario.com/">Abrir Admin</a>
+      </article>
+      <article id="wallet">
+        <h3>Wallet</h3>
+        <p>Como comprador, muestra tu QR y consulta tus tickets, puntos y garantías.</p>
+        <a href="https://wallet.cobrario.com/">Abrir Wallet</a>
+      </article>
     </section>
-    <section class="wrap products" id="producto">
-      <h2>Del mostrador a la próxima visita.</h2>
-      <div id="accesos">
-        <h3>Iniciar sesión</h3>
-        <p>Elige tu aplicación. Por ahora, solo se admiten cuentas y datos de prueba.</p>
-        {apps.map(([name,host,copy])=>
-          <article id={host}>
-            <h4>{name}</h4><p>{copy}</p>
-            <a href={'https://'+host+'.cobrario.com/'}>Abrir {name}</a>
-          </article>)}
-      </div>
-    </section>
+    <Guide/>
     <section id="preguntas" class="wrap">
       <h2>Preguntas frecuentes</h2>
       <div>{questions.map(([q,a])=><details><summary>{q}</summary><p>{a}</p></details>)}</div>
     </section>
+    <section class="closing">
+      <div class="wrap">
+        <h2>Haz tu primera venta de prueba</h2>
+        <a class="cta" href="#demo">Probar una venta</a>
+      </div>
+    </section>
   </main>
-  <footer><div class="wrap"><a class="brand" href="/"><img src="/cobrario.svg" width="34" height="34" alt=""/>Cobrario</a><a href="#demo">Probar una venta</a><a href="#accesos">Iniciar sesión</a></div></footer>
-  <script src="../sale.ts"></script>
+  <footer><div class="wrap"><a class="brand" href="/"><img src="/cobrario.svg" width="34" height="34" alt=""/>Cobrario</a><a href="#planes">Planes</a><a href="#instalar">Instalar app web</a><a href="#preguntas">Preguntas</a><a href="#accesos">Iniciar sesión</a></div></footer>
 </body>
 </html>

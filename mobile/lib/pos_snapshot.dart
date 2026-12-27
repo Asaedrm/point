@@ -99,6 +99,7 @@ extension on PosSync {
     }
     final shop = <String, dynamic>{
       'name': name,
+      'lanActive': branch['lanActive'] == true,
       'tills': tills,
       'open': [for (final box in boxes) box['open']],
       'items': products.where((p) => p['archived'] != true).toList(),

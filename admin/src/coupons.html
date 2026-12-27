@@ -1,0 +1,111 @@
+<div class="between">
+  <h2>Cupones de suscripción</h2>
+  @if(!draft){
+  <button class="solid" [disabled]="busy()" (click)="edit()">Crear cupón</button>
+  }
+</div>
+<p>Cada negocio puede canjear un código una sola vez. Las cotizaciones no reservan lugares.</p>
+@if(draft; as d){
+<form (ngSubmit)="save()" ngNativeValidate>
+  <h3>{{d.version ? 'Editar ' + d.code : 'Nuevo cupón'}}</h3>
+  <fieldset [disabled]="busy()">
+    <label
+      >Código
+      <input
+        required
+        name="code"
+        autocomplete="off"
+        [(ngModel)]="d.code"
+        [disabled]="!!d.version"
+        maxlength="32"
+        pattern="[A-Za-z0-9\-]{3,32}"
+        title="De 3 a 32 letras, números o guiones"
+        placeholder="BIENVENIDA"
+      />
+    </label>
+    <label
+      >Plan
+      <select name="plan" [(ngModel)]="d.plan" [disabled]="!!d.version">
+        <option value="*">Pro y Plus</option>
+        <option>Pro</option>
+        <option>Plus</option>
+      </select>
+    </label>
+    <label
+      >Beneficio
+      <select name="kind" [disabled]="!!d.version" [(ngModel)]="d.kind" (ngModelChange)="d.benefit=1">
+        <option value="months">Meses gratis</option>
+        <option value="percent">Porcentaje de descuento</option>
+        <option value="amount">Descuento en pesos</option>
+      </select>
+    </label>
+    <label
+      >{{d.kind==='months'?'Meses (1 a 12)':d.kind==='percent'?'Descuento (%)':'Descuento (MXN)'}}
+      <input
+        required
+        name="benefit"
+        [(ngModel)]="d.benefit"
+        [disabled]="!!d.version"
+        type="number"
+        [min]="d.kind==='amount'?0.01:1"
+        [max]="d.kind==='months'?12:d.kind==='percent'?100:d.plan==='Plus'?149:79"
+        [step]="d.kind==='amount'?0.01:1"
+      />
+    </label>
+    <label
+      >Inicio local<input required name="starts" type="datetime-local" [(ngModel)]="d.starts"
+    /></label>
+    <label
+      >Fin local (exclusivo)<input required name="ends" type="datetime-local" [(ngModel)]="d.ends"
+    /></label>
+    <label
+      >Usos totales permitidos<input
+        required
+        name="maxUses"
+        type="number"
+        [min]="d.used || 1"
+        max="1000000"
+        step="1"
+        [(ngModel)]="d.maxUses"
+    /></label>
+    <label class="check"
+      ><input type="checkbox" name="active" [(ngModel)]="d.active" /> Habilitar canjes</label
+    >
+  </fieldset>
+  <p>
+    La vigencia define cuándo se puede canjear. El beneficio empieza al activar el plan. Los descuentos
+    se aplican al primer mes.
+  </p>
+  <div class="row">
+    <button class="solid" [disabled]="busy()">Guardar cupón</button>
+    <button type="button" [disabled]="busy()" (click)="draft=undefined; alert.set('')">Cancelar</button>
+  </div>
+</form>
+} @if(alert()){
+<p role="alert">{{alert()}}</p>
+} @if(message()){
+<p role="status">{{message()}}</p>
+} @if(!draft){
+<div class="ledger">
+  @for(c of rows();track c.code){
+  <div class="coupon">
+    <div>
+      <strong>{{c.code}}</strong>
+      <p>{{describe(c)}} · {{c.plan==='*'?'Pro y Plus':c.plan}}</p>
+    </div>
+    <div>
+      <b>{{status(c)}}</b>
+      <p>{{when(c.starts)}} a {{when(c.ends)}}</p>
+    </div>
+    <div>
+      <b>{{c.used}} / {{c.maxUses}} usos</b>
+      <p>{{money(c.total)}} simulados</p>
+    </div>
+    <button [disabled]="busy()" (click)="edit(c)" [attr.aria-label]="'Editar '+c.code">Editar</button>
+  </div>
+  } @empty { @if(!busy()){
+  <p>Crea un código para ofrecer una prueba o un descuento en la caja.</p>
+  } }
+</div>
+<button [disabled]="busy()" (click)="load()">Actualizar cupones</button>
+}

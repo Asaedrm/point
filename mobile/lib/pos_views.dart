@@ -33,7 +33,12 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     unawaited(loadOptions());
     vault.available().then((value) {
-      if (mounted) setState(() => available = value);
+      if (mounted) {
+        setState(() {
+          available = value;
+          if (!busy) protect = value;
+        });
+      }
     });
   }
 
@@ -48,6 +53,10 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final api = session;
+    if (state == AppLifecycleState.resumed && api?.expired == true) {
+      expire();
+      return;
+    }
     if (state != AppLifecycleState.paused ||
         api == null ||
         !vault.enabled ||
@@ -103,11 +112,11 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
     try {
       await action();
     } on PosFailure catch (e) {
-      error = e.toString();
-      if (e.status == 401) {
-        session = null;
-        profile = null;
+      final current = session;
+      if (mounted && e.status == 401 && current != null) {
+        await leave(true, timeout: current.expired);
       }
+      error = e.toString();
     } on PlatformException catch (e) {
       error = e.code == 'cancelled'
           ? 'Cancelaste el acceso. Inténtalo de nuevo o usa tu contraseña.'
@@ -122,13 +131,11 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
   }
 
   Future<void> enter(String id) async {
-    final next = await PosSync.open(
-      widget.prefs,
-      session!.select(id),
-      profile!,
-    );
-    if (!mounted || session == null) return;
+    final current = session!;
+    final next = await PosSync.open(widget.prefs, current.select(id), profile!);
+    if (!mounted || session != current) return;
     db = next;
+    await vault.rememberBranch(id);
   }
 
   Future<void> loadOptions() async {
@@ -154,7 +161,7 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
     };
     PosApi? authenticated;
     try {
-      authenticated = await base.login(payload);
+      authenticated = await base.login(payload, remember: protect);
     } finally {
       if (mounted) {
         // Let the system password manager see the accepted values before clearing.
@@ -205,7 +212,15 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
   Future<void> startSession(PosApi api) async {
     try {
       await vault.clear();
-      if (protect) await api.protect(vault);
+      if (protect) {
+        try {
+          await api.protect(vault);
+        } on PlatformException {
+          // The next password attempt must work even if the sensor failed.
+          protect = false;
+          rethrow;
+        }
+      }
       await attach(api);
     } catch (_) {
       if (session == null) {
@@ -219,10 +234,21 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
   }
 
   Future<void> resume() async {
+    PosApi? current;
     try {
-      await attach(await base.unlock(vault));
+      current = await base.unlock(vault);
+      await attach(current, branch: vault.lastBranch);
     } on PosFailure catch (e) {
-      if (e.status == 401 || e.status == 403) await vault.clear();
+      if (current != null && current.expired && current.canRenew) {
+        expire();
+        return;
+      }
+      if (e.status == 401 || e.status == 403) {
+        expiration?.cancel();
+        session = null;
+        profile = null;
+        await vault.clear();
+      }
       rethrow;
     }
   }
@@ -248,10 +274,20 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (mounted && confirmed == true) await run(vault.clear);
+    if (mounted && confirmed == true) {
+      protect = false;
+      await run(vault.clear);
+    }
   }
 
-  Future<void> attach(PosApi api) async {
+  void expire() {
+    if (!mounted || session == null) return;
+    removeLock();
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    unawaited(leave(true, timeout: true));
+  }
+
+  Future<void> attach(PosApi api, {String? branch}) async {
     final account = await api.request('me');
     if (!mounted) return;
     if (api.expired) throw const PosFailure(401);
@@ -262,46 +298,102 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
       expiration = Timer(
         DateTime.fromMillisecondsSinceEpoch(api.expires!)
             .difference(DateTime.now()),
-        () {
-          if (!mounted) return;
-          removeLock();
-          Navigator.of(context).popUntil((route) => route.isFirst);
-          unawaited(leave(true));
-        },
+        expire,
       );
     }
     final branches = rows(account['branches']);
-    if (branches.length == 1) await enter(branches.single['id']);
+    if (branches.length == 1) {
+      await enter(branches.single['id']);
+    } else if (branch != null && branches.any((b) => b['id'] == branch)) {
+      await enter(branch);
+    }
   }
 
-  Future<void> leave(bool signOut) async {
+  Future<void> refreshBranches() async {
+    final current = session!;
+    final scope = profile!['scope'];
+    final fresh = await current.request('me');
+    if (!mounted || current != session) return;
+    if (current.expired ||
+        scope == null ||
+        fresh['scope']?['tenant'] != scope['tenant'] ||
+        fresh['scope']?['user'] != scope['user'] ||
+        fresh['scope']?['role'] != scope['role']) {
+      throw const PosFailure(401);
+    }
+    profile = fresh;
+  }
+
+  Future<void> leave(bool signOut, {bool timeout = false}) async {
+    if (!signOut) {
+      final old = db;
+      if (busy || old == null || !old.isOwner) return;
+      final pos = old.pos!;
+      setState(() => busy = true);
+      try {
+        // Fetch before leaving so an offline device can keep its current till.
+        await refreshBranches();
+        if (!mounted || old != db || pos.locked) return;
+        if (pos.pending != 0 ||
+            old.cart.isNotEmpty ||
+            old.wallet != null ||
+            LanRegister.unresolved(pos)) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Termina o pausa la venta y sincroniza los cobros antes de cambiar de sucursal.',
+              ),
+            ),
+          );
+          return;
+        }
+        setState(() {
+          db = null;
+          error = null;
+        });
+        await pos.stop();
+      } on PosFailure catch (e) {
+        if (!mounted || old != db) return;
+        if (e.status == 401 || e.status == 403) {
+          await leave(true, timeout: pos.api.expired);
+          return;
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Conéctate a internet para actualizar las sucursales.',
+            ),
+          ),
+        );
+      } finally {
+        if (mounted) setState(() => busy = false);
+      }
+      return;
+    }
     removeLock();
     final current = session;
+    final retainAccess = timeout && current?.canRenew == true && vault.enabled;
     final old = db;
     setState(() {
       db = null;
       error = null;
       busy = true;
-      if (signOut) {
-        expiration?.cancel();
-        usePassword = false;
-        session = null;
-        profile = null;
-        protect = false;
-        password.clear();
-      }
+      expiration?.cancel();
+      usePassword = false;
+      session = null;
+      profile = null;
+      protect = available == true;
+      password.clear();
     });
-    if (signOut) unawaited(loadOptions());
+    unawaited(loadOptions());
     try {
-      if (signOut) {
-        try {
-          await vault.clear();
-        } on PlatformException {
-          error = 'No se pudo borrar la sesión protegida del dispositivo.';
-        }
+      try {
+        if (!retainAccess) await vault.clear();
+      } on PlatformException {
+        error = 'No se pudo borrar la sesión protegida del dispositivo.';
       }
       await old?.pos?.stop();
-      if (signOut) await current?.request('logout', {});
+      if (!timeout) await current?.request('logout', {});
     } catch (_) {
       error = 'Sesión local cerrada. No se confirmó el cierre en el servidor.';
     }
@@ -322,15 +414,24 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
       return ListenableBuilder(
         listenable: pos,
         builder: (_, home) =>
-            AbsorbPointer(absorbing: pos.refreshing, child: home),
-        child: Home(db!, key: ObjectKey(db), links: widget.links, leave: leave),
+            AbsorbPointer(absorbing: busy || pos.refreshing, child: home),
+        child: Home(
+          db!,
+          key: ObjectKey(db),
+          links: widget.links,
+          leave: leave,
+          onExpired: expire,
+        ),
       );
     }
     final account = profile;
     if (account != null) {
       return _AccessScaffold(
         title: 'Elige una sucursal',
-        subtitle: account['name'],
+        subtitle: [
+          account['name'],
+          if (account['scope']?['tenant'] != null) account['scope']['tenant'],
+        ].join(' · '),
         children: [
           for (final b in rows(account['branches']))
             ListTile(
@@ -342,6 +443,11 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
             ),
           if (busy) const LinearProgressIndicator(),
           if (error != null) _AccessMessage(error!, warning: true),
+          TextButton.icon(
+            onPressed: busy ? null : () => run(refreshBranches),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Actualizar sucursales'),
+          ),
           TextButton(
             onPressed: busy ? null : () => leave(true),
             child: const Text('Cerrar sesión'),
@@ -355,47 +461,14 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
     );
     final canResume = saved && available != false;
     if (canResume && !usePassword) {
-      return _AccessScaffold(
-        title: 'Volver a la caja',
-        subtitle: 'Confirma tu identidad para continuar tu sesión.',
-        children: [
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: busy || available == null ? null : () => run(resume),
-            icon: const Icon(Icons.fingerprint),
-            label: const Text(
-              'Entrar con huella o rostro',
-              textAlign: TextAlign.center,
-            ),
-          ),
-          if (busy || available == null) const LinearProgressIndicator(),
-          if (error != null) _AccessMessage(error!, warning: true),
-          const SizedBox(height: 8),
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(60, 48),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            onPressed: busy
-                ? null
-                : () => setState(() {
-                    usePassword = true;
-                    error = null;
-                  }),
-            child: const Text('Usar contraseña', textAlign: TextAlign.center),
-          ),
-          const SizedBox(height: 12),
-          const Divider(),
-          TextButton(
-            onPressed: busy ? null : removeBiometrics,
-            child: const Text(
-              'Quitar acceso biométrico',
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
+      return _QuickAccess(
+        busy: busy || available == null,
+        error: error,
+        enter: () => run(resume),
+        alternative: () => setState(() {
+          usePassword = true;
+          error = null;
+        }),
       );
     }
     final config = options;
@@ -421,13 +494,8 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
               textAlign: TextAlign.center,
             ),
           ),
-        if (saved && available == false) ...[
+        if (saved && available == false)
           const _AccessMessage('Biometría no disponible. Usa tu contraseña.'),
-          TextButton(
-            onPressed: busy ? null : removeBiometrics,
-            child: const Text('Quitar acceso biométrico'),
-          ),
-        ],
         if (notice != null) _AccessMessage(notice!),
         AutofillGroup(
           onDisposeAction: AutofillContextAction.cancel,
@@ -471,6 +539,26 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
             ),
           ),
         ),
+        if (saved)
+          TextButton(
+            onPressed: busy ? null : removeBiometrics,
+            child: const Text('Quitar acceso biométrico'),
+          )
+        else
+          TextButton.icon(
+            onPressed: busy
+                ? null
+                : () {
+                    FocusScope.of(context).unfocus();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const DesktopReader(),
+                      ),
+                    );
+                  },
+            icon: const Icon(Icons.computer_outlined),
+            label: const Text('Vincular con PC'),
+          ),
         if (config != null) ...[
           for (final provider in config.providers)
             Padding(
@@ -515,7 +603,15 @@ class _SyncBar extends StatelessWidget {
   final PosSync pos;
   final Future<void> Function() onRefresh;
   final Future<void> Function(bool)? leave;
-  const _SyncBar(this.pos, {required this.onRefresh, required this.leave});
+  final Till till;
+  final bool sending;
+  const _SyncBar(
+    this.pos, {
+    required this.till,
+    required this.sending,
+    required this.onRefresh,
+    required this.leave,
+  });
   Future<void> details(
     BuildContext context,
     String status,
@@ -535,6 +631,10 @@ class _SyncBar extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(detail),
+            if (till.local)
+              const Text(
+                'Si ya cerraste el turno en la PC, actualiza con internet para volver a vender desde el celular.',
+              ),
             if (count > 0) ...[
               const SizedBox(height: 12),
               const Text(
@@ -593,28 +693,49 @@ class _SyncBar extends StatelessWidget {
     builder: (_, _) {
       final active = pos.syncing || pos.refreshing;
       final count = pos.pending;
-      final status = count > 0
+      final offline = pos.failure == 503 && !active;
+      final connected = till.pc != null;
+      final status = sending
+          ? 'Confirmando cobro…'
+          : connected
+          ? 'PC vinculada'
+          : till.waiting && !active && count == 0
+          ? 'Turno en la computadora'
+          : offline
+          ? count == 0
+                ? 'Sin conexión'
+                : 'Sin conexión · $count pendiente${count == 1 ? '' : 's'}'
+          : count > 0
           ? '$count pendiente${count == 1 ? '' : 's'}'
           : active
           ? 'Actualizando…'
           : pos.error != null
           ? 'Sin sincronizar'
           : 'Sincronizado';
-      final detail =
-          pos.error ??
-          ((pos.store.state['truncated'] as List).isNotEmpty
-              ? 'Historial reciente · totales parciales'
-              : pos.store.actor);
+      final detail = connected
+          ? 'Cobros en efectivo'
+          : till.waiting && !active && count == 0
+          ? 'Vincula la PC para vender.'
+          : offline
+          ? 'Puedes vender en esta sesión. Reintentaremos al recuperar la red.'
+          : pos.error ??
+                ((pos.store.state['truncated'] as List).isNotEmpty
+                    ? 'Historial reciente · totales parciales'
+                    : pos.store.actor);
       return Row(
         children: [
           const SizedBox(width: 14),
           Icon(
-            active
+            connected
+                ? Icons.devices_outlined
+                : active
                 ? Icons.sync
                 : pos.error == null
                 ? Icons.cloud_done_outlined
                 : Icons.cloud_off_outlined,
-            color: pos.error == null ? context.accent : context.warning,
+            color: connected || pos.error == null
+                ? context.accent
+                : context.warning,
             size: 20,
           ),
           const SizedBox(width: 10),
@@ -627,9 +748,13 @@ class _SyncBar extends StatelessWidget {
                 children: [
                   Text(
                     status,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: bold(
                       13,
-                      pos.error == null ? context.ink : context.warning,
+                      connected || pos.error == null
+                          ? context.ink
+                          : context.warning,
                     ),
                   ),
                   Text(
@@ -659,11 +784,53 @@ class _SyncBar extends StatelessWidget {
   );
 }
 
+class _TillOption extends StatelessWidget {
+  final String name;
+  final bool open, selected, enabled;
+  final VoidCallback onTap;
+
+  const _TillOption({
+    required this.name,
+    required this.open,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    onTap: onTap,
+    enabled: enabled,
+    selected: selected,
+    selectedTileColor: context.pale,
+    selectedColor: context.accent,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+    leading: Icon(
+      selected ? Icons.check_circle : Icons.radio_button_unchecked,
+      size: 22,
+    ),
+    title: Wrap(
+      spacing: 10,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(name, style: selected ? bold(16) : const TextStyle(fontSize: 16)),
+        Text(
+          open ? 'Abierta' : 'Cerrada',
+          style: bold(14, open && enabled ? context.success : context.muted),
+        ),
+      ],
+    ),
+  );
+}
+
 class _PosLocation extends StatefulWidget {
-  final Store db;
+  final Till till;
+  Store get db => till.db;
   final VoidCallback update;
   final Future<void> Function(bool)? leave;
-  const _PosLocation(this.db, this.update, this.leave);
+  const _PosLocation(this.till, this.update, this.leave);
   @override
   State<_PosLocation> createState() => _PosLocationState();
 }
@@ -784,85 +951,96 @@ class _PosLocationState extends State<_PosLocation> {
   @override
   Widget build(BuildContext context) {
     final db = widget.db;
-    final enabled = db.cart.isEmpty && db.wallet == null;
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        16,
-        20,
-        MediaQuery.viewInsetsOf(context).bottom + 32,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(db.shop['name'], style: bold(22)),
-          Text('${db.actor} · ${db.role}', style: bold(14, context.muted)),
-          if (!enabled)
-            const Text(
-              'Pausa o termina la venta y desvincula la Wallet para cambiar de caja.',
-            ),
+    final till = widget.till;
+    final enabled =
+        till.cart.isEmpty &&
+        db.wallet == null &&
+        (db.pos == null || !LanRegister.unresolved(db.pos!));
+    return PointSheet(
+      title: 'Sucursal y caja',
+      children: [
+        Text(db.shop['name'], style: bold(18)),
+        Text('${db.actor} · ${db.role}', style: context.note),
+        if (db.isOwner && widget.leave != null) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: enabled
+                ? () {
+                    Navigator.pop(context);
+                    widget.leave!(false);
+                  }
+                : null,
+            icon: const Icon(Icons.store_outlined),
+            label: const Text('Cambiar de sucursal'),
+          ),
+        ],
+        const Divider(height: 28),
+        if (till.local)
+          Text(
+            !enabled
+                ? 'Termina la venta o confirma el cobro antes de cambiar de sucursal.'
+                : 'Para usar la caja de forma independiente, cierra el turno en la PC y actualiza con internet.',
+            style: enabled ? context.note : context.alertText,
+          )
+        else if (!enabled) ...[
+          Text(
+            'Pausa o termina la venta y desvincula la Wallet para cambiar de caja.',
+            style: context.alertText,
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (!till.local)
           for (final (i, open) in (db.shop['open'] as List).indexed)
-            ListTile(
+            _TillOption(
+              name: db.tillAt(i),
+              open: open,
               selected: i == db.box,
               enabled: enabled,
-              title: Text('${db.tillAt(i)} · ${open ? 'Abierta' : 'Cerrada'}'),
-              leading: const Icon(Icons.point_of_sale),
               onTap: () {
                 db.state['box'] = i;
                 widget.update();
                 Navigator.pop(context);
               },
             ),
-          if (db.canManage && enabled) ...[
-            TextButton.icon(
-              onPressed: createTill,
-              icon: const Icon(Icons.add),
-              label: const Text('Nueva caja'),
-            ),
-            TextField(
-              controller: amount,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: db.open ? 'Efectivo contado' : 'Fondo de apertura',
-                prefixText: r'$ ',
-              ),
-            ),
-            if (warning != null)
-              Text(warning!, style: bold(13, context.warning)),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: () {
-                if (!RegExp(r'^\d{1,9}([.,]\d{1,2})?$')
-                    .hasMatch(amount.text.trim())) {
-                  setState(() => warning = 'Revisa el importe');
-                  return;
-                }
-                db.toggleTill(asCents(amount.text.trim()));
-                widget.update();
-                Navigator.pop(context);
-              },
-              child: Text('${db.open ? 'Cerrar' : 'Abrir'} ${db.till}'),
-            ),
-          ],
-          TextButton(
-            onPressed: enabled ? password : null,
-            child: const Text('Cambiar contraseña'),
+        if (!till.local && db.canManage && enabled) ...[
+          TextButton.icon(
+            onPressed: createTill,
+            icon: const Icon(Icons.add),
+            label: const Text('Nueva caja'),
           ),
-          if (rows(db.pos!.profile['branches']).length > 1 &&
-              widget.leave != null)
-            TextButton(
-              onPressed: enabled
-                  ? () {
-                      Navigator.pop(context);
-                      widget.leave!(false);
-                    }
-                  : null,
-              child: const Text('Cambiar de sucursal'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: amount,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: db.open ? 'Efectivo contado' : 'Fondo de apertura',
+              prefixText: r'$ ',
+              errorText: warning,
+              errorMaxLines: 3,
             ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: () {
+              if (!RegExp(r'^\d{1,9}([.,]\d{1,2})?$')
+                  .hasMatch(amount.text.trim())) {
+                setState(() => warning = 'Revisa el importe');
+                return;
+              }
+              db.toggleTill(asCents(amount.text.trim()));
+              widget.update();
+              Navigator.pop(context);
+            },
+            child: Text('${db.open ? 'Cerrar' : 'Abrir'} ${db.till}'),
+          ),
         ],
-      ),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          onPressed: enabled ? password : null,
+          icon: const Icon(Icons.key_outlined),
+          label: const Text('Cambiar contraseña'),
+        ),
+      ],
     );
   }
 }
@@ -895,27 +1073,12 @@ class _LockedSessionState extends State<_LockedSession> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
-    child: _AccessScaffold(
-      title: 'Cobrario bloqueado',
-      subtitle: 'Confirma tu identidad para volver a la caja.',
-      children: [
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: busy ? null : authenticate,
-          icon: const Icon(Icons.fingerprint),
-          label: const Text(
-            'Desbloquear con huella o rostro',
-            textAlign: TextAlign.center,
-          ),
-        ),
-        if (busy) const LinearProgressIndicator(),
-        if (error != null) _AccessMessage(error!, warning: true),
-        const SizedBox(height: 8),
-        TextButton(
-          onPressed: busy ? null : widget.logout,
-          child: const Text('Cerrar sesión'),
-        ),
-      ],
+    child: _QuickAccess(
+      busy: busy,
+      error: error,
+      enter: authenticate,
+      alternative: widget.logout,
+      locked: true,
     ),
   );
 }

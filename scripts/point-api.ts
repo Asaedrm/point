@@ -2,7 +2,15 @@ import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 
 // Only Wallet and the API child receive the ephemeral service credential.
-export async function startApi({ database, demo = false }: { database?: string; demo?: boolean }) {
+export async function startApi({
+  database,
+  demo = false,
+  trialAdmin,
+}: {
+  database?: string;
+  demo?: boolean;
+  trialAdmin?: string;
+}) {
   const token = randomBytes(32).toString('hex');
   const cwd = resolve(import.meta.dir, '../backend');
   const api = Bun.spawn([resolve(cwd, 'target/release/point-api')], {
@@ -12,6 +20,9 @@ export async function startApi({ database, demo = false }: { database?: string; 
       ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
       ...(process.env.POINT_RELEASE === '1' ? { POINT_RELEASE: '1' } : {}),
       ...(process.env.POINT_MP_TENANT ? { POINT_MP_TENANT: process.env.POINT_MP_TENANT } : {}),
+      ...(demo || trialAdmin
+        ? { POINT_TRIALS: '1', POINT_COUPON_ADMIN: trialAdmin ?? process.env.POINT_COUPON_ADMIN ?? '' }
+        : {}),
       POINT_API_TOKEN: token,
       POINT_API_PORT: '0',
       POINT_WALLET_DEMO: demo ? '1' : '0',

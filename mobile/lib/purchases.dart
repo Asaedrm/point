@@ -7,11 +7,10 @@ Future<String?> _newSupplier(
 ) async {
   final key = GlobalKey<FormState>();
   var name = '', phone = '';
-  final confirmed = await _sheet<bool>(
+  final confirmed = await showSheetForm<bool>(
     context,
-    (ctx) => [
-      Text('Nuevo proveedor', style: bold(21)),
-      _gap,
+    title: 'Nuevo proveedor',
+    builder: (ctx, _) => [
       Form(
         key: key,
         child: Column(
@@ -93,10 +92,10 @@ class _PurchasesState extends State<_Purchases> {
 
   Future<void> details(RecordMap order) async {
     final items = rows(order['lines']);
-    final receive = await _sheet<bool>(
+    final receive = await showSheetForm<bool>(
       context,
-      (ctx) => [
-        Text("Pedido #${order['id']} · ${order['status']}", style: bold(22)),
+      title: "Pedido #${order['id']} · ${order['status']}",
+      builder: (ctx, _) => [
         Text(order['supplier'], style: bold(16)),
         Text("Creado ${date(order['at'])}", style: context.note),
         if (order['closed'] != null)
@@ -110,7 +109,8 @@ class _PurchasesState extends State<_Purchases> {
           Text("${l['qty']} uds. × ${money(l['cost'])}", style: context.note),
           _gap,
         ],
-        _item('Total del pedido', money(total(items))),
+        const Divider(height: 16),
+        _item('Total del pedido', money(total(items)), strong: true),
         if (order['status'] == 'Pendiente') ...[
           _gap,
           Text(
@@ -124,6 +124,7 @@ class _PurchasesState extends State<_Purchases> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
+            style: TextButton.styleFrom(foregroundColor: context.scheme.error),
             child: const Text('Cancelar pedido'),
           ),
         ],
@@ -321,10 +322,10 @@ class _NewOrderState extends State<_NewOrder> {
     final int suggested = product['min'] - product['stock'] + 1;
     int qty = existing?['qty'] ?? (suggested > 0 ? suggested : 1),
         cost = existing?['cost'] ?? product['cost'];
-    final confirm = await _sheet<bool>(
+    final confirm = await showSheetForm<bool>(
       context,
-      (ctx) => [
-        Text(product['name'], style: bold(21)),
+      title: product['name'],
+      builder: (ctx, _) => [
         Text(
           "Hay ${product['stock']} uds. · Mínimo ${product['min']}",
           style: context.note,
@@ -374,6 +375,9 @@ class _NewOrderState extends State<_NewOrder> {
               if (existing != null)
                 TextButton(
                   onPressed: () => Navigator.pop(ctx, false),
+                  style: TextButton.styleFrom(
+                    foregroundColor: context.scheme.error,
+                  ),
                   child: const Text('Quitar del pedido'),
                 ),
             ],

@@ -30,6 +30,7 @@ pub fn save_document(
     let prefix = match kind {
         "cotizacion" => "cotizacion",
         "etiquetas" => "etiquetas",
+        "inventario" => "inventario",
         _ => return Err("Tipo de documento desconocido".into()),
     };
     let dir = app
@@ -76,7 +77,7 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         assert!(write_invoice(&dir, 1, b"bad").is_err());
         assert!(write_pdf(&dir, "etiquetas", 0, b"%PDF-test").is_err());
-        for prefix in ["etiquetas", "cotizacion"] {
+        for prefix in ["etiquetas", "cotizacion", "inventario"] {
             let file = write_pdf(&dir, prefix, 1, b"%PDF-label").unwrap();
             assert_eq!(file, format!("{prefix}-1.pdf"));
             let copy = write_pdf(&dir, prefix, 1, b"%PDF-copy").unwrap();

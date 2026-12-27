@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:point/biometrics.dart';
 import 'package:point/store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _Loopback extends HttpOverrides {}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -83,4 +86,68 @@ void main() {
     await expectLater(api.unlock(vault), throwsA(isA<PlatformException>()));
     expect(await vault.available(), isFalse);
   });
+
+  test(
+    'Solo el login con contraseña y acceso rápido solicita el dispositivo',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final seen = <String?>[];
+      final payloads = <Map<String, dynamic>>[];
+      final device = 'b' * 64;
+      final deadline = DateTime.now().millisecondsSinceEpoch + 86400000;
+      final local = PosApi('http://127.0.0.1:${server.port}');
+      server.listen((request) async {
+        seen.add(request.headers.value('X-Point-Remember'));
+        payloads.add(jsonDecode(await utf8.decoder.bind(request).join()));
+        request.response
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode({
+              'session': session,
+              'expires': expires,
+              if (seen.last == '1') ...{
+                'deviceToken': device,
+                'deviceExpires': deadline,
+              },
+            }),
+          );
+        await request.response.close();
+      });
+      const data = {'tenant': 'shop', 'login': 'user', 'password': 'example'};
+      await HttpOverrides.runWithHttpOverrides(() async {
+        await local.login(data);
+        await local.login(data, register: true, remember: true);
+        await local.login({'code': '12345678'}, remember: true);
+        final signed = await local.login(data, remember: true);
+        await signed.protect(vault);
+        expect(signed.canRenew, isTrue);
+        final stored = jsonDecode(secret!);
+        expect(stored, {
+          'origin': local.origin.origin,
+          'session': session,
+          'expires': expires,
+          'deviceToken': device,
+          'deviceExpires': deadline,
+        });
+        expect(prefs.getKeys(), {BiometricVault.marker});
+        expect(prefs.getString(BiometricVault.marker), local.origin.origin);
+        final restored = await local.unlock(vault);
+        expect(restored.canRenew, isTrue);
+        expect(seen, [null, null, null, '1']);
+        expect(payloads.last, data);
+        secret = jsonEncode({...stored, 'expires': 0});
+        final renewed = await local.unlock(vault);
+        expect(seen.last, isNull);
+        expect(payloads.last, {'deviceToken': device});
+        expect(await renewed.unlock(vault), same(renewed));
+        expect(seen.length, 5);
+        secret = jsonEncode({...stored, 'deviceToken': 'c' * 64});
+        await expectLater(renewed.unlock(vault), throwsA(isA<PosFailure>()));
+        secret = jsonEncode({...stored, 'expires': 0, 'deviceExpires': 0});
+        await expectLater(local.unlock(vault), throwsA(isA<PosFailure>()));
+        expect(seen.length, 5);
+      }, _Loopback());
+    },
+  );
 }

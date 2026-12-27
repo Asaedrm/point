@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'lan_link.dart';
+import 'lan_register.dart';
 import 'reader_link.dart';
 import 'scan_view.dart';
 import 'wallet.dart';
@@ -10,7 +12,16 @@ import 'theme.dart';
 
 class DesktopReader extends StatefulWidget {
   final PairCode? invitation;
-  const DesktopReader({super.key, this.invitation});
+  final Store? db;
+  final bool canChangeBranch;
+  final LanOpener open;
+  const DesktopReader({
+    super.key,
+    this.invitation,
+    this.db,
+    this.canChangeBranch = false,
+    this.open = LanLink.connect,
+  });
   @override
   State<DesktopReader> createState() => _DesktopReaderState();
 }
@@ -22,6 +33,7 @@ class _DesktopReaderState extends State<DesktopReader> {
   bool error = false;
   bool editing = false;
   bool captured = false;
+  bool offerBranchChange = false;
   String? lastCode;
   String detail = '';
   @override
@@ -56,9 +68,10 @@ class _DesktopReaderState extends State<DesktopReader> {
       await send(paired, raw);
       return;
     }
-    final code = PairCode.parse(raw);
+    final code = PairCode.parseAny(raw);
     if (code == null) {
       setState(() {
+        offerBranchChange = false;
         error = true;
         status = 'Ese QR no es de una caja Cobrario.';
       });
@@ -71,9 +84,14 @@ class _DesktopReaderState extends State<DesktopReader> {
     setState(() {
       connecting = true;
       error = false;
+      offerBranchChange = false;
       status = 'Vinculando con la caja…';
     });
     try {
+      if (code.isLan) {
+        await connectLan(code);
+        return;
+      }
       final connected = await ReaderLink.connect(code);
       if (!mounted) {
         connected.close();
@@ -93,14 +111,72 @@ class _DesktopReaderState extends State<DesktopReader> {
           );
         }
       });
-    } catch (_) {
+    } on LanScopeMismatch catch (e) {
+      if (!mounted) return;
+      final pos = widget.db!.pos!;
+      final pending = LanRegister.unresolved(pos);
+      final target = rows(pos.profile['branches'])
+          .where((b) => b['id'] == e.branch)
+          .firstOrNull;
+      setState(() {
+        error = true;
+        offerBranchChange =
+            widget.canChangeBranch && e.branch != null && !pending;
+        status = switch (e.branch) {
+          null => 'Entra al mismo negocio que la computadora y genera otro QR.',
+          _ when pending =>
+            'Vincula el turno original para confirmar el cobro pendiente.',
+          _ when target != null =>
+            "La computadora está en ${target['name']}. Cambia de sucursal y genera otro QR.",
+          _ when offerBranchChange => 'Cambia de sucursal con internet y genera otro QR en la computadora.',
+          _ => 'Tu cuenta no tiene acceso a esa sucursal. Consulta al propietario.',
+        };
+      });
+    } catch (e) {
       if (mounted) {
-        disconnect(
-          'No se pudo conectar. Revisa el Wi-Fi y genera otro QR en la caja.',
-        );
+        disconnect(switch (e) {
+          StateError() when code.isLan => e.message,
+          FormatException() when code.isLan => 'No se pudo leer el turno. Revisa las versiones de Cobrario y genera otro QR.',
+          _ =>
+            'No se pudo conectar. Revisa el Wi-Fi y genera otro QR en la caja.',
+        });
       }
     } finally {
       if (mounted) setState(() => connecting = false);
+    }
+  }
+
+  Future<void> connectLan(PairCode code) async {
+    final db = widget.db;
+    final pos = db?.pos;
+    if (db == null || pos == null) {
+      disconnect(
+        'Inicia sesión en la misma sucursal que la computadora y vuelve a escanear el QR.',
+      );
+      return;
+    }
+    LanRegister.check(db);
+    LanChannel? channel = await widget.open(
+      code,
+      tenant: pos.profile['scope']['tenant'],
+      branch: pos.api.branch!,
+    );
+    try {
+      // The user may have backed out or a biometric lock may now cover us.
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final till = LanRegister(db, channel);
+      await till.start();
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      Navigator.pop(context, till);
+      channel = null; // Home owns this connection until the user disconnects.
+      HapticFeedback.mediumImpact();
+    } finally {
+      channel?.close();
+      if (mounted &&
+          channel != null &&
+          ModalRoute.of(context)?.isCurrent == false) {
+        disconnect('Genera otro QR en la computadora y vuelve a escanearlo.');
+      }
     }
   }
 
@@ -190,7 +266,7 @@ class _DesktopReaderState extends State<DesktopReader> {
         MediaQuery.orientationOf(context) == Orientation.landscape;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Lector para PC'),
+        title: Text(paired == null ? 'Vincular con PC' : 'Lector para PC'),
         actions: [
           if (paired != null)
             TextButton(
@@ -204,13 +280,32 @@ class _DesktopReaderState extends State<DesktopReader> {
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           children: [
             if (paired == null) ...[
-              Text(
-                'Vincula una caja',
-                style: Theme.of(context).textTheme.headlineSmall,
+              if (widget.db?.pos != null) ...[
+                Text(
+                  "Sucursal actual · ${widget.db!.shop['name']}",
+                  style: bold(16),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  status.isNotEmpty ? status : 'Conecta ambos equipos a la misma red. En la computadora, elige «Vincular celular» para ver el QR.',
+                  style: error ? context.errorText : null,
+                ),
               ),
-              const SizedBox(height: 8),
-              const Text(
-                'Usa el mismo Wi-Fi. En la computadora, elige Vincular celular en ventas o Escanear con celular en el formulario de inventario.',
+              Visibility(
+                visible: offerBranchChange,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: connecting
+                        ? null
+                        : () => Navigator.pop(context, true),
+                    icon: const Icon(Icons.store_outlined),
+                    label: const Text('Cambiar de sucursal'),
+                  ),
+                ),
               ),
             ] else
               Row(
@@ -247,7 +342,7 @@ class _DesktopReaderState extends State<DesktopReader> {
               ),
             ),
             const SizedBox(height: 20),
-            if (status.isNotEmpty)
+            if (paired != null && status.isNotEmpty)
               Semantics(
                 liveRegion: true,
                 child: Text(

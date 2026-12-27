@@ -1,4 +1,6 @@
 import { Component, ChangeDetectorRef, inject } from '@angular/core';
+import { Coupons } from './coupons';
+import type { Membership } from '../../src/app/subscription';
 import { FormsModule } from '@angular/forms';
 import { ThemeButton } from '../../src/theme-button';
 import { watchChanges } from '../../src/live';
@@ -21,7 +23,7 @@ const key = 'point.owner.binding';
 
 @Component({
   selector: 'point-admin',
-  imports: [ThemeButton, FormsModule],
+  imports: [ThemeButton, FormsModule, Coupons],
   templateUrl: './owner.html',
   styleUrl: './owner.css',
 })
@@ -39,6 +41,10 @@ export class Owner {
   busy = false;
   updated = '';
   data?: Overview;
+  membership?: Membership;
+  period = 30;
+  comparison: { id: string; name: string; total: number; previous: number; tickets: number }[] = [];
+  api = (path: string, body?: object) => this.request(path, body);
   money = money;
   number = number;
 
@@ -82,8 +88,25 @@ export class Owner {
         const { scope } = await this.request('login', payload);
         if (scope.role !== 'owner') throw 403;
       }
-      const result = await this.request('overview');
+      const [result, membership] = await Promise.all([
+        this.request('overview'),
+        this.request('subscription').catch(() => undefined),
+      ]);
       if (this.binding !== current) return;
+      const comparison =
+        membership?.plan === 'Plus'
+          ? await this.request(
+              'branch-comparison?days=' +
+                this.period +
+                '&offsetMinutes=' +
+                -new Date().getTimezoneOffset(),
+            ).catch(() => null)
+          : null;
+      if (this.binding !== current) return;
+      this.membership = membership;
+      this.comparison = comparison?.branches ?? [];
+      if (!membership || (membership.plan === 'Plus' && !comparison))
+        this.error = 'No se pudo actualizar la información del plan. Vuelve a intentarlo.';
       this.data = result;
       this.updated = time(Date.now());
       sessionStorage.setItem(key, current);
@@ -119,6 +142,8 @@ export class Owner {
     sessionStorage.removeItem(key);
     this.binding = '';
     this.data = undefined;
+    this.membership = undefined;
+    this.comparison = [];
     this.error = message;
     this.again = false;
     this.cd.markForCheck();

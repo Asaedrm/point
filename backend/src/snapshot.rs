@@ -113,6 +113,9 @@ fn project(c: &Connection, s: &Scope, cursor: i64) -> Result<Value> {
         "changes":[],"cuts":[],"waste":[],"stocktake":[],
         "operations":{"orders":[],"expenses":[],"reviews":[],"suppliers":[]}
     });
+    if crate::sales::lan::active(c, &s.tenant, &s.branch)? {
+        branch["lanActive"] = json!(true);
+    }
     inventory(c, s, &mut branch, &mut budget)?;
     let requests = approvals(c, s, &mut budget)?;
     documents(c, s, &mut branch, &mut budget)?;

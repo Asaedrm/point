@@ -44,10 +44,10 @@ class _WarrantyPageState extends State<WarrantyPage> {
     if (!mounted || p == null) return;
     final draft = WarrantyDraft(p);
     final key = GlobalKey<FormState>();
-    final ok = await _sheet<bool>(
+    final ok = await showSheetForm<bool>(
       context,
-      (ctx, _) => [
-        Text(p['name'], style: bold(19)),
+      title: p['name'],
+      builder: (ctx, _) => [
         Form(key: key, child: WarrantyFields(draft)),
         Text(
           'Solo cambia la cobertura de nuevas compras.',
@@ -71,18 +71,23 @@ class _WarrantyPageState extends State<WarrantyPage> {
 
   Future<void> request(RecordMap ticket, RecordMap item) async {
     String? selected;
-    final reason = await _sheet<String>(
+    final reason = await showSheetForm<String>(
       context,
-      (ctx, refresh) => [
-        Text('Solicitud de garantía', style: bold(21)),
+      title: 'Solicitud de garantía',
+      builder: (ctx, refresh) => [
         Text("Ticket #${ticket['id']} · ${item['name']}", style: context.note),
         _gap,
         Text('Motivo', style: bold(16)),
+        const SizedBox(height: 6),
         for (final choice in warrantyReasons)
           ListTile(
-            contentPadding: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            selected: selected == choice,
+            selectedTileColor: context.pale,
             onTap: () => refresh(() => selected = choice),
-            title: Text(choice),
+            title: Text(choice, style: selected == choice ? bold(16) : null),
             trailing: selected == choice
                 ? Icon(Icons.check_circle, color: context.accent)
                 : Icon(Icons.circle_outlined, color: context.muted),
@@ -106,10 +111,10 @@ class _WarrantyPageState extends State<WarrantyPage> {
   }
 
   Future<void> resolve(RecordMap claim) async {
-    final decision = await _sheet<bool>(
+    final decision = await showSheetForm<bool>(
       context,
-      (ctx, _) => [
-        Text("Solicitud G${claim['id']}", style: bold(22)),
+      title: "Solicitud G${claim['id']}",
+      builder: (ctx, _) => [
         Text(
           "Ticket #${claim['ticket']} · ${claim['name']}",
           style: context.note,
@@ -127,6 +132,7 @@ class _WarrantyPageState extends State<WarrantyPage> {
         ),
         TextButton(
           onPressed: () => Navigator.pop(ctx, false),
+          style: TextButton.styleFrom(foregroundColor: context.scheme.error),
           child: const Text('Rechazar solicitud'),
         ),
         TextButton(

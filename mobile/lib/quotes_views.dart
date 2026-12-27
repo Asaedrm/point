@@ -2,31 +2,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
+import 'point_sheet.dart';
 import 'quotes.dart';
 import 'quotes_pdf.dart';
 import 'store.dart';
 import 'theme.dart';
 
 const _space = SizedBox(height: 14);
-
-Future<T?> _sheet<T>(BuildContext context, Widget child) =>
-    showModalBottomSheet<T>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            0,
-            20,
-            18 + MediaQuery.viewInsetsOf(ctx).bottom,
-          ),
-          child: child,
-        ),
-      ),
-    );
 
 Widget _pair(String label, String amount, {bool strong = false}) => Builder(
   builder: (context) => Wrap(
@@ -117,85 +99,80 @@ Future<bool> _load(
       : "Cotización C${source['id']}";
   String? error;
   bool accepted = false;
-  return await _sheet<bool>(
+  return await showSheetForm<bool>(
         context,
-        StatefulBuilder(
-          builder: (ctx, refresh) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(heading, style: bold(22)),
-              Text(
-                repeat
-                    ? 'Solo se copian productos sin devolver. La nueva venta empieza sin Wallet.'
-                    : review.template
-                    ? '${review.status}. Se usará como plantilla con precios de hoy.'
-                    : 'Precios y existencias de hoy. El cobro se hace en Vender.',
-                style: context.note,
-              ),
-              if (review.changed) ...[
-                _space,
-                Text(
-                  'Revisa los cambios de precio, promoción o existencias.',
-                  style: context.alertText,
-                ),
-              ],
-              const Divider(height: 24),
-              for (final item in review.original)
-                _item(item, comparing: true, current: byId[item['id']]),
-              const Divider(height: 24),
-              if (review.changed)
-                _pair(
-                  repeat ? 'Total sin devoluciones' : 'Total cotizado',
-                  money(total(review.original)),
-                ),
-              _pair('Total actual', money(total(review.current)), strong: true),
-              _space,
-              if (blocked != null)
-                Text(blocked, style: context.alertText)
-              else ...[
-                if (review.hasActive) ...[
-                  Text(
-                    'Se pausará el ticket actual para que puedas retomarlo después.',
-                    style: context.alertText,
-                  ),
-                  _space,
-                ],
-                if (error != null) Text(error!, style: context.alertText),
-                FilledButton(
-                  onPressed: () {
-                    if (accepted) return;
-                    try {
-                      db.loadCart(
-                        review,
-                        acceptChanges: review.changed,
-                        asTemplate: review.template,
-                        pauseActive: review.hasActive,
-                      );
-                      accepted = true;
-                      save();
-                      Navigator.pop(ctx, true);
-                    } on StateError catch (e) {
-                      refresh(() => error = e.message);
-                    }
-                  },
-                  child: Text(
-                    review.hasActive
-                        ? 'Pausar y cargar'
-                        : review.template
-                        ? 'Confirmar plantilla'
-                        : review.changed
-                        ? 'Aceptar cambios y cargar'
-                        : 'Cargar en Vender',
-                  ),
-                ),
-              ],
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancelar'),
-              ),
-            ],
+        title: heading,
+        builder: (ctx, refresh) => [
+          Text(
+            repeat
+                ? 'Solo se copian productos sin devolver. La nueva venta empieza sin Wallet.'
+                : review.template
+                ? '${review.status}. Se usará como plantilla con precios de hoy.'
+                : 'Precios y existencias de hoy. El cobro se hace en Vender.',
+            style: context.note,
           ),
-        ),
+          if (review.changed) ...[
+            _space,
+            Text(
+              'Revisa los cambios de precio, promoción o existencias.',
+              style: context.alertText,
+            ),
+          ],
+          const Divider(height: 24),
+          for (final item in review.original)
+            _item(item, comparing: true, current: byId[item['id']]),
+          const Divider(height: 24),
+          if (review.changed)
+            _pair(
+              repeat ? 'Total sin devoluciones' : 'Total cotizado',
+              money(total(review.original)),
+            ),
+          _pair('Total actual', money(total(review.current)), strong: true),
+          _space,
+          if (blocked != null)
+            Text(blocked, style: context.alertText)
+          else ...[
+            if (review.hasActive) ...[
+              Text(
+                'Se pausará el ticket actual para que puedas retomarlo después.',
+                style: context.alertText,
+              ),
+              _space,
+            ],
+            if (error != null) Text(error!, style: context.alertText),
+            FilledButton(
+              onPressed: () {
+                if (accepted) return;
+                try {
+                  db.loadCart(
+                    review,
+                    acceptChanges: review.changed,
+                    asTemplate: review.template,
+                    pauseActive: review.hasActive,
+                  );
+                  accepted = true;
+                  save();
+                  Navigator.pop(ctx, true);
+                } on StateError catch (e) {
+                  refresh(() => error = e.message);
+                }
+              },
+              child: Text(
+                review.hasActive
+                    ? 'Pausar y cargar'
+                    : review.template
+                    ? 'Confirmar plantilla'
+                    : review.changed
+                    ? 'Aceptar cambios y cargar'
+                    : 'Cargar en Vender',
+              ),
+            ),
+          ],
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+        ],
       ) ??
       false;
 }
@@ -210,78 +187,73 @@ Future<RecordMap?> createQuote(
   int days = 7;
   bool issued = false;
   String? error;
-  final document = await _sheet<RecordMap>(
+  final document = await showSheetForm<RecordMap>(
     context,
-    StatefulBuilder(
-      builder: (ctx, refresh) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    title: 'Nueva cotización',
+    builder: (ctx, refresh) => [
+      Text(db.shop['name'], style: context.note),
+      const Divider(height: 22),
+      for (final item in items) _item(item),
+      const Divider(height: 22),
+      if (discount > 0) _pair('Ahorro', money(discount)),
+      _pair('Total', money(total(items)), strong: true),
+      _space,
+      Row(
         children: [
-          Text('Nueva cotización', style: bold(22)),
-          Text(db.shop['name'], style: context.note),
-          const Divider(height: 22),
-          for (final item in items) _item(item),
-          const Divider(height: 22),
-          if (discount > 0) _pair('Ahorro', money(discount)),
-          _pair('Total', money(total(items)), strong: true),
-          _space,
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Vigencia', style: bold(15)),
-                    Text(
-                      'Hasta el ${quoteDate(afterDays(days).millisecondsSinceEpoch)}',
-                      style: context.note,
-                    ),
-                  ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Vigencia', style: bold(15)),
+                Text(
+                  'Hasta el ${quoteDate(afterDays(days).millisecondsSinceEpoch)}',
+                  style: context.note,
                 ),
-              ),
-              DropdownButton<int>(
-                value: days,
-                menuMaxHeight: 270,
-                onChanged: (n) => refresh(() => days = n ?? days),
-                items: [
-                  for (int i = 1; i <= 30; i++)
-                    DropdownMenuItem(
-                      value: i,
-                      child: Text(i == 1 ? '1 día' : '$i días'),
-                    ),
-                ],
-              ),
+              ],
+            ),
+          ),
+          DropdownButton<int>(
+            value: days,
+            menuMaxHeight: 270,
+            onChanged: (n) => refresh(() => days = n ?? days),
+            items: [
+              for (int i = 1; i <= 30; i++)
+                DropdownMenuItem(
+                  value: i,
+                  child: Text(i == 1 ? '1 día' : '$i días'),
+                ),
             ],
-          ),
-          _space,
-          Text(
-            'Al guardar se vacía el ticket sin cobrar ni reservar productos. Puedes abrirlo en Más › Cotizaciones.',
-            style: context.note,
-          ),
-          if (db.wallet != null)
-            Text('Se desvinculará la Wallet actual.', style: context.alertText),
-          if (error != null) Text(error!, style: context.alertText),
-          _space,
-          FilledButton(
-            onPressed: () {
-              if (issued) return;
-              try {
-                final result = db.issueQuote(days: days, reviewed: items);
-                issued = true;
-                save();
-                Navigator.pop(ctx, result);
-              } on StateError catch (e) {
-                refresh(() => error = e.message);
-              }
-            },
-            child: const Text('Guardar cotización'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar'),
           ),
         ],
       ),
-    ),
+      _space,
+      Text(
+        'Al guardar se vacía el ticket sin cobrar ni reservar productos. Puedes abrirlo en Más › Cotizaciones.',
+        style: context.note,
+      ),
+      if (db.wallet != null)
+        Text('Se desvinculará la Wallet actual.', style: context.alertText),
+      if (error != null) Text(error!, style: context.alertText),
+      _space,
+      FilledButton(
+        onPressed: () {
+          if (issued) return;
+          try {
+            final result = db.issueQuote(days: days, reviewed: items);
+            issued = true;
+            save();
+            Navigator.pop(ctx, result);
+          } on StateError catch (e) {
+            refresh(() => error = e.message);
+          }
+        },
+        child: const Text('Guardar cotización'),
+      ),
+      TextButton(
+        onPressed: () => Navigator.pop(ctx),
+        child: const Text('Cancelar'),
+      ),
+    ],
   );
   if (!context.mounted || document == null) return null;
   await _detail(context, db, document, save);
@@ -331,71 +303,64 @@ Future<bool> _detail(
     }
   }
 
-  return await _sheet<bool>(
+  return await showSheetForm<bool>(
         context,
-        StatefulBuilder(
-          builder: (ctx, refresh) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Cotización $id', style: bold(22)),
-              Text(
-                '$status · ${doc['shop']}',
-                style: bold(
-                  15,
-                  status == 'Vencida' ? context.warning : context.accent,
-                ),
-              ),
-              Text("Emitida el ${date(doc['at'])}", style: context.note),
-              Text(
-                "Válida hasta el ${quoteDate(doc['until'])}",
-                style: context.note,
-              ),
-              if (doc['loaded'] != null)
-                Text(
-                  "Última carga · ${date(doc['loaded'])}",
-                  style: context.note,
-                ),
-              _space,
-              _pair('Total cotizado', money(doc['total']), strong: true),
-              if (discount > 0) _pair('Ahorro incluido', money(discount)),
-              _space,
-              FilledButton.icon(
-                onPressed: busy ? null : () => export(ctx, refresh, true),
-                icon: const Icon(Icons.ios_share),
-                label: const Text('Compartir PDF'),
-              ),
-              OutlinedButton.icon(
-                onPressed: busy ? null : () => export(ctx, refresh, false),
-                icon: const Icon(Icons.print_outlined),
-                label: const Text('Imprimir'),
-              ),
-              if (busy) const LinearProgressIndicator(),
-              if (error != null) Text(error!, style: context.alertText),
-              TextButton.icon(
-                onPressed: busy
-                    ? null
-                    : () async {
-                        final loaded = await _load(ctx, db, doc, save);
-                        if (ctx.mounted && loaded) Navigator.pop(ctx, true);
-                      },
-                icon: const Icon(Icons.shopping_cart_outlined),
-                label: Text(
-                  status == 'Vigente' ? 'Pasar a venta' : 'Usar como plantilla',
-                ),
-              ),
-              Text(
-                'Sin reserva de inventario. Al cargar se revisarán precios, promociones y existencias.',
-                style: context.note,
-              ),
-              const Divider(height: 26),
-              for (final item in rows(doc['lines'])) _item(item),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cerrar'),
-              ),
-            ],
+        title: 'Cotización $id',
+        builder: (ctx, refresh) => [
+          Text(
+            '$status · ${doc['shop']}',
+            style: bold(
+              15,
+              status == 'Vencida' ? context.warning : context.accent,
+            ),
           ),
-        ),
+          Text("Emitida el ${date(doc['at'])}", style: context.note),
+          Text(
+            "Válida hasta el ${quoteDate(doc['until'])}",
+            style: context.note,
+          ),
+          if (doc['loaded'] != null)
+            Text("Última carga · ${date(doc['loaded'])}", style: context.note),
+          _space,
+          _pair('Total cotizado', money(doc['total']), strong: true),
+          if (discount > 0) _pair('Ahorro incluido', money(discount)),
+          _space,
+          FilledButton.icon(
+            onPressed: busy ? null : () => export(ctx, refresh, true),
+            icon: const Icon(Icons.ios_share),
+            label: const Text('Compartir PDF'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: busy ? null : () => export(ctx, refresh, false),
+            icon: const Icon(Icons.print_outlined),
+            label: const Text('Imprimir'),
+          ),
+          if (busy) const LinearProgressIndicator(),
+          if (error != null) Text(error!, style: context.alertText),
+          TextButton.icon(
+            onPressed: busy
+                ? null
+                : () async {
+                    final loaded = await _load(ctx, db, doc, save);
+                    if (ctx.mounted && loaded) Navigator.pop(ctx, true);
+                  },
+            icon: const Icon(Icons.shopping_cart_outlined),
+            label: Text(
+              status == 'Vigente' ? 'Pasar a venta' : 'Usar como plantilla',
+            ),
+          ),
+          Text(
+            'Sin reserva de inventario. Al cargar se revisarán precios, promociones y existencias.',
+            style: context.note,
+          ),
+          const Divider(height: 26),
+          for (final item in rows(doc['lines'])) _item(item),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cerrar'),
+          ),
+        ],
       ) ??
       false;
 }

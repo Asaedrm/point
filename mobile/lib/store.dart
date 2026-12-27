@@ -145,6 +145,16 @@ String phoneKey(String raw) {
   return '';
 }
 
+RecordMap? lookupProduct(Iterable<RecordMap> products, String code) {
+  final other = RegExp(r'^0[0-9]{12}$').hasMatch(code)
+      ? code.substring(1)
+      : RegExp(r'^[0-9]{12}$').hasMatch(code)
+      ? '0$code'
+      : null;
+  return products.where((p) => p['code'] == code).firstOrNull ??
+      products.where((p) => p['code'] == other).firstOrNull;
+}
+
 class Store {
   final SharedPreferences prefs;
   final List<RecordMap> catalog;
@@ -410,15 +420,7 @@ class Store {
         ..sort((a, b) => available(a).compareTo(available(b)));
   List<RecordMap> get history => [...rows(shop['sales']), ...demo[branch]];
   bool returned(RecordMap s) => shop['returns'].contains(s['id']);
-  RecordMap? lookup(String code) {
-    final other = RegExp(r'^0[0-9]{12}$').hasMatch(code)
-        ? code.substring(1)
-        : RegExp(r'^[0-9]{12}$').hasMatch(code)
-        ? '0$code'
-        : null;
-    return products.where((p) => p['code'] == code).firstOrNull ??
-        products.where((p) => p['code'] == other).firstOrNull;
-  }
+  RecordMap? lookup(String code) => lookupProduct(products, code);
 
   RecordMap find(int id) => products.firstWhere(
     (p) => p['id'] == id,
@@ -648,6 +650,9 @@ class Store {
     RecordMap? reservation,
   }) {
     pos?.requireActive();
+    if (shop['lanActive'] == true) {
+      throw StateError('Vincula la caja local para registrar esta venta.');
+    }
     final amount = total(items);
     if (!open ||
         items.isEmpty ||

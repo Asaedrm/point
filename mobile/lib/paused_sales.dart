@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'point_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -101,31 +102,15 @@ class _PausedSalesState extends State<PausedSales> {
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: ListView.separated(
+  Widget build(BuildContext context) => PointSheet.custom(
+    title: 'Ventas en pausa',
+    body: ListView.separated(
       shrinkWrap: true,
-      padding: const EdgeInsets.fromLTRB(20, 12, 12, 24),
-      itemCount: db.paused.length + 1,
-      separatorBuilder: (_, _) => const Divider(),
+      padding: const EdgeInsets.fromLTRB(20, 4, 16, 16),
+      itemCount: db.paused.length,
+      separatorBuilder: (_, _) => const Divider(height: 24),
       itemBuilder: (_, i) {
-        if (i == 0) {
-          return Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Ventas en pausa',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              IconButton(
-                tooltip: 'Cerrar',
-                icon: const Icon(Icons.close),
-                onPressed: () => Navigator.pop(context),
-              ),
-            ],
-          );
-        }
-        final draft = db.paused[i - 1];
+        final draft = db.paused[i];
         final when = DateFormat('dd/MM · HH:mm')
             .format(DateTime.fromMillisecondsSinceEpoch(draft['at']));
         final items = db.refreshedLines(draft);
@@ -139,9 +124,15 @@ class _PausedSalesState extends State<PausedSales> {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    "P${draft['id']} · ${draft['box']} · $when",
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "P${draft['id']} · ${draft['box']}",
+                        style: bold(16),
+                      ),
+                      Text(when, style: context.small),
+                    ],
                   ),
                 ),
                 IconButton(
@@ -151,27 +142,25 @@ class _PausedSalesState extends State<PausedSales> {
                 ),
               ],
             ),
+            const SizedBox(height: 6),
             Text(details, maxLines: 2, overflow: TextOverflow.ellipsis),
-            if (draft['wallet'] != null) const Text('Wallet vinculada'),
+            if (draft['wallet'] != null)
+              Text('Wallet vinculada', style: bold(14, context.accent)),
             if (changed)
               Text(
                 items.isEmpty
                     ? 'Sin existencias'
                     : 'Revisa los nuevos precios o cantidades.',
-                style: TextStyle(color: context.warning),
+                style: context.alertText,
               ),
-            Row(
+            const SizedBox(height: 8),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
               children: [
-                Expanded(
-                  child: Text(
-                    money(draft['total']),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 18,
-                    ),
-                  ),
-                ),
-                TextButton.icon(
+                Text(money(draft['total']), style: bold(19)),
+                FilledButton.tonalIcon(
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: Text(
                     changed && items.isNotEmpty ? 'Revisar' : 'Retomar',

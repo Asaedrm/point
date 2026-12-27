@@ -15,7 +15,10 @@ if (
 
 process.umask(0o077);
 process.env.POINT_RELEASE = '1';
-const { api, env } = await startApi({ database: process.env.POINT_API_DB });
+const { api, env } = await startApi({
+  database: process.env.POINT_API_DB,
+  trialAdmin: 'point-staging/3b6f823a8cd241e49840321ba432c69f',
+});
 const port = Number(env.POINT_API_PORT);
 const bridge = rustBridge(port, env.POINT_API_TOKEN, true);
 const live = liveBridge(port, env.POINT_API_TOKEN, true);

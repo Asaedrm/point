@@ -1,6 +1,6 @@
 services:
   point-api:
-    image: point-staging:11ab92399931
+    image: point-staging:defb2082be49
     pull_policy: never
     restart: unless-stopped
     init: true

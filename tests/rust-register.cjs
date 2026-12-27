@@ -106,8 +106,14 @@ const assert = require('node:assert/strict');
       lost = true;
       await route.abort();
     });
+    // The previous offline label is still present while queued products and
+    // adjustments upload. Wait for the sale to fail before checking its state.
+    const aborted = p.waitForEvent('requestfailed', (request) =>
+      request.method() === 'POST' && request.url().endsWith('/api/pos/sales'),
+    );
     await p.context().setOffline(false);
     await button('Actualizar');
+    await aborted;
     await p.waitForFunction(() =>
       document.querySelector('[data-pos-sync]').innerText.includes('Sin conexión'),
     );

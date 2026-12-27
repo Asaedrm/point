@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:point/business.dart';
 import 'package:point/growth.dart';
 import 'package:point/invoice.dart';
+import 'package:point/inventory.dart';
 import 'package:point/quotes.dart';
 import 'package:point/stocktake.dart';
 import 'package:point/store.dart';
@@ -26,7 +27,8 @@ void main() {
     };
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    final api = PosApi('http://127.0.0.1:4303');
+    const port = int.fromEnvironment('POINT_POS_TEST_PORT', defaultValue: 4303);
+    final api = PosApi('http://127.0.0.1:$port');
     final session = await api.login({
       ...data,
       'name': 'Encargada',
@@ -124,6 +126,67 @@ void main() {
     await pos.refresh();
     expect(pos.error, isNull);
     expect(db.history, hasLength(3));
+    final totals = await InventoryReport.load(db, 30);
+    expect(totals.partial, isFalse);
+    expect(totals.advanced, isFalse);
+    final id = db.products.single['id'];
+    expect(totals.units(id), 3);
+    final membership = await selected.request('subscription');
+    if (membership['sandbox'] == true) {
+      final preview = await selected.request('subscription/quote', {
+        'plan': 'Pro',
+        'code': '',
+      });
+      final activation = {
+        'plan': 'Pro',
+        'code': '',
+        'due': preview['due'],
+        'months': preview['months'],
+        'requestId': subscriptionRequestId(),
+      };
+      final activated = await selected.request(
+        'subscription/activate',
+        activation,
+      );
+      expect(activated['plan'], 'Pro');
+      expect(
+        await selected.request('subscription/activate', activation),
+        activated,
+      );
+      final report = await InventoryReport.load(db, 90);
+      expect(report.days, 90);
+      expect(report.advanced, isTrue);
+      expect(report.breakdown({id}).products[id], 3);
+      // Act as a separate desktop for the duration of this isolated test.
+      // Flutter observes reservations through its ordinary snapshot cursor.
+      final plus = await selected.request('subscription/quote', {
+        'plan': 'Plus',
+        'code': '',
+      });
+      await selected.request('subscription/activate', {
+        'plan': 'Plus',
+        'code': '',
+        'due': plus['due'],
+        'months': plus['months'],
+        'requestId': subscriptionRequestId(),
+      });
+      final shift = {
+        'session': newOrderId(),
+        'secret': newOrderId(),
+        'box': db.till,
+      };
+      final opened = await selected.request('lan/open', shift);
+      expect(opened['session'], shift['session']);
+      await pos.refresh();
+      expect(db.shop['lanActive'], isTrue);
+      expect(() => db.sell('Efectivo', 10000), throwsStateError);
+      await selected.request('lan/close', {...shift, 'count': 0});
+      await pos.refresh();
+      expect(db.shop['lanActive'], isFalse);
+      final cancelled = await selected.request('subscription/cancel', {});
+      expect(cancelled['plan'], 'Esencial');
+      expect((await InventoryReport.load(db, 90)).days, 30);
+    }
     expect(db.pickups.single['status'], 'Entregado');
     final south = await PosSync.open(
       prefs,

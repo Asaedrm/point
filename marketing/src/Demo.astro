@@ -1,0 +1,141 @@
+---
+import Printer from './Printer.astro';
+import { businesses, initialTotal } from './sale';
+---
+<section id="demo" aria-labelledby="demo-title">
+  <div class="wrap demo">
+    <div class="intro">
+      <Printer/>
+      <h2 id="demo-title">Prueba una venta</h2>
+      <p>Ajusta el pedido y simula el cobro. Devuelve una pieza para ver cómo cambian la caja y el inventario.</p>
+      <small>Precios en MXN. Sin cobros reales.</small>
+    </div>
+    <div class="register">
+      <fieldset id="businesses" disabled>
+        <legend>Tipo de negocio</legend>
+        {businesses.map(({ id, label }, i) =>
+          <>
+            <input type="radio" name="business" id={id} value={id} checked={i === 0} />
+            <label for={id}>{label}</label>
+          </>
+        )}
+      </fieldset>
+      <h3 id="order" tabindex="-1">Pedido de mostrador</h3>
+      <div id="items">
+        {businesses[0].products.map(({ name, price, initial }) =>
+          <div class="row">
+            <span><span class="item-name">{name}</span><small>${price} por pieza</small></span>
+            <div class="stepper">
+              <button type="button" aria-label={'Quitar una unidad de ' + name} disabled>−</button>
+              <output aria-label={'Cantidad de ' + name}>{initial}</output>
+              <button type="button" aria-label={'Añadir una unidad de ' + name} disabled>+</button>
+            </div>
+            <strong>${price * initial}</strong>
+          </div>
+        )}
+      </div>
+      <div id="result" role="status" hidden></div>
+      <div id="returns" hidden>
+        <p>Devuelve una pieza al precio original.</p>
+        {businesses[0].products.map(({ one, price }) =>
+          <button type="button">Devolver {one} · ${price}</button>
+        )}
+      </div>
+      <div class="total" aria-live="polite"><span>Total</span><b>${initialTotal}</b></div>
+      <div id="next-step" hidden>
+        <a href="#planes" class="cta">Ver planes</a>
+        <a href="#accesos">Usar Caja web</a>
+        <small>Caja web requiere una cuenta de prueba.</small>
+      </div>
+      <button type="button" id="charge" class="cta" disabled>Simular cobro en efectivo</button>
+      <noscript>Para ajustar el pedido y simular el cobro, activa JavaScript.</noscript>
+    </div>
+  </div>
+</section>
+<script>
+  import { mountDemo } from './sale';
+  mountDemo();
+</script>
+<style>
+  @media (max-width: 800px) {
+    .demo { padding-block: 40px; gap: 24px; }
+    .intro :global(.printer) { display: none; }
+    .intro p { max-width: none; margin-block: 12px; font-size: 17px; }
+    .row { padding-block: 14px; }
+    .total { margin-block: 18px; }
+  }
+  #businesses {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    padding: 4px;
+    margin: 0 0 24px;
+    border: 0;
+    background: #ecf2ff;
+    border-radius: 12px;
+    min-width: 0;
+  }
+  #businesses legend,
+  #businesses input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  #businesses label {
+    display: grid;
+    place-items: center;
+    border: 2px solid transparent;
+    min-height: 44px;
+    color: var(--muted);
+    border-radius: 9px;
+    font-weight: 650;
+  }
+  #businesses:enabled label {
+    cursor: pointer;
+  }
+  #businesses:enabled label:hover {
+    color: var(--blue);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  #businesses input:checked + label {
+    background: white;
+    color: var(--blue);
+    border-color: var(--blue);
+  }
+  #businesses input:focus-visible + label {
+    outline: 3px solid #d26700;
+    outline-offset: 2px;
+  }
+  #next-step:not([hidden]) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    gap: 14px 8px;
+    text-align: center;
+    color: var(--blue);
+  }
+  #next-step > a {
+    display: grid;
+    place-items: center;
+    min-height: 48px;
+    padding-inline: 4px;
+  }
+  #next-step small {
+    color: var(--muted);
+    grid-column: 1 / -1;
+  }
+  #next-step:not([hidden]) + #charge {
+    background: none;
+    color: var(--blue);
+    box-shadow: none;
+    min-height: 44px;
+    font-size: 16px;
+    margin-top: 8px;
+  }
+  #next-step:not([hidden]) + #charge:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+</style>

@@ -25,6 +25,11 @@ class PosApi extends WalletApi {
   final String? _session;
   final String? branch;
   final int? expires;
+  // Keep the device credential only until the native vault accepts it.
+  String? _pendingDevice;
+  Digest? _deviceDigest;
+  int? _deviceExpires;
+
   PosApi(String base, {this._session, this.branch, this.expires})
     : origin = Uri.parse(base) {
     if (origin.host.isEmpty ||
@@ -44,18 +49,46 @@ class PosApi extends WalletApi {
   }
 
   PosApi select(String id) =>
-      PosApi(origin.origin, session: _session, branch: id, expires: expires);
+      PosApi(origin.origin, session: _session, branch: id, expires: expires)
+        .._deviceDigest = _deviceDigest
+        .._deviceExpires = _deviceExpires;
 
-  Future<PosApi> login(RecordMap data, {bool register = false}) async {
-    final reply = await request(register ? 'register' : 'login', data);
+  PosApi withSession(String session, int? expires) =>
+      PosApi(origin.origin, session: session, expires: expires);
+
+  Future<PosApi> login(
+    RecordMap data, {
+    bool register = false,
+    bool remember = false,
+  }) async {
+    final enroll = remember && !register && data.containsKey('password');
+    final reply = enroll
+        ? await _send('login', data, remember: true)
+        : await request(register ? 'register' : 'login', data);
     final session = reply['session'];
     if (session is! String || session.isEmpty) throw const PosFailure(401);
-    return PosApi(origin.origin, session: session, expires: reply['expires']);
+    final api = withSession(session, reply['expires']);
+    if (enroll && reply['deviceToken'] != null) {
+      api._pendingDevice = reply['deviceToken'];
+      api._deviceExpires = reply['deviceExpires'];
+    }
+    return api;
   }
 
   bool get expired =>
       expires != null && DateTime.now().millisecondsSinceEpoch >= expires!;
-  Future<RecordMap> request(String path, [RecordMap? data]) async {
+  bool get canRenew =>
+      _deviceDigest != null &&
+      _deviceExpires != null &&
+      DateTime.now().millisecondsSinceEpoch < _deviceExpires!;
+
+  Future<RecordMap> request(String path, [RecordMap? data]) => _send(path, data);
+
+  Future<RecordMap> _send(
+    String path,
+    RecordMap? data, {
+    bool remember = false,
+  }) async {
     if (path != 'logout' && expired) throw const PosFailure(401);
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     Future<RecordMap> send() async {
@@ -66,6 +99,7 @@ class PosApi extends WalletApi {
       final req = await client.openUrl(data == null ? 'GET' : 'POST', url);
       req.followRedirects = false;
       req.headers.set('X-Point-Client', 'flutter');
+      if (remember) req.headers.set('X-Point-Remember', '1');
       if (_session != null) req.headers.set('X-Point-Session', _session);
       if (branch != null) req.headers.set('X-Point-Branch', branch!);
       if (data != null) {
@@ -97,9 +131,7 @@ class PosApi extends WalletApi {
   Future<RecordMap?> post(String path, RecordMap body) async {
     if (path == 'info') {
       return {
-        'url': isStaging
-            ? 'https://wallet.cobrario.com/'
-            : '${origin.origin}/',
+        'url': isStaging ? 'https://wallet.cobrario.com/' : '${origin.origin}/',
       };
     }
     if (path == 'resolve') {
@@ -124,6 +156,12 @@ class PosApi extends WalletApi {
 }
 
 String newOrderId() => _randomId();
+String subscriptionRequestId() {
+  final hex = newOrderId();
+  final variant = ((int.parse(hex[16], radix: 16) & 3) | 8).toRadixString(16);
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-4${hex.substring(13, 16)}-$variant${hex.substring(17, 20)}-${hex.substring(20)}';
+}
+
 String posDate(DateTime date) => DateFormat('yyyy-MM-dd').format(date);
 List<RecordMap> posLines(List<RecordMap> items, {bool price = true}) => [
   for (final l in items)
@@ -370,7 +408,9 @@ class PosSync extends ChangeNotifier {
       }
       final cursor = _state['cursor'];
       final data = await api.request(
-        _state['dirty'] == true || cursor == null
+        _state['dirty'] == true ||
+                cursor == null ||
+                store.shop['lanActive'] == true
             ? 'snapshot'
             : 'snapshot?after=$cursor',
       );

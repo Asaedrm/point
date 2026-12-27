@@ -159,8 +159,13 @@ for (const [kind, Origin] of [
   const browser = kind !== 'mobile';
   const binding = newBinding();
   const web = { Origin, 'X-Point-Binding': binding };
-  const res = await check('/api/pos/login', 200, browser ? web : mobile, creds);
-  const { session, scope } = await res.json();
+  const res = await check(
+    '/api/pos/login',
+    200,
+    browser ? web : { ...mobile, 'X-Point-Remember': '1' },
+    creds,
+  );
+  const { session, scope, deviceToken, deviceExpires, expires } = await res.json();
   const cookie = res.headers.get('set-cookie') ?? '';
   const auth: HeadersMap = browser
     ? { ...web, Cookie: cookie.split(';')[0] }
@@ -168,27 +173,74 @@ for (const [kind, Origin] of [
   const name = 'point_pos_' + binding;
   try {
     if (browser) {
-      assert.ok(!session);
+      assert.ok(!session && !deviceToken && !deviceExpires);
       checkCookie(res, name, '/api/pos/');
       await check('/api/pos/me', 401, { ...auth, 'X-Point-Binding': newBinding() });
       await live(auth, { kind, binding });
     } else assert.ok(!cookie && /^[a-f0-9]{64}$/.test(session));
     assert.equal(scope.tenant, tenant);
     assert.equal((await (await check('/api/pos/me', 200, auth)).json()).card, 'disabled');
+    const membership = await (await check('/api/pos/subscription', 200, auth)).json();
+    assert.ok(membership.sandbox && membership.couponAdmin);
+    assert.deepEqual(
+      membership.plans.map((p: { price: number }) => p.price),
+      [0, 7900, 14900],
+    );
     if (kind === 'admin') {
+      assert.ok(Array.isArray((await (await check('/api/pos/coupons', 200, auth)).json()).coupons));
+      await check('/api/pos/subscription/activate', 403, auth, {});
       const overview = await (await check('/api/pos/overview', 200, auth)).json();
       assert.ok(overview.branches.some((branch: { id: string }) => branch.id === scope.branch));
       await check('/api/pos/snapshot', 403, auth);
     } else {
+      await check('/api/pos/coupons', 403, auth);
+      const report = await (
+        await check('/api/pos/inventory-insights?days=30&offsetMinutes=-360', 200, auth)
+      ).json();
+      assert.equal(report.plan, membership.plan);
+      assert.ok(Array.isArray(report.rows));
+      const quote = await (
+        await check('/api/pos/subscription/quote', 200, auth, { plan: 'Pro', code: '' })
+      ).json();
+      assert.equal(quote.due, 7900);
       const snapshot = await (await check('/api/pos/snapshot', 200, auth)).json();
       assert.ok(snapshot.branch.remoteId === scope.branch);
+      // No valid till can have this randomly generated name in the snapshot.
+      // Check the membership gate without opening a shift in the shared shop.
+      if (kind === 'mobile' && !snapshot.branch.lanActive && membership.plan !== 'Plus') {
+        const box = 'check-' + newBinding();
+        assert.ok(!snapshot.branch.boxes.some((b: { name: string }) => b.name === box));
+        await check('/api/pos/lan/open', 403, auth, {
+          box,
+          session: newBinding(),
+          secret: newBinding(),
+        });
+        console.log('OK · Caja local restringida a Plus');
+      }
       if (kind === 'pos' && Origin === pointOrigin) await wallet(auth);
+      if (kind === 'mobile') {
+        assert.ok(/^[a-f0-9]{64}$/.test(deviceToken) && deviceToken !== session);
+        // Enrollment and session creation each read the server clock.
+        assert.ok(Math.abs(deviceExpires - expires - (30 * 24 - 12) * 3600000) < 5000);
+        const renewed = await (
+          await check('/api/pos/device-session', 200, mobile, { deviceToken })
+        ).json();
+        assert.ok(/^[a-f0-9]{64}$/.test(renewed.session) && renewed.session !== session);
+        auth['X-Point-Session'] = renewed.session;
+        await check('/api/pos/me', 401, { ...mobile, 'X-Point-Session': session });
+        const profile = await (await check('/api/pos/me', 200, auth)).json();
+        assert.ok(profile.scope.tenant === tenant && profile.scope.user === scope.user);
+      }
     }
   } finally {
     const out = await check('/api/pos/logout', 200, auth, {});
     if (browser) checkCookie(out, name, '/api/pos/', true);
   }
   await check('/api/pos/me', 401, auth);
+  if (kind === 'mobile') {
+    await check('/api/pos/device-session', 401, mobile, { deviceToken });
+    console.log('OK · Acceso de 30 días, renovación de sesión y revocación del dispositivo');
+  }
   const label = kind === 'admin' ? 'Admin y panel' : browser ? 'Caja ' + Origin : 'API móvil';
   console.log('OK · ' + label + (browser ? ', cookie y WSS' : '') + ' · acceso, sucursal y revocación');
 }

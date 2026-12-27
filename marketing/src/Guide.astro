@@ -1,0 +1,54 @@
+---
+import { groups, places, tiers } from './features';
+const platforms = [...new Set(Object.values(places).flat())];
+---
+<section id="funciones" class="wrap">
+  <h2>Explora las funciones</h2>
+  <p>Elige una tarea para ver dónde se hace y qué plan necesitas. Tu rol en el negocio determina qué puedes consultar o modificar.</p>
+  <div class="directory">
+    <form id="filters" role="search" aria-label="Buscar funciones" hidden>
+      <label>¿Qué quieres hacer?
+        <input id="find" type="search" placeholder="Devolver, escanear, imprimir…" autocomplete="off" />
+      </label>
+      <label>Sección
+        <select id="area">
+          <option value="">Todas las secciones</option>
+          {groups.map(({name}, i) => <option value={i}>{name}</option>)}
+        </select>
+      </label>
+      <label>Aplicación
+        <select id="app">
+          <option value="">Todas las aplicaciones</option>
+          {platforms.map((place) => <option>{place}</option>)}
+        </select>
+      </label>
+      <label>Incluido en
+        <select id="tier">
+          <option value="">Todos los planes y límites</option>
+          <option value="0">Esencial</option>
+          <option value="1">Pro</option>
+          <option value="2">Plus</option>
+        </select>
+      </label>
+      <div><output id="match-count" aria-live="polite"></output><button type="reset">Limpiar filtros</button></div>
+    </form>
+    <div id="topics">
+      {groups.map(({name, items}, i) =>
+        <details data-group={i}>
+          <summary>{name}<small>{items.length}</small></summary>
+          <ul>
+            {items.map(({title,copy,platforms,tier,keywords,picture,status,included}) =>
+              <li data-tier={included ? tier : -1}
+                  data-apps={platforms.join('|')} data-keywords={keywords}>
+                <h3>{title}</h3>
+                <small>{platforms.join(' · ')}<b>{status ?? tiers[tier]}{status && tier > 0 && ' · ' + tiers[tier]}</b></small>
+                <p>{copy}</p>
+                {picture && <a href={'/capturas/' + picture + '.webp'} aria-label={'Ver captura de ' + title}>Ver captura</a>}
+              </li>)}
+          </ul>
+        </details>)}
+      <p id="empty" hidden>Sin coincidencias. Prueba otra palabra o elimina un filtro.</p>
+    </div>
+  </div>
+</section>
+<script src="./guide.ts"></script>

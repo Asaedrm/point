@@ -1,0 +1,37 @@
+---
+import cola from '../../mobile/assets/products/1.png?url';
+import chips from '../../mobile/assets/products/3.png?url';
+const steps = [
+  ['venta', 'Escanear', 'Código de prueba y ticket de dos refrescos y unas papas por $58.'],
+  ['catalogo', 'Catálogo', 'El catálogo muestra precios y existencias. Puedes buscar el producto por nombre o código.'],
+  ['cobro', 'Cobrar', 'Cobro en efectivo de $58 con cálculo de cambio. Los demás métodos son de demostración.'],
+  ['ticket', 'Ticket', 'La venta de $58 queda registrada y el ticket está disponible para compartir.'],
+];
+---
+<fieldset class="tour phone">
+  <legend>Una venta de ejemplo en la app móvil</legend>
+  {steps.map(([key, label, alt], i) =>
+    <>
+      <input id={key} type="radio" name="celular" checked={i === 0} />
+      <label for={key}>{label}</label>
+      <figure>
+        <a href={'/capturas/' + key + '.webp'} aria-label={'Ampliar la captura de ' + label + '. ' + alt}>
+          <img src={'/capturas/' + key + '.webp'} width="780" height="1688" alt={alt}
+            loading="lazy" />
+        </a>
+      </figure>
+    </>)}
+  <small>Venta de prueba con cámara simulada.</small>
+  <div class="display" aria-hidden="true">
+    <img class="cola" src={cola} width="200" height="240" loading="lazy" alt="" />
+    <img class="chips" src={chips} width="200" height="240" loading="lazy" alt="" />
+    <svg viewBox="0 0 120 120" fill="#ffcd51" stroke="#122958" stroke-width="3">
+      <path d={Array.from({length:36},(_,i)=>{
+        const a=i*Math.PI/18,r=i%2?50:58;
+        return (i?'L':'M')+(60+Math.cos(a)*r)+' '+(60+Math.sin(a)*r)
+      }).join('')+'Z'} stroke-linejoin="round"/>
+      <circle cx="60" cy="60" r="41" fill="none" stroke-width="1.7"/>
+      <path d="M41 60l13 13 25-28" fill="none" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>
+  </div>
+</fieldset>

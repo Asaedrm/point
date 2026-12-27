@@ -19,8 +19,11 @@ const QTY: i64 = 999_999;
 const PRICE: i64 = 99_999_999_999;
 const METHODS: [&str; 4] = ["Efectivo", "Tarjeta", "Transferencia", "NFC"];
 
+#[path = "lan.rs"]
+pub mod lan;
+
 pub fn routes() -> Router<Database> {
-    let mut app = Router::new();
+    let mut app = lan::routes();
     let writes: &[(&'static str, Action)] = &[
         ("/products", product_write),
         ("/stock", stock),
@@ -108,6 +111,9 @@ fn execute(c: &Connection, s: &Scope, action: &str, op: Action, v: &Value) -> Re
     )?.query_row(params![s.tenant,s.branch,s.user,key],|r| Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,String>(1)?))).optional()? {
         if original!=digest {return Err(Error::Conflict)}
         return Ok(serde_json::from_str(&reply)?)
+    }
+    if action != "/lan/sale" {
+        lan::guard(c, &s.tenant, &s.branch)?;
     }
     let result = op(c, s, v)?;
     let id = result["id"]
@@ -370,6 +376,7 @@ fn stock(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
 fn transfer(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     s.require_owner()?;
     let target = text(&v["destination"], 100)?;
+    lan::guard(c, &s.tenant, target)?;
     let p = id(&v["id"])?;
     let qty = quantity(&v["qty"])?;
     active(c, s, p)?;
@@ -626,8 +633,16 @@ pub fn reserve(c: &Connection, s: &Scope, input: &Value, due: &str) -> Result<Va
 }
 // Select sellable lots first by expiry, then use unlabelled inventory.
 fn cart(c: &Connection, s: &Scope, input: &Value, take: Option<(&str, &str)>) -> Result<Value> {
-    let today = day(c)?;
-    let date = take.map(|x| x.0).unwrap_or(&today);
+    cart_on(c, s, input, take, &day(c)?)
+}
+fn cart_on(
+    c: &Connection,
+    s: &Scope,
+    input: &Value,
+    take: Option<(&str, &str)>,
+    today: &str,
+) -> Result<Value> {
+    let date = take.map(|x| x.0).unwrap_or(today);
     let mut result = Vec::new();
     let mut promos = c.prepare_cached(
         "SELECT name,percent FROM pos_promotions WHERE tenant=?1 AND branch=?2 AND product=?3
@@ -830,7 +845,8 @@ fn save_sale(
     token: Option<&str>,
     offline_ref: Option<&Value>,
 ) -> Result<Value> {
-    let at = now_ms();
+    // Only internal callers construct sale. LAN supplies a validated timestamp.
+    let at = sale["at"].as_i64().unwrap_or_else(now_ms);
     // A receipt printed offline must still resolve after the server assigns the
     // numeric folio. A reference never authorizes a refund on its own.
     let reference = match offline_ref {

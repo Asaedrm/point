@@ -130,10 +130,10 @@ class _ReconcileState extends State<_Reconcile> {
   }
 
   void seeReview(RecordMap review) {
-    _sheet<void>(
+    showSheetForm<void>(
       context,
-      (ctx) => [
-        Text('Revisión guardada', style: bold(21)),
+      title: 'Revisión guardada',
+      builder: (ctx, _) => [
         Text(
           "${review['box'] == null ? tillName(null) : widget.db.tillAt(review['box'])} · ${date(review['at'])}",
           style: context.note,

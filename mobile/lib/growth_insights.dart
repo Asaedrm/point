@@ -32,15 +32,16 @@ class _ForecastState extends State<_ForecastPage> {
   Future<void> edit(Forecast f) async {
     final key = GlobalKey<FormState>();
     int qty = amount(f);
-    final changed = await _sheet<int>(
+    final changed = await showSheetForm<int>(
       context,
-      (ctx) => [
-        Text(f.product['name'], style: bold(20)),
+      title: f.product['name'],
+      builder: (ctx, _) => [
         _item('Ventas netas en 14 días', '${f.sold} uds.'),
         _item('Demanda a $days días', '${f.demand} uds.'),
         _item('Disponibles', '${f.stock} uds.'),
         _item('En camino', '${f.pending} uds.'),
-        _item('Compra sugerida', '${f.suggested} uds.'),
+        const Divider(height: 22),
+        _item('Compra sugerida', '${f.suggested} uds.', strong: true),
         _gap,
         Form(
           key: key,
@@ -80,11 +81,10 @@ class _ForecastState extends State<_ForecastPage> {
       if (!mounted || added == null) return;
       supplier = added;
     }
-    final confirmed = await _sheet<bool>(
+    final confirmed = await showSheetForm<bool>(
       context,
-      (ctx) => [
-        Text('Revisar compra', style: bold(21)),
-        _gap,
+      title: 'Revisar compra',
+      builder: (ctx, _) => [
         DropdownButtonFormField<String>(
           initialValue: supplier,
           isExpanded: true,
@@ -102,7 +102,7 @@ class _ForecastState extends State<_ForecastPage> {
         for (final l in items)
           _item("${l['qty']} × ${l['name']}", money(l['total'])),
         const Divider(height: 24),
-        _item('Total estimado', money(total(items))),
+        _item('Total estimado', money(total(items)), strong: true),
         _gap,
         Text(
           'Se guardará como pedido pendiente en Compras. El stock cambia al recibirlo.',

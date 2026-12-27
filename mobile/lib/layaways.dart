@@ -7,47 +7,54 @@ Future<RecordMap?> startLayaway(BuildContext context, Store db, int prefill) {
       ? (prefill / 100).toStringAsFixed(2)
       : '';
   String? error;
-  return _sheet<RecordMap>(context, (ctx, refresh) {
-    final deposit = _cents(input);
-    return [
-      Text('Apartar productos', style: bold(22)),
-      Text(
-        'Reserva el stock y conserva el precio de hoy. El folio sirve para abonar y recoger la compra.',
-        style: context.note,
-      ),
-      _gap,
-      _pair('Total', money(amount)),
-      _gap,
-      _number(
-        'Anticipo en efectivo',
-        input,
-        (v) => refresh(() => input = v),
-        currency: true,
-      ),
-      _datePicker(ctx, 'Entrega', due, (v) => refresh(() => due = v)),
-      _pair('Saldo pendiente', money(amount - deposit), color: context.accent),
-      if (db.wallet != null)
-        Text('El ticket llegará a Wallet al liquidar.', style: context.note),
-      if (error != null) Text(error!, style: context.errorText),
-      _gap,
-      FilledButton(
-        onPressed: () {
-          if (deposit <= 0 || deposit >= amount) {
-            refresh(
-              () => error = 'Ingresa un anticipo positivo menor al total.',
-            );
-            return;
-          }
-          try {
-            Navigator.pop(ctx, db.reserve(deposit, due));
-          } on StateError catch (e) {
-            refresh(() => error = e.message);
-          }
-        },
-        child: const Text('Confirmar apartado'),
-      ),
-    ];
-  });
+  return showSheetForm<RecordMap>(
+    context,
+    title: 'Apartar productos',
+    builder: (ctx, refresh) {
+      final deposit = _cents(input);
+      return [
+        Text(
+          'Reserva el stock y conserva el precio de hoy. El folio sirve para abonar y recoger la compra.',
+          style: context.note,
+        ),
+        _gap,
+        _pair('Total', money(amount)),
+        _gap,
+        _number(
+          'Anticipo en efectivo',
+          input,
+          (v) => refresh(() => input = v),
+          currency: true,
+        ),
+        _datePicker(ctx, 'Entrega', due, (v) => refresh(() => due = v)),
+        _pair(
+          'Saldo pendiente',
+          money(amount - deposit),
+          color: context.accent,
+        ),
+        if (db.wallet != null)
+          Text('El ticket llegará a Wallet al liquidar.', style: context.note),
+        if (error != null) Text(error!, style: context.errorText),
+        _gap,
+        FilledButton(
+          onPressed: () {
+            if (deposit <= 0 || deposit >= amount) {
+              refresh(
+                () => error = 'Ingresa un anticipo positivo menor al total.',
+              );
+              return;
+            }
+            try {
+              Navigator.pop(ctx, db.reserve(deposit, due));
+            } on StateError catch (e) {
+              refresh(() => error = e.message);
+            }
+          },
+          child: const Text('Confirmar apartado'),
+        ),
+      ];
+    },
+  );
 }
 
 class LayawaysPage extends StatefulWidget {
@@ -70,10 +77,10 @@ class _LayawaysPageState extends State<LayawaysPage> {
     final ticket = rows(db.shop['sales'])
         .where((s) => s['id'] == order['ticket'])
         .firstOrNull;
-    final action = await _sheet<String>(
+    final action = await showSheetForm<String>(
       context,
-      (ctx, _) => [
-        Text("Apartado A${order['id']}", style: bold(22)),
+      title: "Apartado A${order['id']}",
+      builder: (ctx, _) => [
         Text(
           "${order['status']} · Entrega ${_day(_at(order['due']))}",
           style: context.note,
@@ -133,11 +140,10 @@ class _LayawaysPageState extends State<LayawaysPage> {
     final settle = action == 'Liquidar';
     String? error;
     var input = '';
-    final changed = await _sheet<bool>(
+    final changed = await showSheetForm<bool>(
       context,
-      (ctx, refresh) => [
-        Text("$action apartado A${order['id']}", style: bold(21)),
-        _gap,
+      title: "$action apartado A${order['id']}",
+      builder: (ctx, refresh) => [
         if (cancel) ...[
           _pair('Reembolsar en efectivo', money(order['paid'])),
           Text(

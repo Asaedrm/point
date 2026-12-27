@@ -1,4 +1,6 @@
 ---
+import cola from '../../mobile/assets/products/1.png?url';
+import { businesses, initialTotal } from './sale';
 const teeth = 'l6 6 6-6'.repeat(21);
 const bars = [3,1,2,5,1,3,1,2,3,1,4,2,1,1,5,2,3,2,1,4,2,1,3,1,4,1,2,3,1,2,4,2,3,1,1,4];
 ---
@@ -37,11 +39,15 @@ const bars = [3,1,2,5,1,3,1,2,3,1,4,2,1,1,5,2,3,2,1,4,2,1,3,1,4,1,2,3,1,2,4,2,3,
       <g class="slip">
         <path d={'M174 319Q218 236 171 55'+teeth+'Q471 246 426 319Z'} fill="url(#paper)" stroke-width="2.5"/>
         <g transform="translate(196 0)" stroke="none" fill="#122347" font-family="monospace" font-size="15">
-          <text x="116" y="103" text-anchor="middle" font-family="Bricolage, sans-serif" font-weight="700" font-size="26">Café Luna</text>
+          <text id="receipt-name" x="116" y="103" text-anchor="middle" font-family="Bricolage, sans-serif" font-weight="700" font-size="26">{businesses[0].shop}</text>
           <path d="M23 120h186M27 201h184" stroke="#54647f" stroke-width="1.6" stroke-dasharray="5 5"/>
-          <text x="29" y="149">2 × Latte</text><text x="209" y="149" text-anchor="end">$90</text>
-          <text x="30" y="177">1 × Concha</text><text x="209" y="177" text-anchor="end">$25</text>
-          <g font-weight="bold" font-size="22"><text x="27" y="234">Total</text><text x="208" y="234" text-anchor="end">$115</text></g>
+          {businesses[0].products.map(({ name, initial, price }, i) =>
+            <>
+              <text id={'receipt-line-' + i} x="29" y={149 + i * 28}>{initial} × {name}</text>
+              <text id={'receipt-amount-' + i} x="209" y={149 + i * 28} text-anchor="end">${initial * price}</text>
+            </>
+          )}
+          <g font-weight="bold" font-size="22"><text x="27" y="234">Total</text><text id="receipt-total" x="208" y="234" text-anchor="end">${initialTotal}</text></g>
           {bars.map((w,i)=><rect x={23+5*i} y="260" width={w} height={i%5===0?31:27}/>)}
         </g>
       </g>
@@ -51,7 +57,8 @@ const bars = [3,1,2,5,1,3,1,2,3,1,4,2,1,1,5,2,3,2,1,4,2,1,3,1,4,1,2,3,1,2,4,2,3,
       <circle r="50" fill="none" stroke-width="1.7"/>
       <path d="M-22 0l15 16 31-34" fill="none" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
     </g>
-    <g transform="translate(20 302) rotate(11 90 110)" stroke="#112b58" stroke-width="3" stroke-linejoin="round">
+    <image class="soda" href={cola} x="-20" y="240" width="255" height="306" transform="rotate(11 107 393)"/>
+    <g class="coffee" transform="translate(20 302) rotate(11 90 110)" stroke="#112b58" stroke-width="3" stroke-linejoin="round">
       <path d="M22 47l18 156q35 21 88 0l17-156" fill="#fffdf2"/>
       <path d="M25 85q59 21 118 0l-11 90q-49 20-98 0z" fill="#ffb543"/>
       <path d="M31 32l4-15q47-18 97 0l4 14" fill="url(#rim)"/>
@@ -62,3 +69,12 @@ const bars = [3,1,2,5,1,3,1,2,3,1,4,2,1,1,5,2,3,2,1,4,2,1,3,1,4,1,2,3,1,2,4,2,3,
     <path d="M117 174l-37-16m54-7-21-34m-5 84-39 4M494 245l27-20m-12 46 38-6" fill="none" stroke="#214fd5" stroke-width="6" stroke-linecap="round"/>
   </g>
 </svg>
+<style>
+  .coffee,
+  :global(#demo:has(#cafeteria:checked)) .soda {
+    display: none;
+  }
+  :global(#demo:has(#cafeteria:checked)) .coffee {
+    display: inline;
+  }
+</style>

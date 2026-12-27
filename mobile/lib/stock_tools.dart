@@ -1,6 +1,8 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'growth.dart' show normalizeSearch;
+import 'point_sheet.dart';
 import 'store.dart';
 import 'team.dart';
 import 'theme.dart';
@@ -48,32 +50,6 @@ void _notice(BuildContext context, String value) {
     ..showSnackBar(SnackBar(content: Text(value)));
 }
 
-Future<T?> _sheet<T>(
-  BuildContext context,
-  List<Widget> Function(BuildContext, StateSetter) body,
-) => showModalBottomSheet<T>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  builder: (ctx) => StatefulBuilder(
-    builder: (ctx, refresh) => SafeArea(
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          0,
-          20,
-          MediaQuery.viewInsetsOf(ctx).bottom + 24,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: body(ctx, refresh),
-        ),
-      ),
-    ),
-  ),
-);
-
 Widget _datePicker(
   BuildContext context,
   String label,
@@ -105,65 +81,116 @@ Widget _datePicker(
   },
 );
 
-Future<RecordMap?> chooseStockProduct(BuildContext context, Store db) {
-  var query = '';
-  return showModalBottomSheet<RecordMap>(
-    context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, refresh) {
-        final matches = db.products
-            .where(
-              (p) => "${p['name']} ${p['code']}".toLowerCase().contains(query),
-            )
-            .toList();
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            0,
-            16,
-            MediaQuery.viewInsetsOf(ctx).bottom + 12,
-          ),
-          child: SizedBox(
-            height: MediaQuery.sizeOf(ctx).height * .64,
-            child: Column(
-              children: [
-                TextField(
-                  decoration: const InputDecoration(
-                    labelText: 'Buscar producto o código',
-                    prefixIcon: Icon(Icons.search),
-                  ),
-                  onChanged: (v) =>
-                      refresh(() => query = v.trim().toLowerCase()),
-                ),
-                Expanded(
-                  child: matches.isEmpty
-                      ? const Center(child: Text('Sin coincidencias'))
-                      : ListView.builder(
-                          itemCount: matches.length,
-                          itemBuilder: (_, index) {
-                            final p = matches[index];
-                            return ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: thumbnail(p),
-                              title: Text(p['name']),
-                              subtitle: Text(
-                                "${money(p['price'])} · ${p['stock']} en stock",
-                              ),
-                              onTap: () => Navigator.pop(ctx, p),
-                            );
-                          },
+Future<RecordMap?> chooseStockProduct(
+  BuildContext context,
+  Store db, {
+  int Function(RecordMap)? replacementPrice,
+}) => showPointSheet<RecordMap>(
+  context,
+  builder: (_) => _ProductSearch(db, replacementPrice),
+);
+
+class _ProductSearch extends StatefulWidget {
+  final Store db;
+  final int Function(RecordMap)? replacementPrice;
+  const _ProductSearch(this.db, this.replacementPrice);
+
+  @override
+  State<_ProductSearch> createState() => _ProductSearchState();
+}
+
+class _ProductSearchState extends State<_ProductSearch> {
+  final search = TextEditingController();
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final quote = widget.replacementPrice;
+    final query = normalizeSearch(search.text);
+    final products = widget.db.products;
+    final matches = query.isEmpty
+        ? products
+        : products
+              .where(
+                (p) =>
+                    normalizeSearch("${p['name']} ${p['code']}")
+                        .contains(query),
+              )
+              .toList();
+    return PointSheet.custom(
+      title: quote == null ? 'Elegir producto' : 'Producto de cambio',
+      body: CustomScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: TextField(
+                controller: search,
+                autofocus: quote != null,
+                textInputAction: TextInputAction.search,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: quote == null ? 'Buscar producto o código' : null,
+                  hintText: quote == null ? null : 'Nombre o código',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          onPressed: () => setState(search.clear),
+                          icon: const Icon(Icons.clear),
+                          tooltip: 'Borrar búsqueda',
                         ),
                 ),
-              ],
+              ),
             ),
           ),
-        );
-      },
-    ),
-  );
+          if (matches.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: Text('Sin coincidencias')),
+            )
+          else
+            SliverList.separated(
+              itemCount: matches.length,
+              separatorBuilder: (_, _) => const Divider(height: 1, indent: 80),
+              itemBuilder: (ctx, i) {
+                final p = matches[i];
+                return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  leading: thumbnail(p),
+                  title: Text(p['name'], style: bold(15)),
+                  subtitle: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 10,
+                    children: [
+                      if (quote == null)
+                        Text(
+                          "${money(p['price'])} · ${p['stock']} en stock",
+                          style: ctx.note,
+                        )
+                      else ...[
+                        Text(
+                          "${widget.db.available(p)} disponibles",
+                          style: ctx.note,
+                        ),
+                        Text(money(quote(p)), style: bold(15, ctx.ink)),
+                      ],
+                    ],
+                  ),
+                  onTap: () => Navigator.pop(ctx, p),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 Widget _number(
@@ -209,62 +236,68 @@ class _PromotionsPageState extends State<PromotionsPage> {
     var start = offer != null ? _at(offer['from']) : today();
     var end = offer != null ? _at(offer['until']) : afterDays(7);
     String? error;
-    final result = await _sheet<bool>(context, (ctx, refresh) {
-      final pct = _quantity(percent);
-      final int unit = (product['price'] * (100 - pct) + 50) ~/ 100;
-      return [
-        Text(
-          offer == null ? 'Nueva promoción' : 'Editar promoción',
-          style: bold(22),
-        ),
-        Text(product['name'], style: context.note),
-        _gap,
-        TextFormField(
-          initialValue: name,
-          onChanged: (v) => name = v,
-          decoration: const InputDecoration(labelText: 'Nombre (opcional)'),
-        ),
-        _gap,
-        _number('Descuento (%)', percent, (v) => refresh(() => percent = v)),
-        _gap,
-        _number('Unidades mínimas', count, (v) => count = v),
-        _datePicker(
-          ctx,
-          'Inicio',
-          start,
-          (v) => refresh(() => start = v),
-          past: true,
-        ),
-        _datePicker(ctx, 'Fin', end, (v) => refresh(() => end = v), past: true),
-        if (pct > 0 && pct < 100)
-          _pair(
-            'Precio por unidad',
-            money(unit > 0 ? unit : 1),
-            color: context.accent,
+    final result = await showSheetForm<bool>(
+      context,
+      title: offer == null ? 'Nueva promoción' : 'Editar promoción',
+      builder: (ctx, refresh) {
+        final pct = _quantity(percent);
+        final int unit = (product['price'] * (100 - pct) + 50) ~/ 100;
+        return [
+          Text(product['name'], style: context.note),
+          _gap,
+          TextFormField(
+            initialValue: name,
+            onChanged: (v) => name = v,
+            decoration: const InputDecoration(labelText: 'Nombre (opcional)'),
           ),
-        if (error != null) Text(error!, style: context.errorText),
-        _gap,
-        FilledButton(
-          onPressed: () {
-            try {
-              db.createPromotion(
-                product,
-                pct,
-                _quantity(count),
-                start,
-                end,
-                label: name,
-                existing: offer,
-              );
-              Navigator.pop(ctx, true);
-            } on StateError catch (e) {
-              refresh(() => error = e.message);
-            }
-          },
-          child: const Text('Guardar promoción'),
-        ),
-      ];
-    });
+          _gap,
+          _number('Descuento (%)', percent, (v) => refresh(() => percent = v)),
+          _gap,
+          _number('Unidades mínimas', count, (v) => count = v),
+          _datePicker(
+            ctx,
+            'Inicio',
+            start,
+            (v) => refresh(() => start = v),
+            past: true,
+          ),
+          _datePicker(
+            ctx,
+            'Fin',
+            end,
+            (v) => refresh(() => end = v),
+            past: true,
+          ),
+          if (pct > 0 && pct < 100)
+            _pair(
+              'Precio por unidad',
+              money(unit > 0 ? unit : 1),
+              color: context.accent,
+            ),
+          if (error != null) Text(error!, style: context.errorText),
+          _gap,
+          FilledButton(
+            onPressed: () {
+              try {
+                db.createPromotion(
+                  product,
+                  pct,
+                  _quantity(count),
+                  start,
+                  end,
+                  label: name,
+                  existing: offer,
+                );
+                Navigator.pop(ctx, true);
+              } on StateError catch (e) {
+                refresh(() => error = e.message);
+              }
+            },
+            child: const Text('Guardar promoción'),
+          ),
+        ];
+      },
+    );
     if (!mounted || result != true) return;
     setState(() {});
     widget.save();

@@ -105,7 +105,7 @@ class MainActivity : FlutterActivity() {
         pending = signal
         val prompt = BiometricPrompt.Builder(this)
             .setAllowedAuthenticators(BIOMETRIC_STRONG)
-            .setTitle(if (value == null) "Desbloquear Point" else "Activar acceso biométrico")
+            .setTitle(if (value == null) "Entrar a Cobrario" else "Activar el acceso rápido a Cobrario")
             .setNegativeButton("Cancelar", mainExecutor) { _, _ ->
                 if (pending === signal) {
                     pending = null

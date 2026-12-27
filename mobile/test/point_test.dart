@@ -195,7 +195,7 @@ void main() {
     expect(find.text('Leche entera 1 L'), findsOneWidget);
     await t.tap(find.text('Leche entera 1 L'));
     await t.pumpAndSettle();
-    await t.enterText(find.byType(TextFormField).at(5), '19');
+    await t.enterText(find.widgetWithText(TextFormField, 'Stock actual'), '19');
     await t.ensureVisible(find.text('Guardar producto'));
     await t.pumpAndSettle();
     await t.tap(find.text('Guardar producto'));
@@ -431,14 +431,15 @@ void main() {
           code.startsWith('7') ? findsOneWidget : findsNothing,
         );
       }
-      for (var i = 2; i < 7; i++) {
-        await t.enterText(fields.at(i), i == 2 ? 'Otros' : '5');
+      for (final label in ['Precio', 'Costo', 'Stock actual', 'Stock mínimo']) {
+        await t.enterText(find.widgetWithText(TextFormField, label), '5');
       }
       await t.ensureVisible(find.text('Guardar producto'));
       await t.pumpAndSettle();
       await t.tap(find.text('Guardar producto'));
       await t.pumpAndSettle();
       expect(db.lookup('0000123456789')?['name'], 'Prueba');
+      expect(db.lookup('0000123456789')?['category'], 'Sin categoría');
       expect(db.cart, isEmpty);
     },
   );
@@ -479,12 +480,14 @@ void main() {
     final raw = "point:1:192.168.1.2:41922:${'a' * 64}:${'b' * 32}";
     await t.pumpWidget(Point(db, links: links.stream));
     await t.pumpAndSettle();
-    links.add(raw);
-    await t.pumpAndSettle();
-    expect(find.text('¿Vincular con la caja?'), findsOneWidget);
-    expect(find.byType(MobileScanner), findsNothing);
-    await t.tap(find.text('Cancelar'));
-    await t.pumpAndSettle();
+    for (final qr in [raw, raw.replaceFirst('point:1:', 'point:2:')]) {
+      links.add(qr);
+      await t.pumpAndSettle();
+      expect(find.text('¿Vincular con la caja?'), findsOneWidget);
+      expect(find.byType(MobileScanner), findsNothing);
+      await t.tap(find.text('Cancelar'));
+      await t.pumpAndSettle();
+    }
     await t.tap(find.text('Vender'));
     await t.pumpAndSettle();
     camera.scan('7501000000012');
@@ -547,7 +550,7 @@ void main() {
       camera.scan('7501000000012');
       await t.pumpAndSettle();
       expect(db.cart[1], 1);
-      await t.tap(find.text('Lector PC'));
+      await t.tap(find.text('Vincular con PC'));
       await t.pumpAndSettle();
       camera.scan(db.find(3)['code']);
       await t.pumpAndSettle();

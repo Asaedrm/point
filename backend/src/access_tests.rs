@@ -30,11 +30,32 @@ impl Client {
         }
     }
     async fn call(&self, path: &str, body: Value, status: u16) -> Value {
+        self.request(path, body, status, false).await
+    }
+    async fn mobile(&self, action: &str, body: Value, status: u16) -> Value {
+        self.request(&format!("/v1/pos/{action}"), body, status, true)
+            .await
+    }
+    async fn resume(&self, device: &Value, status: u16) -> Value {
+        self.mobile(
+            "device-session",
+            json!({"deviceToken":device["deviceToken"]}),
+            status,
+        )
+        .await
+    }
+    async fn request(&self, path: &str, body: Value, status: u16, mobile: bool) -> Value {
         let mut req = if body.is_null() {
             Request::get(path)
         } else {
             Request::post(path)
         };
+        if mobile {
+            req = req.header("x-point-client", "flutter");
+            if path.ends_with("/login") {
+                req = req.header("x-point-remember", "1");
+            }
+        }
         if !self.session.is_empty() {
             req = req.header("x-point-session", &self.session);
         }
@@ -65,6 +86,137 @@ impl Client {
 }
 
 #[tokio::test]
+async fn mobile_access_is_separate_from_sessions_and_does_not_extend_device_lifetime() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mobile.sqlite");
+    let mut owner = Client::new(&path);
+    owner.register("movil").await;
+    let credentials = json!({"tenant":"movil","login":"ana","password":PASSWORD});
+    let regular = owner.pos("login", credentials.clone(), 200).await;
+    assert!(regular.get("deviceToken").is_none());
+    assert!(regular.get("deviceExpires").is_none());
+    let start = auth::now_ms();
+    let saved = owner.mobile("login", credentials.clone(), 200).await;
+    let token = saved["deviceToken"].as_str().unwrap();
+    assert_eq!(token.len(), 64);
+    assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_ne!(saved["deviceToken"], saved["session"]);
+    let lifetime = 30 * 24 * 60 * 60 * 1000;
+    let expiry = saved["deviceExpires"].as_i64().unwrap();
+    assert!((start..=auth::now_ms()).contains(&(expiry - lifetime)));
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let digest: [u8; 32] = Sha256::digest(token).into();
+    let session_digest: [u8; 32] = Sha256::digest(saved["session"].as_str().unwrap()).into();
+    assert!(
+        db.prepare("SELECT 1 FROM staff_devices WHERE digest=? AND session_digest=? AND expires=?")
+            .unwrap()
+            .exists(rusqlite::params![digest, session_digest, expiry])
+            .unwrap()
+    );
+    let audit = owner.pos("audit", Value::Null, 200).await.to_string();
+    assert!(!audit.contains(token));
+    owner.with_session(token).pos("me", Value::Null, 401).await;
+    owner
+        .pos("device-session", json!({"deviceToken":token}), 403)
+        .await;
+    owner
+        .mobile(
+            "device-session",
+            json!({"deviceToken":saved["session"]}),
+            401,
+        )
+        .await;
+    let previous = owner.with_session(saved["session"].as_str().unwrap());
+    previous.pos("me", Value::Null, 200).await;
+    let renewed = owner.resume(&saved, 200).await;
+    assert_eq!(renewed["scope"], saved["scope"]);
+    assert!(renewed.get("deviceToken").is_none());
+    assert_ne!(renewed["session"], saved["session"]);
+    let issued_at = renewed["expires"].as_i64().unwrap() - 12 * 60 * 60 * 1000;
+    assert!((start..=auth::now_ms()).contains(&issued_at));
+    previous.pos("me", Value::Null, 401).await;
+    owner.pos("me", Value::Null, 200).await;
+
+    // Session pruning and process restarts must preserve the independent credential.
+    db.execute(
+        "UPDATE staff_sessions SET expires=0 WHERE digest=(SELECT session_digest FROM staff_devices)",
+        [],
+    )
+    .unwrap();
+    let reopened = Client::new(&path);
+    let current = reopened.resume(&saved, 200).await;
+    assert_eq!(
+        db.query_row("SELECT expires FROM staff_devices", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        expiry
+    );
+    let other = reopened.mobile("login", credentials, 200).await;
+    reopened
+        .with_session(current["session"].as_str().unwrap())
+        .pos("logout", json!({}), 200)
+        .await;
+    reopened.resume(&saved, 401).await;
+    reopened.resume(&other, 200).await;
+    db.execute("UPDATE staff_devices SET expires=0", [])
+        .unwrap();
+    reopened.resume(&other, 401).await;
+}
+
+#[tokio::test]
+async fn existing_v2_databases_get_an_empty_bounded_device_registry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    for schema in [
+        include_str!("schema.sql"),
+        include_str!("auth.sql"),
+        include_str!("sales.sql"),
+        include_str!("operations.sql"),
+        include_str!("wallet.sql"),
+    ] {
+        db.execute_batch(schema).unwrap();
+    }
+    db.pragma_update(None, "user_version", 2).unwrap();
+    db::backup(&path, &dir.path().join("legacy-backup.sqlite")).unwrap();
+    let mut client = Client::new(&path);
+    client.register("tienda").await;
+    let count = || {
+        db.query_row("SELECT count(*) FROM staff_devices", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(count(), 0);
+    let base = auth::now_ms() + 60_000;
+    for i in 0..8 {
+        db.execute(
+            "INSERT INTO staff_devices(digest,tenant,user_id,expires)
+             SELECT randomblob(32),tenant,id,? FROM staff",
+            [base + i],
+        )
+        .unwrap();
+    }
+    let latest = client
+        .mobile(
+            "login",
+            json!({"tenant":"tienda","login":"ana","password":PASSWORD}),
+            200,
+        )
+        .await;
+    assert_eq!(count(), 8);
+    assert!(
+        !db.prepare("SELECT 1 FROM staff_devices WHERE expires=?")
+            .unwrap()
+            .exists([base])
+            .unwrap()
+    );
+    client.resume(&latest, 200).await;
+}
+
+#[tokio::test]
 async fn roles_revocation_tenant_isolation_and_audit_cursor() {
     let dir = tempfile::tempdir().unwrap();
     let mut owner = Client::new(&dir.path().join("access.sqlite"));
@@ -78,7 +230,7 @@ async fn roles_revocation_tenant_isolation_and_audit_cursor() {
     let mut input = json!({"name":"Leo","login":"leo","password":PASSWORD,"active":true,"branch":home,"role":"cashier"});
     let member = owner.pos("staff", input.clone(), 200).await;
     let login = owner
-        .pos(
+        .mobile(
             "login",
             json!({"tenant":"centro","login":"leo","password":PASSWORD}),
             200,
@@ -97,10 +249,22 @@ async fn roles_revocation_tenant_isolation_and_audit_cursor() {
     cashier.branch.clear();
     input["id"] = member["id"].clone();
     input["version"] = json!(1);
-    input["active"] = json!(false);
     input.as_object_mut().unwrap().remove("password");
+    input["role"] = json!("manager");
+    owner.pos("staff", input.clone(), 200).await;
+    owner.resume(&login, 401).await;
+    let promoted = owner
+        .mobile(
+            "login",
+            json!({"tenant":"centro","login":"leo","password":PASSWORD}),
+            200,
+        )
+        .await;
+    input["version"] = json!(2);
+    input["active"] = json!(false);
     owner.pos("staff", input.clone(), 200).await;
     owner.pos("staff", input, 409).await;
+    owner.resume(&promoted, 401).await;
     cashier.pos("catalog", json!({}), 401).await;
     let audit = owner.pos("audit", Value::Null, 200).await;
     assert!(
@@ -299,7 +463,7 @@ async fn backup_discards_sessions_and_password_change_revokes_other_devices() {
     let mut owner = Client::new(&source);
     owner.register("punto").await;
     let account = json!({"tenant":"punto","login":"ana","password":PASSWORD});
-    let device = owner.pos("login", account.clone(), 200).await;
+    let device = owner.mobile("login", account.clone(), 200).await;
     let other = owner.with_session(device["session"].as_str().unwrap());
     let buyer = owner
         .call(
@@ -312,6 +476,7 @@ async fn backup_discards_sessions_and_password_change_revokes_other_devices() {
     db::backup(&source, &copy).unwrap();
     let restored = Client::new(&copy).with_session(&owner.session);
     restored.pos("me", Value::Null, 401).await;
+    restored.resume(&device, 401).await;
     restored.call("/v1/read", read.clone(), 401).await;
     owner.call("/v1/read", read, 200).await;
     other.pos("me", Value::Null, 200).await;
@@ -324,6 +489,7 @@ async fn backup_discards_sessions_and_password_change_revokes_other_devices() {
         )
         .await;
     other.pos("me", Value::Null, 401).await;
+    owner.resume(&device, 401).await;
     owner.pos("me", Value::Null, 401).await;
     owner.pos("login", account, 401).await;
     owner
@@ -471,6 +637,14 @@ async fn recovery_requires_both_verified_contacts_and_same_provider_subject() {
     client.call(contacts, link.clone(), 200).await;
     client.call(contacts, link, 409).await;
     let login = client.call(social, proof.clone(), 200).await;
+    assert!(login.get("deviceToken").is_none());
+    let device = client
+        .mobile(
+            "login",
+            json!({"tenant":"tienda","login":"ana","password":PASSWORD}),
+            200,
+        )
+        .await;
     let mut mismatch = proof;
     mismatch["subject"] = json!("two");
     client.call(social, mismatch, 401).await;
@@ -481,6 +655,7 @@ async fn recovery_requires_both_verified_contacts_and_same_provider_subject() {
     reset["contact"] = contact;
     client.call(contacts, reset, 200).await;
     client.pos("me", Value::Null, 401).await;
+    client.resume(&device, 401).await;
     client
         .with_session(login["session"].as_str().unwrap())
         .pos("me", Value::Null, 401)

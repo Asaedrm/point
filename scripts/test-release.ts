@@ -104,6 +104,23 @@ try {
   const headers = { ...binding, Cookie: staff.cookie };
   assert.equal((await send(pos('me'), pointOrigin, undefined, headers)).data.card, 'disabled');
   await send(pos('overview'), adminOrigin, undefined, headers);
+  const plan = (await send(pos('subscription'), pointOrigin, undefined, headers)).data;
+  assert.equal(plan.sandbox, false);
+  assert.equal(plan.couponAdmin, false);
+  assert.equal(plan.plan, 'Esencial');
+  await send(pos('coupons'), adminOrigin, undefined, headers, 403);
+  await send(pos('subscription/quote'), pointOrigin, { plan: 'Plus', code: '' }, headers, 403);
+  await send(
+    pos('subscription/activate'),
+    pointOrigin,
+    { plan: 'Plus', code: '', requestId: id(), months: 1, due: 14900 },
+    headers,
+    403,
+  );
+  await send(pos('subscription/cancel'), pointOrigin, {}, headers, 403);
+  await send(pos('inventory-insights?days=90&offsetMinutes=-360'), pointOrigin, undefined, headers, 403);
+  await send(pos('branch-comparison?days=30&offsetMinutes=0'), adminOrigin, undefined, headers, 403);
+  console.log('OK · Distribución sin canje, activación simulada ni acceso a métricas de pago');
   await send(pos('products'), adminOrigin, {}, headers, 403);
   const product = (
     await send(

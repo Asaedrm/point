@@ -2,10 +2,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'scan_view.dart';
+import 'lan_view.dart';
+import 'till.dart';
 import 'quotes.dart';
 import 'quotes_views.dart';
 import 'paused_sales.dart';
 import 'sheets.dart';
+import 'point_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'remove_items.dart';
@@ -16,12 +19,16 @@ import 'team.dart';
 const _strong = TextStyle(fontSize: 16, fontWeight: FontWeight.w600);
 
 class SaleDesk extends StatefulWidget {
-  final Store db;
+  final Till till;
+  final VoidCallback link;
+  final Future<RecordMap?> Function(Till) checkout;
   final VoidCallback save;
   final VoidCallback selectBox;
   final ValueChanged<String> onReturn;
   const SaleDesk(
-    this.db, {
+    this.till, {
+    required this.link,
+    required this.checkout,
     super.key,
     required this.save,
     required this.selectBox,
@@ -32,7 +39,8 @@ class SaleDesk extends StatefulWidget {
 }
 
 class _SaleDeskState extends State<SaleDesk> {
-  Store get db => widget.db;
+  Till get till => widget.till;
+  Store get db => till.db;
   bool camera = true;
   bool get splitView => MediaQuery.sizeOf(context).shortestSide >= 600;
   bool busy = false;
@@ -43,13 +51,13 @@ class _SaleDeskState extends State<SaleDesk> {
   bool problem = false;
 
   Future<void> cotizar() async {
-    if (busy || db.cart.isEmpty) return;
+    if (busy || till.cart.isEmpty) return;
     focus.unfocus();
     setState(() => busy = true);
     try {
       final doc = await createQuote(context, db, widget.save);
       if (mounted && doc != null) {
-        tell(db.cart.isEmpty ? "Cotización C${doc['id']} guardada" : null);
+        tell(till.cart.isEmpty ? "Cotización C${doc['id']} guardada" : null);
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -59,7 +67,7 @@ class _SaleDeskState extends State<SaleDesk> {
   final search = TextEditingController();
   final focus = FocusNode();
   final scroll = ScrollController();
-  int get units => db.cart.values.fold(0, (a, b) => a + b);
+  int get units => till.cart.values.fold(0, (a, b) => a + b);
   @override
   void dispose() {
     search.dispose();
@@ -113,20 +121,20 @@ class _SaleDeskState extends State<SaleDesk> {
       search.clear();
       focus.requestFocus();
     }
-    if (isWalletCode(code)) {
+    if (!till.local && isWalletCode(code)) {
       linkWallet(code);
       return;
     }
-    if (isReceipt(code)) {
+    if (!till.local && isReceipt(code)) {
       widget.onReturn(code);
       return;
     }
-    final p = db.lookup(code);
+    final p = till.lookup(code);
     if (p == null) {
       tell(
         'Sin registrar · $code',
         error: true,
-        code: db.canManage ? code : null,
+        code: !till.local && db.canManage ? code : null,
       );
       return;
     }
@@ -134,49 +142,47 @@ class _SaleDeskState extends State<SaleDesk> {
   }
 
   void add(RecordMap p) {
-    if (!db.add(p)) {
-      tell(
-        db.available(p) < p['stock']
-            ? "Sin más unidades vigentes · ${p['name']}"
-            : "Stock insuficiente · ${p['name']}",
-        error: true,
-      );
+    if (busy) return;
+    try {
+      till.add(p);
+    } on StateError catch (e) {
+      tell(e.message, error: true);
       return;
     }
     HapticFeedback.selectionClick();
     final id = p['id'];
     // Move the most recently scanned item to the top for one-handed correction.
-    final n = db.cart.remove(id)!;
-    db.cart[id] = n;
+    final n = till.cart.remove(id)!;
+    till.cart[id] = n;
     tell(camera || splitView ? null : "$n × ${p['name']}");
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
   void minus(int id) {
-    final qty = db.cart[id]!;
+    final qty = till.cart[id]!;
     if (qty > 1) {
-      db.cart[id] = qty - 1;
+      till.cart[id] = qty - 1;
     } else {
-      db.cart.remove(id);
+      till.cart.remove(id);
     }
-    if (db.cart.isEmpty) db.chooseWallet(null);
+    if (!till.local && till.cart.isEmpty) db.chooseWallet(null);
     tell(null);
   }
 
   Future<void> removeMany({VoidCallback? onChange}) async {
-    if (busy || db.cart.isEmpty) return;
+    if (busy || till.cart.isEmpty) return;
     focus.unfocus();
-    final changes = await pickItems(context, db.lines.reversed.toList());
+    final changes = await pickItems(context, till.lines.reversed.toList());
     if (!mounted || changes == null) return;
     for (final entry in changes.entries) {
-      final left = db.cart[entry.key]! - entry.value;
+      final left = till.cart[entry.key]! - entry.value;
       if (left <= 0) {
-        db.cart.remove(entry.key);
+        till.cart.remove(entry.key);
       } else {
-        db.cart[entry.key] = left;
+        till.cart[entry.key] = left;
       }
     }
-    if (db.cart.isEmpty) db.chooseWallet(null);
+    if (!till.local && till.cart.isEmpty) db.chooseWallet(null);
     tell(null);
     onChange?.call();
   }
@@ -185,24 +191,22 @@ class _SaleDeskState extends State<SaleDesk> {
     final code = missing;
     if (code == null || busy || !db.canManage) return;
     busy = true;
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+    final saved = await showPointSheet<bool>(
+      context,
       builder: (_) => ProductEditor(db, null, code: code),
     );
     if (!mounted) return;
     busy = false;
     if (saved == true) {
       widget.save();
-      add(db.products.first);
+      add(till.products.first);
     }
   }
 
   Future<void> pauseOrResume() async {
     if (busy) return;
     focus.unfocus();
-    if (db.cart.isNotEmpty) {
+    if (till.cart.isNotEmpty) {
       final id = db.pauseSale();
       search.clear();
       widget.save();
@@ -212,10 +216,8 @@ class _SaleDeskState extends State<SaleDesk> {
       tell('Quita la Wallet actual para retomar otra venta.', error: true);
     } else {
       setState(() => busy = true);
-      final id = await showModalBottomSheet<int>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
+      final id = await showPointSheet<int>(
+        context,
         builder: (_) => PausedSales(db, widget.save),
       );
       if (!mounted) return;
@@ -226,22 +228,28 @@ class _SaleDeskState extends State<SaleDesk> {
   }
 
   Future<void> pay() async {
-    if (!db.open) {
+    if (!till.open) {
       widget.selectBox();
       return;
     }
-    if (busy || db.cart.isEmpty) return;
+    if (busy || till.cart.isEmpty) return;
     focus.unfocus();
     setState(() => busy = true);
-    final ticket = await showModalBottomSheet<RecordMap>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => Payment(db),
-    );
+    final ticket = await widget.checkout(till);
     if (!mounted) return;
     setState(() => busy = false);
     if (ticket == null) return;
+    if (till.pc != null) {
+      search.clear();
+      final change = ticket['received'] - ticket['total'];
+      tell(
+        change > 0
+            ? 'Cambio ${money(change)}\nVenta confirmada'
+            : 'Venta confirmada por la caja',
+      );
+      paid = ticket;
+      return;
+    }
     widget.save();
     search.clear();
     HapticFeedback.mediumImpact();
@@ -265,92 +273,80 @@ class _SaleDeskState extends State<SaleDesk> {
 
   Future<void> review() async {
     focus.unfocus();
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+    await showPointSheet<void>(
+      context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, refresh) => SafeArea(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(ctx).height * .72,
-            ),
-            child: Column(
+        builder: (ctx, refresh) {
+          void updateTicket() {
+            if (till.cart.isEmpty) {
+              Navigator.pop(ctx);
+            } else {
+              refresh(() {});
+            }
+          }
+
+          return PointSheet.custom(
+            title: 'Ticket · $units ${units == 1 ? "ud." : "uds."}',
+            body: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
                     children: [
-                      Expanded(
-                        child: Text(
-                          '$units uds. · ${money(total(db.lines))}',
-                          style: _strong,
-                        ),
+                      Text(
+                        money(total(till.lines)),
+                        style: bold(22, context.accent),
                       ),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          cotizar();
-                        },
-                        child: const Text('Cotizar'),
-                      ),
-                      TextButton(
-                        onPressed: () => removeMany(
-                          onChange: () {
-                            if (db.cart.isEmpty) {
-                              Navigator.pop(ctx);
-                            } else {
-                              refresh(() {});
-                            }
-                          },
-                        ),
-                        child: const Text('Quitar'),
+                      Wrap(
+                        children: [
+                          if (!till.local)
+                            TextButton(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                cotizar();
+                              },
+                              child: const Text('Cotizar'),
+                            ),
+                          TextButton(
+                            onPressed: () => removeMany(onChange: updateTicket),
+                            child: const Text('Quitar'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                Flexible(
-                  child: lines(
-                    onChange: () {
-                      if (db.cart.isEmpty) {
-                        Navigator.pop(ctx);
-                      } else {
-                        refresh(() {});
-                      }
-                    },
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Listo'),
-                    ),
-                  ),
-                ),
+                const Divider(height: 1),
+                Flexible(child: lines(onChange: updateTicket)),
               ],
             ),
-          ),
-        ),
+            footer: FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Listo'),
+            ),
+          );
+        },
       ),
     );
   }
 
   Widget lines({VoidCallback? onChange}) {
-    final list = db.lines.reversed.toList();
+    final list = till.lines.reversed.toList();
     return ListView.separated(
       controller: onChange == null ? scroll : null,
       shrinkWrap: onChange != null,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.symmetric(horizontal: onChange == null ? 16 : 20),
       itemCount: list.length,
       separatorBuilder: (_, _) =>
           Divider(height: 1, color: context.scheme.outlineVariant),
       itemBuilder: (context, index) {
         final item = list[index];
-        final id = item['id'], p = db.find(id);
+        final id = item['id'], p = till.find(id);
         return Dismissible(
           key: ValueKey(id),
           direction: DismissDirection.endToStart,
@@ -365,8 +361,8 @@ class _SaleDeskState extends State<SaleDesk> {
             ),
           ),
           onDismissed: (_) {
-            db.cart.remove(id);
-            if (db.cart.isEmpty) db.chooseWallet(null);
+            till.cart.remove(id);
+            if (!till.local && till.cart.isEmpty) db.chooseWallet(null);
             tell(null);
             onChange?.call();
           },
@@ -397,7 +393,9 @@ class _SaleDeskState extends State<SaleDesk> {
                               color: context.accent,
                             ),
                           ),
-                          if (item['promotion'] != null)
+                          if (item['qty'] > till.available(p))
+                            Text('Stock insuficiente', style: context.alertText)
+                          else if (item['promotion'] != null)
                             Text(
                               "−${item['percent']}%",
                               semanticsLabel: item['promotion'],
@@ -436,7 +434,7 @@ class _SaleDeskState extends State<SaleDesk> {
                       IconButton(
                         tooltip: 'Agregar unidad',
                         icon: const Icon(Icons.add, size: 20),
-                        onPressed: item['qty'] >= db.available(p)
+                        onPressed: item['qty'] >= till.available(p)
                             ? null
                             : () {
                                 add(p);
@@ -463,6 +461,14 @@ class _SaleDeskState extends State<SaleDesk> {
             errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined),
           ),
   );
+  void showPaid() {
+    if (till.pc != null) {
+      showPCReceipt(context, paid!);
+    } else {
+      showTicket(context, db, paid!);
+    }
+  }
+
   Widget notice() => Semantics(
     liveRegion: true,
     child: Container(
@@ -497,14 +503,20 @@ class _SaleDeskState extends State<SaleDesk> {
               (MediaQuery.sizeOf(context).width < 350 ||
                   MediaQuery.textScalerOf(context).scale(16) > 18))
             IconButton(
-              tooltip: 'Mostrar QR del ticket',
-              icon: const Icon(Icons.qr_code, size: 22),
-              onPressed: () => showTicket(context, db, paid!),
+              tooltip: till.local ? 'Ver ticket' : 'Mostrar QR del ticket',
+              icon: Icon(
+                till.local ? Icons.receipt_long_outlined : Icons.qr_code,
+                size: 22,
+              ),
+              onPressed: showPaid,
             )
           else if (paid != null)
             TextButton.icon(
-              onPressed: () => showTicket(context, db, paid!),
-              icon: const Icon(Icons.qr_code, size: 20),
+              onPressed: showPaid,
+              icon: Icon(
+                till.local ? Icons.receipt_long_outlined : Icons.qr_code,
+                size: 20,
+              ),
               label: const Text('Ticket'),
             ),
           IconButton(
@@ -543,8 +555,8 @@ class _SaleDeskState extends State<SaleDesk> {
       ),
       itemCount: products.length,
       itemBuilder: (_, index) {
-        final p = products[index], n = db.cart[p['id']] ?? 0;
-        final next = db.quote(p, n + 1), stock = db.available(p);
+        final p = products[index], n = till.cart[p['id']] ?? 0;
+        final next = till.quote(p, n + 1), stock = till.available(p);
         return Material(
           color: context.surface,
           shape: RoundedRectangleBorder(
@@ -557,7 +569,7 @@ class _SaleDeskState extends State<SaleDesk> {
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: n >= stock ? null : () => add(p),
+            onTap: till.waiting || n >= stock ? null : () => add(p),
             child: Stack(
               children: [
                 Positioned.fill(
@@ -610,7 +622,8 @@ class _SaleDeskState extends State<SaleDesk> {
                       ),
                     ),
                   ),
-                Positioned(right: 0, top: 0, child: favoriteButton(p)),
+                if (!till.local)
+                  Positioned(right: 0, top: 0, child: favoriteButton(p)),
               ],
             ),
           ),
@@ -621,13 +634,9 @@ class _SaleDeskState extends State<SaleDesk> {
 
   Widget catalog({bool tablet = false}) {
     final q = search.text.trim().toLowerCase();
-    final products = db.products
+    final products = till.products
         .where((p) => !favoritesOnly || db.favorites.contains(p['id']))
-        .where(
-          (p) => "${p['name']} ${p['code']} ${p['category']}"
-              .toLowerCase()
-              .contains(q),
-        )
+        .where((p) => "${p['name']} ${p['code']}".toLowerCase().contains(q))
         .toList();
     return Column(
       children: [
@@ -640,13 +649,19 @@ class _SaleDeskState extends State<SaleDesk> {
             onSubmitted: scan,
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
-              prefixIcon: IconButton(
-                tooltip: favoritesOnly ? 'Mostrar todos' : 'Favoritos',
-                isSelected: favoritesOnly,
-                selectedIcon: Icon(Icons.star_rounded, color: context.accent),
-                icon: const Icon(Icons.star_border_rounded),
-                onPressed: () => setState(() => favoritesOnly = !favoritesOnly),
-              ),
+              prefixIcon: till.local
+                  ? const Icon(Icons.search)
+                  : IconButton(
+                      tooltip: favoritesOnly ? 'Mostrar todos' : 'Favoritos',
+                      isSelected: favoritesOnly,
+                      selectedIcon: Icon(
+                        Icons.star_rounded,
+                        color: context.accent,
+                      ),
+                      icon: const Icon(Icons.star_border_rounded),
+                      onPressed: () =>
+                          setState(() => favoritesOnly = !favoritesOnly),
+                    ),
               hintText: favoritesOnly
                   ? 'Buscar en favoritos'
                   : tablet
@@ -682,8 +697,8 @@ class _SaleDeskState extends State<SaleDesk> {
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   itemBuilder: (_, i) {
-                    final p = products[i], n = db.cart[p['id']] ?? 0;
-                    final next = db.quote(p, n + 1);
+                    final p = products[i], n = till.cart[p['id']] ?? 0;
+                    final next = till.quote(p, n + 1);
                     return ListTile(
                       leading: _thumb(p),
                       title: Text(
@@ -691,27 +706,29 @@ class _SaleDeskState extends State<SaleDesk> {
                         style: _strong.copyWith(fontSize: 15),
                       ),
                       subtitle: Text(
-                        "${money(next['price'])} · ${db.available(p)} uds.${next['promotion'] == null ? '' : " · ${next['promotion']}"}",
+                        "${money(next['price'])} · ${till.available(p)} uds.${next['promotion'] == null ? '' : " · ${next['promotion']}"}",
                         style: context.small,
                       ),
-                      onTap: () => add(p),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          favoriteButton(p),
-                          n == 0
-                              ? Icon(
-                                  Icons.add_circle_outline,
-                                  color: context.accent,
-                                )
-                              : Text(
-                                  '×$n',
-                                  style: _strong.copyWith(
-                                    color: context.accent,
-                                  ),
-                                ),
-                        ],
-                      ),
+                      onTap: till.waiting ? null : () => add(p),
+                      trailing: till.waiting
+                          ? null
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (!till.local) favoriteButton(p),
+                                n == 0
+                                    ? Icon(
+                                        Icons.add_circle_outline,
+                                        color: context.accent,
+                                      )
+                                    : Text(
+                                        '×$n',
+                                        style: _strong.copyWith(
+                                          color: context.accent,
+                                        ),
+                                      ),
+                              ],
+                            ),
                     );
                   },
                 ),
@@ -720,12 +737,41 @@ class _SaleDeskState extends State<SaleDesk> {
     );
   }
 
-  Widget scanner() => ScanView(
-    onRead: scan,
-    blocked: busy,
-    acceptReceipt: true,
-    hint: "Producto, ticket o Cobrario Wallet",
-  );
+  Widget scanner() => till.waiting
+      ? Material(
+          color: context.pale,
+          borderRadius: BorderRadius.circular(18),
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.devices_outlined, size: 36, color: context.accent),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Tu caja está en la computadora',
+                    style: bold(17),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Abre «Vincular celular» en la PC para ver el QR.',
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        )
+      : ScanView(
+          onRead: scan,
+          blocked: busy,
+          acceptReceipt: !till.local,
+          hint: till.local
+              ? 'Centra el código de barras'
+              : 'Producto, ticket o Cobrario Wallet',
+        );
 
   Widget ticketPanel({bool tablet = false}) => Material(
     color: context.surface,
@@ -733,7 +779,7 @@ class _SaleDeskState extends State<SaleDesk> {
     clipBehavior: Clip.antiAlias,
     child: Column(
       children: [
-        if (tablet || db.cart.isNotEmpty || info == null)
+        if (tablet || till.cart.isNotEmpty || info == null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 8, 2),
             child: Row(
@@ -748,7 +794,7 @@ class _SaleDeskState extends State<SaleDesk> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                if (units > 0)
+                if (units > 0 && !till.local)
                   TextButton(
                     onPressed: busy ? null : cotizar,
                     child: const Text('Cotizar'),
@@ -760,15 +806,17 @@ class _SaleDeskState extends State<SaleDesk> {
               ],
             ),
           ),
-        if (tablet) walletLink(),
+        if (tablet && !till.local) walletLink(),
         if (tablet) Divider(height: 1, color: context.scheme.outlineVariant),
         Expanded(
-          child: db.cart.isEmpty
+          child: till.cart.isEmpty
               ? Center(
                   child: SingleChildScrollView(
                     padding: EdgeInsets.symmetric(horizontal: 24),
                     child: Text(
-                      'Escanea un producto o elígelo del catálogo.',
+                      till.waiting
+                          ? 'Vincula la PC para agregar productos.'
+                          : 'Escanea un producto o elígelo del catálogo.',
                       style: TextStyle(color: context.muted),
                       textAlign: TextAlign.center,
                     ),
@@ -908,8 +956,21 @@ class _SaleDeskState extends State<SaleDesk> {
   );
 
   Widget checkoutBar({bool tablet = false}) {
-    final pending = db.paused.length;
-    final active = db.cart.isNotEmpty;
+    if (till.waiting) {
+      return Padding(
+        padding: const EdgeInsets.all(12),
+        child: SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: widget.link,
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('Vincular con PC'),
+          ),
+        ),
+      );
+    }
+    final pending = till.local ? 0 : db.paused.length;
+    final active = till.cart.isNotEmpty;
     final compact =
         tablet ||
         !camera && active ||
@@ -934,7 +995,7 @@ class _SaleDeskState extends State<SaleDesk> {
             ),
             const SizedBox(width: 8),
           ],
-          if (active || pending > 0) ...[
+          if (!till.local && (active || pending > 0)) ...[
             Tooltip(
               message: active ? 'Pausar venta' : 'Ventas en pausa',
               child: compact
@@ -965,12 +1026,12 @@ class _SaleDeskState extends State<SaleDesk> {
           ],
           Expanded(
             child: FilledButton(
-              onPressed: busy || db.open && db.cart.isEmpty ? null : pay,
+              onPressed: busy || till.open && till.cart.isEmpty ? null : pay,
               style: FilledButton.styleFrom(
                 minimumSize: const Size(0, 54),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
               ),
-              child: db.open
+              child: till.open
                   ? Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -986,7 +1047,7 @@ class _SaleDeskState extends State<SaleDesk> {
                         Flexible(
                           child: FittedBox(
                             child: Text(
-                              money(total(db.lines)),
+                              money(total(till.lines)),
                               style: const TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.w700,
@@ -1041,7 +1102,7 @@ class _SaleDeskState extends State<SaleDesk> {
     return Column(
       children: [
         modes(),
-        walletLink(),
+        if (!till.local) walletLink(),
         Expanded(child: camera ? express() : catalog()),
         checkoutBar(),
       ],

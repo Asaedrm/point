@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>NSCameraUsageDescription</key>
-  <string>Point usa la cámara para leer el QR de devoluciones del ticket.</string>
+  <string>Cobrario usa la cámara para leer el QR del ticket al procesar una devolución.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Point recibe los códigos de barras del celular que vinculas a la caja en tu red local.</string>
+  <string>Cobrario usa tu red local para recibir códigos de barras y sincronizar ventas e inventario con el celular que vincules.</string>
 </dict>
 </plist>

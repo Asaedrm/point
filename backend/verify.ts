@@ -63,9 +63,19 @@ async function verifyClients(
     return response;
   };
   async function web(action: string, binding: string, data: object) {
-    const res = await send('/api/pos/' + action, { origin, 'X-Point-Binding': binding }, data);
+    const res = await send(
+      '/api/pos/' + action,
+      {
+        ...mobile,
+        origin,
+        'X-Point-Binding': binding,
+        'X-Point-Remember': '1',
+      },
+      data,
+    );
     const payload = await res.json();
     assert.ok(!('session' in payload));
+    assert.ok(!('deviceToken' in payload) && !('deviceExpires' in payload));
     assert.equal(res.headers.get('Access-Control-Allow-Origin'), origin);
     assert.equal(res.headers.get('Access-Control-Allow-Credentials'), 'true');
     assert.equal(res.headers.get('Cache-Control'), 'no-store');
@@ -104,10 +114,12 @@ async function verifyClients(
 
   await send('/mock/login', mobile, {}, 403);
   await send(path, mobile, undefined, 401);
-  const native = await send('/api/pos/login', mobile, credentials);
+  const native = await send('/api/pos/login', { ...mobile, 'X-Point-Remember': '1' }, credentials);
   assert.ok(!native.headers.has('Set-Cookie'));
-  const { session } = await native.json();
+  const { session, deviceToken, deviceExpires } = await native.json();
   assert.match(session, /^[0-9a-f]{64}$/);
+  assert.match(deviceToken, /^[0-9a-f]{64}$/);
+  assert.ok(deviceExpires > Date.now());
   const phone = { ...mobile, 'X-Point-Session': session };
   assert.equal((await (await send(path, phone)).json()).branch.sales[0].id, saleId);
   await send(path, { 'X-Point-Session': session }, undefined, 403);
@@ -125,8 +137,17 @@ async function verifyClients(
   const refreshed = await (await send(path + '?after=' + cursor, phone)).json();
   assert.ok(refreshed.cursor > cursor);
   assert.equal(refreshed.branch.remoteId, a.branch);
-  await (await send('/api/pos/logout', phone, {})).json();
+  const exchange = '/api/pos/device-session';
+  await send(exchange, tab, { deviceToken }, 403);
+  const renewed = await (await send(exchange, mobile, { deviceToken })).json();
+  assert.ok(!('deviceToken' in renewed));
+  assert.ok(renewed.session !== session);
   await send(path, phone, undefined, 401);
+  const current = { ...mobile, 'X-Point-Session': renewed.session };
+  assert.equal((await (await send(path, current)).json()).branch.remoteId, a.branch);
+  await (await send('/api/pos/logout', current, {})).json();
+  await send(path, current, undefined, 401);
+  await send(exchange, mobile, { deviceToken }, 401);
   console.log('OK · Cookies HttpOnly por pestaña, origen, sesión Flutter y snapshot');
 }
 

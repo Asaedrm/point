@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "version": "0.3.0",
+  "productName": "Cobrario Staging",
+  "identifier": "com.cobrario.staging.pos",
+  "build": {
+    "beforeBuildCommand": "bun scripts/check-staging-desktop.ts",
+    "frontendDist": "../dist/staging/point/browser"
+  },
+  "app": {
+    "windows": [
+      { "title": "Cobrario Staging", "width": 1360, "height": 900, "minWidth": 720, "minHeight": 600 }
+    ]
+  }
+}

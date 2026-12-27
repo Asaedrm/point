@@ -148,14 +148,50 @@ class _BiometricOption extends StatelessWidget {
   final ValueChanged<bool> onChanged;
   const _BiometricOption(this.selected, this.busy, this.onChanged);
   @override
-  Widget build(BuildContext context) => CheckboxListTile(
+  Widget build(BuildContext context) => SwitchListTile(
     contentPadding: EdgeInsets.zero,
     title: const Text('Usar huella o rostro'),
     subtitle: const Text(
-      'Solo en tu dispositivo personal. La caja se bloquea al salir de la app.',
+      'Solo en tu celular personal. Al volver, toca Entrar para desbloquear la caja.',
     ),
     value: selected,
-    onChanged: busy ? null : (value) => onChanged(value == true),
+    onChanged: busy ? null : onChanged,
+  );
+}
+
+class _QuickAccess extends StatelessWidget {
+  final bool busy;
+  final String? error;
+  final VoidCallback enter;
+  final VoidCallback alternative;
+  final bool locked;
+  const _QuickAccess({
+    required this.busy,
+    required this.error,
+    required this.enter,
+    required this.alternative,
+    this.locked = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => _AccessScaffold(
+    title: locked ? 'Cobrario bloqueado' : 'Volver a la caja',
+    subtitle: 'Confirma tu identidad con tu huella o rostro.',
+    children: [
+      const SizedBox(height: 12),
+      FilledButton.icon(
+        onPressed: busy ? null : enter,
+        icon: const Icon(Icons.fingerprint),
+        label: const Text('Entrar'),
+      ),
+      if (busy) const LinearProgressIndicator(),
+      if (error != null) _AccessMessage(error!, warning: true),
+      const SizedBox(height: 8),
+      TextButton(
+        onPressed: busy ? null : alternative,
+        child: Text(locked ? 'Cerrar sesión' : 'Usar contraseña'),
+      ),
+    ],
   );
 }
 

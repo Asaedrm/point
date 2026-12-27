@@ -193,7 +193,7 @@ async fn contacts(
                     }
                     Principal::Staff(s) => {
                         c.execute("UPDATE staff SET hash=?,version=version+1,attempts=0 WHERE tenant=? AND id=?", params![hash, s.tenant, s.user])?;
-                        c.execute("DELETE FROM staff_sessions WHERE tenant=? AND user_id=?", params![s.tenant, s.user])?;
+                        auth::revoke_access(c, &s.tenant, &s.user)?;
                         s.audit(c, "password.reset", &s.user)?;
                     }
                 }

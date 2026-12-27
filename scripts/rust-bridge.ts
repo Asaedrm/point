@@ -69,7 +69,21 @@ export function rustBridge(port: number, token: string, release = false) {
       return new Response(null, { status: 404 });
     const admin = !!origin && owners.includes(origin);
     const allowed = !pos && buyer.has(action) ? customers : pos && admin ? owners : employees;
-    if (admin && (!pos || !['login', 'logout', 'me', 'overview'].includes(action)))
+    const campaigns = ['coupons', 'coupons/save'];
+    if (!admin && pos && campaigns.includes(action)) return new Response(null, { status: 403 });
+    if (
+      admin &&
+      (!pos ||
+        ![
+          'login',
+          'logout',
+          'me',
+          'overview',
+          'subscription',
+          'branch-comparison',
+          ...campaigns,
+        ].includes(action))
+    )
       return new Response(null, { status: 403 });
     const native =
       origin === 'tauri://localhost' ||
@@ -79,6 +93,7 @@ export function rustBridge(port: number, token: string, release = false) {
       origin === null &&
       (pos || (register.has(action) && req.method === 'POST')) &&
       req.headers.get('X-Point-Client') === 'flutter';
+    if (pos && action === 'device-session' && !mobile) return new Response(null, { status: 403 });
     if (!mobile && !(native && (pos || action === 'info')) && (!origin || !allowed.includes(origin)))
       return new Response(null, { status: 403 });
     const headers = {
@@ -98,7 +113,7 @@ export function rustBridge(port: number, token: string, release = false) {
       attempts = writes = logins = 0;
     }
     if (++attempts > 3600) return json({ error: 'rate_limited' }, 429);
-    if (['login', 'register', 'password'].includes(action) && ++logins > 30)
+    if (['login', 'device-session', 'register', 'password'].includes(action) && ++logins > 30)
       return json({ error: 'rate_limited' }, 429);
     if (
       !pos &&
@@ -117,6 +132,10 @@ export function rustBridge(port: number, token: string, release = false) {
       Authorization: 'Bearer ' + token,
     });
     if (pos) {
+      if (mobile && action === 'device-session') {
+        if (req.method !== 'POST') return json(null, 405);
+        internal.set('X-Point-Client', 'flutter');
+      }
       for (const key of ['X-Point-Session', 'X-Point-Branch']) {
         const value = req.headers.get(key);
         if (value) internal.set(key, value);
@@ -170,6 +189,16 @@ export function rustBridge(port: number, token: string, release = false) {
           return json(await accounts.action(app, data, origin ?? '', req.headers.get('Cookie') ?? ''));
         const result = await accounts.login(app, data, origin ?? '', action === 'register');
         if (result) loginResponse = Response.json(result);
+        else if (
+          mobile &&
+          pos &&
+          action === 'login' &&
+          typeof data.password === 'string' &&
+          req.headers.get('X-Point-Remember') === '1'
+        ) {
+          internal.set('X-Point-Client', 'flutter');
+          internal.set('X-Point-Remember', '1');
+        }
         // In verified mode /login cannot create an account via the old name field.
         authBody = JSON.stringify(
           !pos && !accounts.config.legacy ? { phone: data.phone, pin: data.pin } : data,

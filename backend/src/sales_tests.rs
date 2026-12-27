@@ -440,3 +440,89 @@ async fn terminal_approval_is_scoped_consumed_and_retryable() {
     draft["requestId"] = json!("terminal-2");
     call(&owner, "/sales", draft, 409).await;
 }
+
+#[tokio::test]
+async fn lan_fences_branch_preserves_business_time_and_replays_after_expiration() {
+    let (_dir, db, owner) = setup(3).await;
+    let cashier = client(&db, "a", "cashier");
+    let session = json!({"box":"Caja","session":"11".repeat(16),"secret":"ee".repeat(16)});
+    call(&owner, "/lan/open", session.clone(), 403).await;
+    db.write
+        .run(|c| {
+            c.execute(
+                "INSERT INTO trial_subscriptions VALUES ('shop','Plus',?)",
+                [now_ms() + 86400000],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    ok(&owner,"/promotions",json!({"productId":1,"name":"Mayoreo","min":2,"percent":10,"start":"2000-01-01","end":"2099-12-31","active":true})).await;
+    call(&cashier, "/lan/open", session.clone(), 403).await;
+    let snapshot = ok(&owner, "/lan/open", session.clone()).await;
+    assert_eq!(
+        snapshot["products"][0]["tiers"],
+        json!([{"min":2,"price":90}])
+    );
+    assert_eq!(
+        ok(&owner, "/lan/open", session.clone()).await["opened"],
+        snapshot["opened"]
+    );
+    let mut impostor = session.clone();
+    impostor["secret"] = json!("55".repeat(16));
+    call(&owner, "/lan/open", impostor, 409).await;
+    call(&cashier, "/sales", sale(1), 409).await;
+    call(
+        &owner,
+        "/tills",
+        json!({"box":"Caja","action":"close","amount":500}),
+        409,
+    )
+    .await;
+    let mut attempt = session.clone();
+    attempt["at"] = snapshot["opened"].clone();
+    attempt["requestId"] = json!("33".repeat(16));
+    attempt["seq"] = json!(1);
+    attempt["source"] = json!("mobile");
+    attempt["ref"] = json!(format!("PT1{}", "AA".repeat(16)));
+    attempt["lines"] = json!([{"id":1,"qty":2,"price":100}]);
+    attempt["received"] = json!(200);
+    call(&owner, "/lan/sale", attempt.clone(), 409).await;
+    attempt["lines"][0]["price"] = json!(90);
+    db.write
+        .run(|c| {
+            c.execute("DELETE FROM trial_subscriptions", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        ok(&owner, "/lan/sale", attempt.clone()),
+        ok(&owner, "/lan/sale", attempt.clone())
+    );
+    assert_eq!(a, b);
+    assert_eq!(a["total"], 180);
+    let mut another = attempt.clone();
+    another["requestId"] = json!("44".repeat(16));
+    call(&owner, "/lan/sale", another.clone(), 409).await;
+    another["seq"] = json!(2);
+    another["ref"] = json!(format!("PT1{}", "BB".repeat(16)));
+    call(&owner, "/lan/sale", another.clone(), 409).await;
+    let mut close = session.clone();
+    close["count"] = json!(2);
+    call(&owner, "/lan/close", close.clone(), 409).await;
+    close["count"] = json!(1);
+    for _ in 0..2 {
+        ok(&owner, "/lan/close", close.clone()).await;
+    }
+    assert_eq!(ok(&owner, "/lan/sale", attempt).await, a);
+    call(&owner, "/lan/sale", another, 409).await;
+    let history = ok(&owner, "/history", json!({})).await;
+    assert_eq!(history["sales"][0]["at"], snapshot["opened"]);
+    assert_eq!(
+        ok(&owner, "/registers", json!({})).await["boxes"][0]["cash"],
+        180
+    );
+    ok(&cashier, "/sales", sale(1)).await;
+    call(&cashier, "/sales", sale(1), 409).await;
+}

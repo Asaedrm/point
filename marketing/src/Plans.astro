@@ -1,0 +1,266 @@
+---
+const plans = [
+  {
+    name: 'Esencial', price: 'Gratis', purpose: 'Para atender el mostrador',
+    features: ['Ventas en efectivo y devoluciones', 'Avisos de pocas existencias', 'Productos más y menos vendidos en 7 o 30 días'],
+  },
+  {
+    name: 'Pro', price: '$79', purpose: 'Para planear tus compras',
+    features: ['Todo lo de Esencial', 'Hasta 90 días de ventas por producto, día y hora', 'Informes en PDF de inventario y ventas'],
+  },
+  {
+    name: 'Plus', price: '$149', purpose: 'Para coordinar sucursales',
+    features: ['Todo lo de Pro, con hasta 365 días de análisis', 'Comparativa de sucursales en Admin', 'Caja compartida por Wi-Fi entre Mac y Android en pruebas'],
+  },
+];
+// Same 30-day sample as the Días y horas screenshot.
+const units = [
+  ['Lun', 815], ['Mar', 607], ['Mié', 980], ['Jue', 742], ['Vie', 1049], ['Sáb', 1241], ['Dom', 730],
+] as const;
+const settings = 'https://caja.cobrario.com/#ajustes';
+const common = 'Incluido';
+const rows = [
+  ['Productos más y menos vendidos', '7 y 30 días', 'Hasta 90 días', 'Hasta 365 días'],
+  ['Ventas por día de la semana y hora local', '—', common, common],
+  ['Ventas y devoluciones de la sucursal en PDF desde la computadora', '—', common, common],
+  ['Métricas de inventario en PDF', '—', common, common],
+  ['Comparación de periodos por sucursal en Admin', '—', '—', common],
+  ['Caja compartida con Android y escritorio por Wi-Fi', '—', '—', 'En pruebas'],
+  ['Ventas sin internet en un equipo con sesión vigente y sincronizada', common, common, common],
+  ['Celular como lector del escritorio', common, common, common],
+  ['Categorías sugeridas, conteos, lotes y compras', common, common, common],
+  ['Cotizaciones, apartados, cambios y devoluciones', common, common, common],
+  ['Tickets en PDF y exportaciones CSV desde la computadora', common, common, common],
+  ['Tienda, pedidos, Wallet, puntos y garantías', common, common, common],
+  ['Equipo, permisos, auditoría y panel de propietario', common, common, common],
+];
+---
+<section id="planes">
+  <div class="wrap">
+    <h2>Planes para tu negocio</h2>
+    <p>Una suscripción cubre todas tus sucursales. Los precios son de prueba y <strong>no hay cargos reales ni renovación automática</strong>.</p>
+    <div class="plans">
+      {plans.map(({name, price, purpose, features}) =>
+        <div class:list={['plan', {pro: name === 'Pro'}]}>
+          <h3>{name}</h3>
+          <p>{purpose}</p>
+          <strong>{price}{price !== 'Gratis' && <small> MXN al mes</small>}</strong>
+          <ul>
+            {features.map((item) => <li>{item}</li>)}
+          </ul>
+          {name === 'Esencial'
+            ? <a class="secondary" href="#demo">Probar una venta</a>
+            : <button class={name === 'Pro' ? 'cta' : 'secondary'} type="button" aria-haspopup="dialog" aria-controls={'ejemplo-' + name} hidden>Explorar {name}</button>}
+        </div>)}
+    </div>
+    <div id="suscripcion">
+      <p><strong>¿Ya tienes cuenta de propietario?</strong> En Configuración, abre <b>Planes y suscripción</b> para probar Pro o Plus.</p>
+      <a href={settings}>Abrir Configuración de Caja</a>
+    </div>
+    {['Pro','Plus'].map((name) =>
+      <dialog id={'ejemplo-' + name} aria-labelledby={'titulo-' + name}>
+        <div class="dialog-top">
+          <strong>Cobrario {name}</strong>
+          <button type="button" aria-label="Cerrar ejemplo" autofocus>
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <h3 id={'titulo-' + name}>{name === 'Pro' ? '¿Qué día vendes más?' : '¿Qué sucursal vendió más?'}</h3>
+        {name === 'Pro'
+          ? <>
+            <div class="sample">
+              <small>Ejemplo de unidades netas en los últimos 30 días</small>
+              <ul class="bars">
+                {units.map(([day, value]) => <li><b>{value}</b><span style={{height: (value / 1241 * 76) + 'px'}}></span>{day}</li>)}
+              </ul>
+            </div>
+            <p>Los sábados se vendieron 1,241 piezas en total. Antes de surtir, revisa qué productos salieron más y a qué hora.</p>
+            <a class="zoom" href="/capturas/tendencias.webp" target="_blank" rel="noopener">Ver la captura de Inventario</a>
+          </>
+          : <>
+            <div class="sample">
+              <small>Ejemplo de ventas netas en MXN por semana</small>
+              <table>
+                <thead><tr><th>Sucursal</th><th>Anterior</th><th>Actual</th></tr></thead>
+                <tbody>
+                  <tr><th>Centro</th><td>$8,400</td><td>$9,300</td></tr>
+                  <tr><th>Norte</th><td>$8,000</td><td>$7,600</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>Centro vendió $900 más que la semana anterior y Norte vendió $400 menos. Compara las sucursales en Admin y revisa sus existencias antes de decidir un traspaso.</p>
+          </>}
+        <div class="try">
+          <p>Con tu cuenta de propietario del piloto, abre <b>Planes y suscripción</b>, elige {name} y revisa la vigencia. Solo se activa si confirmas la prueba en Caja. No hay cargos reales.</p>
+          <a href={settings} class="cta">Abrir Configuración de Caja</a>
+        </div>
+      </dialog>)}
+    <details class="matrix">
+      <summary>Comparar función por función</summary>
+      <table>
+        <thead><tr><th scope="col">Funciones</th>{plans.map(({name})=><th scope="col">{name}</th>)}</tr></thead>
+        <tbody>
+          {rows.map(([label, ...values]) =>
+            <tr>
+              <th scope="row">{label}</th>
+              {values.map((value, i) =>
+                <td>
+                  <small aria-hidden="true">{plans[i].name}</small>
+                  {value === '—' ? <span aria-label="No incluido">—</span> : value}
+                </td>)}
+            </tr>)}
+        </tbody>
+      </table>
+    </details>
+    <details>
+      <summary>¿Cuándo necesito Plus para vender sin internet?</summary>
+      <p>En cualquier plan puedes vender desde una sesión sincronizada y enviar los pendientes al recuperar internet. También puedes usar el teléfono para escanear productos y cobrar desde la computadora.</p>
+      <p>La caja compartida se está probando con Plus. Puedes atender y cobrar en efectivo desde Android mientras la app de escritorio gestiona el ticket y las existencias. Inicia y cierra la sesión con internet. Durante el corte, conserva la misma red local y la computadora encendida con Cobrario abierto. Si pierdes el Wi-Fi, el móvil se detiene hasta que vuelvas a conectarte y escanees el QR temporal.</p>
+    </details>
+    <details>
+      <summary>¿Cómo aplico un cupón o cambio de plan?</summary>
+      <p>Como propietario, abre Planes y suscripción en Configuración de Caja o Suscripción en Más de la app móvil. Elige Pro o Plus y escribe tu cupón si tienes uno. Verás el total y la vigencia antes de confirmar. Cada negocio puede canjear un código una vez, mientras esté vigente y disponible.</p>
+      <p>Los descuentos en pesos o porcentaje se aplican al primer mes. Un cupón de prueba puede cubrir de 1 a 12 meses. Al confirmar, el periodo elegido sustituye al anterior. Al vencer la prueba vuelves a Esencial y conservas tus ventas e inventario.</p>
+    </details>
+  </div>
+</section>
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.plan button[aria-controls]')) {
+    const dialog = document.getElementById(button.getAttribute('aria-controls')!) as HTMLDialogElement;
+    if (typeof dialog.showModal !== 'function') continue;
+    button.hidden = false;
+    button.addEventListener('click', () => dialog.showModal());
+    dialog.querySelector('button')!.addEventListener('click', () => dialog.close());
+  }
+</script>
+<style>
+  #planes {
+    background: var(--paper);
+    padding-block: clamp(52px,6vw,88px);
+  }
+  h2 + p {
+    max-width: 37em;
+    margin-block: 20px 36px;
+  }
+  .plans {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(14px, 2vw, 28px);
+  }
+  .plan {
+    padding: clamp(20px,2.25vw,32px);
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    display: flex;
+    flex-direction: column;
+  }
+  .pro {
+    border-color: var(--blue);
+    box-shadow: inset 0 0 0 1px var(--blue);
+  }
+  .plan p { font-size: 17px; margin-top: 8px; }
+  .plan strong {
+    font: 690 clamp(40px,3.8vw,54px)/1.1 Bricolage, sans-serif;
+    margin-block: 22px;
+  }
+  .plan small { font: 550 16px DM,sans-serif; color:var(--muted); }
+  .plan ul {
+    display:grid;
+    gap: 14px;
+    list-style:none;
+    padding: 22px 0 30px;
+    margin:0;
+    border-top: 1px solid var(--line);
+  }
+  .plan li {
+    display:flex;
+    gap: 12px;
+    line-height: 1.45;
+  }
+  .plan li::before {
+    content: '';
+    width: 12px;
+    height: 6px;
+    flex: none;
+    border: solid var(--blue);
+    border-width: 0 0 2px 2px;
+    transform: translateY(5px) rotate(-45deg);
+  }
+  .plan [hidden] { display: none; }
+  .plan button, .plan a {
+    margin-top: auto;
+    min-height: 52px;
+    font-size: 17px;
+    padding: 10px;
+  }
+  button.secondary { background: white; }
+  #suscripcion {
+    padding: 30px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  #suscripcion p { max-width: 37em; font-size: 18px; }
+  #suscripcion a, .zoom {
+    color: var(--blue);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    padding-block: 12px;
+    flex: none;
+  }
+  dialog {
+    width: min(92%, 540px);
+    max-width: none;
+    max-height: 90dvh;
+    border:0;
+    border-radius: 22px;
+    padding: clamp(18px, 3vw, 34px);
+    color:var(--ink);
+  }
+  dialog::backdrop { background:#0d2146a8; }
+  .dialog-top { display:flex; align-items:center; justify-content:space-between; margin-bottom: 12px; color:var(--blue); }
+  .dialog-top button { border: none; background: var(--paper); border-radius: 50%; display:grid; place-items:center; width:44px; height:44px; }
+  dialog p { font-size: 17px; }
+  .sample { margin-block: 20px; background: var(--paper); border-radius: 12px; padding: 16px; }
+  .sample small { color: var(--muted); }
+  .bars {
+    list-style: none;
+    display: flex;
+    gap: 4px;
+    justify-content: space-between;
+    align-items: end;
+    padding: 0;
+    margin: 14px 0 0;
+    font-size: clamp(12px,3.5vw,15px);
+  }
+  .bars li { text-align: center; }
+  .bars span { display: block; width: 75%; margin: 6px auto; background: #90b3ff; border-radius: 4px 4px 0 0; }
+  .bars li:nth-child(6) span { background: var(--blue); }
+  .sample table { border-collapse:collapse; margin-top:8px; width:100%; font-size:clamp(14px,3.6vw,16px); }
+  .sample th,.sample td { padding-block: 9px; text-align:right; font-variant-numeric:tabular-nums; }
+  .sample tr > :first-child { text-align:left; }
+  .sample tbody tr { border-top:1px solid var(--line); }
+  .zoom { display:inline-block; }
+  .try { margin-top: 16px; border-top:1px solid var(--line); padding-top:18px; }
+  .try p { font-size:16px; }
+  .try .cta { width:100%; margin-top:18px; padding: 8px; text-align:center; }
+  @media(max-width:900px) {
+    .plans { grid-template-columns: 1fr; }
+    .plan { display:grid; grid-template-columns: 1fr auto; gap: 0 6px; align-items:center; }
+    .plan p, .plan ul, .plan button, .plan a { grid-column: 1 / -1; }
+    .plan p { margin-bottom: 14px; }
+    .plan ul { padding-block: 16px 20px; gap:10px; }
+    .plan strong { grid-area:1/2; font-size:30px; margin:0; }
+    .plan small { font-size:14px; }
+    #suscripcion { display:block; }
+    #suscripcion a { display:inline-block; margin-top:6px; }
+  }
+  @media(max-width:370px) {
+    .plan { padding: 18px; }
+    .plan small { display:block; text-align:right; }
+    .sample { padding: 10px 8px; }
+  }
+</style>

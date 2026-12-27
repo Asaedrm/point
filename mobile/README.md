@@ -29,6 +29,18 @@ Puedes abreviar el segundo comando con `bun run mobile:rust`. En otro entorno in
 4. Registra una venta en **Vender**. Para devolver productos como cajero, solicita autorización en **Historial**. El propietario actualiza la misma sucursal y decide desde **Más → Modo propietario**. Actualiza la caja original para recoger la aprobación.
 5. El WebSocket avisa de cambios de otras cajas. La flecha circular también permite actualizar manualmente. Pausa o termina el carrito y desvincula la Wallet antes de reemplazar los datos. Usa el icono de salida para cerrar sesión.
 
+### Inventario y suscripción en staging
+
+En **Inventario**, busca por nombre o código y filtra por stock bajo. Cambia **Catálogo** a **Más vendidos** o **Menos vendidos**. Las cifras cuentan unidades vendidas en la sucursal, descontando devoluciones en la fecha de la venta original e incluyendo productos sin ventas. Toca el nombre para editar o el número de unidades vendidas para ver un solo artículo. Al editar un producto, el celular conserva su categoría sin pedirla. Las altas se guardan como **Sin categoría**. Puedes clasificar los artículos después desde web o escritorio.
+
+- **Esencial** incluye periodos de 7 y 30 días, escaneo, ventas sin red durante la sesión y el lector para PC.
+- **Pro** permite consultar 90 días y abrir **Días y horas**. Elige un día y después una hora para ver los cinco productos con más unidades en ese tramo. Usa el botón de PDF para compartir el ranking del filtro y sus totales por día y hora. La API usa el desplazamiento UTC actual del teléfono para todo el periodo.
+- **Plus** amplía el periodo a 365 días e incluye caja por red local con la computadora. La comparación de sucursales está en Admin.
+
+Si la API no responde o hay cambios pendientes, el ranking se calcula con la copia del teléfono y se marca como parcial. En ese estado se oculta el desglose por hora. La demo sin servidor permite explorar las gráficas con datos ficticios.
+
+Como propietario, abre **Más → Suscripción**, elige Pro o Plus, ingresa un cupón opcional y toca **Revisar total**. El servidor valida el importe, los meses y la vigencia al confirmar. La simulación reemplaza el periodo actual para todas las sucursales, sin cargos ni renovación automática. Si se pierde la respuesta, **Reintentar confirmación** reutiliza la misma solicitud. **Volver a Esencial** pide confirmación y cancela de inmediato. Se necesita conexión para cambiar de plan.
+
 ### Acceso, registro y recuperación
 
 Cuando Cobrario valida el usuario y la contraseña, el gestor de contraseñas del dispositivo puede ofrecer guardarlos. Acepta para poder autocompletar ambos campos al volver. Cobrario no guarda la contraseña en sus preferencias.
@@ -51,9 +63,23 @@ Los códigos locales se escriben en `.tools/identity-codes.jsonl` en la raíz. U
 
 ### Acceso biométrico
 
-En un equipo personal con sensores configurados, marca **Usar huella o rostro** al iniciar sesión. Puedes volver a entrar con la sesión protegida durante su vigencia. El sistema verifica la biometría al regresar del segundo plano. Cerrar sesión elimina ese acceso. Consulta [compatibilidad y pruebas](../PRODUCCION.md). La compilación de distribución requiere un origen HTTPS.
+La primera vez, ingresa el negocio, usuario y contraseña. En equipos compatibles **Usar huella o rostro** aparece activado. Desactívalo si compartes el equipo. Si lo dejas activo, confirma con el sensor del sistema y elige la sucursal cuando haya varias.
+
+Al regresar, pulsa **Entrar** y confirma con huella o rostro. Cobrario recuerda la última sucursal si sigues teniendo acceso. Tras reiniciar la app se requiere conexión. Si cancelas puedes reintentar o elegir **Usar contraseña**. **Cerrar sesión** retira el acceso rápido del equipo.
+
+Cada sesión de caja dura hasta 12 horas. Con la API y el puente actualizados, el inicio con contraseña permite obtener nuevas sesiones durante 30 días desde el alta del dispositivo, previa verificación biométrica. Al vencer ese plazo o si cambian la contraseña o los permisos, vuelve a ingresar tus credenciales. Con un servidor anterior, registro o acceso social, la biometría solo reabre la sesión vigente. Consulta [compatibilidad y pruebas](../PRODUCCION.md). La compilación de distribución requiere un origen HTTPS.
+
+### Caja por red local con Plus
+
+1. Entra con una cuenta autorizada de la misma sucursal en ambos equipos. Sincroniza los pendientes, termina o pausa el ticket y desvincula cualquier Wallet. Con internet, abre el turno local en Cobrario de escritorio y genera el QR.
+2. En **Resumen** o **Vender**, pulsa **Vincular con PC**. El QR indica automáticamente si el celular será lector o venderá en el turno de la PC. Escanea el QR de tu computadora dentro de dos minutos. El móvil verifica la huella TLS, el negocio y la sucursal. No envía la contraseña ni la sesión del empleado al escritorio.
+3. Mantén ambos equipos en la misma red privada. Escanea productos o búscalos por nombre o código. El catálogo consulta cambios cada tres segundos. La computadora valida las existencias y los descuentos por cantidad para los dos equipos. En **Vender**, usa **Venta exprés** o **Catálogo**. Elige **Cobrar**, verifica el cambio y toca **Confirmar cobro**. Espera el aviso **Venta confirmada**. El historial local muestra los últimos 25 tickets confirmados desde este celular en el turno.
+4. Si la conexión cae antes de la confirmación, evita cobrar otra vez. Genera otro QR en el mismo turno y toca **Confirmar solicitud original**. El móvil conserva el identificador, los importes y las cantidades para recuperar el ticket. La caja normal no reenvía las ventas locales. Si ya cerraste el turno, coteja el efectivo y los tickets originales antes de conciliar manualmente. Un cambio de turno impide reenviar la solicitud anterior.
+5. Para salir, toca **Desconectar PC**. Mientras el turno siga abierto, el inventario es de consulta y la venta independiente permanece bloqueada. Sincroniza y cierra el turno en escritorio con internet y actualiza el celular. Tras reiniciar el teléfono, se necesita volver a autenticar en línea.
 
 ### Operación sin red
+
+Si solo necesitas el lector de escritorio, pulsa **Vincular con PC** en la pantalla de acceso. Esta opción aparece cuando el teléfono no tiene una sesión biométrica guardada para ese servidor. En una sesión abierta usa el mismo botón en **Resumen** o **Vender**. En ambos casos usa la misma red local y el QR temporal de la computadora. El teléfono envía códigos al ticket de la computadora, que gestiona el cobro. El enlace funciona sin internet y no replica la base de datos entre equipos.
 
 Durante una sesión válida, la aplicación registra los cambios en el dispositivo. Guarda la vista local, las operaciones en orden, sus identificadores de reintento y las correspondencias con los ID del servidor bajo una clave por origen, negocio, usuario, rol y sucursal. Una venta, cambio o liquidación conserva su referencia QR al sincronizar. Los folios numéricos locales son provisionales hasta actualizar. Las acciones dependientes esperan la confirmación de las anteriores. La barra superior muestra los pendientes y los errores. Tócala para consultar el detalle.
 
@@ -64,6 +90,8 @@ Un rechazo de validación o conflicto detiene los envíos siguientes. Revisa los
 El almacenamiento local usa las preferencias privadas de la aplicación, sin cifrado adicional ni garantías de recuperación tras daños del dispositivo. En Android se deshabilitó la copia de seguridad automática de la aplicación con `android:allowBackup="false"`. Protege el acceso al teléfono y confirma la sincronización antes de borrar datos o cambiar cuentas y roles. El historial reciente del servidor tiene límites de tamaño y cantidad. Si aparece **totales parciales**, los paneles y las recomendaciones del teléfono solo reflejan los documentos recibidos. La emisión de facturas es una simulación sin timbrado y registrar un medio de pago electrónico no realiza un cargo bancario. La consulta de Wallet, el canje y la publicación del enlace de tienda requieren conexión.
 
 ### Verificación
+
+Desde `mobile`, ejecuta `flutter test --no-pub test/inventory_test.dart` para comprobar filtros, permisos, devoluciones, modo local y canje tras una respuesta perdida. Para regenerar capturas utiliza `flutter test --no-pub tool/marketing_test.dart`. Las imágenes quedan en `build/marketing/`. La app usa un catálogo ficticio y la cámara de prueba muestra un código de barras generado.
 
 Desde `mobile`, `flutter test --no-pub test/pos_test.dart` cubre aislamiento de roles, una respuesta perdida tras una venta, reinicio, conflicto y navegación. Con un servidor temporal en el puerto 4303, `flutter test --no-pub --dart-define=POINT_POS_E2E=true test/pos_live_test.dart` crea un negocio de prueba con dos sucursales y ejercita la API de Rust. Ejecuta esta última prueba solo en una base de desarrollo, pues conserva sus datos.
 
@@ -107,7 +135,7 @@ Inicia `bun run start` en la raíz de Cobrario. Con Android conectado por USB, e
 
 - Abre [Wallet](http://localhost:4203) en la Mac y muestra el QR de Valeria. En **Vender → Venta exprés**, lee el QR personal y después los productos. Pulsa **Quitar** si se equivocaron de cuenta. También puedes usar **Cobrar → Asignar por celular** con **55 1234 5678**.
 - Desde **Resumen** o **Vender** abre el icono de QR de Cobrario Wallet. El comprador se registra en su propio dispositivo con un celular ficticio, nombre y PIN de seis dígitos. El código **123456** está reservado a la cuenta de ejemplo. El personal de caja nunca solicita el PIN.
-- Los tickets se envían al guardar la venta. Un envío pendiente se reintenta automáticamente mientras Cobrario está abierto. **Lector PC** envía el QR a la caja vinculada y deja intacto el carrito móvil.
+- Los tickets se envían al guardar la venta. Un envío pendiente se reintenta automáticamente mientras Cobrario está abierto. El lector de PC envía el QR a la caja vinculada y deja intacto el carrito móvil.
 
 Consulta la [guía de Wallet](../README.md#point-wallet) para instalar la PWA y probar dos tiendas.
 
@@ -136,13 +164,13 @@ La prueba consulta el enlace de registro, vincula la cuenta de muestra, lee el s
 
 En **Vender → Venta exprés** centra un solo código de barras en la cámara. Puedes encender la linterna, tocar para enfocar, pausar la cámara, corregir las cantidades o buscar en **Catálogo**. Se aceptan EAN, UPC y Code 128, entre otros formatos. El teléfono guarda las ventas de demostración sin conexión.
 
-En **Resumen** o **Vender** toca **Lector PC** para escanear el QR de una caja de escritorio. Si el lector de la cámara del sistema reconoce el enlace `point:`, también podrás abrir Cobrario desde ese lector y confirmar la vinculación. Si aparece un aviso de que no hay una aplicación disponible, usa la cámara de **Lector PC**. Las instrucciones y [etiquetas de prueba](../public/codigos.html) están en la [guía de caja](../README.md).
+En **Resumen** o **Vender** toca **Vincular con PC** para escanear el QR de una caja de escritorio. Si el lector de la cámara del sistema reconoce el enlace `point:`, también podrás abrir Cobrario desde ese lector y confirmar la vinculación. Si aparece un aviso de que no hay una aplicación disponible, usa la cámara de **Vincular con PC**. Las instrucciones y [etiquetas de prueba](../public/codigos.html) están en la [guía de caja](../README.md).
 
 En **Inventario → + Producto**, toca el icono de lectura junto a **Código de barras** para capturar una etiqueta. En venta, desliza el producto a la izquierda para quitarlo o toca **Quitar** para seleccionar varios. En modo lector, **Quitar productos** modifica el ticket de la computadora.
 
 Pulsa **Ticket** justo después del cobro o **Mostrar QR del ticket** desde el historial. El comprador necesita estar en la misma red local. Puede abrir el QR con su cámara normal mientras mantienes la pantalla abierta, durante tres minutos como máximo.
 
-El PDF incluye un QR de cambios y devoluciones. En **Historial → Devolver o cambiar con QR** o en **Venta exprés**, léelo para recuperar la compra. Elige la devolución total o una cantidad por artículo. La cámara del modo **Lector PC** dirige la operación a la caja de escritorio. Consulta el [procedimiento completo](../README.md#cambios-y-devoluciones-con-el-qr-del-comprobante).
+El PDF incluye un QR de cambios y devoluciones. En **Historial → Devolver o cambiar con QR** o en **Venta exprés**, léelo para recuperar la compra. Elige la devolución total o una cantidad por artículo. La cámara del lector de PC dirige la operación a la caja de escritorio. Consulta el [procedimiento completo](../README.md#cambios-y-devoluciones-con-el-qr-del-comprobante).
 
 En **Cambio**, marca los artículos que trae el comprador y toca **Escanear producto nuevo**. Lee las etiquetas nuevas o búscalas por nombre. Comprueba la diferencia y confirma para obtener el nuevo ticket. Si el teléfono está vinculado como lector, selecciona los artículos en la computadora y usa el teléfono para leer las etiquetas.
 
@@ -196,3 +224,5 @@ cargo test dart_reader -- --ignored
 ```
 
 La prueba abre un puerto temporal en una interfaz IPv4 privada y ejecuta [check_link.dart](tool/check_link.dart). Comprueba el rechazo de una huella incorrecta y una clave inválida, la vinculación, tres respuestas de caja, la consulta del ticket, la retirada de unidades y la desconexión. Para probar el enfoque y la lectura óptica usa un teléfono físico.
+
+Prueba también la caja satélite desde `src-tauri` con `cargo test dart_lan -- --ignored`. El cliente de [check_lan.dart](tool/check_lan.dart) enlaza el turno con TLS, cobra la última unidad, repite la misma solicitud y comprueba que un segundo pedido se rechaza. Desde `mobile`, `flutter test --no-pub test/lan_test.dart` cubre la pérdida de confirmación, los cambios de turno, el modo sin internet, la conciliación y el flujo de escaneo y efectivo.

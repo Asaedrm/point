@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'point_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -116,7 +117,7 @@ class TenderPicker extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
       final width = bounds.maxWidth;
-      final minWidth = MediaQuery.textScalerOf(context).scale(12) * 4.7;
+      final minWidth = MediaQuery.textScalerOf(context).scale(12) * 4.6;
       final columns = (width / minWidth).floor().clamp(
         1,
         options?.length ?? tenderIcons.length,
@@ -187,101 +188,91 @@ class _SimulatedChargeState extends State<SimulatedCharge> {
             'NFC' => 'Simula que la tarjeta se acerca al celular.',
             _ => 'Monto enviado a la terminal de ${db.till}.',
           };
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              steps.length > 1
-                  ? 'Simulación · Pago ${index + 1} de ${steps.length}'
-                  : 'Simulación · ${db.till}',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: context.muted),
-            ),
-            const SizedBox(height: 20),
-            Icon(
-              rejected ? Icons.error_outline : tenderIcons[method],
-              size: 52,
+    return PointSheet(
+      title: title,
+      children: [
+        Text(
+          steps.length > 1
+              ? 'Simulación · Pago ${index + 1} de ${steps.length}'
+              : 'Simulación · ${db.till}',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: context.muted),
+        ),
+        const SizedBox(height: 20),
+        Icon(
+          rejected ? Icons.error_outline : tenderIcons[method],
+          size: 52,
+          color: rejected ? context.scheme.error : context.accent,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          money(step.value),
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 12),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            message,
+            textAlign: TextAlign.center,
+            style: TextStyle(
               color: rejected ? context.scheme.error : context.accent,
+              fontWeight: FontWeight.w600,
             ),
-            const SizedBox(height: 8),
-            Text(
-              title,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          hint,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: context.muted),
+        ),
+        for (final validated in steps.take(index))
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              '${tenderName(validated.key)} · ${money(validated.value)} aprobado',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
             ),
-            Text(
-              money(step.value),
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700),
+          ),
+        const SizedBox(height: 20),
+        const Divider(),
+        Text(
+          index == 0
+              ? 'Prueba local sin mover dinero'
+              : 'Al cancelar se descartan todos los pagos de prueba.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13, color: context.muted),
+        ),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: rejected
+              ? () => setState(() => rejected = false)
+              : approve,
+          child: Text(
+            rejected
+                ? 'Reintentar'
+                : bank
+                ? 'Simular depósito'
+                : 'Simular aprobación',
+          ),
+        ),
+        Wrap(
+          alignment: WrapAlignment.spaceEvenly,
+          children: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar cobro'),
             ),
-            const SizedBox(height: 12),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                message,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: rejected ? context.scheme.error : context.accent,
-                  fontWeight: FontWeight.w600,
-                ),
+            if (!rejected)
+              TextButton(
+                onPressed: () => setState(() => rejected = true),
+                child: Text(bank ? 'Sin depósito' : 'Simular rechazo'),
               ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              hint,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: context.muted),
-            ),
-            for (final validated in steps.take(index))
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  '${tenderName(validated.key)} · ${money(validated.value)} aprobado',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            const SizedBox(height: 20),
-            const Divider(),
-            Text(
-              index == 0
-                  ? 'Prueba local sin mover dinero'
-                  : 'Al cancelar se descartan todos los pagos de prueba.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: context.muted),
-            ),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: rejected
-                  ? () => setState(() => rejected = false)
-                  : approve,
-              child: Text(
-                rejected
-                    ? 'Reintentar'
-                    : bank
-                    ? 'Simular depósito'
-                    : 'Simular aprobación',
-              ),
-            ),
-            Wrap(
-              alignment: WrapAlignment.spaceEvenly,
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('Cancelar cobro'),
-                ),
-                if (!rejected)
-                  TextButton(
-                    onPressed: () => setState(() => rejected = true),
-                    child: Text(bank ? 'Sin depósito' : 'Simular rechazo'),
-                  ),
-              ],
-            ),
           ],
         ),
-      ),
+      ],
     );
   }
 }

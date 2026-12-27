@@ -23,10 +23,10 @@ class _LotsPageState extends State<LotsPage> {
     var code = '', qty = '';
     var expires = afterDays(7);
     String? error;
-    final created = await _sheet<bool>(
+    final created = await showSheetForm<bool>(
       context,
-      (ctx, refresh) => [
-        Text('Asignar lote', style: bold(21)),
+      title: 'Asignar lote',
+      builder: (ctx, refresh) => [
         Text("${p['name']} · $free uds. sin lote", style: context.note),
         _gap,
         TextFormField(
@@ -85,70 +85,73 @@ class _LotsPageState extends State<LotsPage> {
     RecordMap? selected = lot ?? (free == 0 ? from.first : null);
     var qty = '1', reason = '';
     String? error;
-    final created = await _sheet<bool>(context, (ctx, refresh) {
-      final int cost = selected?['cost'] ?? p['cost'];
-      final int max = selected?['qty'] ?? free;
-      return [
-        Text('Registrar merma', style: bold(21)),
-        Text(p['name'], style: context.note),
-        _gap,
-        if (from.isNotEmpty)
-          DropdownButtonFormField<int>(
-            isExpanded: true,
-            initialValue: selected?['id'] ?? 0,
-            decoration: const InputDecoration(labelText: 'Origen'),
-            items: [
-              if (free > 0)
-                DropdownMenuItem(
-                  value: 0,
-                  child: Text('Sin lote · $free uds.'),
-                ),
-              for (final batch in from)
-                DropdownMenuItem(
-                  value: batch['id'],
-                  child: Text(
-                    "${batch['code']} · ${batch['qty']} uds.",
-                    overflow: TextOverflow.ellipsis,
+    final created = await showSheetForm<bool>(
+      context,
+      title: 'Registrar merma',
+      builder: (ctx, refresh) {
+        final int cost = selected?['cost'] ?? p['cost'];
+        final int max = selected?['qty'] ?? free;
+        return [
+          Text(p['name'], style: context.note),
+          _gap,
+          if (from.isNotEmpty)
+            DropdownButtonFormField<int>(
+              isExpanded: true,
+              initialValue: selected?['id'] ?? 0,
+              decoration: const InputDecoration(labelText: 'Origen'),
+              items: [
+                if (free > 0)
+                  DropdownMenuItem(
+                    value: 0,
+                    child: Text('Sin lote · $free uds.'),
                   ),
-                ),
-            ],
-            onChanged: (id) => refresh(
-              () => selected = from.where((l) => l['id'] == id).firstOrNull,
+                for (final batch in from)
+                  DropdownMenuItem(
+                    value: batch['id'],
+                    child: Text(
+                      "${batch['code']} · ${batch['qty']} uds.",
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (id) => refresh(
+                () => selected = from.where((l) => l['id'] == id).firstOrNull,
+              ),
+            )
+          else
+            Text('Sin lote · $max uds.', style: bold(15)),
+          _gap,
+          _number('Unidades a descontar', qty, (v) => refresh(() => qty = v)),
+          _gap,
+          TextFormField(
+            onChanged: (v) => reason = v,
+            decoration: const InputDecoration(
+              labelText: 'Motivo de la merma',
+              hintText: 'Caducidad, daño o extravío',
             ),
-          )
-        else
-          Text('Sin lote · $max uds.', style: bold(15)),
-        _gap,
-        _number('Unidades a descontar', qty, (v) => refresh(() => qty = v)),
-        _gap,
-        TextFormField(
-          onChanged: (v) => reason = v,
-          decoration: const InputDecoration(
-            labelText: 'Motivo de la merma',
-            hintText: 'Caducidad, daño o extravío',
+            maxLength: 120,
           ),
-          maxLength: 120,
-        ),
-        _pair(
-          'Pérdida a costo',
-          money(_quantity(qty) * cost),
-          color: context.warning,
-        ),
-        if (error != null) Text(error!, style: context.errorText),
-        _gap,
-        FilledButton(
-          onPressed: () {
-            try {
-              db.recordLoss(p, _quantity(qty), reason, lot: selected);
-              Navigator.pop(ctx, true);
-            } on StateError catch (e) {
-              refresh(() => error = e.message);
-            }
-          },
-          child: const Text('Confirmar merma'),
-        ),
-      ];
-    });
+          _pair(
+            'Pérdida a costo',
+            money(_quantity(qty) * cost),
+            color: context.warning,
+          ),
+          if (error != null) Text(error!, style: context.errorText),
+          _gap,
+          FilledButton(
+            onPressed: () {
+              try {
+                db.recordLoss(p, _quantity(qty), reason, lot: selected);
+                Navigator.pop(ctx, true);
+              } on StateError catch (e) {
+                refresh(() => error = e.message);
+              }
+            },
+            child: const Text('Confirmar merma'),
+          ),
+        ];
+      },
+    );
     if (created != true || !mounted) return;
     setState(() => losses = true);
     widget.save();

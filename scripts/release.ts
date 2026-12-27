@@ -31,12 +31,13 @@ for (const app of ['point', 'wallet', 'admin']) {
     )
       throw Error('Revisa los destinos del cliente de staging de ' + app);
     html = html.replace('<title>', '<meta name="robots" content="noindex,nofollow"><title>Staging · ');
-    if (app === 'wallet') {
+    if (app === 'wallet' || app === 'point') {
       const manifest = dir + '/manifest.webmanifest';
       const data = await Bun.file(manifest).json();
+      const product = app === 'point' ? 'Caja' : 'Wallet';
       await Bun.write(
         manifest,
-        JSON.stringify({ ...data, name: 'Cobrario Wallet Staging', short_name: 'Wallet Stg' }),
+        JSON.stringify({ ...data, name: `Cobrario ${product} Staging`, short_name: `${product} Stg` }),
       );
     }
   }

@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 type Output = Result<Json<Value>, Error>;
 const SESSION_LIFETIME: i64 = 12 * 60 * 60 * 1000;
+const DEVICE_LIFETIME: i64 = 30 * 24 * 60 * 60 * 1000;
 static HASH_SLOTS: Semaphore = Semaphore::const_new(2);
 
 pub(crate) fn now_ms() -> i64 {
@@ -191,29 +192,136 @@ async fn authenticate(
     Ok(CURRENT.scope(Session { key, scope }, next.run(req)).await)
 }
 
-pub(crate) fn issue(conn: &Connection, scope: Scope) -> Output {
-    let now = now_ms();
-    let expires = now + SESSION_LIFETIME;
+fn random_token() -> Result<String, Error> {
     let mut random = [0_u8; 32];
     OsRng
         .try_fill_bytes(&mut random)
         .map_err(|_| Error::Internal)?;
-    let token = random
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    Ok(random.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn mobile_client(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-point-client")
+        .is_some_and(|v| v == "flutter")
+}
+
+pub(crate) fn issue(conn: &Connection, scope: Scope) -> Output {
+    issue_session(conn, scope, None)
+}
+
+fn issue_session(conn: &Connection, scope: Scope, device: Option<[u8; 32]>) -> Output {
+    let now = now_ms();
+    let expires = now + SESSION_LIFETIME;
+    let token = random_token()?;
+    let key = digest(&token);
     conn.execute("DELETE FROM staff_sessions WHERE expires<=?", [now])?;
     conn.execute("DELETE FROM staff_sessions WHERE digest IN (
         SELECT digest FROM staff_sessions WHERE tenant=? AND user_id=? ORDER BY expires DESC LIMIT -1 OFFSET 7
     )", [&scope.tenant,&scope.user])?;
     conn.execute(
         "INSERT INTO staff_sessions(digest,tenant,user_id,expires) VALUES(?,?,?,?)",
-        params![digest(&token), scope.tenant, scope.user, expires],
+        params![key, scope.tenant, scope.user, expires],
     )?;
+    if let Some(device) = device {
+        let linked = conn.execute(
+            "UPDATE staff_devices SET session_digest=?
+             WHERE digest=? AND tenant=? AND user_id=? AND expires>?",
+            params![key, device, scope.tenant, scope.user, now],
+        )?;
+        if linked != 1 {
+            return Err(Error::Unauthorized);
+        }
+    }
     scope.audit(conn, "session.open", &scope.user)?;
     Ok(Json(
         json!({"session":token,"expires":expires,"scope":scope}),
     ))
+}
+
+fn remember_device(conn: &Connection, scope: Scope) -> Output {
+    let now = now_ms();
+    let expires = now + DEVICE_LIFETIME;
+    let token = random_token()?;
+    let key = digest(&token);
+    conn.execute("DELETE FROM staff_devices WHERE expires<=?", [now])?;
+    // Keep at most eight remembered devices per account, just like staff sessions.
+    conn.execute(
+        "DELETE FROM staff_devices WHERE digest IN (
+            SELECT digest FROM staff_devices WHERE tenant=? AND user_id=?
+            ORDER BY expires DESC,rowid DESC LIMIT -1 OFFSET 7
+        )",
+        [&scope.tenant, &scope.user],
+    )?;
+    conn.execute(
+        "INSERT INTO staff_devices(digest,tenant,user_id,expires) VALUES(?,?,?,?)",
+        params![key, scope.tenant, scope.user, expires],
+    )?;
+    let mut response = issue_session(conn, scope, Some(key))?;
+    response["deviceToken"] = json!(token);
+    response["deviceExpires"] = json!(expires);
+    Ok(response)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DeviceSession {
+    device_token: String,
+}
+
+async fn device_session(
+    State(db): State<Database>,
+    headers: HeaderMap,
+    Json(input): Json<DeviceSession>,
+) -> Output {
+    if !mobile_client(&headers) {
+        return Err(Error::Forbidden);
+    }
+    if input.device_token.len() != 64 || !input.device_token.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(Error::Unauthorized);
+    }
+    let key = digest(&input.device_token);
+    db.write
+        .run(move |conn| {
+            // Check, retire and replace under one write lock, including concurrent retries.
+            let scope = conn
+                .prepare_cached(
+                    "SELECT u.tenant,u.branch,u.id,u.role FROM staff_devices d JOIN staff u
+                     ON d.tenant=u.tenant AND d.user_id=u.id
+                     WHERE d.digest=? AND d.expires>? AND u.active=1",
+                )?
+                .query_row(params![key, now_ms()], |r| {
+                    Ok(Scope {
+                        tenant: r.get(0)?,
+                        branch: r.get(1)?,
+                        user: r.get(2)?,
+                        role: r.get(3)?,
+                    })
+                })
+                .optional()?
+                .ok_or(Error::Unauthorized)?;
+            conn.execute(
+                "DELETE FROM staff_sessions WHERE digest=(
+                    SELECT session_digest FROM staff_devices WHERE digest=?
+                )",
+                [key],
+            )?;
+            issue_session(conn, scope, Some(key))
+        })
+        .await
+}
+
+pub(crate) fn revoke_access(conn: &Connection, tenant: &str, user: &str) -> Result<(), Error> {
+    conn.execute(
+        "DELETE FROM staff_devices WHERE tenant=? AND user_id=?",
+        [tenant, user],
+    )?;
+    conn.execute(
+        "DELETE FROM staff_sessions WHERE tenant=? AND user_id=?",
+        [tenant, user],
+    )?;
+    Ok(())
 }
 
 fn account_key(value: &str) -> Result<String, Error> {
@@ -289,7 +397,13 @@ struct Credentials {
     password: String,
 }
 
-async fn login(State(db): State<Database>, Json(input): Json<Credentials>) -> Output {
+async fn login(
+    State(db): State<Database>,
+    headers: HeaderMap,
+    Json(input): Json<Credentials>,
+) -> Output {
+    let remember =
+        mobile_client(&headers) && headers.get("x-point-remember").is_some_and(|v| v == "1");
     let tenant = account_key(&input.tenant)?;
     let username = account_key(&input.login)?;
     if input.password.len() > 256 {
@@ -321,7 +435,12 @@ async fn login(State(db): State<Database>, Json(input): Json<Credentials>) -> Ou
         let (branch,role) = conn.prepare_cached(
             "UPDATE staff SET attempts=0 WHERE tenant=? AND id=? AND hash=? AND active=1 RETURNING branch,role"
         )?.query_row(params![tenant,user,hash],|r| Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or(Error::Unauthorized)?;
-        issue(conn, Scope{tenant,branch,user,role})
+        let scope = Scope { tenant, branch, user, role };
+        if remember {
+            remember_device(conn, scope)
+        } else {
+            issue(conn, scope)
+        }
     }).await
 }
 
@@ -333,6 +452,7 @@ async fn logout(
     let key = session_key(&headers)?;
     db.write
         .run(move |conn| {
+            conn.execute("DELETE FROM staff_devices WHERE session_digest=?", [key])?;
             conn.execute("DELETE FROM staff_sessions WHERE digest=?", [key])?;
             scope.audit(conn, "session.close", &scope.user)?;
             Ok(Json(json!({"ok":true})))
@@ -377,10 +497,7 @@ async fn change_password(
                 "UPDATE staff SET hash=?,version=version+1 WHERE tenant=? AND id=?",
                 params![hash, scope.tenant, scope.user],
             )?;
-            conn.execute(
-                "DELETE FROM staff_sessions WHERE tenant=? AND user_id=?",
-                [&scope.tenant, &scope.user],
-            )?;
+            revoke_access(conn, &scope.tenant, &scope.user)?;
             scope.audit(conn, "staff.password", &scope.user)?;
             Ok(Json(json!({"ok":true})))
         })
@@ -485,7 +602,7 @@ async fn save_staff(
             let updated=c.execute("UPDATE OR IGNORE staff SET name=?,login=?,hash=coalesce(?,hash),role=?,active=?,branch=?,version=version+1
                 WHERE tenant=? AND id=? AND version=?",params![name,login,hash,data.role,data.active,data.branch,s.tenant,user,old])?;
             if updated!=1 {return Err(Error::Conflict);}
-            c.execute("DELETE FROM staff_sessions WHERE tenant=? AND user_id=?", [&s.tenant,&user])?;
+            revoke_access(c, &s.tenant, &user)?;
             // An administrator may reassign an account. Remove the old recovery and external identities.
             if hash.is_some() || !data.active {
                 c.execute("DELETE FROM verified_contacts WHERE realm=? AND principal=?",params![format!("pos/{}",s.tenant),user])?;
@@ -681,6 +798,7 @@ pub fn routes(db: Database, modules: Router<Database>) -> Router<Database> {
     Router::new()
         .route("/register", post(register))
         .route("/login", post(login))
+        .route("/device-session", post(device_session))
         .merge(private)
 }
 

@@ -152,6 +152,12 @@ async fn write(
 
 fn execute(conn: &Connection, s: &Scope, kind: &str, data: &Value) -> Result<Json<Value>> {
     access(s, kind, true)?;
+    if matches!(
+        kind,
+        "purchases" | "layaways" | "gifts" | "policies" | "reward-rule"
+    ) {
+        sales::lan::guard(conn, &s.tenant, &s.branch)?;
+    }
     let request = text(data, "requestId", 100)?;
     if request.len() < 8
         || !request

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'point_sheet.dart';
 import 'scan_view.dart';
 import 'stocktake.dart';
 import 'stocktake_controls.dart';
@@ -75,22 +76,28 @@ class _StocktakeState extends State<StocktakePage> {
   }
 
   Future<void> discard() async {
-    final yes = await stockSheet<bool>(context, [
-      Text('¿Descartar este conteo?', style: bold(20)),
-      const SizedBox(height: 10),
-      const Text(
-        'Se perderán las cantidades de esta sucursal. El inventario seguirá igual.',
-      ),
-      const SizedBox(height: 18),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, true),
-        child: const Text('Descartar borrador'),
-      ),
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Seguir contando'),
-      ),
-    ]);
+    final yes = await showSheetForm<bool>(
+      context,
+      title: '¿Descartar este conteo?',
+      builder: (ctx, _) => [
+        const Text(
+          'Se perderán las cantidades de esta sucursal. El inventario seguirá igual.',
+        ),
+        const SizedBox(height: 18),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: ctx.scheme.error,
+            foregroundColor: ctx.scheme.onError,
+          ),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Descartar borrador'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Seguir contando'),
+        ),
+      ],
+    );
     if (yes == true && mounted) {
       update(() {
         db.discardCount();
@@ -110,46 +117,48 @@ class _StocktakeState extends State<StocktakePage> {
         .where((e) => e.delta < 0)
         .fold<int>(0, (s, e) => s - e.delta);
     final blocked = lines.where((e) => e.issue != null);
-    final result = await stockSheet<bool>(context, [
-      Text('Revisar conteo', style: bold(22)),
-      const SizedBox(height: 8),
-      Text(
-        '${lines.length} contados · ${changed.length} ajustes',
-        style: bold(16),
-      ),
-      Text('$entered entradas · $removed salidas'),
-      const SizedBox(height: 10),
-      Text(
-        'Solo se actualizarán los productos contados. Las unidades nuevas quedarán sin lote.',
-        style: TextStyle(color: context.muted),
-      ),
-      for (final line in lines.where(
-        (e) => e.delta != 0 || e.issue != null,
-      )) ...[
-        const Divider(height: 22),
-        Text(line.name, style: bold(15)),
+    final result = await showSheetForm<bool>(
+      context,
+      title: 'Revisar conteo',
+      builder: (ctx, _) => [
         Text(
-          '${line.original} → ${line.quantity} uds.  (${signed(line.delta)})',
+          '${lines.length} contados · ${changed.length} ajustes',
+          style: bold(16),
         ),
-        if (line.issue != null)
-          Text(line.issue!, style: bold(14, context.warning)),
+        Text('$entered entradas · $removed salidas'),
+        const SizedBox(height: 10),
+        Text(
+          'Solo se actualizarán los productos contados. Las unidades nuevas quedarán sin lote.',
+          style: TextStyle(color: context.muted),
+        ),
+        for (final line in lines.where(
+          (e) => e.delta != 0 || e.issue != null,
+        )) ...[
+          const Divider(height: 22),
+          Text(line.name, style: bold(15)),
+          Text(
+            '${line.original} → ${line.quantity} uds.  (${signed(line.delta)})',
+          ),
+          if (line.issue != null)
+            Text(line.issue!, style: bold(14, context.warning)),
+        ],
+        const SizedBox(height: 18),
+        if (blocked.isNotEmpty)
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Revisar conflictos'),
+          )
+        else
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Confirmar conteo'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Seguir contando'),
+        ),
       ],
-      const SizedBox(height: 18),
-      if (blocked.isNotEmpty)
-        FilledButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Revisar conflictos'),
-        )
-      else
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('Confirmar conteo'),
-        ),
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Seguir contando'),
-      ),
-    ]);
+    );
     if (!mounted || result == null) return;
     if (!result) {
       setState(() {

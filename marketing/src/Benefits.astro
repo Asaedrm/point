@@ -1,0 +1,41 @@
+<div class="benefits">
+  <ul class="wrap" aria-label="Qué puedes hacer con Cobrario">
+    <li>
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <path d="M5 16V9a4 4 0 0 1 4-4h7m16 0h7a4 4 0 0 1 4 4v7M5 32v7a4 4 0 0 0 4 4h7m16 0h7a4 4 0 0 0 4-4v-7M12 14v20m6-20v20m7-20v20m5-20v20m6-20v20"/>
+        <path d="M2 24h44" stroke="#f2a721" stroke-width="3.6"/>
+      </svg>
+      <div><strong>Escanea sin comprar lector</strong><p>Usa la cámara de la app móvil.</p></div>
+    </li>
+    <li>
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <path d="M5 13 24 3l19 10-19 10z" fill="#d6e4ff"/>
+        <path d="M5 13v21l19 11 19-11V13M24 23v22"/>
+        <path d="m14 8 19 10v9l4-2v-9L18 6Z" fill="#ffca58" stroke-width="1.8"/>
+      </svg>
+      <div><strong>Anticípate a los faltantes</strong><p>Recibe avisos de pocas existencias.</p></div>
+    </li>
+    <li>
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <rect x="6" y="28" width="8" height="14" rx="2" fill="#d6e4ff"/>
+        <rect x="20" y="21" width="8" height="21" rx="2" fill="#d6e4ff"/>
+        <rect x="34" y="15" width="8" height="27" rx="2" fill="#ffca58"/>
+        <path d="m5 19 11-8 9 3L39 4m-9 0h9v7"/>
+      </svg>
+      <div><strong>Conoce tus horas pico</strong><p>Con Pro y Plus, revisa ventas por hora.</p></div>
+    </li>
+  </ul>
+</div>
+<style>
+  .benefits { background: var(--paper); }
+  ul { list-style: none; padding: 38px 0; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+  li { display: flex; align-items: center; gap: clamp(12px,1.3vw,20px); }
+  svg { width: clamp(36px,3.5vw,50px); flex: none; stroke: var(--blue); stroke-width: 2.5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  strong { font: 700 clamp(18px,1.5vw,22px)/1.2 Bricolage,sans-serif; }
+  p { margin-top: 6px; font-size: clamp(15px,1.17vw,17px); }
+  @media(max-width:800px) {
+    ul { display: grid; padding-block: 32px; gap: 24px; }
+    li { gap: 18px; }
+    p { margin-top: 3px; }
+  }
+</style>

@@ -1,0 +1,85 @@
+---
+import Phone from './Phone.astro';
+const screens = [
+  {
+    key: 'web', label: 'Caja web', title: '¿Cuánto vendiste hoy?',
+    copy: 'Abre el resumen en tu navegador. Revisa el total de ventas, el ticket promedio y los productos que están por agotarse antes de hacer el siguiente pedido.',
+    alt: 'Resumen de Caja web con ventas por día, ticket promedio y alertas de existencias.',
+  },
+  {
+    key: 'movil', label: 'Celular', title: 'Del código de barras al ticket',
+    copy: 'En la app móvil, escanea el producto o elígelo del catálogo. Anota cuánto efectivo recibiste y la caja calcula el cambio. Al terminar puedes compartir el ticket.',
+  },
+  {
+    key: 'escritorio', label: 'Escritorio', title: 'Tu celular también puede ser el lector',
+    copy: 'Vincula la app móvil con la de escritorio en la misma red local. Cada producto que escanees se suma al ticket de la computadora. El cobro se registra ahí mismo.',
+    alt: 'Compra de dos refrescos, papas y agua en el punto de venta de escritorio.',
+  },
+  {
+    key: 'inventario', label: 'Inventario', title: '¿Qué te conviene resurtir?',
+    copy: 'Filtra por categoría y ordena los productos de más a menos vendidos. Con Pro y Plus puedes consultar qué bebidas se vendieron los viernes a las seis de la tarde.',
+    alt: 'Inventario ordenado por unidades vendidas con el desglose por días y horas.',
+  },
+];
+---
+<section id="producto" class="wrap">
+  <h2>Cómo funciona Cobrario</h2>
+  <fieldset class="tour desktop">
+    <legend>Vistas de Cobrario con datos de prueba</legend>
+    {screens.map(({key, label, title, copy, alt}, i) =>
+      <>
+        <input id={'vista-' + key} type="radio" name="pantalla" checked={i === 0} />
+        <label for={'vista-' + key}>{label}</label>
+        <div class="example">
+          <div>
+            <h3>{title}</h3>
+            <p>{copy}</p>
+            {alt && <a class="zoom" href={'/capturas/' + key + '.webp'}>Ampliar captura de {label}</a>}
+            <small>{key === 'movil' || key === 'escritorio'
+              ? 'Las apps de celular y escritorio siguen en pruebas internas.'
+              : 'Datos de ejemplo. En el piloto solo se simulan cobros en efectivo.'}</small>
+          </div>
+          {alt ?
+            <a class="screen" href={'/capturas/' + key + '.webp'} tabindex="-1" aria-label={'Ampliar la captura de ' + label + '. ' + alt}>
+              <img src={'/capturas/' + key + '.webp'} width="1980" height="1260" alt={alt} loading="lazy"
+                srcset={key === 'web' ? '/capturas/web-880.webp 880w, /capturas/web.webp 1980w' : undefined}
+                sizes={key === 'web' ? '(max-width: 960px) 92vw, min(56vw, 756px)' : undefined}/>
+            </a>
+            : <Phone/>}
+        </div>
+      </>)}
+  </fieldset>
+</section>
+<style>
+  #producto { padding-block: clamp(54px, 6vw, 92px); }
+  .desktop { margin-top: 32px; grid-template-columns: repeat(4,max-content) 1fr; }
+  .example {
+    display: none;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    grid-template-columns: minmax(0,1fr) 63%;
+    gap: 6%;
+    align-items: center;
+    padding-top: 34px;
+  }
+  .desktop > input:checked + label + .example { display: grid; }
+  .example h3 { line-height: 1.1; }
+  .example p { margin-top: 18px; font-size: clamp(17px, 1.4vw, 20px); }
+  .example small { display: block; margin-top: 16px; color: var(--muted); }
+  .screen {
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 18px 48px -22px #12417b40;
+    border: 1px solid #b4c5df;
+    cursor: zoom-in;
+  }
+  .zoom { display: inline-block; font-size: 17px; padding-block: 18px; color: var(--blue); }
+  @media(max-width:960px) {
+    .example { grid-template-columns: 1fr; gap: 20px; padding-top: 24px; }
+    .zoom { padding-bottom: 0; }
+  }
+  @media(max-width:540px) {
+    .desktop { grid-template-columns: repeat(2,minmax(0,1fr)); margin-top: 20px; }
+    .example { grid-row: 3; }
+  }
+</style>

@@ -5,19 +5,32 @@ Future<void> _chooseOperator(
   Store db,
   VoidCallback save,
 ) async {
-  final selected = await _sheet<int>(
+  final current = db.operatorProfile;
+  final blocked = db.cart.isNotEmpty
+      ? 'Pausa o termina la venta para cambiar de operador.'
+      : db.wallet != null
+      ? 'Desvincula la Wallet para cambiar de operador.'
+      : null;
+  final selected = await showSheetForm<int>(
     context,
-    (ctx) => [
-      Text('Cambiar operador', style: bold(21)),
-      Text('Perfiles de prueba en este dispositivo.', style: context.note),
+    title: 'Cambiar operador',
+    builder: (ctx, _) => [
+      if (blocked != null)
+        Text(blocked, style: context.alertText)
+      else
+        Text('Perfiles de prueba en este dispositivo.', style: context.note),
       _gap,
       for (final p in db.team.where((p) => p['active']))
         ListTile(
-          contentPadding: EdgeInsets.zero,
-          selected: p == db.operatorProfile,
-          title: Text(p['name']),
-          subtitle: Text(p['role']),
-          trailing: p == db.operatorProfile ? const Icon(Icons.check) : null,
+          enabled: blocked == null || p == current,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          selected: p == current,
+          selectedTileColor: context.pale,
+          title: Text(p['name'], style: bold(16)),
+          subtitle: Text(p['role'], style: context.note),
+          trailing: p == current ? const Icon(Icons.check_circle) : null,
           onTap: () => Navigator.pop(ctx, p['id']),
         ),
     ],
@@ -48,77 +61,71 @@ class _TeamPageState extends State<_TeamPage> {
         role = employee?['role'] ?? cashierRole;
     bool active = employee?['active'] ?? true;
     String? error;
-    final saved = await _sheet<bool>(
+    final saved = await showSheetForm<bool>(
       context,
-      (ctx) => [
-        Text(
-          employee == null ? 'Nuevo empleado' : 'Editar empleado',
-          style: bold(22),
-        ),
-        _gap,
-        StatefulBuilder(
-          builder: (context, refresh) => Form(
-            key: key,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextFormField(
-                  decoration: const InputDecoration(
-                    labelText: 'Nombre del empleado',
-                  ),
-                  textCapitalization: TextCapitalization.words,
-                  maxLength: 60,
-                  initialValue: name,
-                  validator: _required,
-                  onSaved: (v) => name = v!.trim(),
+      title: employee == null ? 'Nuevo empleado' : 'Editar empleado',
+      builder: (ctx, refresh) => [
+        Form(
+          key: key,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                decoration: const InputDecoration(
+                  labelText: 'Nombre del empleado',
                 ),
-                DropdownButtonFormField<String>(
-                  initialValue: role,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Rol'),
-                  items: [
-                    for (final r in staffRoles)
-                      DropdownMenuItem(value: r, child: Text(r)),
-                  ],
-                  onChanged: (v) => refresh(() => role = v!),
+                textCapitalization: TextCapitalization.words,
+                maxLength: 60,
+                initialValue: name,
+                validator: _required,
+                onSaved: (v) => name = v!.trim(),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: role,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Rol'),
+                items: [
+                  for (final r in staffRoles)
+                    DropdownMenuItem(value: r, child: Text(r)),
+                ],
+                onChanged: (v) => refresh(() => role = v!),
+              ),
+              const SizedBox(height: 8),
+              Text(switch (role) {
+                ownerRole =>
+                  'Todas las sucursales, equipo, auditoría y autorizaciones.',
+                managerRole =>
+                  'Operaciones de tienda, inventario, devoluciones y finanzas.',
+                _ => 'Ventas, historial, apartados y facturación. Requiere autorización para devoluciones y cambios.',
+              }, style: context.note),
+              if (employee != null)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Empleado activo'),
+                  value: active,
+                  onChanged: (v) => refresh(() => active = v),
                 ),
-                const SizedBox(height: 8),
-                Text(switch (role) {
-                  ownerRole =>
-                    'Todas las sucursales, equipo, auditoría y autorizaciones.',
-                  managerRole => 'Operaciones de tienda, inventario, devoluciones y finanzas.',
-                  _ => 'Ventas, historial, apartados y facturación. Requiere autorización para devoluciones y cambios.',
-                }, style: context.note),
-                if (employee != null)
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Empleado activo'),
-                    value: active,
-                    onChanged: (v) => refresh(() => active = v),
-                  ),
-                _gap,
-                if (error != null)
-                  Text(error!, style: bold(14, context.warning)),
-                FilledButton(
-                  onPressed: () {
-                    if (!key.currentState!.validate()) return;
-                    key.currentState!.save();
-                    try {
-                      db.saveEmployee(
-                        name,
-                        role,
-                        employee: employee,
-                        active: active,
-                      );
-                      Navigator.pop(ctx, true);
-                    } on StateError catch (e) {
-                      refresh(() => error = e.message);
-                    }
-                  },
-                  child: const Text('Guardar empleado'),
-                ),
-              ],
-            ),
+              _gap,
+              if (error != null) Text(error!, style: bold(14, context.warning)),
+              FilledButton(
+                onPressed: () {
+                  if (!key.currentState!.validate()) return;
+                  key.currentState!.save();
+                  try {
+                    db.saveEmployee(
+                      name,
+                      role,
+                      employee: employee,
+                      active: active,
+                    );
+                    Navigator.pop(ctx, true);
+                  } on StateError catch (e) {
+                    refresh(() => error = e.message);
+                  }
+                },
+                child: const Text('Guardar empleado'),
+              ),
+            ],
           ),
         ),
       ],
@@ -486,93 +493,93 @@ class _AccountsState extends State<_Accounts> {
         site = item?['branch'] ?? pos.api.branch!;
     bool active = item?['active'] ?? true;
     final key = GlobalKey<FormState>();
-    final result = await _sheet<bool>(
+    final result = await showSheetForm<bool>(
       context,
-      (ctx) => [
-        Text(branch ? 'Sucursal' : 'Cuenta de empleado', style: bold(21)),
-        _gap,
+      title: branch ? 'Sucursal' : 'Cuenta de empleado',
+      builder: (ctx, update) => [
         Form(
           key: key,
-          child: StatefulBuilder(
-            builder: (_, update) => Column(
-              children: [
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                initialValue: name,
+                decoration: const InputDecoration(labelText: 'Nombre'),
+                maxLength: 80,
+                onChanged: (v) => name = v,
+                validator: _required,
+              ),
+              if (!branch) ...[
                 TextFormField(
-                  initialValue: name,
-                  decoration: const InputDecoration(labelText: 'Nombre'),
-                  maxLength: 80,
-                  onChanged: (v) => name = v,
-                  validator: _required,
+                  initialValue: user,
+                  decoration: const InputDecoration(labelText: 'Usuario'),
+                  autocorrect: false,
+                  maxLength: 64,
+                  onChanged: (v) => user = v,
+                  validator: (v) =>
+                      RegExp(r'^[a-zA-Z0-9@_.-]{3,64}$')
+                          .hasMatch(v?.trim() ?? '')
+                      ? null
+                      : 'Usa entre 3 y 64 letras, números o @ _ . -',
                 ),
-                if (!branch) ...[
-                  TextFormField(
-                    initialValue: user,
-                    decoration: const InputDecoration(labelText: 'Usuario'),
-                    autocorrect: false,
-                    maxLength: 64,
-                    onChanged: (v) => user = v,
-                    validator: (v) =>
-                        RegExp(r'^[a-zA-Z0-9@_.-]{3,64}$')
-                            .hasMatch(v?.trim() ?? '')
-                        ? null
-                        : 'Usa entre 3 y 64 letras, números o @ _ . -',
+                TextFormField(
+                  decoration: InputDecoration(
+                    labelText: item == null
+                        ? 'Contraseña'
+                        : 'Cambiar contraseña (opcional)',
+                    helperText: 'Mínimo 15 caracteres',
                   ),
-                  TextFormField(
-                    decoration: InputDecoration(
-                      labelText: item == null
-                          ? 'Contraseña'
-                          : 'Cambiar contraseña (opcional)',
-                      helperText: 'Mínimo 15 caracteres',
-                    ),
-                    obscureText: true,
-                    enableSuggestions: false,
-                    autocorrect: false,
-                    onChanged: (v) => pw = v,
-                    validator: (v) =>
-                        (item != null && pw.isEmpty) ||
-                            pw.trim().runes.length >= 15
-                        ? null
-                        : 'Mínimo 15 caracteres',
+                  obscureText: true,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  onChanged: (v) => pw = v,
+                  validator: (v) =>
+                      (item != null && pw.isEmpty) ||
+                          pw.trim().runes.length >= 15
+                      ? null
+                      : 'Mínimo 15 caracteres',
+                ),
+                _gap,
+                DropdownButtonFormField<String>(
+                  initialValue: role,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Rol'),
+                  items: [
+                    for (final entry in roles.entries)
+                      DropdownMenuItem(
+                        value: entry.key,
+                        child: Text(entry.value),
+                      ),
+                  ],
+                  onChanged: (v) => role = v!,
+                ),
+                _gap,
+                DropdownButtonFormField<String>(
+                  initialValue: site,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Sucursal'),
+                  items: [
+                    for (final b in branches)
+                      DropdownMenuItem<String>(
+                        value: b['id'],
+                        child: Text(b['name']),
+                      ),
+                  ],
+                  onChanged: (v) => site = v!,
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Cuenta activa'),
+                  value: active,
+                  onChanged: (v) => update(() => active = v),
+                ),
+                if (item != null)
+                  Text(
+                    'Al guardar se cerrarán las sesiones de esta cuenta.',
+                    style: context.alertText,
                   ),
-                  _gap,
-                  DropdownButtonFormField<String>(
-                    initialValue: role,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Rol'),
-                    items: [
-                      for (final entry in roles.entries)
-                        DropdownMenuItem(
-                          value: entry.key,
-                          child: Text(entry.value),
-                        ),
-                    ],
-                    onChanged: (v) => role = v!,
-                  ),
-                  _gap,
-                  DropdownButtonFormField<String>(
-                    initialValue: site,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Sucursal'),
-                    items: [
-                      for (final b in branches)
-                        DropdownMenuItem<String>(
-                          value: b['id'],
-                          child: Text(b['name']),
-                        ),
-                    ],
-                    onChanged: (v) => site = v!,
-                  ),
-                  SwitchListTile(
-                    title: const Text('Cuenta activa'),
-                    value: active,
-                    onChanged: (v) => update(() => active = v),
-                  ),
-                  if (item != null)
-                    const Text(
-                      'Al guardar se cerrarán las sesiones de esta cuenta.',
-                    ),
-                ],
               ],
-            ),
+            ],
           ),
         ),
         _gap,

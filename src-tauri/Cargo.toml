@@ -16,3 +16,4 @@ rcgen = { version = "0.14", default-features = false, features = ["ring", "crypt
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
 sha2 = "0.10"
 tiny_http = "0.12"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }

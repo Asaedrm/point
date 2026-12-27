@@ -25,3 +25,12 @@ strong {display:block;font-size:24px;letter-spacing:-.04em;margin-top:10px}
 dl {display:grid;grid-template-columns:1fr auto;border-top:1px solid var(--line);padding-top:10px;margin:16px 0 0}
 dd {margin:6px 0 0;font-weight:650}
 [role=alert] {color:var(--red)}
+.comparison{padding:18px;border:1px solid var(--border);border-radius:16px;background:var(--surface)}
+.comparison select {padding:10px;border:1px solid var(--border);border-radius:8px}
+.comparison .between {flex-wrap:wrap;gap:12px}
+.result {display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;padding-top:12px;margin-top:12px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.result b:last-child{color:var(--green);text-align:right}
+.result b.loss{color:var(--red)}
+
+.refresh {flex-shrink:0}
+main > section.between {flex-wrap:wrap;gap:12px}

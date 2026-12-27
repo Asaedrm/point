@@ -1,11 +1,12 @@
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-// Preferences only identify the server. The native vault requires a new
-// biometric operation for each read, even while the device is unlocked.
+// Only server and branch IDs are stored in preferences. The native vault
+// requires a new biometric operation for each read, even on an unlocked device.
 class BiometricVault {
   static const channel = MethodChannel('point/biometrics');
   static const marker = 'point.pos.biometric.enabled';
+  static const _branch = 'point.pos.biometric.branch';
   final SharedPreferences prefs;
   const BiometricVault(this.prefs);
 
@@ -15,6 +16,12 @@ class BiometricVault {
   // checked again on unlock, even when the displayed shortcut matches.
   bool enabledFor(String origin, {bool allowLegacy = false}) =>
       prefs.get(marker) == origin || (allowLegacy && prefs.get(marker) == true);
+
+  String? get lastBranch => enabled ? prefs.getString(_branch) : null;
+
+  Future<void> rememberBranch(String id) async {
+    if (enabled && id != lastBranch) await prefs.setString(_branch, id);
+  }
 
   Future<bool> available() async {
     try {
@@ -27,6 +34,7 @@ class BiometricVault {
   }
 
   Future<void> save(String value, {required String origin}) async {
+    await prefs.remove(_branch);
     if (await channel.invokeMethod<bool>('save', value) != true ||
         !await prefs.setString(marker, origin)) {
       await channel.invokeMethod<void>('clear');
@@ -48,6 +56,7 @@ class BiometricVault {
       await channel.invokeMethod<void>('clear');
     } finally {
       await prefs.remove(marker);
+      await prefs.remove(_branch);
     }
   }
 }

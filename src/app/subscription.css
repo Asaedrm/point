@@ -1,0 +1,72 @@
+:host,
+.plans {
+  display: grid;
+  gap: 14px;
+}
+.plans {
+  gap: 8px;
+}
+.plans button,
+.summary div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  white-space: normal;
+}
+.plans button {
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.plans button[aria-pressed='true'] {
+  border-color: var(--blue);
+  background: var(--pale);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.plans button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.plans small {
+  display: block;
+  line-height: 1.35;
+  margin-top: 3px;
+}
+.sandbox {
+  background: var(--success-bg);
+  color: var(--green);
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-weight: 600;
+}
+small,
+p {
+  color: var(--secondary);
+  line-height: 1.5;
+}
+.summary {
+  border-block: 1px dashed var(--muted);
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.summary div {
+  padding: 8px 0;
+}
+.summary div:last-child {
+  font-size: 17px;
+  border-top: 1px solid var(--border);
+}
+.summary strong {
+  color: var(--green);
+}
+input {
+  text-transform: uppercase;
+}
+
+.summary strong {
+  font-size: 16px;
+  white-space: nowrap;
+}

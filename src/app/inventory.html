@@ -1,0 +1,253 @@
+@let sales = report();
+<section class="panel listing" aria-label="Inventario de la sucursal">
+  <div class="filters">
+    <label class="search">
+      <pt-icon name="search" />
+      <input
+        type="search"
+        [(ngModel)]="query"
+        placeholder="Buscar por nombre o código"
+        aria-label="Buscar"
+      />
+    </label>
+    <select [(ngModel)]="category" aria-label="Categoría">
+      <option value="">Todas las categorías</option>
+      @for (c of categories(); track c) {
+        <option>{{ c }}</option>
+      }
+    </select>
+    <select [(ngModel)]="stock" aria-label="Existencias">
+      <option value="">Todo el stock</option>
+      <option value="low">Stock bajo ({{ low() }})</option>
+      <option value="zero">Agotados</option>
+    </select>
+    <select [(ngModel)]="order" aria-label="Orden de productos">
+      <option value="catalog">Orden del catálogo</option>
+      <option value="most">Más vendidos</option>
+      <option value="least">Menos vendidos</option>
+    </select>
+    <select [ngModel]="period()" (ngModelChange)="refresh($event)" aria-label="Periodo de ventas">
+      <option [ngValue]="7">Últimos 7 días</option>
+      <option [ngValue]="30">Últimos 30 días</option>
+      @if (data().advanced) {
+        <option [ngValue]="90">Últimos 90 días</option>
+        @if (data().plan === 'Plus') {
+          <option [ngValue]="365">Últimos 365 días</option>
+        }
+      }
+    </select>
+  </div>
+  @if (loading()) {
+    <div class="summary" role="status">Consultando ventas de {{ shop().name }}…</div>
+  } @else {
+    @if (data().advanced && catalog().length) {
+      <div class="breakdown">
+        <section>
+          <h2>Ventas por día</h2>
+          @if (sales.maxDay) {
+            <small>{{ weekdays[sales.days.indexOf(sales.maxDay)] }} · {{ sales.maxDay }} uds.</small>
+          }
+          <div class="bars" role="group" aria-label="Filtrar por día">
+            @for (n of sales.days; track $index; let day = $index) {
+              <button
+                [attr.aria-pressed]="weekday() === day"
+                [attr.aria-label]="weekdays[day] + ', ' + n + ' unidades'"
+                [class.peak]="weekday() === null && n && n === sales.maxDay"
+                (click)="narrow('weekday', day)"
+              >
+                <i [style.height.%]="(n * 100) / (sales.maxDay || 1)"></i>
+                {{ weekdays[day].slice(0, 3) }}
+                <span aria-hidden="true">{{ n }} uds.</span>
+              </button>
+            }
+          </div>
+        </section>
+        <section>
+          <h2>Ventas por hora</h2>
+          @if (sales.maxHour) {
+            <small>{{ hourRange(sales.hours.indexOf(sales.maxHour)) }} · {{ sales.maxHour }} uds.</small>
+          }
+          <div class="bars hours" role="group" aria-label="Filtrar por hora local">
+            @for (n of sales.hours; track $index; let hour = $index) {
+              <button
+                [attr.aria-pressed]="this.hour() === hour"
+                [attr.aria-label]="hourRange(hour) + ', ' + n + ' unidades'"
+                [class.peak]="this.hour() === null && n && n === sales.maxHour"
+                (click)="narrow('hour', hour)"
+              >
+                <i [style.height.%]="(n * 100) / (sales.maxHour || 1)"></i>
+                {{ hour % 3 === 0 ? hour + ' h' : '' }}
+                <span aria-hidden="true">{{ hourRange(hour) }} · {{ n }} uds.</span>
+              </button>
+            }
+          </div>
+        </section>
+      </div>
+    }
+    <div class="summary">
+      <b role="status"
+        >{{ sales.items.length }} {{ sales.items.length === 1 ? 'producto' : 'productos' }} ·
+        {{ sales.units }} {{ sales.units === 1 ? 'unidad neta vendida' : 'unidades netas vendidas' }}</b
+      >
+      @if (estimate()) {
+        <span>Estimación con los tickets de este equipo.</span>
+        @if (ready()) {
+          <button class="link" (click)="refresh()">Reintentar</button>
+        }
+      } @else if (!data().advanced) {
+        <span>Con Pro puedes filtrar por día y hora y descargar un PDF.</span>
+        @if (owner()) {
+          <button class="link" (click)="upgrade.emit()">Ver planes</button>
+        }
+      } @else if (windowLabel()) {
+        <button class="link" aria-label="Quitar filtro de día y hora" (click)="clearTime()">
+          {{ windowLabel() }} <pt-icon name="x" />
+        </button>
+      } @else if (catalog().length) {
+        <span>Selecciona una barra para filtrar por día u hora local.</span>
+      }
+      @if (data().advanced && sales.items.length && !classifying()) {
+        <button
+          class="link"
+          title="Incluye ventas de toda la sucursal y métricas de los productos filtrados"
+          [disabled]="generating()"
+          (click)="downloadReport()"
+        >
+          <pt-icon name="download" />{{ generating() ? 'Generando PDF…' : 'Informe PDF' }}
+        </button>
+      }
+      @if (sales.items.length && !classifying()) {
+        <button class="link" (click)="classifying.set(true)">Asignar categoría</button>
+      }
+    </div>
+  }
+  @if (pdfError()) {
+    <p role="alert" class="error">{{ pdfError() }}</p>
+  }
+  @if (savedPdf()) {
+    <small class="summary" role="status">Informe preparado · {{ savedPdf() }}</small>
+  }
+  @if (classifying()) {
+    <div class="batch">
+      <label>
+        <input
+          type="checkbox"
+          [checked]="!!visible().length && selected().length === visible().length"
+          [indeterminate]="selected().length > 0 && selected().length < visible().length"
+          (change)="choose()"
+          [disabled]="!visible().length"
+        />
+        Marcar visibles ({{ visible().length }})
+      </label>
+      <point-category
+        listId="batch-options"
+        [batch]="true"
+        [options]="categories()"
+        [(value)]="batchName"
+      />
+      <button
+        class="primary"
+        (click)="applyCategory()"
+        [disabled]="!selected().length || !batchName().trim()"
+      >
+        Aplicar a {{ selected().length }} {{ selected().length === 1 ? 'producto' : 'productos' }}
+      </button>
+      <button class="link" (click)="stopBatch()">Cancelar</button>
+      @if (batchError()) {
+        <p class="error" role="alert">{{ batchError() }}</p>
+      }
+    </div>
+  }
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Producto</th>
+          <th>Categoría</th>
+          <th
+            [attr.aria-sort]="
+              order() === 'most' ? 'descending' : order() === 'least' ? 'ascending' : 'none'
+            "
+          >
+            <button (click)="order.set(order() === 'most' ? 'least' : 'most')">
+              Vendidas
+              @if (order() !== 'catalog') {
+                <pt-icon [name]="order() === 'most' ? 'arrow-down' : 'arrow-up'" />
+              }
+            </button>
+          </th>
+          <th>Costo</th>
+          <th>Precio</th>
+          <th>Stock</th>
+          <th>Mínimo</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (item of sales.items.slice(0, limit()); track item.product.id) {
+          @let p = item.product;
+          @let count = item.available;
+          <tr>
+            <td>
+              <div class="identity">
+                @if (classifying()) {
+                  <input
+                    type="checkbox"
+                    [attr.aria-label]="'Seleccionar ' + p.name"
+                    [checked]="checked().has(p)"
+                    (change)="choose(p)"
+                  />
+                }
+                @if (p.image) {
+                  <img [src]="'products/' + p.image" alt="" />
+                } @else {
+                  <pt-icon name="package" />
+                }
+                <div>
+                  {{ p.name }}<small>{{ p.code }}</small>
+                </div>
+              </div>
+            </td>
+            <td>{{ p.category }}</td>
+            <td class="sold">{{ loading() ? '—' : item.sold }}<small>vendidas</small></td>
+            <td data-label="Costo">{{ money(p.cost) }}</td>
+            <td data-label="Precio">
+              <b>{{ money(p.price) }}</b>
+            </td>
+            <td>
+              <span class="tag" [class.warn]="count <= p.min" [class.loss]="!count"
+                >{{ count }} uds.</span
+              >
+              @if (count !== p.stock) {
+                <small>{{ p.stock - count }} vencidas</small>
+              }
+            </td>
+            <td data-label="Mínimo">{{ p.min }}</td>
+            <td>
+              <div class="actions">
+                <button class="link" (click)="adjust.emit(p)">Ajustar</button>
+                <button class="bare" aria-label="Editar producto" (click)="edit.emit(p)">
+                  <pt-icon name="pencil" />
+                </button>
+              </div>
+            </td>
+          </tr>
+        } @empty {
+          <tr>
+            <td colspan="8" class="empty">
+              @if (catalog().length) {
+                Ningún producto coincide.
+                <button class="link" (click)="clear(); stock.set('')">Quitar filtros</button>
+              } @else {
+                Agrega el primer producto de esta sucursal.
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @if (sales.items.length > limit()) {
+    <button class="link more" (click)="limit.set(limit() + 80)">Ver más productos</button>
+  }
+</section>

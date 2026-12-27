@@ -23,7 +23,7 @@ type Link = BufReader<StreamOwned<ServerConnection, TcpStream>>;
 #[derive(Default)]
 pub struct Reader(Mutex<Option<Session>>);
 
-struct Session {
+pub(crate) struct Session {
     id: String,
     running: Arc<AtomicBool>,
     peer: Arc<Mutex<Option<TcpStream>>>,
@@ -99,6 +99,43 @@ fn start(
     checkout: String,
     emit: impl Fn(Value) -> bool + Send + 'static,
 ) -> io::Result<(Session, String)> {
+    listen(ip, id, checkout, emit, None)
+}
+
+#[tauri::command]
+pub fn start_lan(
+    app: tauri::AppHandle,
+    state: State<'_, Reader>,
+    id: String,
+    address: String,
+    context: Value,
+    events: Channel<Value>,
+) -> Result<String, String> {
+    if !reader_addresses().contains(&address) {
+        return Err("Selecciona una red privada.".into());
+    }
+    let host = crate::lan::Host::new(&app, context)?;
+    let hello = host.hello()?;
+    let mut slot = state.0.lock().unwrap();
+    slot.take();
+    let (session, qr) = listen(
+        address.parse().map_err(|_| "Dirección no válida")?,
+        id,
+        String::new(),
+        move |e| events.send(e).is_ok(),
+        Some((host, hello)),
+    )
+    .map_err(|_| "No se pudo iniciar la caja local.")?;
+    *slot = Some(session);
+    Ok(qr)
+}
+pub(crate) fn listen(
+    ip: Ipv4Addr,
+    id: String,
+    checkout: String,
+    emit: impl Fn(Value) -> bool + Send + 'static,
+    lan: Option<(crate::lan::Host, Value)>,
+) -> io::Result<(Session, String)> {
     let listener = TcpListener::bind((ip, 0))?;
     listener.set_nonblocking(true)?;
     let key = rcgen::generate_simple_self_signed(vec![ip.to_string()]).map_err(io::Error::other)?;
@@ -119,7 +156,8 @@ fn start(
     OsRng.fill_bytes(&mut bytes);
     let token = format!("{:032x}", u128::from_be_bytes(bytes));
     let qr = format!(
-        "point:1:{ip}:{}:{pin}:{token}",
+        "point:{}:{ip}:{}:{pin}:{token}",
+        if lan.is_some() { 2 } else { 1 },
         listener.local_addr()?.port()
     );
     let (reply, acks) = mpsc::sync_channel(1);
@@ -150,7 +188,11 @@ fn start(
                 }
                 drop(listener);
                 if emit(json!({"type":"connected"})) {
-                    let _ = serve(&mut link, &checkout, &acks, &emit, &running);
+                    if let Some((host, hello)) = &lan {
+                        let _ = serve_lan(&mut link, host, hello, &emit, &running);
+                    } else {
+                        let _ = serve(&mut link, &checkout, &acks, &emit, &running);
+                    }
                 }
                 peer.lock().unwrap().take();
                 emit(json!({"type":"closed"}));
@@ -193,6 +235,33 @@ fn send(link: &mut Link, value: Value) -> io::Result<()> {
     link.get_mut().flush()
 }
 
+fn serve_lan(
+    link: &mut Link,
+    host: &crate::lan::Host,
+    hello: &Value,
+    emit: &impl Fn(Value) -> bool,
+    running: &AtomicBool,
+) -> io::Result<()> {
+    send(link, hello.clone())?;
+    while running.load(Ordering::Acquire) {
+        let msg: Value = serde_json::from_str(&read_line(link)?).map_err(io::Error::other)?;
+        if !running.load(Ordering::Acquire) {
+            break;
+        }
+        let reply = match host.request(&hello["session"], &msg, true) {
+            Ok(result) => result,
+            // A disk failure can make commit status ambiguous. Drop the link
+            // so Android retains the exact request for reconciliation.
+            Err(message) if message == crate::lan::IO => break,
+            Err(message) => json!({"ok":false,"message":message}),
+        };
+        if reply.get("sale").is_some() && !emit(json!({"type":"sale"})) {
+            break;
+        }
+        send(link, reply)?;
+    }
+    Ok(())
+}
 fn serve(
     link: &mut Link,
     checkout: &str,

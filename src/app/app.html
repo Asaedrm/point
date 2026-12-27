@@ -1,5 +1,7 @@
 @if (pos && !pos.connected) {
   <point-access [pos]="pos" />
+} @else if(lan && pos) {
+  <point-lan [pos]="pos" [context]="lan" (back)="exitLocal()" />
 } @else {
   <div class="shell" [class.compact]="compact" [class.drawer]="drawer">
     @if (drawer) {
@@ -127,8 +129,14 @@
             } @else if (pos.partial) {
               <span>Historial reciente en este dispositivo</span>
             }
+            @if (desktop && pos.scope?.role === 'owner') {
+              <button type="button" class="link" (click)="startLocal()">{{shop.lanActive?'Recuperar caja local':'Caja local · Plus'}}</button>
+            }
             <button type="button" class="link" (click)="pos.sync(true)">Actualizar</button>
           </div>
+        }
+        @if (shop.lanActive) {
+          <p class="error" role="status">Turno local en curso. Vende desde la computadora que lo abrió o su celular vinculado. Cuando termine, actualiza esta caja.</p>
         }
         @if (storageError) {
           <p class="error">
@@ -749,6 +757,9 @@
               <section class="panel tile">
                 <h2>{{ pos.scope?.tenant }} · {{ shop.name }}</h2>
                 <p>Los cambios se guardan en este dispositivo hasta que el servidor los confirme.</p>
+                @if (pos.scope?.role === 'owner') {
+                  <button class="btn" (click)="openSubscription()">Planes y suscripción</button>
+                }
                 <button class="btn" (click)="open('Sincronización')">Ver sincronización</button>
               </section>
             } @else {
@@ -786,48 +797,42 @@
               }
             </section>
           }
+          @case ('inventario') {
+            <div class="inventory-links">
+              <button class="btn" (click)="go('conteo')">
+                <pt-icon name="count" />Conteo físico
+                @if (shop.stocktake?.length) {
+                  <span class="count">{{ shop.stocktake?.length }}</span>
+                }
+              </button>
+              <button class="btn" (click)="go('etiquetas')">
+                <pt-icon name="barcode" />Etiquetas
+              </button>
+            </div>
+            <point-inventory
+              [shop]="shop"
+              [history]="history"
+              [today]="today"
+              [pos]="pos"
+              [ready]="!pos || (pos.online && !pos.pendingReview)"
+              [owner]="me.role === 'Propietario'"
+              [(stock)]="stockFilter"
+              (edit)="edit($event)"
+              (adjust)="adjust($event)"
+              (upgrade)="openSubscription()"
+              (assign)="assignCategory($event)"
+            />
+          }
           @default {
-            @if (page === 'inventario') {
-              <div class="inventory-links">
-                <button class="btn" (click)="go('conteo')">
-                  <pt-icon name="count" />Conteo físico
-                  @if (shop.stocktake?.length) {
-                    <span class="count">{{ shop.stocktake?.length }}</span>
-                  }
-                </button>
-                <button class="btn" (click)="go('etiquetas')">
-                  <pt-icon name="barcode" />Etiquetas
-                </button>
-              </div>
-            }
             <section class="panel listing">
               <div class="filters">
                 <label class="search"
                   ><pt-icon name="search" /><input
                     type="search"
                     [(ngModel)]="query"
-                    [placeholder]="
-                      page === 'inventario'
-                        ? 'Buscar por nombre o código'
-                        : page === 'ventas'
-                          ? 'Ticket, producto o caja'
-                          : 'Producto o motivo'
-                    "
+                    [placeholder]="page === 'ventas' ? 'Ticket, producto o caja' : 'Producto o motivo'"
                     aria-label="Buscar"
                 /></label>
-                @if (page === 'inventario') {
-                  <select [(ngModel)]="category" aria-label="Categoría">
-                    <option value="">Todas las categorías</option>
-                    @for (c of categories; track c) {
-                      <option>{{ c }}</option>
-                    }
-                  </select>
-                  <select [(ngModel)]="stockFilter" aria-label="Existencias">
-                    <option value="">Todo el stock</option>
-                    <option value="low">Stock bajo ({{ low.length }})</option>
-                    <option value="zero">Agotados</option>
-                  </select>
-                }
                 @if (page === 'ventas') {
                   <input type="date" aria-label="Fecha" [(ngModel)]="filterDate" /><select
                     aria-label="Método"
@@ -844,64 +849,6 @@
               <div class="scroll">
                 <table>
                   @switch (page) {
-                    @case ('inventario') {
-                      <thead>
-                        <tr>
-                          <th>Producto</th>
-                          <th>Categoría</th>
-                          <th>Costo</th>
-                          <th>Precio</th>
-                          <th>Stock</th>
-                          <th>Mínimo</th>
-                          <th>Acciones</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        @for (p of items; track p.id) {
-                          <tr>
-                            <td>
-                              <div class="identity">
-                                @if (p.image) {
-                                  <img [src]="'products/' + p.image" alt="" />
-                                } @else {
-                                  <pt-icon name="package" />
-                                }
-                                <div>
-                                  {{ p.name }}<small>{{ p.code }}</small>
-                                </div>
-                              </div>
-                            </td>
-                            <td>{{ p.category }}</td>
-                            <td>{{ money(p.cost) }}</td>
-                            <td>
-                              <b>{{ money(p.price) }}</b>
-                            </td>
-                            <td>
-                              @let count = available(shop, p);
-                              <span class="tag" [class.warn]="count <= p.min" [class.loss]="!count"
-                                >{{ count }} uds.</span
-                              >
-                              @if (count !== p.stock) {
-                                <small>{{ p.stock - count }} vencidas</small>
-                              }
-                            </td>
-                            <td>{{ p.min }}</td>
-                            <td>
-                              <div class="actions">
-                                <button class="link" (click)="adjust(p)">Ajustar</button
-                                ><button class="bare" aria-label="Editar producto" (click)="edit(p)">
-                                  <pt-icon name="pencil" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        } @empty {
-                          <tr>
-                            <td colspan="7" class="empty">No hay productos para mostrar.</td>
-                          </tr>
-                        }
-                      </tbody>
-                    }
                     @case ('ventas') {
                       <thead>
                         <tr>
@@ -997,6 +944,9 @@
         </h2>
         <button class="bare no-print" aria-label="Cerrar" (click)="close()"><pt-icon name="x" /></button>
       </div>
+      @if (modal === 'Suscripción' && pos) {
+        <point-subscription [pos]="pos" (changed)="subscriptionChanged($event)" />
+      } @else {
       <form (ngSubmit)="submit()" ngNativeValidate>
         @switch (modal) {
           @case ('Nueva cotización')
@@ -1185,6 +1135,9 @@
                   Descartar pendientes y recargar
                 </button>
               }
+              @if (pos.scope?.role === 'owner') {
+                <button type="button" class="btn" (click)="openSubscription()">Planes y suscripción</button>
+              }
               <button type="button" class="link" (click)="signOut()">Cerrar sesión</button>
             } @else {
               <p>Elige un perfil de prueba para explorar sus permisos. Este cambio es local.</p>
@@ -1371,19 +1324,11 @@
             @if (desktop) {
               <pt-phone-reader [checkout]="'Inventario · ' + shop.name" [scan]="captureCode" />
             }
-            <label
-              >Categoría<input
-                list="categories"
-                name="category"
-                [(ngModel)]="product.category"
-                required
-                maxlength="32"
-            /></label>
-            <datalist id="categories">
-              @for (c of categories; track c) {
-                <option [value]="c"></option>
-              }
-            </datalist>
+            <point-category
+              [options]="categories"
+              [suggestion]="suggestedCategory"
+              [(value)]="product.category"
+            />
             <div class="pair">
               <label
                 >Costo<input
@@ -1683,8 +1628,8 @@
             <pt-return-scan (scanned)="lookupReturn($event)" />
             @if (desktop && page === 'ventas') {
               <small
-                >Para usar el celular, vincúlalo desde Punto de venta y escanea el QR con Lector
-                PC.</small
+                >En Punto de venta, elige «Vincular celular». En el celular, toca «Vincular con PC» y
+                escanea el QR.</small
               >
             }
           }
@@ -1928,6 +1873,7 @@
           <div class="error" role="alert">{{ error }}</div>
         }
       </form>
+      }
     }
   </dialog>
 }

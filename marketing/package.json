@@ -5,7 +5,9 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "captures": "node capture.mjs",
+    "test": "node check.mjs"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "6.0.0",
@@ -13,6 +15,7 @@
     "astro": "7.5.3"
   },
   "devDependencies": {
-    "node": "24.24.0"
+    "node": "24.24.0",
+    "sharp": "0.35.6"
   }
 }

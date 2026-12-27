@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "Cobrario Caja",
+  "short_name": "Cobrario Caja",
+  "lang": "es-MX",
+  "description": "Registra ventas en efectivo, consulta el inventario y haz el corte de caja de tu negocio.",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "theme_color": "#f6f8fc",
+  "background_color": "#f6f8fc",
+  "icons": [
+    { "src": "/caja-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/caja-512.png", "type": "image/png", "sizes": "512x512" },
+    { "src": "/caja-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
+}

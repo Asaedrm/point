@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'point_sheet.dart';
 import 'scan_view.dart';
 import 'stock_tools.dart';
 import 'store.dart';
@@ -27,43 +28,13 @@ Widget _panel(List<Widget> children) => Builder(
   ),
 );
 
-Future<T?> _sheet<T>(
-  BuildContext context,
-  List<Widget> Function(BuildContext, StateSetter) items,
-) => showModalBottomSheet<T>(
-  context: context,
-  showDragHandle: true,
-  useSafeArea: true,
-  isScrollControlled: true,
-  builder: (ctx) => StatefulBuilder(
-    builder: (ctx, refresh) => SafeArea(
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          0,
-          20,
-          20 + MediaQuery.viewInsetsOf(ctx).bottom,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: items(ctx, refresh),
-        ),
-      ),
-    ),
-  ),
-);
-
 Future<String?> _scanCode(BuildContext context, {bool wallet = false}) {
   var done = false;
   String? error;
-  return _sheet<String>(
+  return showSheetForm<String>(
     context,
-    (ctx, refresh) => [
-      Text(
-        wallet ? 'Escanear Cobrario Wallet' : 'Escanear ticket',
-        style: bold(21),
-      ),
-      _gap,
+    title: wallet ? 'Escanear Cobrario Wallet' : 'Escanear ticket',
+    builder: (ctx, refresh) => [
       SizedBox(
         height: 280,
         child: ScanView(
@@ -86,7 +57,10 @@ Future<String?> _scanCode(BuildContext context, {bool wallet = false}) {
           },
         ),
       ),
-      if (error != null) Text(error!, style: context.errorText),
+      if (error != null) ...[
+        const SizedBox(height: 8),
+        Text(error!, style: context.errorText),
+      ],
       _gap,
       TextButton(
         onPressed: () => Navigator.pop(ctx),
@@ -117,10 +91,10 @@ class _RewardPageState extends State<RewardPage> {
     var points = config['threshold'].toString();
     var selected = db.gift;
     String? warning;
-    final ok = await _sheet<bool>(
+    final ok = await showSheetForm<bool>(
       context,
-      (ctx, refresh) => [
-        Text('Programa de puntos', style: bold(22)),
+      title: 'Programa de puntos',
+      builder: (ctx, refresh) => [
         Text(db.shop['name'], style: context.note),
         SwitchListTile(
           title: const Text('Programa activo'),
@@ -130,6 +104,7 @@ class _RewardPageState extends State<RewardPage> {
         ),
         TextFormField(
           initialValue: price,
+          textInputAction: TextInputAction.next,
           onChanged: (text) => price = text.trim(),
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(
@@ -145,6 +120,7 @@ class _RewardPageState extends State<RewardPage> {
           keyboardType: TextInputType.number,
           decoration: const InputDecoration(labelText: 'Puntos para canjear'),
         ),
+        const SizedBox(height: 6),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: selected != null ? thumbnail(selected!) : null,
@@ -199,11 +175,10 @@ class _RewardPageState extends State<RewardPage> {
     final key = GlobalKey<FormState>();
     final code = scan
         ? await _scanCode(context, wallet: true)
-        : await _sheet<String>(
+        : await showSheetForm<String>(
             context,
-            (ctx, _) => [
-              Text('Consultar puntos', style: bold(21)),
-              _gap,
+            title: 'Consultar puntos',
+            builder: (ctx, _) => [
               Form(
                 key: key,
                 child: TextFormField(
@@ -264,14 +239,15 @@ class _RewardPageState extends State<RewardPage> {
     final product = pending?['product'] ?? db.gift?['name'];
     final points = pending?['points'] ?? db.rewards['threshold'];
     if (pending == null) {
-      final ok = await _sheet<bool>(
+      final ok = await showSheetForm<bool>(
         context,
-        (ctx, _) => [
-          Text('Confirmar canje', style: bold(21)),
-          _gap,
+        title: 'Confirmar canje',
+        builder: (ctx, _) => [
           Text('1 × $product', style: bold(18)),
+          const SizedBox(height: 6),
           Text(
             'Se descontarán ${rewardPoints(points)} y una unidad del inventario. El cliente no paga nada.',
+            style: context.note,
           ),
           _gap,
           FilledButton(

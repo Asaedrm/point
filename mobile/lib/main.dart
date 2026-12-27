@@ -12,8 +12,15 @@ import 'biometrics.dart';
 import 'team.dart';
 import 'invoice.dart';
 import 'business_views.dart';
+import 'inventory_view.dart';
+import 'lan_register.dart';
+import 'lan_link.dart';
+import 'till.dart';
+import 'lan_view.dart';
 import 'benefits_views.dart';
 import 'theme.dart';
+import 'point_sheet.dart';
+import 'receipt_details.dart';
 import 'poster.dart';
 import 'ticket.dart';
 import 'returns.dart';
@@ -35,7 +42,9 @@ Future<void> main() async {
       const MaterialApp(
         home: Scaffold(
           body: Center(
-            child: Text('Configura POINT_POS_URL con HTTPS para usar Cobrario.'),
+            child: Text(
+              'Configura POINT_POS_URL con HTTPS para usar Cobrario.',
+            ),
           ),
         ),
       ),
@@ -74,7 +83,16 @@ class Home extends StatefulWidget {
   final Store store;
   final Stream<String>? links;
   final Future<void> Function(bool)? leave;
-  const Home(this.store, {super.key, this.links, this.leave});
+  final VoidCallback? onExpired;
+  final LanOpener open;
+  const Home(
+    this.store, {
+    super.key,
+    this.links,
+    this.leave,
+    this.onExpired,
+    this.open = LanLink.connect,
+  });
   @override
   State<Home> createState() => _HomeState();
 }
@@ -89,11 +107,16 @@ class _HomeState extends State<Home> {
   Timer? walletTimer;
   Timer? _deferred;
   PosLive? _live;
+  LanRegister? pc;
+  Timer? pcTimer;
+  Future<bool>? polling;
+  bool sending = false;
+  RecordMap? retrying;
 
   void _refreshLive() {
     _deferred?.cancel();
     final pos = db.pos!;
-    if (!mounted || pos.locked || !pos.canRetry) return;
+    if (!mounted || pos.locked || !pos.canRetry || pc != null) return;
     if (pos.refreshing ||
         pos.syncing ||
         db.cart.isNotEmpty ||
@@ -113,7 +136,9 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
-    if (!db.canManage) tab = 1;
+    if (!db.canManage || db.pos != null && LanRegister.unresolved(db.pos!)) {
+      tab = 1;
+    }
     invitations = widget.links?.listen(invite);
     if (db.pos != null) {
       db.pos!.addListener(sessionChanged);
@@ -140,9 +165,12 @@ class _HomeState extends State<Home> {
   // camera or contacting a local device, and never interrupt checkout.
   Future<void> invite(String raw) async {
     if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
-    final code = PairCode.parse(raw);
+    if (sending || pc != null) return;
+    final code = PairCode.parseAny(raw);
     if (code == null) {
-      message('QR no válido. Abre Lector PC y escanea el QR de Cobrario.');
+      message(
+        'QR no válido. Toca «Vincular con PC» y escanea el QR de tu caja.',
+      );
       return;
     }
     final approved = await showDialog<bool>(
@@ -150,7 +178,9 @@ class _HomeState extends State<Home> {
       builder: (ctx) => AlertDialog(
         title: const Text('¿Vincular con la caja?'),
         content: Text(
-          'Cobrario usará la cámara para enviar códigos a ${code.address}. Continúa solo si escaneaste el QR en tu computadora.',
+          code.isLan
+              ? 'Vas a vender con la caja en ${code.address}. Continúa solo si escaneaste el QR en tu computadora.'
+              : 'Cobrario usará la cámara para enviar códigos a ${code.address}. Continúa solo si escaneaste el QR en tu computadora.',
         ),
         actions: [
           TextButton(
@@ -165,15 +195,17 @@ class _HomeState extends State<Home> {
       ),
     );
     if (approved != true || !mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => DesktopReader(invitation: code)),
-    );
+    await pair(code);
   }
 
   void sessionChanged() {
     if (!mounted || db.pos!.stopped || !db.pos!.locked) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || db.pos!.stopped) return;
+      if (db.pos!.api.expired && widget.onExpired != null) {
+        widget.onExpired!();
+        return;
+      }
       widget.leave?.call(true);
       Navigator.of(context).popUntil((route) => route.isFirst);
     });
@@ -184,6 +216,7 @@ class _HomeState extends State<Home> {
     db.pos?.removeListener(sessionChanged);
     walletTimer?.cancel();
     _live?.stop();
+    detachPC();
     _deferred?.cancel();
     invitations?.cancel();
     query.dispose();
@@ -216,11 +249,9 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> edit([RecordMap? p]) async {
-    if (!db.canManage) return;
-    final changed = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+    if (!db.canManage || Till(db, pc).local) return;
+    final changed = await showPointSheet<bool>(
+      context,
       builder: (_) => ProductEditor(db, p),
     );
     if (mounted && changed == true) {
@@ -242,206 +273,181 @@ class _HomeState extends State<Home> {
 
   Future<void> receipt(RecordMap s) async {
     final returned = db.returned(s);
-    final confirm = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    final warranties = rows(s['lines']).any((l) => l['warrantyDays'] != null);
+    final invoice =
+        !posUrl.startsWith('https://') &&
+        (!returned || db.invoiceFor(s) != null);
+
+    Widget action({
+      required IconData icon,
+      required Widget label,
+      required VoidCallback onPressed,
+    }) => ListTile(
+      contentPadding: EdgeInsets.zero,
+      minTileHeight: 48,
+      leading: Icon(icon, size: 21, color: context.accent),
+      title: label,
+      trailing: const Icon(Icons.chevron_right, size: 20),
+      onTap: onPressed,
+    );
+
+    final confirm = await showPointSheet<bool>(
+      context,
+      builder: (ctx) => PointSheet(
+        title: "Ticket #${s['id']}",
+        footer: FilledButton.icon(
+          onPressed: () => showTicket(ctx, db, s),
+          icon: const Icon(Icons.qr_code),
+          label: const Text('Mostrar QR del ticket'),
+        ),
+        children: [
+          ReceiptDetails(s, db: db),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 12,
             children: [
-              Text('Ticket #${s['id']}', style: bold(24)),
-              if (s['wallet'] != null || s['walletLinked'] == true)
-                Text(
-                  s['walletPending'] != null
-                      ? 'Envío a Wallet pendiente'
-                      : 'Ticket enviado a Wallet',
-                ),
-              if (s['rewardStep'] != null)
-                Text(
-                  'Puntos del ticket · ${awardedPoints(s, db.credited(s))}',
-                  style: bold(14, context.accent),
-                ),
-              Text('${date(s['at'])} · ${db.tillAt(s['box'])}'),
-              if (s['layawayId'] != null)
-                Text(
-                  "Apartado A${s['layawayId']} · Anticipos ${money(s['deposit'])}",
-                ),
-              if (savings(rows(s['lines'])) > 0)
-                Text(
-                  "Ahorro en promociones · ${money(savings(rows(s['lines'])))}",
-                  style: bold(14, context.accent),
-                ),
-              if (s['exchangeOf'] != null)
-                Text(
-                  "Cambio de #${s['exchangeOf']} · ${settlement(s['total'] - s['allowance'])} ${money((s['total'] - s['allowance']).abs())}",
-                ),
-              const Divider(height: 32),
-              for (final l in rows(s['lines']))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text("${l['qty']} × ${l['name']}"),
-                  subtitle: l['warrantyDays'] == null
-                      ? null
-                      : Text(
-                          "Garantía · ${db.warrantyStatus(s, l)}\nHasta el ${warrantyDate(s, l)}",
-                          style: TextStyle(color: context.muted),
-                        ),
-                  trailing: Text(money(l['total'])),
-                ),
-              const Divider(),
-              Text('${s['method']} · ${money(s['total'])}', style: bold(20)),
-              if (s['method'] == 'Mixto') Text(paymentSummary(paymentsOf(s))),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: () => showTicket(ctx, db, s),
-                icon: const Icon(Icons.qr_code),
-                label: const Text('Mostrar QR del ticket'),
-              ),
-              if (!returned)
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.replay_rounded),
-                  label: const Text('Repetir venta'),
-                  onPressed: () async {
-                    Navigator.pop(ctx);
-                    if (await repeatSale(context, db, s, save: update) &&
-                        mounted) {
-                      go(1);
-                    }
-                  },
-                ),
-              if (rows(s['lines']).any((l) => l['warrantyDays'] != null))
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.verified_user_outlined),
-                  label: const Text('Ver garantías'),
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            WarrantyPage(db, save: update, initialSale: s),
-                      ),
-                    );
-                  },
-                ),
-              if (!posUrl.startsWith('https://') &&
-                  (!returned || db.invoiceFor(s) != null))
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.description_outlined),
-                  label: Text(
-                    db.invoiceFor(s) == null
-                        ? 'Facturar ticket'
-                        : 'Ver factura demo',
-                  ),
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    openInvoice(context, db, s, update);
-                  },
-                ),
-              if (db.refunds(s).isNotEmpty) ...[
-                const Divider(),
-                for (final event in db.refunds(s)) ...[
-                  Text(
-                    "Devolución · ${money(event['total'])}",
-                    style: bold(15),
-                  ),
-                  if (s['method'] == 'Mixto')
-                    Text(
-                      paymentSummary(paymentsOf(event, fallback: s['method'])),
-                    ),
-                  if (event['replacement'] != null &&
-                      db.history.any((t) => t['id'] == event['replacement']))
-                    TextButton(
-                      onPressed: () => showTicket(
-                        ctx,
-                        db,
-                        db.history.firstWhere(
-                          (t) => t['id'] == event['replacement'],
-                        ),
-                      ),
-                      child: Text(
-                        "Cambio #${event['replacement']} · ${settlement(event['difference'])} ${money(event['difference'].abs())}",
-                      ),
-                    ),
-                  Text("${date(event['at'])} · ${event['box']}"),
-                  for (final item in rows(event['lines']))
-                    Text("${item['qty']} × ${item['name']}"),
-                  const SizedBox(height: 8),
-                ],
-                Text(
-                  "Saldo · ${money(s['total'] - db.credited(s))}",
-                  style: bold(16),
-                ),
-              ],
-              if (returned)
-                const Text('Devuelto')
-              else if (!db.open)
-                const Text('Abre la caja para devolver esta venta')
-              else
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('Devolver o cambiar'),
-                ),
+              Text('Forma de pago', style: context.note),
+              Text(s['method'], style: bold(15)),
             ],
           ),
-        ),
+          if (s['method'] == 'Mixto')
+            for (final entry in paymentsOf(s).entries)
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 12,
+                children: [
+                  Text(entry.key, style: context.note),
+                  Text(money(entry.value), style: context.note),
+                ],
+              ),
+          if (s['wallet'] != null || s['walletLinked'] == true)
+            Text(
+              s['walletPending'] != null
+                  ? 'Envío a Wallet pendiente'
+                  : 'Ticket enviado a Wallet',
+              style: s['walletPending'] != null
+                  ? context.alertText
+                  : context.note,
+            ),
+          if (s['rewardStep'] != null)
+            Text(
+              'Puntos del ticket · ${awardedPoints(s, db.credited(s))}',
+              style: bold(14, context.accent),
+            ),
+          if (s['layawayId'] != null)
+            Text(
+              "Apartado A${s['layawayId']} · Anticipos ${money(s['deposit'])}",
+            ),
+          if (savings(rows(s['lines'])) > 0)
+            Text(
+              "Ahorro en promociones · ${money(savings(rows(s['lines'])))}",
+              style: bold(14, context.accent),
+            ),
+          if (s['exchangeOf'] != null)
+            Text(
+              "Cambio de #${s['exchangeOf']} · ${settlement(s['total'] - s['allowance'])} ${money((s['total'] - s['allowance']).abs())}",
+            ),
+          if (db.refunds(s).isNotEmpty) ...[
+            const Divider(height: 24),
+            for (final event in db.refunds(s)) ...[
+              Text("Devolución · ${money(event['total'])}", style: bold(15)),
+              if (s['method'] == 'Mixto')
+                Text(paymentSummary(paymentsOf(event, fallback: s['method']))),
+              if (event['replacement'] != null &&
+                  db.history.any((t) => t['id'] == event['replacement']))
+                TextButton(
+                  onPressed: () => showTicket(
+                    ctx,
+                    db,
+                    db.history.firstWhere(
+                      (t) => t['id'] == event['replacement'],
+                    ),
+                  ),
+                  child: Text(
+                    "Cambio #${event['replacement']} · ${settlement(event['difference'])} ${money(event['difference'].abs())}",
+                  ),
+                ),
+              Text(
+                "${date(event['at'])} · ${event['box']}",
+                style: context.note,
+              ),
+              for (final item in rows(event['lines']))
+                Text("${item['qty']} × ${item['name']}"),
+              const SizedBox(height: 8),
+            ],
+            Text(
+              "Saldo · ${money(s['total'] - db.credited(s))}",
+              style: bold(16),
+            ),
+          ],
+          if (!returned || invoice || warranties) const Divider(height: 24),
+          if (!returned)
+            action(
+              icon: Icons.replay_rounded,
+              label: const Text('Repetir venta'),
+              onPressed: () async {
+                Navigator.pop(ctx);
+                if (await repeatSale(context, db, s, save: update) && mounted) {
+                  go(1);
+                }
+              },
+            ),
+          if (warranties)
+            action(
+              icon: Icons.verified_user_outlined,
+              label: const Text('Ver garantías'),
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        WarrantyPage(db, save: update, initialSale: s),
+                  ),
+                );
+              },
+            ),
+          if (invoice)
+            action(
+              icon: Icons.description_outlined,
+              label: Text(
+                db.invoiceFor(s) == null
+                    ? 'Facturar ticket'
+                    : 'Ver factura demo',
+              ),
+              onPressed: () {
+                Navigator.pop(ctx);
+                openInvoice(context, db, s, update);
+              },
+            ),
+          if (!returned)
+            if (!db.open)
+              Text('Abre la caja para devolver esta venta', style: context.note)
+            else
+              action(
+                icon: Icons.assignment_return_outlined,
+                onPressed: () => Navigator.pop(ctx, true),
+                label: const Text('Devolver o cambiar'),
+              ),
+        ],
       ),
     );
     if (!mounted || confirm != true) return;
     await startReturn(sale: s);
   }
 
-  Future<void> location() async {
-    if (db.pos != null) {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        builder: (_) => _PosLocation(db, update, widget.leave),
-      );
-      return;
-    }
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text('Sucursal y caja', style: bold(22)),
-            if (db.cart.isNotEmpty)
-              const Text('Pausa o termina tu venta para cambiar de caja.'),
-            for (var i = 0; i < 2; i++) ...[
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(db.state['shops'][i]['name'], style: bold(16)),
-              ),
-              for (var j = 0; j < 2; j++)
-                ListTile(
-                  enabled: db.cart.isEmpty,
-                  selected: db.branch == i && db.box == j,
-                  leading: const Icon(Icons.point_of_sale),
-                  title: Text(
-                    "Caja 0${j + 1} · ${db.state['shops'][i]['open'][j] ? 'Abierta' : 'Cerrada'}",
-                  ),
-                  trailing: db.branch == i && db.box == j
-                      ? const Icon(Icons.check)
-                      : null,
-                  onTap: () {
-                    db.chooseWallet(null);
-                    db.state['branch'] = i;
-                    db.state['box'] = j;
-                    query.clear();
-                    update();
-                    Navigator.pop(ctx);
-                  },
-                ),
-            ],
-            if (db.canManage)
-              OutlinedButton(
+  Future<void> location() => showPointSheet<void>(
+    context,
+    builder: (ctx) {
+      if (db.pos != null) {
+        return _PosLocation(Till(db, pc), update, widget.leave);
+      }
+      final shops = rows(db.state['shops']);
+      return PointSheet(
+        title: 'Sucursal y caja',
+        footer: !db.canManage
+            ? null
+            : OutlinedButton.icon(
                 onPressed: () {
                   db.shop['open'][db.box] = !db.open;
                   db.logAction(
@@ -451,12 +457,270 @@ class _HomeState extends State<Home> {
                   update();
                   Navigator.pop(ctx);
                 },
-                child: Text("${db.open ? 'Cerrar' : 'Abrir'} ${db.till}"),
+                icon: Icon(
+                  db.open ? Icons.lock_outline : Icons.lock_open_outlined,
+                ),
+                label: Text(
+                  "${db.open ? 'Cerrar' : 'Abrir'} ${db.till} · ${db.shop['name']}",
+                  textAlign: TextAlign.center,
+                ),
+              ),
+        children: [
+          if (db.cart.isNotEmpty) ...[
+            Text(
+              'Pausa o termina tu venta para cambiar de caja.',
+              style: ctx.alertText,
+            ),
+            const SizedBox(height: 16),
+          ],
+          for (final (i, shop) in shops.indexed) ...[
+            if (i != 0) const Divider(height: 28),
+            Text(shop['name'], style: bold(17)),
+            const SizedBox(height: 8),
+            for (final (j, open) in (shop['open'] as List).indexed)
+              _TillOption(
+                name: shop['tills']?[j] ?? 'Caja 0${j + 1}',
+                open: open,
+                selected: db.branch == i && db.box == j,
+                enabled: db.cart.isEmpty,
+                onTap: () {
+                  db.chooseWallet(null);
+                  db.state['branch'] = i;
+                  db.state['box'] = j;
+                  query.clear();
+                  update();
+                  Navigator.pop(ctx);
+                },
               ),
           ],
+        ],
+      );
+    },
+  );
+
+  Future<void> pair([PairCode? invitation]) async {
+    if (sending || pc != null || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    final canChange = widget.leave != null && db.isOwner;
+    final result = await Navigator.of(context).push<Object?>(
+      MaterialPageRoute(
+        builder: (_) => DesktopReader(
+          invitation: invitation,
+          db: db,
+          canChangeBranch: canChange,
+          open: widget.open,
         ),
       ),
     );
+    if (!mounted || db.pos?.locked == true) {
+      if (result is LanRegister) result.channel.close();
+      return;
+    }
+    if (result == true && canChange) {
+      await widget.leave!(false);
+      return;
+    }
+    if (result is LanRegister) {
+      pc = result;
+      pcTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+        if (ModalRoute.of(context)?.isCurrent == true) unawaited(refreshPC());
+      });
+      go(1);
+    } else {
+      // The branch might have been locked before an interrupted first poll.
+      setState(() {});
+    }
+  }
+
+  void detachPC() {
+    pcTimer?.cancel();
+    pc?.channel.close();
+    pc = null;
+    polling = null;
+  }
+
+  Future<void> disconnectPC() async {
+    final active = pc;
+    if (active == null || sending) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Desconectar la PC?'),
+        content: Text(
+          active.cart.isNotEmpty && active.pending == null
+              ? 'Se quitarán los productos del ticket en curso. El turno seguirá abierto en la computadora.'
+              : 'El turno seguirá abierto en la computadora. Puedes volver a vincularte con otro QR.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Desconectar'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || pc != active) return;
+    setState(detachPC);
+    await refresh();
+  }
+
+  Future<void> refresh() async {
+    if (pc != null) return refreshPC();
+    await db.pos!.refresh();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> refreshPC() async {
+    final active = pc;
+    if (active == null || sending || polling != null) return;
+    try {
+      final changed = await (polling = active.poll());
+      if (mounted && pc == active && changed) setState(() {});
+    } catch (_) {
+      if (!mounted || active != pc) return;
+      setState(detachPC);
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        message('Se perdió la conexión. Escanea otro QR de la PC.');
+      }
+    } finally {
+      if (pc == active) polling = null;
+    }
+  }
+
+  Future<RecordMap?> checkout(Till till) async {
+    // Finish an in-flight stock check before the cashier reviews the total.
+    // The polling timer skips the sheet and the PC revalidates at commit.
+    final active = till.pc;
+    if (polling != null) {
+      try {
+        await polling;
+      } catch (_) {
+        // refreshPC owns the connection and handles the failure.
+        return null;
+      }
+    }
+    if (!mounted ||
+        active != pc ||
+        tab != 1 ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return null;
+    }
+    final reviewed = active == null ? null : posLines(till.lines);
+    final payment = await showPointSheet<RecordMap>(
+      context,
+      builder: (_) => Payment(till),
+    );
+    if (!mounted || payment == null || active == null) return payment;
+    return submitPC(active, payment['received'], reviewed);
+  }
+
+  Future<RecordMap?> submitPC(
+    LanRegister active, [
+    int? received,
+    List<RecordMap>? reviewed,
+  ]) async {
+    if (sending || pc != active) return null;
+    // The journal is written before transmission. A pending write in this
+    // frame is not a lost confirmation and must not replace the sale screen.
+    setState(() {
+      sending = true;
+      retrying = active.pending;
+    });
+    try {
+      await polling;
+      if (!mounted || pc != active) return null;
+      if (reviewed != null &&
+          (!active.available ||
+              reviewed.length != active.cart.length ||
+              reviewed.any(
+                (l) =>
+                    active.cart[l['id']] != l['qty'] ||
+                    LanRegister.unitPrice(
+                          active.products[l['id']]!,
+                          l['qty'],
+                        ) !=
+                        l['price'],
+              ))) {
+        throw StateError(
+          'Cambió el precio o el stock. Revisa el ticket antes de cobrar.',
+        );
+      }
+      final receipt = received == null
+          ? await active.retry()
+          : await active.pay(received);
+      if (!mounted || pc != active) return null;
+      HapticFeedback.mediumImpact();
+      if (received == null && ModalRoute.of(context)?.isCurrent == true) {
+        await showPCReceipt(context, receipt);
+      }
+      return receipt;
+    } on StateError catch (e) {
+      if (mounted &&
+          pc == active &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        message(e.message);
+      }
+    } catch (_) {
+      if (mounted && pc == active) {
+        setState(detachPC);
+        if (ModalRoute.of(context)?.isCurrent == true) {
+          message(
+            active.pending == null
+                ? 'Revisa las ventas confirmadas en la PC antes de continuar.'
+                : 'Falta confirmar la venta. No vuelvas a cobrar.',
+          );
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          sending = false;
+          retrying = null;
+        });
+      }
+    }
+    return null;
+  }
+
+  Future<void> reconcile(RecordMap request) async {
+    final active = pc;
+    final reviewed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Ya revisaste el cobro anterior?'),
+        scrollable: true,
+        content: Text(
+          "Compara los tickets del turno con el efectivo recibido de ${money(request['received'])}. Confirma solo después de resolverlo. Esta acción quita el aviso sin enviar ni registrar la venta.",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Volver'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Ya concilié el cobro'),
+          ),
+        ],
+      ),
+    );
+    if (reviewed != true || !mounted || active != pc) return;
+    try {
+      if (active != null) {
+        await active.reconciled();
+      } else {
+        await LanRegister.reconcileClosed(db, request['requestId']);
+      }
+      if (mounted) setState(() {});
+    } on StateError catch (e) {
+      if (mounted) message(e.message);
+    }
   }
 
   void movements() {
@@ -486,15 +750,19 @@ class _HomeState extends State<Home> {
 
   @override
   Widget build(BuildContext context) {
+    final till = Till(db, pc);
+    final pending = sending ? retrying : till.pending;
+    final linkLabel = pc == null ? 'Vincular con PC' : 'Desconectar PC';
+    final linkAction = pc == null ? () => pair() : disconnectPC;
+    final linkIcon = pc == null ? Icons.computer_outlined : Icons.link_off;
+    final low = db.canManage ? till.low : const <RecordMap>[];
     final compact =
         MediaQuery.sizeOf(context).width < 350 ||
         MediaQuery.textScalerOf(context).scale(14) > 17;
-    void reader() => Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const DesktopReader()));
     const tabs = ['Resumen', 'Vender', 'Inventario', 'Historial', 'Más'];
     // Preserve the destination IDs and center Vender for both role layouts.
     final visible = db.canManage ? const [0, 2, 1, 3, 4] : const [3, 1, 4];
-    final units = db.cart.values.fold<int>(0, (sum, n) => sum + n);
+    final units = till.cart.values.fold<int>(0, (sum, n) => sum + n);
     const icons = [
       Icons.dashboard_outlined,
       Icons.shopping_cart_outlined,
@@ -502,184 +770,214 @@ class _HomeState extends State<Home> {
       Icons.receipt_long_outlined,
       Icons.more_horiz,
     ];
-    return Scaffold(
-      // Sheets handle their own keyboard insets. Keep the camera and cart
-      // behind them at full height while the cashier enters an amount.
-      resizeToAvoidBottomInset: ModalRoute.isCurrentOf(context) == true,
-      appBar: AppBar(
-        bottom: db.pos == null
-            ? null
-            : PreferredSize(
-                preferredSize: const Size.fromHeight(50),
-                child: _SyncBar(
-                  db.pos!,
-                  onRefresh: () async {
-                    await db.pos!.refresh();
-                    if (mounted) setState(() {});
-                  },
-                  leave: widget.leave,
-                ),
-              ),
-        titleSpacing: 12,
-        title: InkWell(
-          onTap: location,
-          borderRadius: BorderRadius.circular(8),
-          child: Row(
-            children: [
-              Flexible(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      db.shop['name'],
-                      style: bold(15),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      "${db.till} · ${db.open ? 'Abierta' : 'Cerrada'}",
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: context.muted),
-                    ),
-                  ],
-                ),
-              ),
-              const Icon(Icons.expand_more, size: 17),
-            ],
-          ),
-        ),
-        actions: [
-          if (db.pos == null && (tab == 0 || tab == 1))
-            IconButton(
-              tooltip: 'Registro en Cobrario Wallet',
-              onPressed: () => showWalletSignup(context, db),
-              icon: const Icon(Icons.qr_code_rounded),
-            ),
-          if (tab == 1 || tab == 0)
-            if (compact)
-              IconButton(
-                tooltip: 'Lector PC',
-                onPressed: reader,
-                icon: const Icon(Icons.computer_outlined),
-              )
-            else
-              TextButton.icon(
-                onPressed: reader,
-                icon: const Icon(Icons.computer_outlined, size: 19),
-                label: const Text('Lector PC'),
-              ),
-          if (tab == 2)
-            PopupMenuButton<String>(
-              tooltip: 'Herramientas de inventario',
-              icon: const Icon(Icons.inventory_outlined),
-              onSelected: (action) async {
-                focus.unfocus();
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => action == 'conteo'
-                        ? StocktakePage(db, save: update)
-                        : LabelsPage(db),
+    return AbsorbPointer(
+      absorbing: sending,
+      child: Scaffold(
+        // Sheets handle their own keyboard insets. Keep the camera and cart
+        // behind them at full height while the cashier enters an amount.
+        resizeToAvoidBottomInset: ModalRoute.isCurrentOf(context) == true,
+        appBar: AppBar(
+          bottom: db.pos == null
+              ? null
+              : PreferredSize(
+                  preferredSize: const Size.fromHeight(50),
+                  child: _SyncBar(
+                    db.pos!,
+                    till: till,
+                    sending: sending,
+                    onRefresh: refresh,
+                    leave: widget.leave,
                   ),
-                );
-                if (mounted) setState(() {});
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'conteo', child: Text('Conteo físico')),
-                PopupMenuItem(
-                  value: 'etiquetas',
-                  child: Text('Etiquetas de barras'),
                 ),
+          titleSpacing: 12,
+          title: InkWell(
+            onTap: location,
+            borderRadius: BorderRadius.circular(8),
+            child: Row(
+              children: [
+                Flexible(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        db.shop['name'],
+                        style: bold(15),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        till.waiting
+                            ? 'Caja en la PC'
+                            : "${till.name} · ${till.open ? 'Abierta' : 'Cerrada'}",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: context.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.expand_more, size: 17),
               ],
             ),
-          if (tab == 2)
-            IconButton(
-              tooltip: 'Movimientos',
-              icon: const Icon(Icons.swap_horiz),
-              onPressed: movements,
-            ),
-          if (db.canManage)
-            IconButton(
-              tooltip: 'Stock bajo',
-              onPressed: () => go(2, low: true),
-              icon: Badge(
-                isLabelVisible: db.low.isNotEmpty,
-                label: Text('${db.low.length}'),
-                child: const Icon(Icons.notifications_none_outlined),
+          ),
+          actions: [
+            if (db.pos == null && (tab == 0 || tab == 1))
+              IconButton(
+                tooltip: 'Registro en Cobrario Wallet',
+                onPressed: () => showWalletSignup(context, db),
+                icon: const Icon(Icons.qr_code_rounded),
               ),
-            ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: switch (tab) {
-                1 => 1500,
-                0 || 4 => 1180,
-                _ => 960,
+            if (tab == 0 || tab == 1 && !till.waiting)
+              if (compact)
+                IconButton(
+                  tooltip: linkLabel,
+                  onPressed: linkAction,
+                  icon: Icon(linkIcon),
+                )
+              else
+                TextButton.icon(
+                  onPressed: linkAction,
+                  icon: Icon(linkIcon, size: 19),
+                  label: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 116),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(linkLabel),
+                    ),
+                  ),
+                ),
+            if (tab == 2 && !till.local)
+              PopupMenuButton<String>(
+                tooltip: 'Herramientas de inventario',
+                icon: const Icon(Icons.inventory_outlined),
+                onSelected: (action) async {
+                  focus.unfocus();
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => action == 'conteo'
+                          ? StocktakePage(db, save: update)
+                          : LabelsPage(db),
+                    ),
+                  );
+                  if (mounted) setState(() {});
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'conteo', child: Text('Conteo físico')),
+                  PopupMenuItem(
+                    value: 'etiquetas',
+                    child: Text('Etiquetas de barras'),
+                  ),
+                ],
+              ),
+            if (tab == 2 && !till.local)
+              IconButton(
+                tooltip: 'Movimientos',
+                icon: const Icon(Icons.swap_horiz),
+                onPressed: movements,
+              ),
+            if (db.canManage)
+              IconButton(
+                tooltip: 'Stock bajo',
+                onPressed: () => go(2, low: true),
+                icon: Badge(
+                  isLabelVisible: low.isNotEmpty,
+                  label: Text('${low.length}'),
+                  child: const Icon(Icons.notifications_none_outlined),
+                ),
+              ),
+            const SizedBox(width: 8),
+          ],
+        ),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: switch (tab) {
+                  1 => 1500,
+                  0 || 4 => 1180,
+                  _ => 960,
+                },
+              ),
+              child: switch (tab) {
+                0 => Dashboard(
+                  till,
+                  onSell: () => go(1),
+                  onStock: () => go(2, low: true),
+                  edit: edit,
+                ),
+                1 when pending != null => PendingCharge(
+                  pending,
+                  pc: pc,
+                  closed: db.shop['lanActive'] != true,
+                  link: pair,
+                  retry: () => submitPC(pc!),
+                  reconcile: () => reconcile(pending),
+                ),
+                1 => SaleDesk(
+                  till,
+                  key: db.pos == null ? null : ObjectKey(pc ?? db.shop),
+                  checkout: checkout,
+                  link: pair,
+                  save: update,
+                  selectBox: location,
+                  onReturn: (code) => startReturn(code: code),
+                ),
+                3 => history(till),
+                4 => BusinessMenu(
+                  db,
+                  save: update,
+                  onSell: () => go(1),
+                  localSettings: till.local ? location : null,
+                ),
+                _ => InventoryView(
+                  till,
+                  key: ValueKey((db.branch, lowOnly, till.local)),
+                  low: lowOnly,
+                  edit: edit,
+                ),
               },
             ),
-            child: switch (tab) {
-              0 => Dashboard(
-                db,
-                onSell: () => go(1),
-                onStock: () => go(2, low: true),
-                edit: edit,
-              ),
-              1 => SaleDesk(
-                db,
-                key: db.pos == null ? null : ObjectKey(db.shop),
-                save: update,
-                selectBox: location,
-                onReturn: (code) => startReturn(code: code),
-              ),
-              3 => history(),
-              4 => BusinessMenu(db, save: update, onSell: () => go(1)),
-              _ => catalog(),
-            },
           ),
         ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: visible.indexOf(tab),
-        onDestinationSelected: (i) => go(visible[i]),
-        destinations: [
-          for (final i in visible)
-            NavigationDestination(
-              icon: i == 1
-                  ? Badge.count(
-                      isLabelVisible: tab != 1 && units > 0,
-                      count: units,
-                      backgroundColor: context.ink,
-                      textColor: context.surface,
-                      offset: const Offset(3, -3),
-                      child: Container(
-                        height: 32,
-                        width: compact ? 48 : 60,
-                        decoration: BoxDecoration(
-                          color: tab == 1 ? null : context.accent,
-                          borderRadius: BorderRadius.circular(18),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: visible.indexOf(tab),
+          onDestinationSelected: (i) => go(visible[i]),
+          destinations: [
+            for (final i in visible)
+              NavigationDestination(
+                icon: i == 1
+                    ? Badge.count(
+                        isLabelVisible: tab != 1 && units > 0,
+                        count: units,
+                        backgroundColor: context.ink,
+                        textColor: context.surface,
+                        offset: const Offset(3, -3),
+                        child: Container(
+                          height: 32,
+                          width: compact ? 48 : 60,
+                          decoration: BoxDecoration(
+                            color: tab == 1 ? null : context.accent,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Icon(
+                            tab == 1 ? Icons.shopping_cart_rounded : icons[i],
+                            size: 22,
+                            color: tab == 1
+                                ? context.accent
+                                : context.scheme.onPrimary,
+                          ),
                         ),
-                        child: Icon(
-                          tab == 1 ? Icons.shopping_cart_rounded : icons[i],
-                          size: 22,
-                          color: tab == 1
-                              ? context.accent
-                              : context.scheme.onPrimary,
-                        ),
-                      ),
-                    )
-                  : Icon(icons[i]),
-              tooltip: i == 1 && tab != 1 && units > 0
-                  ? 'Volver al ticket · $units uds.'
-                  : tabs[i],
-              label: tabs[i],
-            ),
-        ],
+                      )
+                    : Icon(icons[i]),
+                tooltip: i == 1 && tab != 1 && units > 0
+                    ? 'Volver al ticket · $units uds.'
+                    : tabs[i],
+                label: tabs[i],
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -722,76 +1020,19 @@ class _HomeState extends State<Home> {
     ),
   );
 
-  Widget catalog() {
+  Widget history(Till till) {
     final q = query.text.toLowerCase().trim();
-    final products = (lowOnly ? db.low : db.products)
-        .where(
-          (p) => "${p['name']} ${p['code']} ${p['category']}"
-              .toLowerCase()
-              .contains(q),
-        )
-        .toList();
-    return Column(
-      children: [
-        searchTools(
-          'Nombre o código',
-          Wrap(
-            spacing: 12,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              FilterChip(
-                selected: lowOnly,
-                onSelected: (v) => setState(() => lowOnly = v),
-                label: const Text('Stock bajo'),
-              ),
-              TextButton.icon(
-                onPressed: () => edit(),
-                icon: const Icon(Icons.add),
-                label: const Text('Producto'),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: products.isEmpty
-              ? const Center(child: Text('No hay coincidencias'))
-              : ListView.separated(
-                  key: ValueKey(tab),
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  itemCount: products.length,
-                  separatorBuilder: (_, _) =>
-                      const Divider(height: 1, indent: 72),
-                  itemBuilder: (_, i) {
-                    final p = products[i];
-                    return ListTile(
-                      tileColor: context.surface,
-                      leading: thumbnail(p),
-                      title: Text(p['name'], style: bold(15)),
-                      subtitle: Text(
-                        db.available(p) < p['stock']
-                            ? "${p['code']} · ${db.available(p)} de ${p['stock']} disponibles"
-                            : "${p['code']} · ${p['stock']} uds.",
-                        style: TextStyle(
-                          color: db.available(p) <= p['min']
-                              ? context.warning
-                              : context.muted,
-                        ),
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => edit(p),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-
-  Widget history() {
-    final q = query.text.toLowerCase().trim();
-    final list = db.history
+    final records = pc == null
+        ? db.history
+        : [
+            for (final entry in pc!.history)
+              <String, dynamic>{
+                ...entry,
+                'method': 'Efectivo',
+                'id': entry['seq'] ?? entry['ref'],
+              },
+          ];
+    final list = records
         .where(
           (s) =>
               q.isEmpty ||
@@ -806,11 +1047,18 @@ class _HomeState extends State<Home> {
       children: [
         searchTools(
           'Ticket, producto o método de pago',
-          FilledButton.icon(
-            onPressed: () => startReturn(),
-            icon: const Icon(Icons.qr_code_scanner),
-            label: const Text('Devolver o cambiar con QR'),
-          ),
+          till.local
+              ? Text(
+                  till.waiting
+                      ? 'Ventas de la última sincronización'
+                      : 'Últimas 25 ventas de este celular en el turno',
+                  style: context.note,
+                )
+              : FilledButton.icon(
+                  onPressed: () => startReturn(),
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Devolver o cambiar con QR'),
+                ),
         ),
         Expanded(
           child: list.isEmpty
@@ -819,6 +1067,20 @@ class _HomeState extends State<Home> {
                   itemCount: list.length,
                   itemBuilder: (_, i) {
                     final s = list[i];
+                    if (pc != null) {
+                      return ListTile(
+                        tileColor: context.surface,
+                        leading: const Icon(Icons.receipt_long_outlined),
+                        title: Text(
+                          "#${s['id']} · Efectivo",
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(date(s['at'])),
+                        trailing: Text(money(s['total']), style: bold(16)),
+                        onTap: () => showPCReceipt(context, s),
+                      );
+                    }
                     final hasExchange = db
                         .refunds(s)
                         .any((e) => e['replacement'] != null);
@@ -841,7 +1103,7 @@ class _HomeState extends State<Home> {
                         money(s['total'] - db.credited(s)),
                         style: bold(16),
                       ),
-                      onTap: () => receipt(s),
+                      onTap: till.local ? null : () => receipt(s),
                     );
                   },
                 ),
@@ -852,11 +1114,12 @@ class _HomeState extends State<Home> {
 }
 
 class Dashboard extends StatelessWidget {
-  final Store db;
+  final Till till;
+  Store get db => till.db;
   final VoidCallback onSell, onStock;
   final void Function(RecordMap) edit;
   const Dashboard(
-    this.db, {
+    this.till, {
     super.key,
     required this.onSell,
     required this.onStock,
@@ -867,10 +1130,9 @@ class Dashboard extends StatelessWidget {
     final now = today(),
         week = now.subtract(Duration(days: now.weekday - 1)),
         month = DateTime(now.year, now.month);
-    final sales = db.history
-        .where((s) => !db.returned(s))
-        .map(db.netSale)
-        .toList();
+    final sales =
+        till.pc?.history ??
+        db.history.where((s) => !db.returned(s)).map(db.netSale).toList();
     List<RecordMap> from(DateTime date) =>
         sales.where((s) => s['at'] >= date.millisecondsSinceEpoch).toList();
     final current = from(now), gross = total(current);
@@ -881,9 +1143,9 @@ class Dashboard extends StatelessWidget {
         qty[l['id']] = (qty[l['id']] ?? 0) + (l['qty'] as int);
       }
     }
-    final leaders =
-        qty.keys.where((id) => db.products.any((p) => p['id'] == id)).toList()
-          ..sort((a, b) => qty[b]!.compareTo(qty[a]!));
+    final productIds = {for (final p in till.products) p['id']};
+    final leaders = qty.keys.where(productIds.contains).toList()
+      ..sort((a, b) => qty[b]!.compareTo(qty[a]!));
     final dates = List.generate(7, (i) => now.subtract(Duration(days: 6 - i)));
     final values = dates
         .map(
@@ -929,9 +1191,9 @@ class Dashboard extends StatelessWidget {
             FilledButton.icon(
               onPressed: onSell,
               icon: Icon(
-                db.cart.isEmpty ? Icons.add : Icons.shopping_cart_outlined,
+                till.cart.isEmpty ? Icons.add : Icons.shopping_cart_outlined,
               ),
-              label: Text(db.cart.isEmpty ? 'Nueva venta' : 'Continuar'),
+              label: Text(till.cart.isEmpty ? 'Nueva venta' : 'Continuar'),
             ),
           ],
         ),
@@ -939,6 +1201,13 @@ class Dashboard extends StatelessWidget {
         PanelColumns(
           first: [
             card([
+              if (till.local)
+                Text(
+                  till.waiting
+                      ? 'Última sincronización'
+                      : 'Últimas 25 ventas de este celular en el turno',
+                  style: context.note,
+                ),
               Text('Ventas de hoy', style: TextStyle(color: context.muted)),
               Text(money(gross), style: bold(32)),
               Text(
@@ -999,7 +1268,7 @@ class Dashboard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      'Stock bajo (${db.low.length})',
+                      'Stock bajo (${till.low.length})',
                       style: bold(18),
                     ),
                   ),
@@ -1009,17 +1278,17 @@ class Dashboard extends StatelessWidget {
                   ),
                 ],
               ),
-              if (db.low.isEmpty) const Text('Sin alertas de stock'),
-              for (final p in db.low.take(3))
+              if (till.low.isEmpty) const Text('Sin alertas de stock'),
+              for (final p in till.low.take(3))
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: thumbnail(p),
                   title: Text(p['name']),
                   trailing: Text(
-                    "${db.available(p)} ${db.available(p) == 1 ? 'ud.' : 'uds.'}",
+                    "${till.available(p)} ${till.available(p) == 1 ? 'ud.' : 'uds.'}",
                     style: bold(14, context.warning),
                   ),
-                  onTap: () => edit(p),
+                  onTap: till.local ? null : () => edit(p),
                 ),
             ]),
             card([
@@ -1029,8 +1298,8 @@ class Dashboard extends StatelessWidget {
               for (final id in leaders.take(5))
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: thumbnail(db.find(id)),
-                  title: Text(db.find(id)['name']),
+                  leading: thumbnail(till.find(id)),
+                  title: Text(till.find(id)['name']),
                   trailing: Text('${qty[id]} uds.'),
                 ),
             ]),

@@ -55,13 +55,15 @@ bun run backend
 
 El servicio escucha en `127.0.0.1:4300`. Configura otro puerto con `POINT_API_PORT`. El archivo predeterminado es `backend/point.sqlite`. Los comandos de Bun resuelven las rutas relativas de la base desde `backend/`. Al arrancar una base de la versión 1 se conservan sus catálogos y pedidos y se aplica la migración a la versión 2.
 
-Comparte la variable secreta únicamente con el proceso de confianza que llama al servidor. Todas las solicitudes directas llevan `Authorization: Bearer <POINT_API_TOKEN>`. Se rechazan las que incluyen `Origin`. Usa JSON para los POST. Las rutas de `/v1/pos`, salvo registro e inicio de sesión, requieren también `X-Point-Session`. Solo el propietario puede seleccionar otra sucursal del mismo negocio mediante `X-Point-Branch`.
+Comparte la variable secreta únicamente con el proceso de confianza que llama al servidor. Todas las solicitudes directas llevan `Authorization: Bearer <POINT_API_TOKEN>`. Se rechazan las que incluyen `Origin`. Usa JSON para los POST. Las rutas de `/v1/pos`, salvo registro, inicio de sesión y renovación mediante `/device-session`, requieren también `X-Point-Session`. Solo el propietario puede seleccionar otra sucursal del mismo negocio mediante `X-Point-Branch`.
 
 ### Personal y permisos
 
 Para dar de alta un negocio, haz un POST a `/v1/pos/register` con `tenant`, `login`, `name`, `branchName` y una contraseña nueva en `password`. Usa identificadores de 3 a 64 caracteres ASCII con letras, dígitos, punto, guion, guion bajo o arroba. Se normalizan a minúsculas. La contraseña requiere al menos 15 caracteres sin contar espacios externos y hasta 256 bytes. Para volver a entrar usa `POST /v1/pos/login` con `tenant`, `login` y `password`.
 
 Ambas operaciones devuelven `session`, `expires` en milisegundos Unix y `scope` con negocio, usuario, rol y sucursal. Una sesión de personal dura 12 horas y se conservan hasta ocho por cuenta. Usa la sesión para efectuar la [primera venta](SALES.md#primera-venta). Las rutas de la tabla están bajo `/v1/pos`.
+
+En el inicio con contraseña, el puente móvil puede enviar `X-Point-Client: flutter` y `X-Point-Remember: 1`. En ese caso la respuesta añade `deviceToken` y `deviceExpires`. El cliente protege el secreto en la bóveda biométrica. Tras una nueva verificación, `POST /v1/pos/device-session` recibe `{"deviceToken":"…"}` y devuelve una sesión de 12 horas que sustituye a la anterior de ese dispositivo. El secreto no funciona como sesión de caja. Dura 30 días desde el alta, sin prórroga y con un máximo de ocho dispositivos por cuenta. La base guarda únicamente los resúmenes de los secretos y la copia de seguridad elimina las vinculaciones. El cierre revoca el acceso de ese dispositivo. Cambiar la contraseña o los permisos revoca todos los dispositivos de la cuenta.
 
 | Ruta | Contrato |
 | --- | --- |

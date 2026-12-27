@@ -1,0 +1,223 @@
+<div class="desk">
+  <div class="bar">
+    <div class="identity">
+      <img src="point.svg" width="36" height="36" alt="Cobrario" />
+      <div>
+        <strong>{{ context().branchName }} · {{ shift?.box || context().box }}</strong>
+        <h1>Caja local <span>Plus</span></h1>
+      </div>
+    </div>
+    @if (!view || shift?.phase === 'preparing') {
+      <button class="btn" [disabled]="busy" (click)="back.emit()">Volver a la caja</button>
+    } @else {
+      <div class="actions">
+        <button class="btn" [disabled]="syncing || busy" (click)="flush()">
+          {{ syncing ? 'Sincronizando…' : view.pending ? view.pending + ' por enviar' : 'Al día' }} ↻
+        </button>
+        @if (active) {
+          <button class="btn" [disabled]="busy" (click)="connected || qr ? disconnect() : pair()">
+            {{ connected ? 'Desconectar celular' : qr ? 'Ocultar QR' : 'Vincular celular' }}
+          </button>
+        }
+        @if (active) {
+          <button class="btn" [disabled]="busy || !!cart.size" (click)="confirmClose.showModal()">
+            Cerrar turno
+          </button>
+        }
+      </div>
+    }
+  </div>
+  @if (error) {
+    <p class="error" role="alert">{{ error }}</p>
+  }
+  @if (syncError || link) {
+    <p class="warn" role="status">{{ syncError }} {{ link }}</p>
+  }
+  @if (!view || shift?.phase === 'preparing') {
+    <section class="start">
+      <span>VENTA EN EFECTIVO</span>
+      <h2>Una computadora, un celular y el mismo inventario</h2>
+      <p>
+        Conecta los dos equipos a la misma red. Abre el turno con internet y vincula Android por QR.
+        Puedes seguir vendiendo aunque falle internet mientras ambos equipos se vean en la red.
+      </p>
+      <p>
+        Sincroniza todas las cajas primero. Durante el turno, esta computadora controla las existencias
+        de la sucursal y suma los cobros al mismo cajón. Las demás cajas deben esperar al cierre.
+      </p>
+      <p>
+        Mantén la computadora encendida. El turno acepta ventas hasta la medianoche del negocio o el
+        vencimiento de Plus. Vuelve a tener internet para cerrarlo.
+      </p>
+      @if (checking) {
+        <p>Revisando el turno…</p>
+      } @else if (shift) {
+        <button class="primary" [disabled]="busy" (click)="open()">Recuperar apertura</button>
+      } @else if (plan === 'Plus' && context().open) {
+        <button class="primary" [disabled]="busy" (click)="open()">Abrir turno compartido</button>
+      } @else if (plan) {
+        <strong>{{
+          plan === 'Plus'
+            ? 'Abre la caja antes de iniciar el turno.'
+            : 'Activa Plus en Configuración → Planes y suscripción.'
+        }}</strong>
+      }
+    </section>
+  } @else {
+    @if (qr) {
+      <section class="pair">
+        <img [src]="qr" width="220" height="220" alt="Código de vinculación de un uso" />
+        <div>
+          <h2>Abre la misma sucursal en el celular</h2>
+          <p>
+            Toca «Vincular con PC» y escanea este QR en dos minutos. Quien lo use podrá cobrar en esta
+            caja. Compártelo solo con tu equipo.
+          </p>
+          <select aria-label="Red privada" [(ngModel)]="address" (change)="pair()">
+            @for (a of addresses; track a) {
+              <option [value]="a">{{ a }}</option>
+            }
+          </select>
+        </div>
+      </section>
+    }
+    @if (shift?.phase === 'sealed') {
+      <section class="start">
+        <h2>Turno detenido · {{ view.version }} ventas</h2>
+        <p>
+          El inventario permanece reservado hasta que el servidor reciba todos los tickets. Conéctate a
+          internet para terminar.
+        </p>
+        <button class="primary" [disabled]="busy || syncing" (click)="finish()">
+          Reintentar sincronización y cierre
+        </button>
+      </section>
+    } @else {
+      <div class="stats">
+        <strong [class.online]="connected">{{
+          connected ? '● Celular conectado' : 'Solo computadora'
+        }}</strong>
+        <div>
+          {{ view.version }} ventas · <b>{{ money(view.total) }}</b>
+        </div>
+        <div>Fin de ventas · {{ time(shift!.deadline) }}</div>
+      </div>
+      @if (expired) {
+        <p class="warn">El turno ya no acepta ventas. Sincroniza y cierra para continuar.</p>
+      }
+      <div class="cols">
+        <section>
+          <input
+            type="search"
+            aria-label="Buscar productos"
+            placeholder="Escanea un código o busca por producto o categoría"
+            [(ngModel)]="search"
+            (keydown.enter)="scan()"
+          />
+          <div class="catalog">
+            @for (p of matches; track p.id) {
+              <button
+                class="tile"
+                [disabled]="busy || expired || p.stock <= (cart.get(p) ?? 0)"
+                (click)="change(p, 1)"
+              >
+                <small>{{ p.category || 'Sin categoría' }}</small><b>{{ p.name }}</b>
+                <div>
+                  <strong>{{ money(p.price) }}</strong
+                  ><small>{{ p.stock }} disp.</small>
+                </div>
+                @if (p.tiers.length) {
+                  <small>Promoción por cantidad</small>
+                }
+              </button>
+            } @empty {
+              <p>No hay productos que coincidan.</p>
+            }
+          </div>
+        </section>
+        <section class="pay">
+          <h2>Ticket de la computadora</h2>
+          @if (paid) {
+            <div class="success" role="status">
+              <b>Venta {{ paid.seq }} · Cambio {{ money(paid.received - paid.total) }}</b
+              ><small>{{ paid.ref }}</small>
+            </div>
+          }
+          @for (l of lines; track l.item.id) {
+            <div class="entry">
+              <b>{{ l.item.name }}</b
+              ><strong>{{ money(l.qty * l.price) }}</strong>
+              <div>
+                <button
+                  [disabled]="busy"
+                  [attr.aria-label]="'Quitar ' + l.item.name"
+                  (click)="change(l.item, -1)"
+                >
+                  −</button
+                >{{ l.qty
+                }}<button
+                  [disabled]="busy || l.qty >= l.item.stock"
+                  [attr.aria-label]="'Agregar ' + l.item.name"
+                  (click)="change(l.item, 1)"
+                >
+                  +
+                </button>
+              </div>
+              <small>{{ l.qty > l.item.stock ? 'Stock insuficiente' : money(l.price) + ' c/u' }}</small>
+            </div>
+          } @empty {
+            <p>Agrega un producto para cobrar.</p>
+          }
+          <div class="sum">
+            Total <strong>{{ money(total) }}</strong>
+          </div>
+          <label
+            >Efectivo recibido
+            <input
+              [disabled]="busy"
+              inputmode="decimal"
+              placeholder="0.00"
+              [(ngModel)]="received"
+              (keydown.enter)="charge()"
+          /></label>
+          <button class="primary" [disabled]="!payable" (click)="charge()">
+            Cobrar {{ money(total) }}
+          </button>
+          @if (cash >= total && total) {
+            <p>Cambio · {{ money(cash - total) }}</p>
+          }
+        </section>
+      </div>
+    }
+    <section class="log">
+      <h2>Últimas ventas del turno</h2>
+      @for (r of view.recent; track r.ref) {
+        <details>
+          <summary>
+            #{{ r.seq }} · {{ time(r.at) }} · {{ r.source === 'pc' ? 'Computadora' : 'Celular' }}
+            <b>{{ money(r.total) }}</b>
+          </summary>
+          <p>
+            {{ r.ref }} · Recibido {{ money(r.received) }} · Cambio {{ money(r.received - r.total) }}
+          </p>
+          @for (l of r.lines; track l.id) {
+            <div>{{ l.qty }} × {{ l.name }} · {{ money(l.qty * l.price) }}</div>
+          }
+        </details>
+      } @empty {
+        <p>Aquí aparecerán los tickets de ambos equipos.</p>
+      }
+    </section>
+  }
+  <dialog #confirmClose>
+    <h2>¿Finalizar la venta en red local?</h2>
+    <p>
+      Confirma que el celular no tenga ningún cobro por verificar. Se detendrán ambas cajas y se enviarán
+      todos los tickets antes de liberar el inventario.
+    </p>
+    <div class="actions">
+      <button class="btn" (click)="confirmClose.close()">Volver</button
+      ><button class="primary" (click)="confirmClose.close(); finish()">Sincronizar y cerrar</button>
+    </div>
+  </dialog>
+</div>

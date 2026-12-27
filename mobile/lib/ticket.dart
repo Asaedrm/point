@@ -9,7 +9,9 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:qr_flutter/qr_flutter.dart';
 
+import 'point_sheet.dart';
 import 'store.dart';
+import 'theme.dart';
 
 Future<Uint8List> ticketPdf(
   RecordMap sale,
@@ -471,10 +473,8 @@ Future<void> showTicket(BuildContext context, Store db, RecordMap sale) async {
     );
     return;
   }
-  return showModalBottomSheet<void>(
-    context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
+  return showPointSheet<void>(
+    context,
     builder: (_) => _ShareTicket(
       {
         ...sale,
@@ -573,64 +573,80 @@ class _ShareTicketState extends State<_ShareTicket> {
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(22, 22, 22, 16),
-      child: Column(
-        children: [
-          Text(
-            "Ticket #${widget.sale['id']}",
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 6),
-          Text("${widget.branch} · ${money(widget.sale['total'])}"),
-          const SizedBox(height: 15),
-          if (share != null) ...[
-            QrImageView(
-              data: share!.url,
-              backgroundColor: Colors.white,
-              size: 252,
-              padding: const EdgeInsets.all(18),
-              semanticsLabel: 'Descargar ticket PDF',
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Escanea para descargar el PDF',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Usa la cámara de tu celular en el mismo Wi-Fi. El enlace dura 3 minutos o hasta cerrar esta pantalla.',
-              textAlign: TextAlign.center,
-            ),
-          ] else if (loading)
-            const CircularProgressIndicator()
-          else ...[
-            Text(error ?? '', textAlign: TextAlign.center),
-            TextButton(
-              onPressed: () => start(),
-              child: const Text('Generar otro QR'),
-            ),
-          ],
-          if (!loading && ips.length > 1)
-            DropdownButton<InternetAddress>(
-              value: ips.contains(selected) ? selected : null,
-              items: [
-                for (final ip in ips)
-                  DropdownMenuItem(value: ip, child: Text(ip.address)),
-              ],
-              onChanged: start,
-            ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Listo'),
-            ),
-          ),
-        ],
-      ),
+  Widget build(BuildContext context) => PointSheet(
+    title: "Ticket #${widget.sale['id']}",
+    footer: FilledButton(
+      onPressed: () => Navigator.pop(context),
+      child: const Text('Listo'),
     ),
+    children: [
+      Text(
+        "${widget.branch} · ${money(widget.sale['total'])}",
+        style: bold(16),
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 16),
+      if (share != null) ...[
+        Center(
+          child: QrImageView(
+            data: share!.url,
+            backgroundColor: Colors.white,
+            size: 252,
+            padding: const EdgeInsets.all(18),
+            semanticsLabel: 'Descargar ticket PDF',
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          'Escanea para descargar el PDF',
+          style: bold(17),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Conecta ambos celulares al mismo Wi-Fi. El enlace vence en 3 minutos o al cerrar esta pantalla.',
+          textAlign: TextAlign.center,
+          style: context.note,
+        ),
+      ] else if (loading)
+        const Padding(
+          padding: EdgeInsets.all(32),
+          child: Center(
+            child: CircularProgressIndicator(
+              semanticsLabel: 'Preparando el QR',
+            ),
+          ),
+        )
+      else ...[
+        Icon(Icons.qr_code_2, color: context.muted, size: 48),
+        const SizedBox(height: 12),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            error ?? '',
+            textAlign: TextAlign.center,
+            style: context.note,
+          ),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: () => start(),
+          icon: const Icon(Icons.refresh),
+          label: const Text('Generar otro QR'),
+        ),
+      ],
+      if (!loading && ips.length > 1) ...[
+        const SizedBox(height: 12),
+        DropdownButton<InternetAddress>(
+          isExpanded: true,
+          value: ips.contains(selected) ? selected : null,
+          items: [
+            for (final ip in ips)
+              DropdownMenuItem(value: ip, child: Text(ip.address)),
+          ],
+          onChanged: start,
+        ),
+      ],
+    ],
   );
 }

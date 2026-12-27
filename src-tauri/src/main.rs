@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod invoice;
+mod lan;
 mod reader;
 mod ticket;
 fn main() {
@@ -8,6 +9,8 @@ fn main() {
         .manage(ticket::Tickets::default())
         .invoke_handler(tauri::generate_handler![
             reader::reader_addresses,
+            reader::start_lan,
+            lan::lan_command,
             print_poster,
             open_identity,
             invoice::save_invoice,

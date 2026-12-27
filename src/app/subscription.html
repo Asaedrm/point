@@ -1,0 +1,113 @@
+@if (state(); as s) {
+  <p>
+    Tu negocio usa <b>{{ s.plan }}</b>
+    @if (s.until) {
+      hasta el {{ date(s.until) }}
+    }
+    . Las ventas, el lector local y la caja sin red durante la sesión se mantienen en todos los planes.
+  </p>
+  @if (s.sandbox) {
+    <div class="sandbox">Prueba sin cargos ni renovación automática</div>
+  }
+  @if (cancel) {
+    <p>
+      Volverás a Esencial ahora y perderás el acceso a las métricas avanzadas. Se conservarán tus ventas
+      y tu inventario.
+    </p>
+    <button class="primary destructive" type="button" [disabled]="busy()" (click)="confirm()">
+      Confirmar cambio a Esencial
+    </button>
+    <button class="link" type="button" [disabled]="busy()" (click)="reset()">Mantener mi plan</button>
+  } @else if (preview(); as q) {
+    <div class="summary">
+      <div>
+        <b>{{ q.plan }} · {{ q.months === 1 ? '1 mes' : q.months + ' meses' }}</b
+        ><b>{{ money(q.price * q.months) }}</b>
+      </div>
+      @if (q.code) {
+        <div>
+          <span>Cupón {{ q.code }}</span
+          ><strong>−{{ money(q.price * q.months - q.due) }}</strong>
+        </div>
+      }
+      <div>
+        <b>Total de prueba</b><b>{{ money(q.due) }} MXN</b>
+      </div>
+    </div>
+    <p>
+      Se activará para todo el negocio hasta el {{ date(q.until) }}.
+      @if (s.until) {
+        Reemplazará el periodo vigente desde hoy.
+      }
+      Al finalizar volverás a Esencial.
+    </p>
+    <button class="primary" type="button" (click)="confirm()" [disabled]="busy()">
+      Activar {{ q.plan }} en prueba
+    </button>
+    <button class="link" type="button" (click)="reset()" [disabled]="busy()">
+      Cambiar plan o cupón
+    </button>
+  } @else {
+    <div class="plans">
+      @for (p of s.plans; track p.name) {
+        <button
+          type="button"
+          [disabled]="busy() || !s.sandbox || p.name === 'Esencial'"
+          [attr.aria-pressed]="p.name === selected"
+          (click)="selected = p.name; reset()"
+        >
+          <span
+            ><b>{{ p.name }}</b>
+            <small
+              >{{
+                p.name === 'Esencial'
+                  ? 'Ranking por unidades'
+                  : p.name === 'Pro'
+                    ? 'Ventas por día y hora e informe PDF'
+                    : 'Informe PDF, día, hora y comparación de sucursales'
+              }}
+              · {{ p.days }} días</small
+            >
+          </span>
+          <b>{{ p.price ? money(p.price) : 'Gratis' }}</b>
+        </button>
+      }
+    </div>
+    <small>Precios mensuales por negocio en MXN.</small>
+    @if (s.sandbox) {
+      <form (ngSubmit)="review()">
+        <label
+          >Cupón de descuento o prueba (opcional)
+          <input
+            name="coupon"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            maxlength="32"
+            [(ngModel)]="code"
+            [disabled]="busy()"
+            placeholder="Código de cupón"
+          />
+        </label>
+        <button type="submit" class="primary" [disabled]="busy()">
+          Revisar suscripción a {{ selected }}
+        </button>
+        @if (s.until) {
+          <button type="button" class="link" (click)="cancel = true" [disabled]="busy()">
+            Volver a Esencial
+          </button>
+        }
+      </form>
+    } @else {
+      <p>Las suscripciones aún no están abiertas.</p>
+    }
+  }
+} @else if (!busy()) {
+  <button class="btn" type="button" (click)="ngOnInit()">Reintentar</button>
+}
+@if (busy()) {
+  <p role="status">Consultando tu suscripción…</p>
+}
+@if (error()) {
+  <p class="error" role="alert">{{ error() }}</p>
+}

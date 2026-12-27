@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +8,8 @@ import 'package:point/main.dart';
 import 'package:point/store.dart';
 import 'package:point/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'pos_test.dart' show Server, profile;
 
 class _AuthServer extends PosApi {
   _AuthServer({
@@ -19,11 +23,38 @@ class _AuthServer extends PosApi {
       'https://accounts.google.com/o/oauth2/v2/auth?client_id=fake';
   final calls = <RecordMap>[];
   bool rejectLogin = false;
+  bool remembered = false;
+  int? renewFailure;
+  _AuthServer? restored;
+  bool loggedOut = false;
+
+  @override
+  PosApi withSession(String session, int? expires) => restored = _AuthServer(
+    url: origin.origin,
+    session: session,
+    expires: expires,
+  );
+
+  @override
+  PosApi select(String id) => Server();
 
   @override
   Future<RecordMap> request(String path, [RecordMap? data]) async {
+    if (path == 'device-session') {
+      calls.add(data!);
+      if (renewFailure != null) throw PosFailure(renewFailure!);
+      return {
+        'session': 'b' * 64,
+        'expires': DateTime.now().millisecondsSinceEpoch + 60000,
+      };
+    }
+    if (path == 'logout') {
+      loggedOut = true;
+      return {};
+    }
     if (path == 'me') {
       return {
+        ...profile(),
         'name': 'Mar',
         'branches': [
           {'name': 'Centro', 'id': 'north'},
@@ -43,7 +74,12 @@ class _AuthServer extends PosApi {
   }
 
   @override
-  Future<PosApi> login(RecordMap data, {bool register = false}) async {
+  Future<PosApi> login(
+    RecordMap data, {
+    bool register = false,
+    bool remember = false,
+  }) async {
+    remembered = remember;
     calls.add({'register': register, ...data});
     if (rejectLogin) throw const PosFailure(401);
     return this;
@@ -93,6 +129,7 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var available = true;
     var expired = false;
+    var cancelFirst = false;
     var reads = 0;
     var clears = 0;
     String? savedSession;
@@ -100,6 +137,7 @@ void main() {
       savedSession = null;
       available = true;
       expired = false;
+      cancelFirst = false;
       reads = clears = 0;
       messenger.setMockMethodCallHandler(BiometricVault.channel, (call) async {
         switch (call.method) {
@@ -113,7 +151,9 @@ void main() {
             if (expired) {
               return '{"origin":"https://point.example","session":"${'a' * 64}","expires":0}';
             }
-            if (reads > 1 && savedSession != null) return savedSession;
+            if ((!cancelFirst || reads > 1) && savedSession != null) {
+              return savedSession;
+            }
             throw PlatformException(code: 'cancelled');
           case 'clear':
             clears++;
@@ -135,7 +175,7 @@ void main() {
         await _show(t, api, saved: true);
         expect(find.byType(TextFormField), findsNothing);
         expect(reads, 0);
-        await _tap(t, 'Entrar con huella o rostro');
+        await _tap(t, 'Entrar');
         expect(reads, 1);
         expect(find.textContaining('Cancelaste'), findsOneWidget);
         expect(api.calls, isEmpty);
@@ -145,6 +185,7 @@ void main() {
         expect(clears, 0);
         await _tap(t, 'Entrar con huella o rostro');
         expect(reads, 2);
+        await _tap(t, 'Usar contraseña');
         await _tap(t, 'Quitar acceso biométrico');
         await _tap(t, 'Cancelar');
         expect(clears, 0);
@@ -162,21 +203,38 @@ void main() {
           session: 'a' * 64,
           expires: DateTime.now().millisecondsSinceEpoch + 60000,
         );
+        cancelFirst = true;
         await _show(t, api);
-        await _fill(t, ['local-shop', 'owner', 'Clave de pruebas 12345']);
-        await _tap(t, 'Usar huella o rostro');
+        expect(find.byType(TextFormField), findsNWidgets(3));
+        expect(
+          t.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+          isTrue,
+        );
         await _tap(t, 'Entrar');
+        expect(api.calls, isEmpty);
+        expect(savedSession, isNull);
+        await _fill(t, ['local-shop', 'owner', 'Clave de pruebas 12345']);
+        await _tap(t, 'Entrar');
+        expect(api.remembered, isTrue);
+        expect(
+          jsonDecode(savedSession!).keys,
+          unorderedEquals(['origin', 'session', 'expires']),
+        );
         expect(find.text('Elige una sucursal'), findsOneWidget);
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         await t.pumpAndSettle();
-        await _tap(t, 'Desbloquear con huella o rostro');
+        await _tap(t, 'Entrar');
         await t.binding.handlePopRoute();
         await t.pumpAndSettle();
         expect(find.text('Cobrario bloqueado'), findsOneWidget);
         expect(find.text('Elige una sucursal'), findsNothing);
-        await _tap(t, 'Desbloquear con huella o rostro');
+        await _tap(t, 'Entrar');
         expect(find.text('Elige una sucursal'), findsOneWidget);
+        await _tap(t, 'Cerrar sesión');
+        expect(api.loggedOut, isTrue);
+        expect(savedSession, isNull);
+        expect(find.byType(TextFormField), findsNWidgets(3));
         await t.pumpWidget(const SizedBox.shrink());
       },
     );
@@ -184,11 +242,120 @@ void main() {
     testWidgets('Una sesión vencida devuelve al formulario', (t) async {
       expired = true;
       await _show(t, _AuthServer(), saved: true);
-      await _tap(t, 'Entrar con huella o rostro');
+      await _tap(t, 'Entrar');
       expect(clears, 1);
       expect(find.textContaining('sesión vencida'), findsOneWidget);
       expect(find.byType(TextFormField), findsNWidgets(3));
     });
+
+    testWidgets('Un celular compartido permite entrar sin recordar el acceso', (
+      t,
+    ) async {
+      final api = _AuthServer();
+      await _show(t, api);
+      await _fill(t, ['local-shop', 'owner', 'Clave de pruebas 12345']);
+      await _tap(t, 'Usar huella o rostro');
+      await _tap(t, 'Entrar');
+      expect(find.text('Elige una sucursal'), findsOneWidget);
+      expect(api.remembered, isFalse);
+      expect(savedSession, isNull);
+      expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
+    });
+
+    String rememberedDevice() => jsonEncode({
+      'origin': 'https://point.example',
+      'session': 'a' * 64,
+      'expires': 0,
+      'deviceToken': 'c' * 64,
+      'deviceExpires': DateTime.now().millisecondsSinceEpoch + 86400000,
+    });
+
+    testWidgets(
+      'Al día siguiente Entrar renueva la sesión con una sola lectura',
+      (t) async {
+        final api = _AuthServer();
+        savedSession = rememberedDevice();
+        await _show(t, api, saved: true);
+        final prefs = await SharedPreferences.getInstance();
+        await BiometricVault(prefs).rememberBranch('eliminada');
+        expect(api.calls, isEmpty);
+        expect(reads, 0);
+        await _tap(t, 'Entrar');
+        expect(reads, 1);
+        expect(api.calls.single, {'deviceToken': 'c' * 64});
+        expect(find.text('Elige una sucursal'), findsOneWidget);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await t.pumpAndSettle();
+        await _tap(t, 'Entrar');
+        expect(find.text('Elige una sucursal'), findsOneWidget);
+        expect(reads, 2);
+        expect(api.calls, hasLength(1));
+        final renewed = api.restored!;
+        await t.pump(const Duration(seconds: 61));
+        await t.pumpAndSettle();
+        expect(find.text('Volver a la caja'), findsOneWidget);
+        expect(renewed.loggedOut, isFalse);
+        expect(clears, 0);
+        await _tap(t, 'Entrar');
+        expect(api.calls, hasLength(2));
+        await _tap(t, 'Cerrar sesión');
+        expect(api.restored!.loggedOut, isTrue);
+        expect(clears, 1);
+        expect(prefs.getKeys(), isEmpty);
+      },
+    );
+
+    testWidgets('El acceso rápido abre la última sucursal autorizada', (
+      t,
+    ) async {
+      final first = _AuthServer(
+        session: 'a' * 64,
+        expires: DateTime.now().millisecondsSinceEpoch + 60000,
+      );
+      await _show(t, first);
+      await _fill(t, ['local-shop', 'owner', 'Clave de pruebas 12345']);
+      await _tap(t, 'Entrar');
+      await _tap(t, 'Centro');
+      final prefs = await SharedPreferences.getInstance();
+      expect(BiometricVault(prefs).lastBranch, 'north');
+      await t.pumpWidget(const SizedBox.shrink());
+      final api = _AuthServer();
+      await t.pumpWidget(
+        PointAppearance(
+          prefs: prefs,
+          home: PosGate(prefs, api: api),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.byType(TextFormField), findsNothing);
+      expect(reads, 0);
+      await _tap(t, 'Entrar');
+      expect(reads, 1);
+      expect(find.text('Elige una sucursal'), findsNothing);
+      expect(find.text('Norte'), findsOneWidget);
+      await t.tap(find.byTooltip('Cerrar sesión'));
+      await t.pumpAndSettle();
+      expect(api.restored!.loggedOut, isTrue);
+      expect(prefs.getKeys(), isEmpty);
+    });
+
+    testWidgets(
+      'Una falla de red permite reintentar y la revocación borra el acceso',
+      (t) async {
+        final api = _AuthServer()..renewFailure = 503;
+        savedSession = rememberedDevice();
+        await _show(t, api, saved: true);
+        await _tap(t, 'Entrar');
+        expect(clears, 0);
+        expect(find.text('Volver a la caja'), findsOneWidget);
+        api.renewFailure = 401;
+        await _tap(t, 'Entrar');
+        expect(clears, 1);
+        expect(find.byType(TextFormField), findsNWidgets(3));
+        expect(api.restored, isNull);
+      },
+    );
 
     testWidgets('Sin sensor, el formulario sigue disponible con texto grande', (
       t,

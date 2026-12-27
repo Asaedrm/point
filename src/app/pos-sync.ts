@@ -336,6 +336,14 @@ export class RegisterSync {
     if (!this.isCurrent || !this.replica) throw Error('Revisa la sesión o los cambios pendientes.');
     const previous = this.replica;
     const commands = preparePos(previous.state, state);
+    if (
+      commands.some((op) =>
+        previous.state.branches.some(
+          (b) => b.lanActive && (remoteId(b) === op.branch || remoteId(b) === op.body['destination']),
+        ),
+      )
+    )
+      throw Error('La sucursal tiene un turno local. Actualiza cuando termine.');
     const queue = previous.queue.slice();
     for (const command of commands) {
       const key = installationId();

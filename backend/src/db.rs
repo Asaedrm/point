@@ -140,8 +140,16 @@ pub fn backup(source: &Path, target: &Path) -> Result<(), Box<dyn std::error::Er
             "PRAGMA trusted_schema=OFF; PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON;",
         )?;
         if clean.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? >= 2 {
+            clean.execute_batch("BEGIN")?;
+            // The backup command also accepts databases from before mobile access.
+            if clean
+                .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='staff_devices'")?
+                .exists([])?
+            {
+                clean.execute("DELETE FROM staff_devices", [])?;
+            }
             clean.execute_batch(
-                "BEGIN; DELETE FROM staff_sessions; DELETE FROM wallet_sessions; COMMIT;",
+                "DELETE FROM staff_sessions; DELETE FROM wallet_sessions; COMMIT;",
             )?;
         }
     }
@@ -205,6 +213,21 @@ impl Database {
             used INTEGER NOT NULL DEFAULT 0 CHECK(used IN (0,1))) STRICT;",
         )?;
         tx.execute_batch(include_str!("identity.sql"))?;
+        tx.execute_batch(include_str!("devices.sql"))?;
+        let backfill = !tx
+            .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='inventory_slots'")?
+            .exists([])?;
+        tx.execute_batch(include_str!("membership.sql"))?;
+        tx.execute_batch(include_str!("lan.sql"))?;
+        if backfill {
+            tx.execute_batch(
+                "INSERT INTO inventory_slots
+                 SELECT t.tenant,t.branch,t.at/900000,l.value->>'id',
+                    sum((l.value->>'qty')-coalesce(l.value->>'refundedQty',0))
+                 FROM pos_sales t, json_each(t.body,'$.lines') l
+                 GROUP BY 1,2,3,4 HAVING sum((l.value->>'qty')-coalesce(l.value->>'refundedQty',0))>0;"
+            )?;
+        }
         tx.commit()?;
         let reader = read_only(&path)?;
         let (notify, changes) = watch::channel(0);

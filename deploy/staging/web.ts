@@ -23,7 +23,7 @@ for (const [app, origin] of [
 // Only the public Astro build is indexable. Hash its inline module for CSP.
 const site = new Map<string, string>();
 for (const path of new Bun.Glob('**/*').scanSync({ cwd: 'marketing/dist', onlyFiles: true })) {
-  if (/\.(html|js|css|png|svg|woff2|txt|xml)$/.test(path))
+  if (/\.(html|js|css|png|webp|svg|woff2|txt|xml)$/.test(path))
     site.set('/' + path, 'marketing/dist/' + path);
 }
 const home = await Bun.file('marketing/dist/index.html').text();

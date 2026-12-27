@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:printing/printing.dart';
 
 import 'business.dart';
+import 'subscription.dart';
 import 'quotes.dart';
 import 'quotes_views.dart';
 import 'stocktake_views.dart';
@@ -16,6 +17,7 @@ import 'ticket.dart';
 import 'team.dart';
 import 'invoice.dart';
 import 'stock_tools.dart';
+import 'point_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -28,30 +30,6 @@ part 'reconciliation.dart';
 
 const _gap = SizedBox(height: 16);
 
-Future<T?> _sheet<T>(
-  BuildContext context,
-  List<Widget> Function(BuildContext) content,
-) => showModalBottomSheet<T>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  builder: (ctx) => SingleChildScrollView(
-    padding: EdgeInsets.fromLTRB(
-      20,
-      0,
-      20,
-      MediaQuery.viewInsetsOf(ctx).bottom +
-          MediaQuery.paddingOf(ctx).bottom +
-          24,
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: content(ctx),
-    ),
-  ),
-);
-
 Widget _panel(List<Widget> children) => Material(
   borderRadius: BorderRadius.circular(16),
   child: Padding(
@@ -63,20 +41,24 @@ Widget _panel(List<Widget> children) => Material(
   ),
 );
 
-Widget _item(String title, String value, {Color? color}) => Builder(
-  builder: (context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 4),
-    child: Wrap(
-      spacing: 8,
-      alignment: WrapAlignment.spaceBetween,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text(title, style: context.note),
-        Text(value, style: bold(16, color)),
-      ],
-    ),
-  ),
-);
+Widget _item(String title, String value, {Color? color, bool strong = false}) =>
+    Builder(
+      builder: (context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Wrap(
+          spacing: 8,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(title, style: strong ? bold(18) : context.note),
+            Text(
+              value,
+              style: strong ? bold(21, context.accent) : bold(16, color),
+            ),
+          ],
+        ),
+      ),
+    );
 
 String? _required(String? v) =>
     v == null || v.trim().isEmpty ? 'Campo obligatorio' : null;
@@ -99,7 +81,14 @@ class BusinessMenu extends StatelessWidget {
   final Store db;
   final VoidCallback save;
   final VoidCallback? onSell;
-  const BusinessMenu(this.db, {super.key, required this.save, this.onSell});
+  final VoidCallback? localSettings;
+  const BusinessMenu(
+    this.db, {
+    super.key,
+    required this.save,
+    this.onSell,
+    this.localSettings,
+  });
   @override
   Widget build(BuildContext context) {
     final pending = db.canManage
@@ -173,163 +162,186 @@ class BusinessMenu extends StatelessWidget {
                     child: const Text('Cambiar operador'),
                   ),
           ),
-          PanelColumns(
-            first: [
-              if (db.isOwner)
-                section('Dirección', [
-                  entry(
-                    Icons.store_mall_directory_outlined,
-                    'Modo propietario',
-                    requests > 0
-                        ? '$requests por autorizar'
-                        : db.pos == null
-                        ? 'Todas las sucursales'
-                        : db.shop['name'],
-                    _OwnerPage(db, save),
-                  ),
-                  if (db.pos != null)
+          if (localSettings != null)
+            section('Operación', [
+              ListTile(
+                leading: Icon(
+                  Icons.point_of_sale_outlined,
+                  color: context.accent,
+                ),
+                title: Text('Sucursal y caja', style: bold(16)),
+                subtitle: const Text(
+                  'La PC administra el turno. Las demás herramientas estarán disponibles al cerrarlo y sincronizar.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: localSettings,
+              ),
+            ])
+          else
+            PanelColumns(
+              first: [
+                if (db.isOwner)
+                  section('Dirección', [
                     entry(
-                      Icons.people_outline,
-                      'Equipo y permisos',
-                      'Cuentas y sucursales',
-                      _Accounts(db),
-                    )
-                  else
-                    entry(
-                      Icons.people_outline,
-                      'Equipo y permisos',
-                      '${db.team.where((e) => e['active']).length} perfiles activos',
-                      _TeamPage(db, save),
+                      Icons.store_mall_directory_outlined,
+                      'Modo propietario',
+                      requests > 0
+                          ? '$requests por autorizar'
+                          : db.pos == null
+                          ? 'Todas las sucursales'
+                          : db.shop['name'],
+                      _OwnerPage(db, save),
                     ),
+                    if (db.pos != null)
+                      entry(
+                        Icons.people_outline,
+                        'Equipo y permisos',
+                        'Cuentas y sucursales',
+                        _Accounts(db),
+                      )
+                    else
+                      entry(
+                        Icons.people_outline,
+                        'Equipo y permisos',
+                        '${db.team.where((e) => e['active']).length} perfiles activos',
+                        _TeamPage(db, save),
+                      ),
+                    if (db.pos != null)
+                      entry(
+                        Icons.card_membership_outlined,
+                        'Suscripción',
+                        'Comparar planes y aplicar un cupón',
+                        SubscriptionPage(db),
+                      ),
+                    entry(
+                      Icons.history,
+                      'Auditoría',
+                      'Revisar movimientos',
+                      _AuditPage(db),
+                    ),
+                  ]),
+                section('Pedidos y tienda', [
                   entry(
-                    Icons.history,
-                    'Auditoría',
-                    'Revisar movimientos',
-                    _AuditPage(db),
+                    Icons.shopping_bag_outlined,
+                    pickupTitle,
+                    'Pedidos de tienda · ${db.awaitingPickup.length} abiertos',
+                    _PickupPage(db, save),
                   ),
+                  if (db.canManage)
+                    entry(
+                      Icons.storefront_outlined,
+                      shopChannel,
+                      db.storefront['open']
+                          ? 'Catálogo y enlace de compra'
+                          : 'Tienda en pausa',
+                      _StoreSettings(db, save),
+                    ),
                 ]),
-              section('Pedidos y tienda', [
-                entry(
-                  Icons.shopping_bag_outlined,
-                  pickupTitle,
-                  'Pedidos de tienda · ${db.awaitingPickup.length} abiertos',
-                  _PickupPage(db, save),
-                ),
                 if (db.canManage)
+                  section('Planificación', [
+                    entry(
+                      Icons.insights_outlined,
+                      forecastTitle,
+                      'Proyección de compras',
+                      _ForecastPage(db, save),
+                    ),
+                    entry(
+                      Icons.question_answer_outlined,
+                      'Asistente de negocio',
+                      'Consulta ventas e inventario',
+                      _AdvisorPage(db, save),
+                    ),
+                  ]),
+              ],
+              second: [
+                section('Operación', [
                   entry(
-                    Icons.storefront_outlined,
-                    shopChannel,
-                    db.storefront['open']
-                        ? 'Catálogo y enlace de compra'
-                        : 'Tienda en pausa',
-                    _StoreSettings(db, save),
+                    Icons.request_quote_outlined,
+                    'Cotizaciones',
+                    '${db.openQuotes.length} vigentes',
+                    QuotesPage(db, save: save, onLoad: onSell ?? () {}),
                   ),
-              ]),
-              if (db.canManage)
-                section('Planificación', [
+                  if (db.canManage) ...[
+                    entry(
+                      Icons.fact_check_outlined,
+                      'Conteo físico',
+                      'Escanear y revisar diferencias',
+                      StocktakePage(db, save: save),
+                    ),
+                    entry(
+                      Icons.barcode_reader,
+                      'Etiquetas de barras',
+                      'Imprimir precios y códigos',
+                      LabelsPage(db),
+                    ),
+                  ],
                   entry(
-                    Icons.insights_outlined,
-                    forecastTitle,
-                    'Proyección de compras',
-                    _ForecastPage(db, save),
+                    Icons.bookmark_border,
+                    'Apartados',
+                    '${db.openLayaways.length} activos',
+                    LayawaysPage(db, save: save),
+                  ),
+                  if (!posUrl.startsWith('https://'))
+                    entry(
+                      Icons.description_outlined,
+                      'Facturación',
+                      '${db.invoices.length} emitidas · Demo',
+                      _BillingPage(db, save),
+                    ),
+                  if (db.canManage) ...[
+                    entry(
+                      Icons.sell_outlined,
+                      'Promociones',
+                      '${db.activePromotions.length} activas',
+                      PromotionsPage(db, save: save),
+                    ),
+                    entry(
+                      Icons.local_shipping_outlined,
+                      'Compras y proveedores',
+                      pending == 1
+                          ? '1 pedido pendiente'
+                          : '$pending pedidos pendientes',
+                      _Purchases(db, save),
+                    ),
+                    entry(
+                      Icons.event_available_outlined,
+                      'Lotes y mermas',
+                      '${db.expiringLots.length} alertas de caducidad',
+                      LotsPage(db, save: save),
+                    ),
+                  ],
+                ]),
+                section('Cobrario Wallet', [
+                  entry(
+                    Icons.redeem_outlined,
+                    'Recompensas',
+                    'Consultar puntos y canjear regalos',
+                    RewardPage(db, save: save),
                   ),
                   entry(
-                    Icons.question_answer_outlined,
-                    'Asistente de negocio',
-                    'Consulta ventas e inventario',
-                    _AdvisorPage(db, save),
+                    Icons.verified_outlined,
+                    'Garantías',
+                    'Verificar ticket y solicitudes',
+                    WarrantyPage(db, save: save),
                   ),
                 ]),
-            ],
-            second: [
-              section('Operación', [
-                entry(
-                  Icons.request_quote_outlined,
-                  'Cotizaciones',
-                  '${db.openQuotes.length} vigentes',
-                  QuotesPage(db, save: save, onLoad: onSell ?? () {}),
-                ),
-                if (db.canManage) ...[
-                  entry(
-                    Icons.fact_check_outlined,
-                    'Conteo físico',
-                    'Escanear y revisar diferencias',
-                    StocktakePage(db, save: save),
-                  ),
-                  entry(
-                    Icons.barcode_reader,
-                    'Etiquetas de barras',
-                    'Imprimir precios y códigos',
-                    LabelsPage(db),
-                  ),
-                ],
-                entry(
-                  Icons.bookmark_border,
-                  'Apartados',
-                  '${db.openLayaways.length} activos',
-                  LayawaysPage(db, save: save),
-                ),
-                if (!posUrl.startsWith('https://'))
-                  entry(
-                    Icons.description_outlined,
-                    'Facturación',
-                    '${db.invoices.length} emitidas · Demo',
-                    _BillingPage(db, save),
-                  ),
-                if (db.canManage) ...[
-                  entry(
-                    Icons.sell_outlined,
-                    'Promociones',
-                    '${db.activePromotions.length} activas',
-                    PromotionsPage(db, save: save),
-                  ),
-                  entry(
-                    Icons.local_shipping_outlined,
-                    'Compras y proveedores',
-                    pending == 1
-                        ? '1 pedido pendiente'
-                        : '$pending pedidos pendientes',
-                    _Purchases(db, save),
-                  ),
-                  entry(
-                    Icons.event_available_outlined,
-                    'Lotes y mermas',
-                    '${db.expiringLots.length} alertas de caducidad',
-                    LotsPage(db, save: save),
-                  ),
-                ],
-              ]),
-              section('Cobrario Wallet', [
-                entry(
-                  Icons.redeem_outlined,
-                  'Recompensas',
-                  'Consultar puntos y canjear regalos',
-                  RewardPage(db, save: save),
-                ),
-                entry(
-                  Icons.verified_outlined,
-                  'Garantías',
-                  'Verificar ticket y solicitudes',
-                  WarrantyPage(db, save: save),
-                ),
-              ]),
-              if (db.canManage)
-                section('Finanzas', [
-                  entry(
-                    Icons.trending_up,
-                    'Gastos y rentabilidad',
-                    'Utilidad de hoy · ${money(db.profit().net)}',
-                    _Finances(db, save),
-                  ),
-                  entry(
-                    Icons.fact_check_outlined,
-                    'Conciliación de pagos',
-                    'Revisar por día y caja',
-                    _Reconcile(db, save),
-                  ),
-                ]),
-            ],
-          ),
+                if (db.canManage)
+                  section('Finanzas', [
+                    entry(
+                      Icons.trending_up,
+                      'Gastos y rentabilidad',
+                      'Utilidad de hoy · ${money(db.profit().net)}',
+                      _Finances(db, save),
+                    ),
+                    entry(
+                      Icons.fact_check_outlined,
+                      'Conciliación de pagos',
+                      'Revisar por día y caja',
+                      _Reconcile(db, save),
+                    ),
+                  ]),
+              ],
+            ),
           if (db.pos == null)
             Text(
               'Cobrario · Datos de prueba en MXN',
@@ -373,11 +385,10 @@ class _FinancesState extends State<_Finances> {
     final key = GlobalKey<FormState>();
     var category = expenseCategories.first, concept = '';
     var amount = 0;
-    final confirmed = await _sheet<bool>(
+    final confirmed = await showSheetForm<bool>(
       context,
-      (ctx) => [
-        Text('Nuevo gasto', style: bold(22)),
-        _gap,
+      title: 'Nuevo gasto',
+      builder: (ctx, _) => [
         Form(
           key: key,
           child: Column(

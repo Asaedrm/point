@@ -54,7 +54,7 @@ private enum PointBiometrics {
               kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, nil)
       else { result(failure); return }
       context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
-                             localizedReason: "Activa el acceso biométrico de Point") { ok, _ in
+                             localizedReason: "Activa el acceso rápido a Cobrario") { ok, _ in
         DispatchQueue.main.async {
           guard ok else {
             result(FlutterError(code: "cancelled", message: nil, details: nil))
@@ -72,7 +72,7 @@ private enum PointBiometrics {
     case "read":
       DispatchQueue.global(qos: .userInitiated).async {
         var query = item
-        context.localizedReason = "Desbloquea tu sesión de Point"
+        context.localizedReason = "Confirma tu identidad para entrar a Cobrario"
         query[kSecUseAuthenticationContext as String] = context
         query[kSecReturnData as String] = true
         var object: CFTypeRef?

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'growth.dart' show normalizeSearch;
+import 'point_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -20,28 +21,6 @@ void stockMessage(BuildContext context, String message) {
     );
 }
 
-Future<T?> stockSheet<T>(BuildContext context, List<Widget> children) =>
-    showModalBottomSheet<T>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (ctx) => SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          0,
-          20,
-          20 +
-              MediaQuery.viewInsetsOf(ctx).bottom +
-              MediaQuery.paddingOf(ctx).bottom,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
-        ),
-      ),
-    );
-
 Future<int?> inventoryQuantity(
   BuildContext context, {
   required String title,
@@ -53,44 +32,49 @@ Future<int?> inventoryQuantity(
 }) {
   final key = GlobalKey<FormState>();
   var raw = initial?.toString() ?? '';
-  void submit() {
+  void submit(BuildContext ctx) {
     if (key.currentState!.validate()) {
-      Navigator.pop(context, int.parse(raw));
+      Navigator.pop(ctx, int.parse(raw));
     }
   }
 
-  return stockSheet<int>(context, [
-    Text(title, style: bold(20)),
-    const SizedBox(height: 6),
-    Text(hint, style: TextStyle(color: context.muted)),
-    const SizedBox(height: 16),
-    Form(
-      key: key,
-      child: TextFormField(
-        initialValue: raw,
-        onChanged: (v) => raw = v,
-        selectAllOnFocus: true,
-        keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        autofocus: true,
-        decoration: InputDecoration(labelText: label),
-        onFieldSubmitted: (_) => submit(),
-        validator: (v) {
-          final value = int.tryParse(v ?? '');
-          return value == null || value < 0 || value > maximum
-              ? 'Escribe entre 0 y $maximum.'
-              : null;
-        },
+  return showSheetForm<int>(
+    context,
+    title: title,
+    builder: (ctx, _) => [
+      Text(hint, style: ctx.note),
+      const SizedBox(height: 16),
+      Form(
+        key: key,
+        child: TextFormField(
+          initialValue: raw,
+          onChanged: (v) => raw = v,
+          selectAllOnFocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          autofocus: true,
+          decoration: InputDecoration(labelText: label),
+          onFieldSubmitted: (_) => submit(ctx),
+          validator: (v) {
+            final value = int.tryParse(v ?? '');
+            return value == null || value < 0 || value > maximum
+                ? 'Escribe entre 0 y $maximum.'
+                : null;
+          },
+        ),
       ),
-    ),
-    const SizedBox(height: 16),
-    FilledButton(onPressed: submit, child: const Text('Guardar cantidad')),
-    if (remove != null)
-      TextButton(
-        onPressed: () => Navigator.pop(context, -1),
-        child: Text(remove),
+      const SizedBox(height: 16),
+      FilledButton(
+        onPressed: () => submit(ctx),
+        child: const Text('Guardar cantidad'),
       ),
-  ]);
+      if (remove != null)
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, -1),
+          child: Text(remove),
+        ),
+    ],
+  );
 }
 
 class QuantityButtons extends StatelessWidget {

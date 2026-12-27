@@ -2,10 +2,13 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:point/main.dart';
 import 'package:point/store.dart';
 import 'package:point/team.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'point_test.dart' show TestCamera;
 
 RecordMap profile([String role = 'owner']) => {
   'name': 'Alba',
@@ -29,16 +32,23 @@ class Server extends PosApi {
   bool loseSale = false;
   bool logout = false;
   String role = 'owner';
+  List<RecordMap>? branches;
   @override
   PosApi select(String id) => this;
   @override
-  Future<PosApi> login(RecordMap data, {bool register = false}) async => this;
+  Future<PosApi> login(
+    RecordMap data, {
+    bool register = false,
+    bool remember = false,
+  }) async => this;
   @override
   Future<RecordMap> request(String path, [RecordMap? data]) async {
     if (path == 'identity' && data?['action'] == 'config') {
       return {'verification': true};
     }
-    if (path == 'me') return profile(role);
+    if (path == 'me') {
+      return {...profile(role), if (branches != null) 'branches': branches};
+    }
     if (path == 'logout') {
       logout = true;
       return {'ok': true};
@@ -186,13 +196,63 @@ void main() {
     expect(db.history, isEmpty);
     expect(db.products.single['stock'], 5);
   });
-  testWidgets('Login, sucursal, caja vacía y cierre de sesión', (t) async {
+  Future<void> login(WidgetTester t) async {
     await t.pumpWidget(MaterialApp(home: PosGate(prefs, api: server)));
     await t.enterText(find.byType(TextFormField).at(0), 'acme');
     await t.enterText(find.byType(TextFormField).at(1), 'ana');
     await t.enterText(find.byType(TextFormField).at(2), 'test-password-only');
     await t.tap(find.text('Entrar'));
     await t.pumpAndSettle();
+  }
+
+  testWidgets('El dueño ve sucursales nuevas sin cerrar sesión', (t) async {
+    const north = {'id': 'north', 'name': 'Norte'};
+    const lan = {'id': 'lan', 'name': 'Pruebas LAN'};
+    server.branches = [north];
+    await login(t);
+    expect(find.text('Norte'), findsOneWidget);
+    expect(find.text('Elige una sucursal'), findsNothing);
+    server.branches = [north, lan];
+    await t.tap(find.text('Caja A · Cerrada'));
+    await t.pumpAndSettle();
+    final switchBranch = find.text('Cambiar de sucursal');
+    await t.ensureVisible(switchBranch);
+    await t.tap(switchBranch);
+    await t.pumpAndSettle();
+    expect(find.text('Elige una sucursal'), findsOneWidget);
+    expect(find.text('Norte'), findsOneWidget);
+    expect(find.text('Pruebas LAN'), findsOneWidget);
+    expect(find.text('Actualizar sucursales'), findsOneWidget);
+    server.branches = [
+      north,
+      lan,
+      {'id': 'south', 'name': 'Sur'},
+    ];
+    await t.tap(find.text('Actualizar sucursales'));
+    await t.pumpAndSettle();
+    expect(find.text('Sur'), findsOneWidget);
+    expect(server.logout, isFalse);
+    expect(server.writes, isEmpty);
+  });
+  testWidgets('Un cajero no puede cambiar de sucursal', (t) async {
+    final platform = MobileScannerPlatform.instance;
+    final camera = TestCamera();
+    MobileScannerPlatform.instance = camera;
+    addTearDown(() async {
+      MobileScannerPlatform.instance = platform;
+      await camera.frames.close();
+    });
+    server.role = 'cashier';
+    await login(t);
+    await t.tap(find.text('Caja A · Cerrada'));
+    await t.pumpAndSettle();
+    expect(find.text('Cambiar contraseña'), findsOneWidget);
+    expect(find.text('Cambiar de sucursal'), findsNothing);
+    expect(find.text('Actualizar sucursales'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+  testWidgets('Login, sucursal, caja vacía y cierre de sesión', (t) async {
+    await login(t);
     await t.tap(find.text('Norte'));
     await t.pumpAndSettle();
     expect(find.text('Sincronizado'), findsOneWidget);

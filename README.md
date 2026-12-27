@@ -8,6 +8,16 @@ Consulta el [diagnóstico y plan de producción](PRODUCCION.md) para la compilac
 
 Punto de venta en español para probar el trabajo de una tienda con varias cajas y sucursales. El [backend local en Rust](backend/README.md) incluye una API de personal, caja, inventario, compras, reportes, tienda y Wallet sobre SQLite. En el modo Rust, la web, Tauri y Flutter trabajan con la misma caja e inventario. Cada cliente conserva una copia local y una cola de cambios para operar sin red durante la sesión. Consulta el [plan y las pruebas de cobertura](backend/PLAN.md). Usa datos ficticios. Los importes están en centavos de MXN.
 
+## Inventario inteligente y suscripciones
+
+Consulta el [plan de evolución](EVOLUCION.md) para los niveles Esencial, Pro y Plus, las pruebas del VPS, la proyección de los 200 GB y las condiciones del piloto. En **Inventario** puedes combinar categoría, existencias y ventas netas. En Pro y Plus selecciona un día y una hora en las gráficas. Los filtros se reflejan en el CSV.
+
+En staging el propietario administra su plan desde **Configuración → Planes y suscripción** en Caja o **Más → Suscripción** en Flutter. El [panel de propietario](https://admin.cobrario.com/) muestra la comparación de sucursales de Plus y permite gestionar cupones a la cuenta autorizada de la plataforma. Las activaciones se simulan sin cargos. Consulta la [guía de pruebas](deploy/staging/README.md#probar-suscripciones).
+
+En web y escritorio el formulario de producto permite dejar **Sin categoría**, aceptar una sugerencia o reutilizar una categoría del negocio. Selecciona **Inventario → Asignar categoría** para clasificar varios artículos. El celular conserva las categorías existentes y permite dar de alta productos sin clasificarlos. Pro y Plus habilitan **Informe PDF** con métricas y demanda. El PDF de Android se centra en las unidades del inventario filtrado.
+
+Para vender desde una Mac y un Android sin internet en Plus, abre **Caja local · Plus** en el escritorio con la cuenta del propietario y vincula el celular al mismo turno. [Preparar la sucursal, probar la última unidad y recuperar una venta](deploy/staging/README.md#caja-local-plus).
+
 ## Acceso y registro
 
 Consulta la [guía de acceso de Cobrario y Wallet](ACCESO.md) para probar las cuatro páginas de inicio de sesión y registro, recuperación, verificación por correo y celular, Google, Apple y llaves de acceso. Ejecuta `bun run start:identity` para usar códigos locales con datos de prueba. Las variables de distribución se comprueban con `bun run check:identity`.
@@ -91,7 +101,7 @@ En web y escritorio, desde 600 × 500 píxeles de ventana, la caja muestra el ca
 Usa un perfil de propietario o encargado. Los accesos están en **Inventario** y en el menú lateral o **Más**.
 
 - **Etiquetas de barras** genera un PDF A4 con nombre, precio y código Code 128. Elige hasta 100 copias por producto y 500 en total. Imprime al 100 % en etiquetas de 95 × 34 mm. Los códigos alfanuméricos largos usan 190 × 34 mm.
-- **Conteo físico** suma una unidad por lectura. En web usa un lector que envíe Enter, en Tauri también puedes vincular el **Lector PC** del teléfono y en Flutter puedes abrir la cámara. Puedes introducir una cantidad exacta, incluso cero. Un campo sin contar deja el stock intacto. El borrador se guarda por sucursal. Revisa las diferencias antes de confirmar. Si cambiaron las existencias o el código, vuelve a contar ese producto. Los ajustes respetan los lotes y quedan en Movimientos.
+- **Conteo físico** suma una unidad por lectura. En web usa un lector que envíe Enter, en Tauri también puedes usar el teléfono como lector con **Vincular con PC** y en Flutter puedes abrir la cámara. Puedes introducir una cantidad exacta, incluso cero. Un campo sin contar deja el stock intacto. El borrador se guarda por sucursal. Revisa las diferencias antes de confirmar. Si cambiaron las existencias o el código, vuelve a contar ese producto. Los ajustes respetan los lotes y quedan en Movimientos.
 
 ## Fase 4 · Ventas y fidelización
 
@@ -159,7 +169,7 @@ En devoluciones mixtas, la demo aplica primero el saldo en efectivo y después t
 ## Cobrario Wallet
 
 1. Inicia `bun run start`. Abre [Cobrario Wallet](http://localhost:4203/) para explorar la cuenta pública de Valeria Torres, **55 1234 5678**, con PIN de ejemplo **123456**. Para probar tu propia cuenta, entra en [Crear mi Wallet](http://localhost:4203/#registro) con un celular ficticio, elige otro PIN de seis dígitos y escribe tu nombre. Solo se pide el nombre en el primer registro.
-2. En [Punto de venta](http://localhost:4200/#vender), agrega un producto y escanea el QR personal con un lector 2D. También puedes abrir **Cobrario Wallet** para buscar por celular, activar la cámara o subir una captura. En Tauri puedes leer el QR desde el celular vinculado con **Lector PC**. Al cobrar, **Asignar por celular** busca el número en Wallet. El PIN se introduce únicamente en el dispositivo del comprador.
+2. En [Punto de venta](http://localhost:4200/#vender), agrega un producto y escanea el QR personal con un lector 2D. También puedes abrir **Cobrario Wallet** para buscar por celular, activar la cámara o subir una captura. En Tauri puedes leer el QR desde el celular tras pulsar **Vincular con PC**. Al cobrar, **Asignar por celular** busca el número en Wallet. El PIN se introduce únicamente en el dispositivo del comprador.
 3. La caja indica **Wallet vinculada**. Confirma el pago. En Wallet aparecerá el ticket en unos segundos. Pulsa el ticket para obtener el PDF a tu nombre o presentar el QR de cambios y devoluciones en la caja de origen. Los tickets ilustrativos de Valeria solo sirven para explorar.
 4. Repite la compra en **Sucursal Norte** con el mismo número. Wallet reúne ambas compras. La caja recibe una referencia de entrega diferente por vinculación. Las devoluciones y los cambios conservan la ruta de entrega de la venta original. Si falla el envío, la caja guarda una copia pendiente y reintenta sin duplicar el ticket.
 5. Para invitar al comprador, abre **Configuración → Cobrario Wallet** o **Punto de venta → Cobrario Wallet → Crear Cobrario Wallet**. El QR abre Wallet en el navegador del comprador. Cada comercio puede mostrar o imprimir el mismo QR muchas veces.
@@ -181,7 +191,7 @@ Los catálogos iniciales parten de [20 artículos](mobile/assets/catalog.json) c
 
 1. Conecta ambos equipos a la misma red local. El teléfono puede usar Wi-Fi y la computadora puede estar por cable. No necesitas USB. Usa una red que permita comunicación entre equipos.
 2. En **Cobrario de escritorio** (Tauri), abre una caja y entra en **Punto de venta → Vincular celular**. Si hay varias interfaces de red, selecciona la dirección de la red del teléfono. Permite el acceso a la red local de Cobrario si lo solicita el sistema.
-3. En el teléfono, abre **Cobrario → Lector PC** desde Resumen o Vender y apunta al QR con la cámara de Cobrario. Este método funciona aunque la cámara del sistema indique que no encuentra una app para abrir el código. El QR es de un solo uso y caduca en dos minutos. Comprueba el nombre de la sucursal y la caja antes de leer productos.
+3. En el teléfono, abre **Cobrario → Vincular con PC** desde Resumen o Vender y apunta al QR con la cámara de Cobrario. Este método funciona aunque la cámara del sistema indique que no encuentra una app para abrir el código. El QR es de un solo uso y caduca en dos minutos. Comprueba el nombre de la sucursal y la caja antes de leer productos.
 4. Escanea un producto. El teléfono muestra el nombre, la cantidad en el ticket y el total confirmado por la caja. **Sumar otra unidad** repite la lectura. Cobra en la computadora. Si se pierde la conexión, revisa el ticket antes de repetir una lectura.
 5. Para terminar, toca **Desconectar** en el teléfono o **Celular conectado → Desconectar celular** en la computadora. Cambiar de caja o salir de Punto de venta en el escritorio también corta el enlace.
 
@@ -190,7 +200,7 @@ La app de escritorio abre una conexión TLS local temporal para un solo teléfon
 ## Registrar productos con la cámara
 
 - En el teléfono, abre **Inventario → + Producto**. Toca el lector junto a **Código de barras** y centra una sola etiqueta. La lectura rellena el campo, conserva los ceros iniciales y deja los demás datos intactos. También funciona al editar. Prueba con la [etiqueta para un alta](public/alta.html).
-- En la aplicación de escritorio, abre **Inventario → Nuevo producto → Escanear con celular**. Vincula desde **Lector PC** y escanea la etiqueta. Puedes volver a escanear antes de guardar. El enlace de inventario se cierra al salir del formulario.
+- En la aplicación de escritorio, abre **Inventario → Nuevo producto → Escanear con celular**. En el celular toca **Vincular con PC** y escanea la etiqueta. Puedes volver a escanear antes de guardar. El enlace de inventario se cierra al salir del formulario.
 
 ## Corregir el ticket antes de cobrar
 
@@ -222,7 +232,7 @@ Al cargar una instalación anterior, Cobrario retira el directorio local y los c
 El QR de la pantalla de cobro sirve para descargar el PDF. El QR **Cambios y devoluciones** de la última página del PDF identifica la compra y sigue funcionando después de que expira la descarga. Los tickets antiguos se pueden volver a generar desde Historial para añadirlo.
 
 1. Abre la caja en la sucursal y el equipo donde se registró la venta. El comprador puede mostrar el PDF en su teléfono.
-2. En Flutter, usa **Historial → Devolver o cambiar con QR** o la cámara de **Venta exprés**. En la computadora, entra a **Devolución o cambio** en Punto de venta o Historial. Puedes usar una cámara, una imagen del QR o un lector 2D que envíe Enter. Si el celular ya está vinculado por **Lector PC**, apunta al QR en Punto de venta y continúa la operación en la computadora. También se puede abrir una venta desde el historial con **Devolver o cambiar**.
+2. En Flutter, usa **Historial → Devolver o cambiar con QR** o la cámara de **Venta exprés**. En la computadora, entra a **Devolución o cambio** en Punto de venta o Historial. Puedes usar una cámara, una imagen del QR o un lector 2D que envíe Enter. Si el celular ya está vinculado como lector, apunta al QR en Punto de venta y continúa la operación en la computadora. También se puede abrir una venta desde el historial con **Devolver o cambiar**.
 3. Comprueba la compra y elige **Devolución** o **Cambio**. Selecciona **Todo** o **Por producto**. En la selección individual, marca las líneas y usa los botones de cantidad. Al volver a abrir una compra con devolución parcial, **Lo pendiente** selecciona solo las unidades disponibles.
 4. Para un cambio, pulsa **Escanear producto nuevo**. Lee una o varias etiquetas con la cámara en móvil, el lector USB o el teléfono vinculado en escritorio. También puedes buscar por nombre. Ajusta cantidades, quita artículos y comprueba si toca cobrar, devolver o entregar sin diferencia. Al confirmar se genera un ticket relacionado, con su propio QR y el desglose correspondiente al cambio.
 5. Para una devolución, comprueba el importe y confirma. La devolución se valora al precio original de cada unidad y se registra con su fecha y caja. Cobrario repone las unidades elegidas. En web y escritorio, si se pagó en efectivo se descuenta ese importe de la caja que procesa la devolución. El resumen de ventas y los productos más vendidos reflejan el neto en la fecha de la venta original. El dinero y los pagos son simulados.

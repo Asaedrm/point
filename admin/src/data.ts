@@ -71,7 +71,7 @@ function midnight(daysAgo: number) {
 
 const branches = ['Centro', 'Norte', 'Sur', 'Poniente'];
 const tillName = (index: number) => 'Caja 0' + (index + 1);
-const fees = { Esencial: 34900, Pro: 69900, Plus: 129900 };
+const fees = { Esencial: 0, Pro: 7900, Plus: 14900 };
 
 const products = {
   Despensa: [

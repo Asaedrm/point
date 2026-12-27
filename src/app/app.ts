@@ -1,6 +1,11 @@
 import { release } from '../connection';
 import { setPageTitle } from '../build-profile';
 import { ThemeButton, ThemePreference } from '../theme-button';
+import { Lan, type LanContext } from './lan';
+import { Subscription } from './subscription';
+import { Inventory } from './inventory';
+import { InventoryCategory } from './inventory-category';
+import { categoryKey, categoryOptions, resolveCategory, suggestCategory } from './inventory-categories';
 import { Stocktake } from './stocktake';
 import { RegisterSync, remoteId, rustRegister } from './pos-sync';
 import { PointAccess } from './point-access';
@@ -139,6 +144,8 @@ const blank = (): Product => ({
   templateUrl: './app.html',
   imports: [
     PointAccess,
+    Subscription,
+    Lan,
     ThemeButton,
     CommonModule,
     FormsModule,
@@ -147,6 +154,8 @@ const blank = (): Product => ({
     Operations,
     Growth,
     Benefits,
+    Inventory,
+    InventoryCategory,
     Stocktake,
     Management,
     PaymentPanel,
@@ -228,6 +237,7 @@ export class App {
     this.cd.markForCheck();
     return { ok: true, message: 'Ticket actualizado', total: money(this.total), quantity: this.units };
   };
+  @ViewChild(Inventory) inventory?: Inventory;
   @ViewChild(ReturnPanel) panel?: ReturnPanel;
   settlement = settlement;
   absolute = Math.abs;
@@ -502,6 +512,7 @@ export class App {
         () => {
           if (this.wasConnected && !this.pos?.connected) {
             this.wasConnected = false;
+            this.lan=undefined;
             history.replaceState(null, '', '#login');
             this.dialog?.nativeElement.close();
             this.page = this.modal = this.savedSnapshot = this.notice = '';
@@ -540,6 +551,20 @@ export class App {
         },
       )
     : undefined;
+  lan?:LanContext;
+  startLocal(){
+    const scope=this.pos?.scope;
+    if(!this.desktop||!scope||scope.role!=='owner')return;
+    if(this.walletBusy||this.wallet||Object.values(this.carts).some(c=>c.length)){
+      this.toast('Pausa o termina tus carritos antes de vincular una caja.');
+      return;
+    }
+    this.lan={tenant:scope.tenant,user:scope.user,branch:remoteId(this.shop),branchName:this.shop.name,box:this.box.name,open:this.box.open};
+  }
+  exitLocal(){
+    this.lan=undefined;
+    void this.pos?.sync(true);
+  }
   signOut() {
     if (Object.values(this.carts).some((cart) => cart.length)) {
       this.error = 'Pausa o termina tus carritos antes de salir.';
@@ -769,7 +794,11 @@ export class App {
     return ['', ...this.categories];
   }
   get categories() {
-    return [...new Set(this.products.map((p) => p.category))].sort();
+    return categoryOptions(this.shop.products);
+  }
+  get suggestedCategory() {
+    if (this.product.category.trim()) return '';
+    return suggestCategory(this.product.name, this.shop.products, this.product.id);
   }
   get low() {
     return this.products
@@ -784,9 +813,7 @@ export class App {
     return this.products.filter(
       (p) =>
         (!this.onlyFavorites || this.shop.favorites?.includes(p.id)) &&
-        (!this.category || p.category === this.category) &&
-        (!this.stockFilter ||
-          (this.stockFilter === 'low' ? available(this.shop, p) <= p.min : !available(this.shop, p))) &&
+        (!this.category || categoryKey(p.category) === categoryKey(this.category)) &&
         normalized(p.name + ' ' + p.code + ' ' + p.category).includes(q),
     );
   }
@@ -1019,7 +1046,7 @@ export class App {
     if (this.pos) this.pos.online = false;
   }
   @HostListener('window:hashchange') route() {
-    if (this.pos && !this.pos.connected) return;
+    if (this.lan || (this.pos && !this.pos.connected)) return;
     const page = location.hash.slice(1);
     if (!this.page || this.page !== page) this.go(pages.some((p) => p[0] === page) ? page : 'inicio');
   }
@@ -1038,6 +1065,7 @@ export class App {
     this.cartOpen = false;
     this.page = page;
     this.query = this.category = this.methodFilter = this.filterDate = '';
+    this.inventory?.clear();
     this.stockFilter = filter;
     this.onlyFavorites = false;
     this.limit = 50;
@@ -1128,7 +1156,7 @@ export class App {
     this.done(this.box.name + ' seleccionada');
   }
   @HostListener('window:keydown', ['$event']) key(e: KeyboardEvent) {
-    if (this.pos && !this.pos.connected) return;
+    if (this.lan || (this.pos && !this.pos.connected)) return;
     if (
       (e.ctrlKey || e.metaKey) &&
       e.key.toLowerCase() === 'k' &&
@@ -1573,12 +1601,24 @@ export class App {
     this.till = box;
     this.open(box.open ? 'Cerrar caja' : 'Abrir caja');
   }
+  assignCategory({ products, category }: { products: Product[]; category: string }) {
+    if (!this.registerCurrent() || !this.can('inventario') || !products.length ||
+        products.some((p) => p.archived || !this.shop.products.includes(p))) {
+      this.toast('El inventario cambió. Selecciona los productos de nuevo.');
+      return;
+    }
+    const changed = products.filter((p) => p.category !== category);
+    if (!changed.length) return this.toast('Los productos ya tienen esa categoría.');
+    for (const product of changed) product.category = category;
+    logEvent(this.state, 'Cambio de categoría', category + ' · ' + changed.length + ' productos');
+    if (this.commit()) this.toast('Categoría actualizada · ' + category);
+  }
   private saveProduct() {
     const p = { ...this.product };
     p.name = p.name.trim();
-    p.category = p.category.trim();
+    p.category = resolveCategory(p.category, this.categories);
     p.code = p.code.trim();
-    if (!p.name || !p.category || !p.code) throw Error('Completa los datos del producto');
+    if (!p.name || !p.code) throw Error('Completa el nombre y el código del producto.');
     if (
       this.matchCode(
         this.shop.products.filter((other) => other.id !== p.id),
@@ -1607,6 +1647,7 @@ export class App {
         });
     }
     this.query = this.category = this.stockFilter = '';
+    this.inventory?.clear();
     this.done('Producto guardado');
   }
   private move() {
@@ -1752,21 +1793,20 @@ export class App {
       this.error = (e as Error).message;
     }
   }
+  openSubscription() {
+    if (this.pos?.scope?.role === 'owner') this.open('Suscripción');
+  }
+  subscriptionChanged(plan: string) {
+    this.close();
+    this.toast('Plan ' + plan + ' activo · Sin cargos');
+    void this.pos?.sync(true);
+    void this.inventory?.refresh(30);
+  }
   exportCsv() {
     const inventory = this.page === 'inventario';
+    if (inventory && this.inventory?.loading()) return this.toast('Espera a que se carguen las ventas.');
     const rows = inventory
-      ? [
-          ['Código', 'Producto', 'Categoría', 'Costo', 'Precio', 'Stock', 'Mínimo'],
-          ...this.items.map((p) => [
-            p.code,
-            p.name,
-            p.category,
-            p.cost / 100,
-            p.price / 100,
-            p.stock,
-            p.min,
-          ]),
-        ]
+      ? this.inventory!.csvRows()
       : [
           [
             'Ticket',

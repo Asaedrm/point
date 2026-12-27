@@ -3,7 +3,10 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'point_sheet.dart';
 import 'store.dart';
+import 'till.dart';
+import 'categories.dart';
 import 'theme.dart';
 import 'team.dart';
 import 'payments.dart';
@@ -27,10 +30,15 @@ class _ProductEditorState extends State<ProductEditor> {
   late final warranty = WarrantyDraft(widget.product);
   late final TextEditingController barcode;
   final codeKey = GlobalKey<FormFieldState<String>>();
+
   @override
   void initState() {
     super.initState();
-    data = {if (widget.code != null) 'code': widget.code, ...?widget.product};
+    data = {
+      if (widget.code != null) 'code': widget.code,
+      if (widget.product == null) 'category': uncategorized,
+      ...?widget.product,
+    };
     barcode = TextEditingController(text: data['code']);
   }
 
@@ -96,8 +104,13 @@ class _ProductEditorState extends State<ProductEditor> {
         keyboardType: number
             ? TextInputType.numberWithOptions(decimal: price)
             : TextInputType.text,
+        textInputAction: name == 'min'
+            ? TextInputAction.done
+            : TextInputAction.next,
         decoration: InputDecoration(
           labelText: label,
+          prefixText: price ? r'$ ' : null,
+          errorMaxLines: 3,
           suffixIcon: name == 'code'
               ? IconButton(
                   tooltip: 'Escanear código de barras',
@@ -226,49 +239,57 @@ class _ProductEditorState extends State<ProductEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    padding: EdgeInsets.fromLTRB(
-      20,
-      20,
-      20,
-      MediaQuery.viewInsetsOf(context).bottom + 28,
-    ),
-    child: Form(
-      key: key,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            widget.product == null ? 'Nuevo producto' : 'Editar producto',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          if (widget.product != null &&
-              widget.db.pos != null &&
-              widget.db.isOwner &&
-              rows(widget.db.pos!.profile['branches']).length > 1)
-            TextButton(
-              onPressed: transfer,
-              child: const Text('Traspasar a otra sucursal'),
-            ),
-          field('name', 'Nombre'),
-          field('code', 'Código de barras'),
-          field('category', 'Categoría'),
-          field('price', 'Precio', number: true, price: true),
-          field('cost', 'Costo', number: true, price: true),
-          field('stock', 'Stock actual', number: true),
-          field('min', 'Stock mínimo', number: true),
-          WarrantyFields(warranty),
-          const SizedBox(height: 20),
-          FilledButton(onPressed: save, child: const Text('Guardar producto')),
-        ],
+  Widget build(BuildContext context) => Form(
+    key: key,
+    child: PointSheet(
+      title: widget.product == null ? 'Nuevo producto' : 'Editar producto',
+      footer: FilledButton(
+        onPressed: save,
+        child: const Text('Guardar producto'),
       ),
+      children: [
+        field('name', 'Nombre'),
+        field('code', 'Código de barras'),
+        LayoutBuilder(
+          builder: (context, bounds) {
+            final pair =
+                bounds.maxWidth >=
+                MediaQuery.textScalerOf(context).scale(16) * 20;
+            final width = pair ? (bounds.maxWidth - 12) / 2 : bounds.maxWidth;
+            return Wrap(
+              spacing: 12,
+              children: [
+                for (final input in [
+                  field('price', 'Precio', number: true, price: true),
+                  field('cost', 'Costo', number: true, price: true),
+                  field('stock', 'Stock actual', number: true),
+                  field('min', 'Stock mínimo', number: true),
+                ])
+                  SizedBox(width: width, child: input),
+              ],
+            );
+          },
+        ),
+        if (widget.product != null &&
+            widget.db.pos != null &&
+            widget.db.isOwner &&
+            rows(widget.db.pos!.profile['branches']).length > 1)
+          TextButton.icon(
+            icon: const Icon(Icons.swap_horiz),
+            onPressed: transfer,
+            label: const Text('Traspasar a otra sucursal'),
+          ),
+        const Divider(height: 24),
+        WarrantyFields(warranty),
+      ],
     ),
   );
 }
 
 class Payment extends StatefulWidget {
-  final Store db;
-  const Payment(this.db, {super.key});
+  final Till till;
+  Store get db => till.db;
+  const Payment(this.till, {super.key});
   @override
   State<Payment> createState() => _PaymentState();
 }
@@ -282,7 +303,9 @@ class _PaymentState extends State<Payment> {
   String method = methods.first;
   bool confirmed = false;
   String? terminalAttempt, order;
-  String get card => widget.db.pos == null
+  String get card => widget.till.local
+      ? 'disabled'
+      : widget.db.pos == null
       ? 'demo'
       : widget.db.pos!.profile['card'] ?? 'disabled';
 
@@ -465,7 +488,14 @@ class _PaymentState extends State<Payment> {
   }
 
   Future<void> submit(PaymentDraft draft) async {
-    if (confirmed || draft.issue != null || widget.db.cart.isEmpty) return;
+    if (confirmed || draft.issue != null || widget.till.cart.isEmpty) return;
+    if (widget.till.local) {
+      // The host will confirm the sale. The sheet only collects the cash.
+      if (draft.method != 'Efectivo' || widget.till.pc == null) return;
+      confirmed = true;
+      Navigator.pop(context, <String, dynamic>{'received': draft.received});
+      return;
+    }
     FocusScope.of(context).unfocus();
     final db = widget.db;
     setState(() {
@@ -490,10 +520,8 @@ class _PaymentState extends State<Payment> {
         return;
       }
     } else if (draft.electronic > 0) {
-      final accepted = await showModalBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
+      final accepted = await showPointSheet<bool>(
+        context,
         builder: (_) => SimulatedCharge(db, draft.applied),
       );
       if (!mounted) return;
@@ -522,7 +550,15 @@ class _PaymentState extends State<Payment> {
           'No se pudo guardar. Revisa el espacio del dispositivo.',
         );
       }
-      if (mounted) Navigator.pop(context, ticket);
+      if (mounted) {
+        // Never pop a biometric lock presented while storage was busy.
+        final sheet = ModalRoute.of<RecordMap>(context);
+        if (sheet?.isCurrent == true) {
+          Navigator.pop(context, ticket);
+        } else if (sheet != null && sheet.isActive) {
+          Navigator.of(context).removeRoute(sheet, ticket);
+        }
+      }
     } on StateError catch (error) {
       if (!mounted) return;
       setState(() {
@@ -636,20 +672,20 @@ class _PaymentState extends State<Payment> {
 
   @override
   Widget build(BuildContext context) {
-    final db = widget.db, items = db.lines;
+    final till = widget.till, db = widget.db, items = till.lines;
     final amount = total(items), discount = savings(items);
     final draft = PaymentDraft(amount, method, {
       if (method == 'Efectivo') 'Efectivo': cash.text,
       if (method == 'Mixto')
         for (final e in inputs.entries) e.key: e.value.text,
     });
-    final missing = db.cart.entries
-        .where((e) => e.value > db.available(db.find(e.key)))
+    final missing = till.cart.entries
+        .where((e) => e.value > till.available(till.find(e.key)))
         .firstOrNull;
-    final warning = !db.open
+    final warning = !till.open
         ? 'Abre la caja para cobrar.'
         : missing != null
-        ? "Revisa el stock de ${db.find(missing.key)['name']} antes de cobrar."
+        ? "Revisa el stock de ${till.find(missing.key)['name']} antes de cobrar."
         : card != 'demo' &&
               method != 'Efectivo' &&
               !(method == 'Tarjeta' && card == 'sandbox')
@@ -659,7 +695,7 @@ class _PaymentState extends State<Payment> {
       'Tarjeta' =>
         card == 'sandbox'
             ? 'Terminal virtual de Mercado Pago · Sin cargos reales'
-            : 'Mercado Pago Point · ${db.till}',
+            : 'Mercado Pago Point · ${till.name}',
       'Transferencia' => 'La venta se completa al confirmar el depósito.',
       'NFC' => 'Cobra sin contacto desde este celular.',
       'Mixto' => 'Escribe una parte y usa Resto para completar el total.',
@@ -677,172 +713,163 @@ class _PaymentState extends State<Payment> {
         looking ||
         offline ||
         (warning != null && (warning != failure || card != 'sandbox')) ||
-        db.cart.isEmpty;
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          18,
-          8,
-          18,
-          MediaQuery.viewInsetsOf(context).bottom + 14,
-        ),
-        child: Column(
+        till.cart.isEmpty;
+    // Keep the change beside confirmation unless it would crowd out the
+    // amount field. Validation messages can include long product names.
+    final pinSummary =
+        missing == null &&
+        failure == null &&
+        MediaQuery.textScalerOf(context).scale(14) <= 19 &&
+        MediaQuery.sizeOf(context).height -
+                MediaQuery.viewInsetsOf(context).bottom >=
+            360;
+    final summary = <Widget>[
+      if (method == 'Efectivo' &&
+          draft.cash > 0 &&
+          draft.change < 0 &&
+          missing == null &&
+          failure == null &&
+          till.open)
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Faltan ${money(-draft.change)}',
+                style: TextStyle(
+                  color: context.warning,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (card == 'demo')
+              TextButton(
+                onPressed: () => selectTender(draft, 'Mixto'),
+                child: const Text('Combinar'),
+              ),
+          ],
+        )
+      else if (warning != null)
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            warning,
+            style: TextStyle(
+              color: context.warning,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        )
+      else if (draft.cash > 0)
+        Text('Cambio ${money(draft.change)}', style: bold(18, context.success)),
+    ];
+    return PopScope(
+      canPop: !confirmed,
+      child: PointSheet(
+        title: 'Total a cobrar',
+        closeTooltip: 'Volver al ticket',
+        canClose: !confirmed,
+        footer: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Total a cobrar',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed:
-                              confirmed ||
-                                  !db.open ||
-                                  missing != null ||
-                                  looking ||
-                                  invalidPhone ||
-                                  amount < 2
-                              ? null
-                              : () => reserve(draft),
-                          child: const Text('Apartar'),
-                        ),
-                        IconButton(
-                          tooltip: 'Volver al ticket',
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      money(amount),
-                      style: const TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (discount > 0)
-                      Text(
-                        'Ahorro aplicado · ${money(discount)}',
-                        style: TextStyle(
-                          color: context.success,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ValueListenableBuilder(
-                      valueListenable: db.walletUpdates,
-                      builder: (_, _, _) {
-                        if (db.wallet == null || !db.rewards['enabled']) {
-                          return buyer(db);
-                        }
-                        final points = amount ~/ (db.rewards['step'] as int);
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            buyer(db),
-                            if (points > 0)
-                              Text(
-                                '${rewardPoints(points)} en esta compra',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  color: context.accent,
-                                ),
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 6),
-                    TenderPicker(
-                      method,
-                      (next) => selectTender(draft, next),
-                      options: card == 'demo'
-                          ? null
-                          : card == 'sandbox'
-                          ? const ['Efectivo', 'Tarjeta']
-                          : const ['Efectivo'],
-                    ),
-                    if (method == 'Efectivo') ...[
-                      amountField(draft, method),
-                      const SizedBox(height: 6),
-                      bills(draft),
-                    ] else ...[
-                      const SizedBox(height: 14),
-                      Text(instruction, style: TextStyle(color: context.muted)),
-                      if (method == 'Mixto')
-                        for (final m in methods) amountField(draft, m),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            const Divider(),
-            if (method == 'Efectivo' &&
-                draft.cash > 0 &&
-                draft.change < 0 &&
-                missing == null &&
-                failure == null &&
-                db.open)
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Faltan ${money(-draft.change)}',
-                      style: TextStyle(
-                        color: context.warning,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  if (card == 'demo')
-                    TextButton(
-                      onPressed: () => selectTender(draft, 'Mixto'),
-                      child: const Text('Combinar'),
-                    ),
-                ],
-              )
-            else if (warning != null)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  warning,
-                  style: TextStyle(
-                    color: context.warning,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              )
-            else if (draft.cash > 0)
-              Text(
-                'Cambio ${money(draft.change)}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 17,
-                ),
-              ),
-            Text(
-              card == 'disabled' ? db.till : 'Cobro simulado · ${db.till}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
+            if (pinSummary && summary.isNotEmpty) ...[
+              ...summary,
+              const SizedBox(height: 8),
+            ],
             FilledButton(
               onPressed: disabled ? null : () => submit(draft),
-              child: Text(submitText),
+              child: Text(confirmed ? 'Confirmando cobro…' : submitText),
             ),
           ],
         ),
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            children: [
+              Text(
+                money(amount),
+                style: TextStyle(
+                  color: context.accent,
+                  fontSize: 32,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (!till.local)
+                TextButton(
+                  onPressed:
+                      confirmed ||
+                          !till.open ||
+                          missing != null ||
+                          looking ||
+                          invalidPhone ||
+                          amount < 2
+                      ? null
+                      : () => reserve(draft),
+                  child: const Text('Apartar'),
+                ),
+            ],
+          ),
+          if (discount > 0)
+            Text(
+              'Ahorro aplicado · ${money(discount)}',
+              style: TextStyle(
+                color: context.success,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          if (!till.local)
+            ValueListenableBuilder(
+              valueListenable: db.walletUpdates,
+              builder: (_, _, _) {
+                if (db.wallet == null || !db.rewards['enabled']) {
+                  return buyer(db);
+                }
+                final points = amount ~/ (db.rewards['step'] as int);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    buyer(db),
+                    if (points > 0)
+                      Text(
+                        '${rewardPoints(points)} en esta compra',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: context.accent,
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          const SizedBox(height: 6),
+          TenderPicker(
+            method,
+            (next) => selectTender(draft, next),
+            options: card == 'demo'
+                ? null
+                : card == 'sandbox'
+                ? const ['Efectivo', 'Tarjeta']
+                : const ['Efectivo'],
+          ),
+          if (method == 'Efectivo') ...[
+            amountField(draft, method),
+            const SizedBox(height: 6),
+            bills(draft),
+          ] else ...[
+            const SizedBox(height: 14),
+            Text(instruction, style: TextStyle(color: context.muted)),
+            if (method == 'Mixto')
+              for (final m in methods) amountField(draft, m),
+          ],
+          if (!pinSummary) ...summary,
+          const SizedBox(height: 8),
+          Text(
+            card == 'disabled' ? till.name : 'Cobro simulado · ${till.name}',
+            style: context.small,
+          ),
+        ],
       ),
     );
   }
