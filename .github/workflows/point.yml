@@ -51,7 +51,8 @@ jobs:
           docker run -d --name wallet -v wallet-test:/data -p 127.0.0.1:4203:4203 point-wallet:ci
           trap 'docker logs wallet' EXIT
           url=http://127.0.0.1:4203
-          curl -fsS --retry 6 --retry-connrefused "$url/" -o /tmp/wallet.html
+          # Docker can accept and reset connections while Bun is still starting.
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 --max-time 5 "$url/" -o /tmp/wallet.html
           grep -q '<point-wallet' /tmp/wallet.html
           curl -fsS "$url/version.txt" | grep -Fx "$GITHUB_SHA"
           curl -fsS "$url/sw.js" -o /tmp/sw.js
