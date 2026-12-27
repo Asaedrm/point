@@ -5,8 +5,8 @@ import type { Fiscal } from './management-model';
 
 export async function invoicePdf(b: string, s: Sale, inv: Invoice, f?: Fiscal) {
   const doc = await PDFDocument.create();
-  doc.setTitle('Point · Factura DEMO-' + inv.id + ' · Sin validez fiscal');
-  doc.setAuthor('Point');
+  doc.setTitle('Cobrario · Factura DEMO-' + inv.id + ' · Sin validez fiscal');
+  doc.setAuthor('Cobrario');
   const body = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const ink = rgb(0.09, 0.13, 0.22),
@@ -47,7 +47,7 @@ export async function invoicePdf(b: string, s: Sale, inv: Invoice, f?: Fiscal) {
       page.drawRectangle({ x: 40, y: 792 - y - h, width: 532, height: h, color });
     }
     rect(32, 3, blue);
-    text('Point', 40, 74, 26, bold);
+    text('Cobrario', 40, 74, 26, bold);
     text('Factura de demostración', 572, 60, 15, bold, ink, 250, true);
     text('DEMO-' + inv.id + '   /   ' + when(inv.at), 572, 79, 10, body, muted, 260, true);
     rect(98, 32, rgb(0.93, 0.95, 1));
@@ -83,7 +83,7 @@ export async function invoicePdf(b: string, s: Sale, inv: Invoice, f?: Fiscal) {
       text(money(inv.total), 558, y + 46, 20, bold, blue, 275, true);
     }
     rect(731, 0.8);
-    text('Point   ·   Documento de prueba sin validez fiscal', 40, 751, 10, body, muted);
+    text('Cobrario   ·   Documento de prueba sin validez fiscal', 40, 751, 10, body, muted);
     text(i + 1 + ' / ' + pages, 572, 751, 10, bold, muted, 64, true);
   }
   return doc.save();

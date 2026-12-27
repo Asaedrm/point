@@ -6,7 +6,7 @@
       <button class="scrim" aria-label="Cerrar menú" (click)="drawer = false"></button>
     }
     <aside>
-      <a class="brand" href="#inicio" (click)="$event.preventDefault(); go('inicio')"><img src="point.svg" alt="" />Point</a>
+      <a class="brand" href="#inicio" (click)="$event.preventDefault(); go('inicio')"><img src="point.svg" alt="" />Cobrario</a>
       <nav aria-label="Principal">
         @for (p of pages; track p[0]; let i = $index) {
           @if (p[3] || !i) {
@@ -216,7 +216,7 @@
               }
               @case ('ajustes') {
                 <section class="panel tile">
-                  <h2>Point Wallet</h2>
+                  <h2>Cobrario Wallet</h2>
                   <p>
                     El comprador se registra en su celular y recibe los tickets en su cuenta. La caja
                     solo confirma la entrega.
@@ -445,7 +445,7 @@
                   ><pt-icon name="scan-barcode" /><input
                     #scanner
                     [disabled]="choosing"
-                    placeholder="Escanea un producto, ticket o Point Wallet"
+                    placeholder="Escanea un producto, ticket o Cobrario Wallet"
                     aria-label="Código de barras o producto"
                     [value]="query"
                     (input)="query = scanner.value"
@@ -569,8 +569,8 @@
                     ><button class="link" (click)="resetBuyer()">Quitar</button>
                   </div>
                 } @else {
-                  <button class="wallet-action row" (click)="open('Point Wallet')">
-                    <span><pt-icon name="wallet" />Point Wallet</span
+                  <button class="wallet-action row" (click)="open('Cobrario Wallet')">
+                    <span><pt-icon name="wallet" />Cobrario Wallet</span
                     ><small>{{ walletBusy ? 'Buscando…' : 'QR o celular' }} <pt-icon name="qr" /></small>
                   </button>
                 }
@@ -755,7 +755,7 @@
               <section class="panel tile">
                 <h2>Datos de demostración</h2>
                 <p>
-                  Point usa pesos mexicanos (MXN) y guarda los cambios en este dispositivo. Los cobros y
+                  Cobrario usa pesos mexicanos (MXN) y guarda los cambios en este dispositivo. Los cobros y
                   las devoluciones son simulados.
                 </p>
                 <button class="btn danger" (click)="open('Restablecer demo')">Restablecer demo</button>
@@ -1463,16 +1463,16 @@
             <label>Motivo (opcional)<input name="reason" [(ngModel)]="reason" maxlength="80" /></label>
             <button class="primary">Guardar movimiento</button>
           }
-          @case ('Point Wallet') {
+          @case ('Cobrario Wallet') {
             <pt-return-scan [wallet]="true" (scanned)="findWallet($event)" />
             @if (walletBusy) {
               <small>Buscando Wallet…</small>
             }
             <button type="button" class="btn" (click)="signupWallet()">
-              <pt-icon name="qr" />Crear Point Wallet
+              <pt-icon name="qr" />Crear Cobrario Wallet
             </button>
           }
-          @case ('Crear Point Wallet') {
+          @case ('Crear Cobrario Wallet') {
             <div class="signup">
               <b>Un registro para todas las tiendas</b>
               <p>
@@ -1480,7 +1480,7 @@
                 su celular.
               </p>
               @if (walletQR) {
-                <img [src]="walletQR" alt="Registro en Point Wallet" />
+                <img [src]="walletQR" alt="Registro en Cobrario Wallet" />
                 @if (!release) { <small>Demo · Usa datos ficticios. La cuenta de ejemplo es pública.</small> }
               } @else if (!error) {
                 <p>Preparando el QR…</p>
@@ -1492,7 +1492,7 @@
               </button>
             }
             @if (page === 'vender') {
-              <button type="button" class="primary" (click)="open('Point Wallet')">Buscar Wallet</button>
+              <button type="button" class="primary" (click)="open('Cobrario Wallet')">Buscar Wallet</button>
             }
           }
           @case ('Ventas pausadas') {
@@ -1561,10 +1561,10 @@
                     <b>Wallet vinculada</b
                     ><button class="link" type="button" (click)="resetBuyer()">Quitar</button>
                   </div>
-                  <small>Se enviará el ticket a su cuenta de Point Wallet.</small>
+                  <small>Se enviará el ticket a su cuenta de Cobrario Wallet.</small>
                 } @else if (enteringPhone) {
                   <div class="row">
-                    <b>Buscar en Point Wallet</b>
+                    <b>Buscar en Cobrario Wallet</b>
                     <button type="button" class="link" (click)="resetBuyer()">Omitir</button>
                   </div>
                   <input
@@ -1579,7 +1579,7 @@
                     placeholder="Celular · 10 dígitos"
                   />
                   @if (walletBusy) {
-                    <small>Buscando Point Wallet…</small>
+                    <small>Buscando Cobrario Wallet…</small>
                   } @else if (walletOffline) {
                     <button type="button" class="link" (click)="changePhone(phone)">Reintentar</button>
                   } @else if (phoneKey(phone)) {
@@ -1587,7 +1587,7 @@
                       >Sin Wallet vinculada. Revisa el número o invita al comprador a registrarse.</small
                     >
                     <button type="button" class="link" (click)="signupWallet()">
-                      <pt-icon name="qr" />Crear Point Wallet
+                      <pt-icon name="qr" />Crear Cobrario Wallet
                     </button>
                   }
                 } @else {
@@ -1596,7 +1596,7 @@
                     ><small>Opcional <pt-icon name="plus" /></small>
                   </button>
                   <button type="button" class="link" (click)="readWallet()">
-                    <pt-icon name="qr" />Leer QR de Point Wallet
+                    <pt-icon name="qr" />Leer QR de Cobrario Wallet
                   </button>
                 }
               </section>
@@ -1650,7 +1650,7 @@
                 alt="Cartel con QR para registrar clientes"
               />
               <section class="poster-help no-print">
-                <b>Registro en Point Wallet</b>
+                <b>Registro en Cobrario Wallet</b>
                 <p>
                   El comprador escanea el cartel y se registra desde su celular.
                   @if (!release) { Usa solo datos ficticios. }
@@ -1798,7 +1798,7 @@
                   </p>
                 }
                 @if (pos && (s.wallet || s.walletLinked)) {
-                  <small>Ticket vinculado a Point Wallet</small>
+                  <small>Ticket vinculado a Cobrario Wallet</small>
                 } @else if (s.wallet) {
                   <div class="wallet-action row">
                     <span
@@ -1890,7 +1890,7 @@
                 }
                 @if (rewardPoints(s)) {
                   <div class="row promo-note">
-                    <span>Point Wallet</span><b>+{{ rewardPoints(s) }} pts</b>
+                    <span>Cobrario Wallet</span><b>+{{ rewardPoints(s) }} pts</b>
                   </div>
                 }
                 @if (coverage(s).length) {

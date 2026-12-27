@@ -53,7 +53,7 @@ const ticket = deflateSync(
         if (pathname === '/mock/store')
           return r.fulfill({
             json: {
-              name: 'Point',
+              name: 'Cobrario',
               open: true,
               pickup: 'Centro',
               products: [{ id: 1, name: 'Café', price: 5000, stock: 5, category: 'Bebidas' }],

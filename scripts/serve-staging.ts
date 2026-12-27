@@ -1,10 +1,11 @@
 import { startApi } from './point-api';
 import { rustBridge } from './rust-bridge';
 import { liveBridge } from './live';
-import { walletOrigin } from '../src/wallet-origins';
+import { stagingImage, walletOrigin } from '../src/wallet-origins';
 
 if (
-  walletOrigin !== 'https://wallet-staging.asaedrm.com' ||
+  !stagingImage ||
+  walletOrigin !== 'https://wallet.cobrario.com' ||
   process.env.POINT_API_DB !== '/data/point.sqlite' ||
   Object.keys(process.env).some((key) =>
     /^POINT_(WALLET_DEMO|IDENTITY_LOCAL|MP_|TWILIO_|RESEND_|MAIL_|APPLE_|GOOGLE_)/.test(key),

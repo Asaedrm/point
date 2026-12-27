@@ -431,7 +431,7 @@ export class Growth {
     } catch {
       if (v === this.version)
         this.error =
-          'No se actualizó el enlace. Revisa la conexión con Point Wallet y vuelve a publicar. La vista local sigue disponible.';
+          'No se actualizó el enlace. Revisa la conexión con Cobrario Wallet y vuelve a publicar. La vista local sigue disponible.';
     } finally {
       if (v === this.version) {
         this.busy = false;
@@ -480,7 +480,7 @@ export class Growth {
     } catch {
       if (v === this.version)
         this.error =
-          'No se completó la sincronización. Comprueba el enlace y la conexión con Point Wallet.';
+          'No se completó la sincronización. Comprueba el enlace y la conexión con Cobrario Wallet.';
     } finally {
       if (v === this.version) {
         this.busy = false;

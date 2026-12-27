@@ -19,8 +19,8 @@ Future<Uint8List> ticketPdf(
   int credited = 0,
 }) async {
   final pdf = pw.Document(
-    title: "Point · Ticket #${sale['id']}",
-    author: 'Point',
+    title: "Cobrario · Ticket #${sale['id']}",
+    author: 'Cobrario',
   );
   final doc = pdf.document;
   final when = DateFormat('dd/MM/yyyy, HH:mm')
@@ -152,7 +152,7 @@ Future<Uint8List> ticketPdf(
         ..lineTo(41, yc - 7)
         ..fillPath();
     }
-    text('Point', 63, 43, 23, true);
+    text('Cobrario', 63, 43, 23, true);
     text('TICKET DE COMPRA', 394, 28, 8, true, muted, true);
     text("#${sale['id']}", 394, 46, 16, true, navy, true);
     text(branch, 26, 76, 14, true, navy, false, 275);
@@ -220,7 +220,7 @@ Future<Uint8List> ticketPdf(
     y += 14;
     if (last) {
       if (points != null) {
-        text('Point Wallet · Puntos del ticket', 26, y, 10, true, blue);
+        text('Cobrario Wallet · Puntos del ticket', 26, y, 10, true, blue);
         text(points.toString(), 394, y, 11, true, blue, true);
         y += 18;
       }

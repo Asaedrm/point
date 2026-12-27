@@ -1,0 +1,18 @@
+{
+  "name": "cobrario-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "6.0.0",
+    "@fontsource-variable/dm-sans": "6.0.0",
+    "astro": "7.5.3"
+  },
+  "devDependencies": {
+    "node": "24.24.0"
+  }
+}

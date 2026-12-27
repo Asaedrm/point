@@ -7,6 +7,5 @@ export const gateway = release
   ? gatewayOrigin
   : 'http://' + (location.hostname === 'localhost' ? 'localhost' : '127.0.0.1') + ':4303';
 export const posApi = gateway + '/api/pos/';
-// Wallet normally serves its API from the same host. Staging has a dedicated gateway.
-export const buyerApi = staging ? gateway + '/mock/' : '/mock/';
+export const buyerApi = release ? gateway + '/mock/' : '/mock/';
 export const connectedWallet = release || location.port === '4303';

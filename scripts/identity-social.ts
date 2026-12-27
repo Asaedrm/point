@@ -2,7 +2,7 @@ import { createRemoteJWKSet, jwtVerify, SignJWT, type JWTPayload } from 'jose';
 import { createPrivateKey, timingSafeEqual, type KeyObject } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { walletOrigin } from '../src/wallet-origins';
+import { gatewayOrigin } from '../src/wallet-origins';
 import {
   AuthError,
   digest,
@@ -43,7 +43,7 @@ type Pending = {
   verifier: string;
 };
 type Completed = { claim: Claim; target: Target; proof: Buffer; attempts: number; expires: number };
-const callback = (provider: Provider) => walletOrigin + '/mock/identity/' + provider;
+const callback = (provider: Provider) => gatewayOrigin + '/mock/identity/' + provider;
 const env = process.env;
 function clientID(p: Provider) {
   return p === 'google' ? env.POINT_GOOGLE_ID : env.POINT_APPLE_ID;
@@ -140,9 +140,9 @@ function resultPage(code?: string) {
     ? '<h1>Confirma tu acceso</h1><p>Vuelve a la pantalla donde iniciaste sesión y escribe este código en los próximos dos minutos.</p><strong>' +
       code +
       '</strong><p>No lo compartas. Si no pediste este acceso, cierra esta ventana.</p>'
-    : '<h1>Acceso incompleto</h1><p>Vuelve a Point e inténtalo de nuevo con una cuenta de correo verificada.</p>';
+    : '<h1>Acceso incompleto</h1><p>Vuelve a Cobrario e inténtalo de nuevo con una cuenta de correo verificada.</p>';
   return new Response(
-    '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Acceso a Point</title><style>body{background:#f4f7ff;color:#15233a;font:17px/1.5 system-ui;margin:12vh auto;padding:20px;max-width:440px}main{background:white;padding:32px;border-radius:20px}b,strong{color:#2456cc}strong{font-size:32px;letter-spacing:4px}h1{font-size:26px}</style><main><b>Point</b>' +
+    '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Acceso a Cobrario</title><style>body{background:#f4f7ff;color:#15233a;font:17px/1.5 system-ui;margin:12vh auto;padding:20px;max-width:440px}main{background:white;padding:32px;border-radius:20px}b,strong{color:#2456cc}strong{font-size:32px;letter-spacing:4px}h1{font-size:26px}</style><main><b>Cobrario</b>' +
       content +
       '</main></html>',
     {

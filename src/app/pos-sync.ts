@@ -242,7 +242,7 @@ export class RegisterSync {
           : err instanceof HttpFailure && err.status === 409
             ? 'Ese negocio o cuenta ya existe. Revisa los datos o inicia sesión.'
             : err instanceof TypeError
-              ? 'No se pudo conectar con Point. Comprueba la red.'
+              ? 'No se pudo conectar con Cobrario. Comprueba la red.'
               : (err as Error).message,
       );
     } finally {

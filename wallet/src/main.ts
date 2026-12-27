@@ -607,7 +607,7 @@ class Wallet {
       const url = pdfUrl(await makePdf({ ...r, printedName: this.profile?.name })),
         a = document.createElement('a');
       a.href = url;
-      a.download = 'Point-' + t.id + '.pdf';
+      a.download = 'Cobrario-' + t.id + '.pdf';
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch {

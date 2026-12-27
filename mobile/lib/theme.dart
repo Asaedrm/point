@@ -76,7 +76,7 @@ class _PointAppearanceState extends State<PointAppearance> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Point',
+    title: 'Cobrario',
     debugShowCheckedModeBanner: false,
     theme: lightTheme,
     darkTheme: darkTheme,

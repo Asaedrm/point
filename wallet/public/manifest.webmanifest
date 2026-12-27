@@ -1,5 +1,5 @@
 {
-  "id":"/","name":"Point Wallet","short_name":"Point Wallet","lang":"es-MX",
+  "id":"/","name":"Cobrario Wallet","short_name":"Cobrario Wallet","lang":"es-MX",
   "description":"Tus tickets de distintas tiendas, en un solo lugar.",
   "display":"standalone","start_url":"/","scope":"/",
   "theme_color":"#f6f7fb","background_color":"#f6f7fb",

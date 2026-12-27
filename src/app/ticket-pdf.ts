@@ -51,8 +51,8 @@ export const price = (cents: number) => mxn.format(cents / 100);
 export const sum = (r: Receipt) => r.items.reduce((n, [, qty, cents]) => n + qty * cents, 0);
 export async function makePdf(r: Receipt) {
   const doc = await PDFDocument.create();
-  doc.setTitle('Point · Ticket #' + r.number);
-  doc.setAuthor('Point');
+  doc.setTitle('Cobrario · Ticket #' + r.number);
+  doc.setAuthor('Cobrario');
   const normal = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const hex = (c: number) => rgb((c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255);
@@ -63,7 +63,7 @@ export async function makePdf(r: Receipt) {
   const clean = (s: string) => s.replace(/[^\x20-\x7e\xa0-\xff]/gu, ' ');
   const total = sum(r);
   const parts = Object.entries(r.payments ?? {});
-  if (r.points) parts.push(['Point Wallet', r.points]);
+  if (r.points) parts.push(['Cobrario Wallet', r.points]);
   if (r.savings) parts.push(['Ahorro en promociones', r.savings]);
   if (r.layawayId && r.deposit)
     parts.push(['Apartado A' + r.layawayId + '   ·   Abonos previos', r.deposit]);
@@ -165,7 +165,7 @@ export async function makePdf(r: Receipt) {
         color: [blue, hex(0x698cff), hex(0xb5cbff)][i],
       });
     }
-    text('Point', 63, 43, 23, bold);
+    text('Cobrario', 63, 43, 23, bold);
     text('TICKET DE COMPRA', 394, 28, 8, bold, muted, true);
     text('#' + r.number, 394, 46, 16, bold, navy, true);
     text(r.branch, 26, 76, 14, bold, navy, false, 275);
@@ -214,7 +214,7 @@ export async function makePdf(r: Receipt) {
         y += 17;
         text(method, 26, y, 10, normal, muted);
         text(
-          method === 'Point Wallet' ? '+' + value + ' pts' : price(value),
+          method === 'Cobrario Wallet' ? '+' + value + ' pts' : price(value),
           394,
           y,
           10,

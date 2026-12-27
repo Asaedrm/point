@@ -49,7 +49,9 @@ void main() {
       expect(await vault.available(), isTrue);
       await api.protect(vault);
       expect(prefs.getKeys(), {BiometricVault.marker});
-      expect(prefs.getBool(BiometricVault.marker), true);
+      expect(prefs.getString(BiometricVault.marker), origin);
+      expect(vault.enabledFor(origin), isTrue);
+      expect(vault.enabledFor(PosApi.stagingOrigin), isFalse);
       expect(jsonDecode(secret!), {
         'origin': origin,
         'session': session,

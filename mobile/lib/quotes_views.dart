@@ -313,12 +313,12 @@ Future<bool> _detail(
         final bounds = ctx.findRenderObject() as RenderBox;
         await Printing.sharePdf(
           bytes: pdf,
-          filename: 'Point-$id.pdf',
+          filename: 'Cobrario-$id.pdf',
           bounds: bounds.localToGlobal(Offset.zero) & bounds.size,
         );
       } else {
         await Printing.layoutPdf(
-          name: 'Point · Cotización $id',
+          name: 'Cobrario · Cotización $id',
           format: PdfPageFormat.letter,
           dynamicLayout: false,
           onLayout: (_) async => pdf,

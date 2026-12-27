@@ -81,7 +81,7 @@ class _SaleDeskState extends State<SaleDesk> {
     db.chooseWallet(null);
     final branch = db.branch, box = db.box, revision = db.walletUpdates.value;
     setState(() => busy = true);
-    tell('Buscando Point Wallet…');
+    tell('Buscando Cobrario Wallet…');
     try {
       final link = await db.resolveWallet(code);
       if (!mounted ||
@@ -724,7 +724,7 @@ class _SaleDeskState extends State<SaleDesk> {
     onRead: scan,
     blocked: busy,
     acceptReceipt: true,
-    hint: "Producto, ticket o Point Wallet",
+    hint: "Producto, ticket o Cobrario Wallet",
   );
 
   Widget ticketPanel({bool tablet = false}) => Material(

@@ -1,0 +1,109 @@
+---
+import Printer from '../Printer.astro';
+import '../site.css';
+const title = 'Cobrario | Punto de venta e inventario para tu negocio';
+const description = 'Registra ventas en caja, controla existencias por sucursal y entrega tickets digitales con Cobrario Wallet. Prueba una venta en pesos mexicanos sin crear una cuenta.';
+const apps = [
+  ['Caja','caja','Registra ventas en efectivo, consulta existencias y haz el corte de tu turno.'],
+  ['Admin','admin','Revisa las ventas y los movimientos de cada sucursal desde el panel del propietario.'],
+  ['Wallet','wallet','Muestra tu QR al pagar. Tus tickets, garantías y puntos quedan juntos para la próxima visita.'],
+];
+const questions = [
+  ['¿Cómo se vincula una compra a Wallet?', 'Antes de cobrar, escanea el QR personal del cliente en Caja. Al completar la venta, podrá consultar el ticket desde Cobrario Wallet. También puedes vender sin vincular a un cliente.'],
+  ['¿Puedo recibir pedidos en línea?', 'Sí. Publica el catálogo de tu tienda y comparte el enlace. Tus clientes podrán hacer pedidos desde Wallet y consultar su estado.'],
+  ['¿Qué pasa si se corta internet?', 'Con una sesión iniciada y los datos ya sincronizados, Caja puede conservar operaciones pendientes en el dispositivo. Al recuperar la conexión, revisa que se hayan sincronizado antes de cambiar de equipo.'],
+  ['¿Cómo abro una cuenta?', 'Cobrario está en pruebas. Por ahora, el acceso a las aplicaciones se limita a cuentas de prueba existentes y los cobros con tarjeta están desactivados. Puedes usar la demo de esta página sin registrarte.'],
+];
+const schema = {
+  '@context':'https://schema.org','@type':'SoftwareApplication', name:'Cobrario',
+  applicationCategory:'BusinessApplication',operatingSystem:'Web',url:Astro.site,description,inLanguage:'es-MX',
+};
+---
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>{title}</title>
+  <meta name="description" content={description}/>
+  <meta name="theme-color" content="#f6f9ff"/>
+  <link rel="canonical" href={Astro.site}/>
+  <link rel="icon" href="/cobrario.svg" type="image/svg+xml"/>
+  <meta property="og:locale" content="es_MX"/>
+  <meta property="og:type" content="website"/>
+  <meta property="og:title" content={title}/>
+  <meta property="og:description" content={description}/>
+  <meta property="og:url" content={Astro.site}/>
+  <meta property="og:site_name" content="Cobrario"/>
+  <meta property="og:image" content="https://cobrario.com/portada.png"/>
+  <meta property="og:image:alt" content="Cobrario, punto de venta e inventario para tu negocio"/>
+  <meta name="twitter:card" content="summary_large_image"/>
+  <script type="application/ld+json" set:html={JSON.stringify(schema)}></script>
+</head>
+<body>
+  <a class="skip" href="#contenido">Saltar al contenido</a>
+  <header class="wrap">
+    <a class="brand" href="/" aria-label="Inicio de Cobrario"><img src="/cobrario.svg" width="40" height="40" alt=""/>Cobrario</a>
+    <nav aria-label="Principal">
+      <a href="#producto">Cómo funciona</a><a href="#wallet">Wallet</a><a href="#preguntas">Preguntas</a>
+    </nav>
+    <a class="login" href="#accesos">Iniciar sesión <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+  </header>
+  <main id="contenido">
+    <section class="hero wrap">
+      <div>
+        <h1>Cada venta<br/>pone tu tienda<br/>al día.</h1>
+        <p>El punto de venta que actualiza tu inventario, suma el ingreso a tu caja y guarda el ticket en la Wallet de tu cliente.</p>
+        <div class="actions"><a class="cta" href="#demo">Probar una venta</a><a href="#producto">Conocer Cobrario</a></div>
+      </div>
+      <Printer/>
+    </section>
+    <section id="demo">
+      <div class="wrap demo">
+        <div class="intro">
+          <h2>Te toca cobrar.</h2>
+          <p>Estás en el turno de la mañana en Café Luna. Ajusta el pedido y mira qué cambia al confirmar la venta.</p>
+          <small>Simulación en MXN. Sin cuenta ni cobros reales.</small>
+        </div>
+        <div class="register">
+          <h3 id="order">Pedido de mostrador</h3>
+          <div id="items">
+            {['Latte','Concha'].map((name,i)=>
+              <div class="row" data-price={i?25:45} data-stock={i?12:20}>
+                <span>{name}<small>${i?25:45} por pieza</small></span>
+                <div class="stepper">
+                  <button type="button" aria-label={'Quitar una unidad de '+name}>−</button>
+                  <output>{i?1:2}</output>
+                  <button type="button" aria-label={'Añadir una unidad de '+name}>+</button>
+                </div>
+                <strong>${i?25:90}</strong>
+              </div>)}
+          </div>
+          <div id="result" role="status" hidden></div>
+          <div class="total" aria-live="polite"><span>Total</span><b>$115</b></div>
+          <button type="button" id="charge" class="cta">Simular cobro en efectivo</button>
+          <noscript>Para ajustar el pedido y simular el cobro, activa JavaScript.</noscript>
+        </div>
+      </div>
+    </section>
+    <section class="wrap products" id="producto">
+      <h2>Del mostrador a la próxima visita.</h2>
+      <div id="accesos">
+        <h3>Iniciar sesión</h3>
+        <p>Elige tu aplicación. Por ahora, solo se admiten cuentas y datos de prueba.</p>
+        {apps.map(([name,host,copy])=>
+          <article id={host}>
+            <h4>{name}</h4><p>{copy}</p>
+            <a href={'https://'+host+'.cobrario.com/'}>Abrir {name}</a>
+          </article>)}
+      </div>
+    </section>
+    <section id="preguntas" class="wrap">
+      <h2>Preguntas frecuentes</h2>
+      <div>{questions.map(([q,a])=><details><summary>{q}</summary><p>{a}</p></details>)}</div>
+    </section>
+  </main>
+  <footer><div class="wrap"><a class="brand" href="/"><img src="/cobrario.svg" width="34" height="34" alt=""/>Cobrario</a><a href="#demo">Probar una venta</a><a href="#accesos">Iniciar sesión</a></div></footer>
+  <script src="../sale.ts"></script>
+</body>
+</html>

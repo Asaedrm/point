@@ -580,7 +580,7 @@ class _AccountsState extends State<_Accounts> {
           onPressed: () {
             if (key.currentState!.validate()) Navigator.pop(ctx, true);
           },
-          child: const Text('Guardar en Point'),
+          child: const Text('Guardar en Cobrario'),
         ),
       ],
     );

@@ -60,7 +60,7 @@ Future<String?> _scanCode(BuildContext context, {bool wallet = false}) {
     context,
     (ctx, refresh) => [
       Text(
-        wallet ? 'Escanear Point Wallet' : 'Escanear ticket',
+        wallet ? 'Escanear Cobrario Wallet' : 'Escanear ticket',
         style: bold(21),
       ),
       _gap,
@@ -69,7 +69,7 @@ Future<String?> _scanCode(BuildContext context, {bool wallet = false}) {
         child: ScanView(
           qr: true,
           hint: wallet
-              ? 'QR personal de Point Wallet'
+              ? 'QR personal de Cobrario Wallet'
               : 'QR de cambios y devoluciones',
           onRead: (code) {
             if (done) return;
@@ -79,7 +79,7 @@ Future<String?> _scanCode(BuildContext context, {bool wallet = false}) {
             } else {
               refresh(
                 () => error = wallet
-                    ? 'Usa el QR personal de Point Wallet.'
+                    ? 'Usa el QR personal de Cobrario Wallet.'
                     : 'Usa el QR al pie del ticket.',
               );
             }
@@ -247,7 +247,7 @@ class _RewardPageState extends State<RewardPage> {
     } on StateError catch (e) {
       error = e.message;
     } catch (_) {
-      error = 'Sin conexión con Point Wallet. Vuelve a consultar.';
+      error = 'Sin conexión con Cobrario Wallet. Vuelve a consultar.';
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -300,7 +300,7 @@ class _RewardPageState extends State<RewardPage> {
     } on StateError catch (e) {
       error = e.message;
     } catch (_) {
-      error = 'No hubo respuesta de Point Wallet. Comprueba la conexión.';
+      error = 'No hubo respuesta de Cobrario Wallet. Comprueba la conexión.';
     } finally {
       if (mounted) setState(() => busy = false);
     }

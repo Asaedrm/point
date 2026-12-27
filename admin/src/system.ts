@@ -9,7 +9,7 @@ const date = new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short' }
 export const initialAlerts = [
   {
     id: 'wallet',
-    title: 'Demora en Point Wallet',
+    title: 'Demora en Cobrario Wallet',
     detail: 'La entrega de 12 tickets tardó más de 5 minutos. Todos llegaron en el segundo intento.',
     icon: 'wallet',
     at: now - 14 * minute,
@@ -34,7 +34,7 @@ export const initialAlerts = [
 const systemEvents = [
   {
     title: 'Reenvío de tickets',
-    detail: 'Point Wallet recibió los 12 tickets pendientes.',
+    detail: 'Cobrario Wallet recibió los 12 tickets pendientes.',
     at: now - 9 * minute,
   },
   {
@@ -86,9 +86,9 @@ export class SystemPanel {
   @Output() alertsChange = new EventEmitter<typeof initialAlerts>();
 
   services = [
-    service('Point POS', 'monitor'),
-    service('Point Wallet', 'wallet', { 8: 12, 19: 6 }),
-    service('API de Point', 'online', { 16: 8 }),
+    service('Cobrario POS', 'monitor'),
+    service('Cobrario Wallet', 'wallet', { 8: 12, 19: 6 }),
+    service('API de Cobrario', 'online', { 16: 8 }),
     service('SQLite', 'archive'),
   ];
   metrics = [

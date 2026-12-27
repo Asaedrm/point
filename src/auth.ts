@@ -18,7 +18,7 @@ export async function identity(app: Product, data: Record<string, unknown>): Pro
       signal: AbortSignal.timeout(15000),
     });
   } catch {
-    throw Error('No se pudo conectar con Point. Comprueba tu conexión.');
+    throw Error('No se pudo conectar con Cobrario. Comprueba tu conexión.');
   }
   if (!response.ok) {
     const message: Record<number, string> = {

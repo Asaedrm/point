@@ -42,7 +42,10 @@ jobs:
       - run: bun run test:release
       - name: Verificar la caja y el contenedor de Wallet
         run: |
-          grep -q 'wallet.asaedrm.com' dist/point/browser/main.js
+          grep -Fq 'https://wallet.cobrario.com' dist/point/browser/main.js
+          for app in point wallet admin; do
+            grep -Fq 'https://api.cobrario.com' "dist/release/$app/browser/"*.js
+          done
           grep -Fxq "$GITHUB_SHA" dist/point/browser/version.txt
           docker build --build-arg SOURCE_COMMIT="$GITHUB_SHA" -f Dockerfile.wallet -t point-wallet:ci .
           docker run -d --name wallet -v wallet-test:/data -p 127.0.0.1:4203:4203 point-wallet:ci
@@ -52,8 +55,8 @@ jobs:
           grep -q '<point-wallet' /tmp/wallet.html
           curl -fsS "$url/version.txt" | grep -Fx "$GITHUB_SHA"
           curl -fsS "$url/sw.js" -o /tmp/sw.js
-          curl -fsS -H 'Origin: https://point.asaedrm.com' -d '{}' "$url/mock/info" |
-            jq -e '.url == "https://wallet.asaedrm.com/"'
+          curl -fsS -H 'Origin: https://caja.cobrario.com' -d '{}' "$url/mock/info" |
+            jq -e '.url == "https://wallet.cobrario.com/"'
 
   deploy:
     name: Desplegar y verificar Point y Wallet
@@ -114,10 +117,10 @@ jobs:
           done
       - name: Comprobar los sitios y la conexión por HTTPS
         run: |
-          curl -fsS --retry 3 --max-time 15 https://point.asaedrm.com/ -o /tmp/point.html
+          curl -fsSL --retry 3 --max-time 15 https://point.asaedrm.com/ -o /tmp/point.html
           grep -q '<point-app' /tmp/point.html
-          curl -fsS --retry 3 --max-time 15 https://wallet.asaedrm.com/ -o /tmp/wallet.html
+          curl -fsSL --retry 3 --max-time 15 https://wallet.asaedrm.com/ -o /tmp/wallet.html
           grep -q '<point-wallet' /tmp/wallet.html
-          curl -fsS --max-time 15 -D /tmp/headers -H 'Origin: https://point.asaedrm.com' \
-            -d '{}' https://wallet.asaedrm.com/mock/info | jq -e '.url == "https://wallet.asaedrm.com/"'
-          grep -qi '^access-control-allow-origin: https://point\.asaedrm\.com' /tmp/headers
+          curl -fsS --max-time 15 -D /tmp/headers -H 'Origin: https://caja.cobrario.com' \
+            -d '{}' https://api.cobrario.com/mock/info | jq -e '.url == "https://wallet.cobrario.com/"'
+          grep -qi '^access-control-allow-origin: https://caja\.cobrario\.com' /tmp/headers

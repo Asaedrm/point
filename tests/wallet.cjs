@@ -74,7 +74,7 @@ const products = require('../mobile/assets/catalog.json');
     await pos.locator('.cart .wallet-action').waitFor();
     await shot(pos, 'wallet-pos');
     await pos.locator('.cart .wallet-action').click();
-    await btn(pos, 'Crear Point Wallet');
+    await btn(pos, 'Crear Cobrario Wallet');
     const signup = await qr(pos.locator('.signup img'));
     assert.ok(signup.endsWith(':' + port + '/#registro'));
     await buyer.goto(url + '#registro');
@@ -116,7 +116,7 @@ const products = require('../mobile/assets/catalog.json');
     const pdf = buyer.waitForEvent('download');
     await btn(buyer, 'Descargar PDF');
     const download = await pdf;
-    assert.equal(download.suggestedFilename(), 'Point-9001.pdf');
+    assert.equal(download.suggestedFilename(), 'Cobrario-9001.pdf');
     assert.ok(fs.statSync(await download.path()).size > 2500);
     await btn(buyer, 'Cerrar');
     await scan(pos, original.ref);
@@ -133,7 +133,7 @@ const products = require('../mobile/assets/catalog.json');
     await pos.locator('dialog .option').nth(1).click();
     await scan(pos, products[2].code);
     await pos.keyboard.press('F4');
-    await btn(pos, 'Leer QR de Point Wallet');
+    await btn(pos, 'Leer QR de Cobrario Wallet');
     await pos.locator('pt-return-scan input[type=file]').setInputFiles({
       name: 'wallet.png',
       mimeType: 'image/png',
@@ -228,7 +228,7 @@ const products = require('../mobile/assets/catalog.json');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     console.log(
-      'Point Wallet OK · QR y celular, dos tiendas, cambio, reintento, compra anónima, PDF, aislamiento y PWA sin red.',
+      'Cobrario Wallet OK · QR y celular, dos tiendas, cambio, reintento, compra anónima, PDF, aislamiento y PWA sin red.',
     );
   } catch (e) {
     console.error(errors);

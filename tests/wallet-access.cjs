@@ -67,7 +67,12 @@ async function exercise(page) {
   await click('Crear llave de acceso');
   await page.getByText('Llave de acceso creada').waitFor();
   await click('Cerrar sesión');
-  await click('Usar llave de acceso');
+  const key = page.getByRole('button', { name: 'Usar llave de acceso', exact: true });
+  await key.waitFor();
+  assert.equal(await page.locator('[name=phone]').inputValue(), '');
+  assert.equal(await page.locator('[name=pin]').inputValue(), '');
+  assert.ok(await key.evaluate((el) => el === el.form.querySelector('button, input')));
+  await key.press('Enter');
   await qr();
   await click('Cuenta');
   await click('Llaves de acceso');

@@ -11,8 +11,10 @@ class PosGate extends StatefulWidget {
 
 class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
   late final vault = BiometricVault(widget.prefs);
-  bool available = false, protect = false;
-  late final PosApi base = widget.api ?? PosApi(posUrl);
+  bool? available;
+  bool protect = false, usePassword = false;
+  late final PosApi base;
+  bool invalidServer = false;
   _IdentityOptions? options;
   bool loadingOptions = false;
   String? notice;
@@ -21,6 +23,13 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    try {
+      base = widget.api ?? PosApi(posUrl);
+    } on FormatException {
+      invalidServer = true;
+      return;
+    }
+    if (base.isStaging) tenant.text = 'point-staging';
     WidgetsBinding.instance.addObserver(this);
     unawaited(loadOptions());
     vault.available().then((value) {
@@ -101,10 +110,10 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
       }
     } on PlatformException catch (e) {
       error = e.code == 'cancelled'
-          ? 'Acceso biométrico cancelado.'
+          ? 'Cancelaste el acceso. Inténtalo de nuevo o usa tu contraseña.'
           : 'Biometría no disponible. Usa tu contraseña.';
     } on FormatException {
-      error = 'Revisa la URL de Point y los datos recibidos.';
+      error = 'Revisa la URL de Cobrario y los datos recibidos.';
     } catch (_) {
       error = 'No se pudieron cargar los datos de la sucursal.';
     } finally {
@@ -143,12 +152,22 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
       'login': login.text.trim(),
       'password': password.text,
     };
-    password.clear();
-    await startSession(await base.login(payload));
+    PosApi? authenticated;
+    try {
+      authenticated = await base.login(payload);
+    } finally {
+      if (mounted) {
+        // Let the system password manager see the accepted values before clearing.
+        TextInput.finishAutofillContext(shouldSave: authenticated != null);
+        password.clear();
+      }
+    }
+    await startSession(authenticated);
   }
 
   Future<void> openAccess(_AccessMode mode) async {
     if (busy) return;
+    TextInput.finishAutofillContext(shouldSave: false);
     FocusScope.of(context).unfocus();
     password.clear();
     setState(() => error = notice = null);
@@ -161,7 +180,7 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
           options: options!,
           initialTenant: tenant.text.trim(),
           initialLogin: login.text.trim(),
-          canProtect: available,
+          canProtect: available == true,
           protect: protect,
         ),
       ),
@@ -208,6 +227,30 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> removeBiometrics() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('¿Quitar el acceso biométrico?'),
+        content: const Text(
+          'Para volver a abrir la caja en este dispositivo tendrás que iniciar sesión.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Quitar acceso'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && confirmed == true) await run(vault.clear);
+  }
+
   Future<void> attach(PosApi api) async {
     final account = await api.request('me');
     if (!mounted) return;
@@ -241,6 +284,7 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
       busy = true;
       if (signOut) {
         expiration?.cancel();
+        usePassword = false;
         session = null;
         profile = null;
         protect = false;
@@ -266,6 +310,13 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (invalidServer) {
+      return const _AccessScaffold(
+        title: 'Configuración incompleta',
+        subtitle: 'Revisa la dirección del servidor de Cobrario.',
+        children: [],
+      );
+    }
     if (db != null) {
       final pos = db!.pos!;
       return ListenableBuilder(
@@ -298,24 +349,88 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
         ],
       );
     }
+    final saved = vault.enabledFor(
+      base.origin.origin,
+      allowLegacy: !base.isStaging,
+    );
+    final canResume = saved && available != false;
+    if (canResume && !usePassword) {
+      return _AccessScaffold(
+        title: 'Volver a la caja',
+        subtitle: 'Confirma tu identidad para continuar tu sesión.',
+        children: [
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: busy || available == null ? null : () => run(resume),
+            icon: const Icon(Icons.fingerprint),
+            label: const Text(
+              'Entrar con huella o rostro',
+              textAlign: TextAlign.center,
+            ),
+          ),
+          if (busy || available == null) const LinearProgressIndicator(),
+          if (error != null) _AccessMessage(error!, warning: true),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(60, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: busy
+                ? null
+                : () => setState(() {
+                    usePassword = true;
+                    error = null;
+                  }),
+            child: const Text('Usar contraseña', textAlign: TextAlign.center),
+          ),
+          const SizedBox(height: 12),
+          const Divider(),
+          TextButton(
+            onPressed: busy ? null : removeBiometrics,
+            child: const Text(
+              'Quitar acceso biométrico',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+      );
+    }
     final config = options;
     return _AccessScaffold(
       title: 'Iniciar sesión',
-      subtitle: 'Accede a la caja y al inventario de tu negocio.',
+      subtitle: base.isStaging
+          ? 'Staging · Usa solo datos de prueba'
+          : 'Caja e inventario de tu negocio',
       children: [
-        if (vault.enabled) ...[
+        if (canResume && available == true)
           OutlinedButton.icon(
-            onPressed: busy ? null : () => run(resume),
+            onPressed: busy
+                ? null
+                : () {
+                    FocusScope.of(context).unfocus();
+                    password.clear();
+                    setState(() => usePassword = false);
+                    run(resume);
+                  },
             icon: const Icon(Icons.fingerprint),
-            label: const Text('Entrar con huella o rostro'),
+            label: const Text(
+              'Entrar con huella o rostro',
+              textAlign: TextAlign.center,
+            ),
           ),
+        if (saved && available == false) ...[
+          const _AccessMessage('Biometría no disponible. Usa tu contraseña.'),
           TextButton(
-            onPressed: busy ? null : () => run(vault.clear),
+            onPressed: busy ? null : removeBiometrics,
             child: const Text('Quitar acceso biométrico'),
           ),
         ],
         if (notice != null) _AccessMessage(notice!),
         AutofillGroup(
+          onDisposeAction: AutofillContextAction.cancel,
           child: Form(
             key: form,
             child: Column(
@@ -339,7 +454,7 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
                       child: const Text('Olvidé mi contraseña'),
                     ),
                   ),
-                if (available)
+                if (available == true)
                   _BiometricOption(
                     protect,
                     busy,
@@ -366,8 +481,10 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
                 label: Text('Continuar con ${provider.label}'),
               ),
             ),
-          const SizedBox(height: 8),
-          const Divider(),
+          if (config.canRegister || !base.isStaging) ...[
+            const SizedBox(height: 8),
+            const Divider(),
+          ],
           if (config.canRegister)
             TextButton(
               onPressed: busy ? null : () => openAccess(_AccessMode.signup),
@@ -378,7 +495,7 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
               onPressed: busy ? null : () => openAccess(_AccessMode.link),
               child: const Text('Verificar correo y celular'),
             ),
-          if (!config.canRegister)
+          if (!config.canRegister && !base.isStaging)
             const _AccessMessage(
               'El registro y la recuperación no están disponibles en este servidor.',
               warning: true,
@@ -762,11 +879,14 @@ class _LockedSessionState extends State<_LockedSession> {
   bool busy = false;
   String? error;
   Future<void> authenticate() async {
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      error = null;
+    });
     try {
       await widget.unlock();
     } catch (_) {
-      error = 'No se pudo desbloquear. Reintenta o inicia sesión con tu contraseña.';
+      error = 'No se pudo desbloquear. Inténtalo de nuevo o cierra la sesión para usar tu contraseña.';
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -775,33 +895,27 @@ class _LockedSessionState extends State<_LockedSession> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
-    child: Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.lock_outline, size: 48),
-                const SizedBox(height: 16),
-                Text('Point bloqueado', style: bold(24)),
-                const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: busy ? null : authenticate,
-                  icon: const Icon(Icons.fingerprint),
-                  label: const Text('Desbloquear con huella o rostro'),
-                ),
-                TextButton(
-                  onPressed: busy ? null : widget.logout,
-                  child: const Text('Cerrar sesión'),
-                ),
-                if (error != null) Text(error!, style: context.errorText),
-              ],
-            ),
+    child: _AccessScaffold(
+      title: 'Cobrario bloqueado',
+      subtitle: 'Confirma tu identidad para volver a la caja.',
+      children: [
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          onPressed: busy ? null : authenticate,
+          icon: const Icon(Icons.fingerprint),
+          label: const Text(
+            'Desbloquear con huella o rostro',
+            textAlign: TextAlign.center,
           ),
         ),
-      ),
+        if (busy) const LinearProgressIndicator(),
+        if (error != null) _AccessMessage(error!, warning: true),
+        const SizedBox(height: 8),
+        TextButton(
+          onPressed: busy ? null : widget.logout,
+          child: const Text('Cerrar sesión'),
+        ),
+      ],
     ),
   );
 }

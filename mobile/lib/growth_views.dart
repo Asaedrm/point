@@ -81,7 +81,7 @@ class _StoreSettingsState extends State<_StoreSettings> {
       if (mounted) {
         _notify(
           context,
-          'Cambios guardados en el dispositivo. Revisa la conexión con Point Wallet para publicar.',
+          'Cambios guardados en el dispositivo. Revisa la conexión con Cobrario Wallet para publicar.',
         );
       }
     } finally {
@@ -206,7 +206,7 @@ class _StoreSettingsState extends State<_StoreSettings> {
                           else
                             Text(
                               db.pos == null
-                                  ? 'La vista simula un pedido local. El enlace usa el conector de Point Wallet.'
+                                  ? 'La vista simula un pedido local. El enlace usa el conector de Cobrario Wallet.'
                                   : 'Los pedidos registrados en esta vista se envían a la sucursal.',
                               style: context.note,
                             ),

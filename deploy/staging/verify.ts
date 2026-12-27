@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
-import { adminOrigin, pointOrigin, walletOrigin } from './origins';
+import { adminOrigin, pointOrigin, releasePointOrigins, walletOrigin } from './origins';
 
 // Opens and revokes sessions on the staging host only. No sales, stock or order changes.
-const base = 'https://api-point-staging.asaedrm.com';
-assert.equal(pointOrigin, 'https://point-staging.asaedrm.com');
-assert.equal(adminOrigin, 'https://admin-point-staging.asaedrm.com');
-assert.equal(walletOrigin, 'https://wallet-staging.asaedrm.com');
+const base = 'https://api.cobrario.com';
+assert.equal(pointOrigin, 'https://caja.cobrario.com');
+assert.deepEqual(releasePointOrigins, [
+  pointOrigin,
+  'https://point.asaedrm.com',
+  'https://point-staging.asaedrm.com',
+]);
+assert.equal(adminOrigin, 'https://admin.cobrario.com');
+assert.equal(walletOrigin, 'https://wallet.cobrario.com');
 type HeadersMap = Record<string, string>;
 const newBinding = () => crypto.randomUUID().replaceAll('-', '');
 
@@ -119,11 +124,16 @@ for (const path of ['/health', '/metrics', '/v1/pos/me', '/data/point.sqlite']) 
 await check('/api/pos/me', 401, mobile);
 await check('/api/pos/register', 404, mobile, {});
 await check('/api/pos/terminal', 404, mobile, {});
-for (const Origin of ['https://point.asaedrm.com', 'https://admin.asaedrm.com', walletOrigin])
+for (const Origin of [
+  'https://cobrario.com',
+  'http://caja.cobrario.com',
+  'https://admin.asaedrm.com',
+  walletOrigin,
+])
   await check('/api/pos/login', 403, { Origin }, {});
-for (const Origin of ['https://wallet.asaedrm.com', pointOrigin, adminOrigin])
+for (const Origin of ['https://wallet.asaedrm.com', ...releasePointOrigins, adminOrigin])
   await check('/mock/login', 403, { Origin }, {});
-for (const Origin of [pointOrigin, adminOrigin]) {
+for (const Origin of [...releasePointOrigins, adminOrigin]) {
   await preflight(Origin, '/api/pos/login', 'POST', true);
   await preflight(Origin, '/api/pos/me', 'GET', true);
   await check('/api/pos/me', 403, { Origin });
@@ -141,10 +151,14 @@ console.log('OK · HTTPS, SQLite, CORS, enlace a Wallet, aislamiento, rutas inte
 const { tenant, login, password } = await Bun.file('.tools/point-staging/owner.json').json();
 assert.equal(tenant, 'point-staging');
 const creds = { tenant, login, password };
-for (const kind of ['admin', 'pos', 'mobile'] as const) {
+for (const [kind, Origin] of [
+  ['admin', adminOrigin],
+  ...releasePointOrigins.map((origin) => ['pos', origin] as const),
+  ['mobile', ''],
+] as const) {
   const browser = kind !== 'mobile';
   const binding = newBinding();
-  const web = { Origin: kind === 'admin' ? adminOrigin : pointOrigin, 'X-Point-Binding': binding };
+  const web = { Origin, 'X-Point-Binding': binding };
   const res = await check('/api/pos/login', 200, browser ? web : mobile, creds);
   const { session, scope } = await res.json();
   const cookie = res.headers.get('set-cookie') ?? '';
@@ -168,13 +182,13 @@ for (const kind of ['admin', 'pos', 'mobile'] as const) {
     } else {
       const snapshot = await (await check('/api/pos/snapshot', 200, auth)).json();
       assert.ok(snapshot.branch.remoteId === scope.branch);
-      if (kind === 'pos') await wallet(auth);
+      if (kind === 'pos' && Origin === pointOrigin) await wallet(auth);
     }
   } finally {
     const out = await check('/api/pos/logout', 200, auth, {});
     if (browser) checkCookie(out, name, '/api/pos/', true);
   }
   await check('/api/pos/me', 401, auth);
-  const label = kind === 'admin' ? 'Admin y panel' : browser ? 'Caja web' : 'API móvil';
+  const label = kind === 'admin' ? 'Admin y panel' : browser ? 'Caja ' + Origin : 'API móvil';
   console.log('OK · ' + label + (browser ? ', cookie y WSS' : '') + ' · acceso, sucursal y revocación');
 }

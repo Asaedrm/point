@@ -60,7 +60,7 @@ class _DesktopReaderState extends State<DesktopReader> {
     if (code == null) {
       setState(() {
         error = true;
-        status = 'Ese QR no es de una caja Point.';
+        status = 'Ese QR no es de una caja Cobrario.';
       });
       return;
     }
@@ -240,10 +240,10 @@ class _DesktopReaderState extends State<DesktopReader> {
                 hint: captured
                     ? 'Código capturado'
                     : paired == null
-                    ? 'Escanea el QR de Point'
+                    ? 'Escanea el QR de Cobrario'
                     : paired.inventory
                     ? 'Centra el código de barras'
-                    : 'Producto, ticket o Point Wallet',
+                    : 'Producto, ticket o Cobrario Wallet',
               ),
             ),
             const SizedBox(height: 20),

@@ -13,12 +13,14 @@ class PosFailure implements Exception {
     404 => 'El registro solicitado no está disponible.',
     409 => 'Hay un conflicto con los datos del servidor.',
     429 => 'Demasiadas solicitudes. Reintenta en un momento.',
-    _ => 'No se pudo conectar con Point. Verifica la conexión.',
+    _ => 'No se pudo conectar con Cobrario. Verifica la conexión.',
   };
 }
 
 // The service credential stays on the bridge. Only the native vault may retain a session.
 class PosApi extends WalletApi {
+  static const stagingOrigin = 'https://api.cobrario.com';
+  bool get isStaging => origin.origin == stagingOrigin;
   final Uri origin;
   final String? _session;
   final String? branch;
@@ -93,7 +95,13 @@ class PosApi extends WalletApi {
 
   @override
   Future<RecordMap?> post(String path, RecordMap body) async {
-    if (path == 'info') return {'url': '${origin.origin}/'};
+    if (path == 'info') {
+      return {
+        'url': isStaging
+            ? 'https://wallet.cobrario.com/'
+            : '${origin.origin}/',
+      };
+    }
     if (path == 'resolve') {
       final reply = await request(path, {'value': body['value']});
       return reply['token'] == null ? null : reply;

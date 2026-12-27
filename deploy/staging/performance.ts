@@ -2,8 +2,8 @@
 import { performance } from 'node:perf_hooks';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
-const host = 'https://api-point-staging.asaedrm.com';
-const origin = 'https://point-staging.asaedrm.com';
+const host = 'https://api.cobrario.com';
+const origin = 'https://caja.cobrario.com';
 const clock = () => performance.now();
 const date = () => new Date().toISOString();
 const round = (x: number) => Math.round(x * 10) / 10;

@@ -27,7 +27,7 @@ class WalletApi {
       request.add(utf8.encode(jsonEncode(body)));
       final response = await request.close();
       if (response.statusCode != 200) {
-        throw const HttpException('Point Wallet sin conexión');
+        throw const HttpException('Cobrario Wallet sin conexión');
       }
       return jsonDecode(await response.transform(utf8.decoder).join())
           as WalletMap?;

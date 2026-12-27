@@ -2,7 +2,6 @@
 @import './theme.css';
 :root {
   --ink: #182137;
-  --muted: #69758a;
   --blue: #2859eb;
   --red: #c33936;
   --gap: 20px;
@@ -63,7 +62,7 @@ button:focus-visible,
 select:focus-visible,
 input:focus-visible,
 .search:focus-within {
-  outline: 3px solid #8cafff;
+  outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 input,
@@ -162,6 +161,7 @@ tr.click:hover {
   color: var(--secondary);
 }
 .link {
+  min-height: 24px;
   font-size: 13px;
   color: var(--blue);
   font-weight: 600;

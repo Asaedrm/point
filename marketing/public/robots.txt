@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://cobrario.com/sitemap.xml

@@ -111,7 +111,7 @@ extension Benefits on Store {
   Future<RewardBalance> rewardBalance(String value) async {
     final location = branch;
     if (!isWalletCode(value) && phoneKey(value).isEmpty) {
-      throw StateError('Escanea el QR de Point Wallet o revisa el celular.');
+      throw StateError('Escanea el QR de Cobrario Wallet o revisa el celular.');
     }
     await _checkPending();
     final link = await resolveWallet(value.trim());

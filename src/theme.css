@@ -20,13 +20,20 @@
   --success-bg: #e4f8ee;
   --danger-bg: #ffebed;
   --warning-bg: #fff2dc;
-  --purple: #8252d7;
+  --purple: #794bcf;
   --purple-bg: #f1ebff;
-  --pink: #bf456d;
+  --pink: #b53b63;
   --pink-bg: #fee9f0;
 }
 dialog {
   background: var(--surface);
+  overscroll-behavior: contain;
+}
+@media (prefers-reduced-motion: reduce) {
+  button,
+  a {
+    transition: none !important;
+  }
 }
 @media screen {
   :root[data-theme='dark'] {

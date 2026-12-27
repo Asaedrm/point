@@ -1,4 +1,8 @@
-# Point
+# Cobrario
+
+[Web pública](https://cobrario.com/) · [Caja](https://caja.cobrario.com/) · [Wallet](https://wallet.cobrario.com/) · [Admin](https://admin.cobrario.com/) · [API](https://api.cobrario.com/readyz)
+
+Las aplicaciones usan datos de prueba. Consulta la [guía de despliegue](deploy/staging/README.md). La web de presentación está en [marketing](marketing/) y se compila con Astro.
 
 Consulta el [diagnóstico y plan de producción](PRODUCCION.md) para la compilación cerrada, la biometría, los WebSockets y Mercado Pago Point en pruebas.
 
@@ -6,11 +10,11 @@ Punto de venta en español para probar el trabajo de una tienda con varias cajas
 
 ## Acceso y registro
 
-Consulta la [guía de acceso de Point y Wallet](ACCESO.md) para probar las cuatro páginas de inicio de sesión y registro, recuperación, verificación por correo y celular, Google, Apple y llaves de acceso. Ejecuta `bun run start:identity` para usar códigos locales con datos de prueba. Las variables de distribución se comprueban con `bun run check:identity`.
+Consulta la [guía de acceso de Cobrario y Wallet](ACCESO.md) para probar las cuatro páginas de inicio de sesión y registro, recuperación, verificación por correo y celular, Google, Apple y llaves de acceso. Ejecuta `bun run start:identity` para usar códigos locales con datos de prueba. Las variables de distribución se comprueban con `bun run check:identity`.
 
 ## Tema claro y oscuro
 
-Pulsa la luna o el sol en la barra superior de la caja web, escritorio, Point Admin, Wallet y la tienda. En la app de teléfono y tablet, abre **Más** y usa el botón junto a **Mi negocio**. También puedes cambiar el tema desde el acceso a caja. El ticket digital y las páginas de códigos de prueba tienen un botón de texto.
+Pulsa la luna o el sol en la barra superior de la caja web, escritorio, Cobrario Admin, Wallet y la tienda. En la app de teléfono y tablet, abre **Más** y usa el botón junto a **Mi negocio**. También puedes cambiar el tema desde el acceso a caja. El ticket digital y las páginas de códigos de prueba tienen un botón de texto.
 
 El tema inicial es claro. Cada instalación o sitio guarda la elección localmente. Las pestañas del mismo origen se actualizan juntas. Los códigos QR y las impresiones conservan su fondo claro.
 
@@ -20,7 +24,7 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 
 | Comando | Resultado |
 | --- | --- |
-| `bun run start` | [Caja web](http://localhost:4200) y [Point Wallet](http://localhost:4203) con datos compartidos de demostración |
+| `bun run start` | [Caja web](http://localhost:4200) y [Cobrario Wallet](http://localhost:4203) con datos compartidos de demostración |
 | `bun run start:rust` | [Caja](http://localhost:4301) y [Wallet](http://localhost:4303) con acceso de personal, caja, inventario, pedidos y Wallet en Rust. Requiere Cargo y un compilador de C |
 | `bun run backend` | API privada independiente en el puerto 4300. Configura [la credencial de servicio](backend/README.md#api-independiente) |
 | `bun run desktop:rust` | Tauri en desarrollo con la misma caja y el servidor Rust. Arráncalo en lugar de `start:rust` si usas escritorio y web juntos |
@@ -29,7 +33,7 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 | `bun run test:backend:browser` | Ventas sin red, recuperación, conflictos de stock, traspasos, pedidos y Wallet en Chrome. Requiere `bun run start:rust` activo con una base de prueba |
 | `bun run bench:backend` | Medición HTTP de catálogos, pedidos y ventas autenticadas con datos temporales |
 | `bun run wallet` | Solo Wallet y el servicio de datos ficticios para probar con Tauri o Flutter |
-| `bun run admin` | [Point Admin](http://localhost:4204), portal independiente de superadministración con datos ficticios |
+| `bun run admin` | [Cobrario Admin](http://localhost:4204), portal independiente de superadministración con datos ficticios |
 | `bun run build:admin` | Compila solo el portal en `dist/admin/browser` |
 | `bun run test:admin` | Prueba el flujo de administración en Chrome. Requiere `bun run admin` activo |
 | `bun run build` | Caja en `dist/point/browser`, PWA en `dist/wallet/browser` y portal en `dist/admin/browser` |
@@ -48,11 +52,11 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 | `bun run test:registro` | Comprueba la migración de ventas antiguas, el CSV, los cobros anónimos, la separación entre caja y Wallet y el cartel reutilizable. Requiere Chrome, `bun run start` y Wi-Fi. |
 | `bun run test:wallet` | Prueba con Chrome y datos temporales independientes. Requiere la caja en el puerto 4200 y Wallet compilada. |
 
-## Point Admin
+## Cobrario Admin
 
 Con `bun run start:rust`, abre el [panel de propietario](http://localhost:4304) y usa la cuenta de tu negocio. Las ventas y los indicadores se actualizan por WebSocket. El portal de 4204 que se describe a continuación es una demostración independiente.
 
-Ejecuta `bun run admin` y abre [Point Admin](http://localhost:4204). Pulsa **Entrar al panel** con la cuenta precargada `admin@point.mx` y la contraseña `Point2026`. El acceso es una simulación en el navegador. El portal usa datos propios de demostración y funciona con la caja, Wallet y la API apagadas.
+Ejecuta `bun run admin` y abre [Cobrario Admin](http://localhost:4204). Pulsa **Entrar al panel** con la cuenta precargada `admin@point.mx` y la contraseña `Point2026`. El acceso es una simulación en el navegador. El portal usa datos propios de demostración y funciona con la caja, Wallet y la API apagadas.
 
 - En **Resumen** elige un comercio y un periodo de 7, 30 o 90 días para compararlo con el intervalo anterior. **Exportar** descarga el desglose diario en CSV. En las listas exporta todas las filas filtradas.
 - **Crecimiento** muestra la adopción de Wallet y pedidos. **Suscripciones** calcula el ingreso mensual recurrente con las cuotas de los comercios activos. Los importes están en MXN.
@@ -97,14 +101,14 @@ Usa el perfil de propietario para ver todas las opciones. En la web y el escrito
 
 1. Ejecuta `bun run start` en la Mac. Conecta el equipo del comprador a la misma red privada. Para usar Android como caja, deja activo el [enlace USB](mobile/README.md#point-wallet).
 2. Abre **Tienda en línea → Compartir tienda** en la caja. Escanea el QR con el teléfono del comprador. El catálogo muestra los productos que elegiste publicar. Vuelve a compartirlo para actualizar precios y existencias.
-3. Agrega artículos sin iniciar sesión. Abre **Ver pedido** y elige **Tienda en línea** o **WhatsApp**. El segundo canal muestra el mensaje de prueba. El envío se simula dentro de Point. Conserva el folio para la recogida.
+3. Agrega artículos sin iniciar sesión. Abre **Ver pedido** y elige **Tienda en línea** o **WhatsApp**. El segundo canal muestra el mensaje de prueba. El envío se simula dentro de Cobrario. Conserva el folio para la recogida.
 4. En la caja de origen, abre **Pedidos → Traer pedidos**. Inicia la preparación y marca el pedido como listo. El comprador puede consultar el avance en **Actualizar estado**. Si se interrumpe la conexión, pulsa **Traer pedidos** para reenviar los cambios.
 5. Verifica el precio y la disponibilidad antes de cobrar en efectivo al recoger. Crear el pedido no reserva unidades. El cobro descuenta el inventario y genera el ticket.
 
 ### Probar puntos y garantías con una sola venta
 
 1. En **Garantías** configura 30 días de cobertura y las condiciones para Refresco Cola 600 ml. Vende cinco unidades a $20 y asigna al cobro el celular de prueba **55 1234 5678**.
-2. Abre **Puntos y garantías** en [Point Wallet](http://localhost:4203/). Con el programa inicial, $100 netos suman 10 puntos. En **Recompensas** consulta el saldo con el QR personal o el celular y confirma el canje. Se descuenta una unidad del regalo. Puedes cambiar el producto, la meta y el importe por punto para ventas futuras.
+2. Abre **Puntos y garantías** en [Cobrario Wallet](http://localhost:4203/). Con el programa inicial, $100 netos suman 10 puntos. En **Recompensas** consulta el saldo con el QR personal o el celular y confirma el canje. Se descuenta una unidad del regalo. Puedes cambiar el producto, la meta y el importe por punto para ventas futuras.
 3. En **Garantías** lee el QR del ticket de Wallet o del PDF. Registra una solicitud y revísala con el encargado. El ticket conserva las condiciones de la compra aunque cambies la política. Aceptar una garantía no mueve dinero. Las devoluciones se procesan en la venta original y ajustan la cobertura y los puntos.
 
 Cada instalación y sucursal lleva su propio programa. El comprador puede reunir varios tickets en la misma Wallet. La tienda consulta el saldo sin acceder al perfil del cliente.
@@ -128,7 +132,7 @@ En web y escritorio usa el menú lateral. En Android e iOS abre **Más**. Los da
 
 - En [Equipo](http://localhost:4200/#equipo) crea o desactiva perfiles. Pulsa tu nombre al pie del menú o **Más → Cambiar operador** en móvil. Ana Martínez es propietaria, Omar Luna es encargado y Sofía Cruz es cajera.
 - Con Sofía solicita una devolución o cambio. Cambia a Ana y abre [Modo propietario](http://localhost:4200/#propietario) para comparar sucursales, revisar alertas y resolver la solicitud. Regresa a Sofía y abre el mismo ticket en la misma sucursal y caja. La autorización se consume al confirmar. Revisa los movimientos en [Auditoría](http://localhost:4200/#auditoria).
-- En [Lotes y mermas](http://localhost:4200/#lotes) asigna unidades del stock existente a un lote. Point avisa cuando faltan siete días o menos, utiliza primero los lotes con vencimiento más próximo y bloquea las unidades vencidas. Para un apartado exige vigencia hasta la entrega. Registrar una merma descuenta unidades y refleja el costo en **Finanzas**.
+- En [Lotes y mermas](http://localhost:4200/#lotes) asigna unidades del stock existente a un lote. Cobrario avisa cuando faltan siete días o menos, utiliza primero los lotes con vencimiento más próximo y bloquea las unidades vencidas. Para un apartado exige vigencia hasta la entrega. Registrar una merma descuenta unidades y refleja el costo en **Finanzas**.
 
 ## Fase 2 · Operación comercial
 
@@ -139,7 +143,7 @@ Las simulaciones se ejecutan en el dispositivo. Cada instalación tiene su propi
 1. Agrega un refresco de $20 y una leche de $28.50. **Cobrar → Confirmar cobro** acepta el efectivo exacto. También puedes elegir un billete para ver el cambio.
 2. Para dividir los $48.50, elige **Dividir pago** en web o escritorio, o **Mixto** en Flutter. Ingresa $20 en efectivo y pulsa **Resto** junto a Tarjeta. La terminal simulada recibe $28.50. También puedes combinar transferencia y NFC. Si ingresaste primero el efectivo y falta dinero, usa el atajo para combinarlo.
 3. Prueba **Simular rechazo → Reintentar → Simular aprobación**. Para SPEI prueba **Sin depósito**, reintenta y elige **Simular depósito**. Puedes cancelar y corregir los importes. Los pasos parciales solo existen mientras se simula el cobro. El inventario y los totales cambian una vez que se aprueban todas las partes.
-4. Revisa el desglose en el ticket y su PDF. Si elegiste Point Wallet, el comprador también lo encontrará en su cuenta. El CSV de ventas incluye los importes netos por método.
+4. Revisa el desglose en el ticket y su PDF. Si elegiste Cobrario Wallet, el comprador también lo encontrará en su cuenta. El CSV de ventas incluye los importes netos por método.
 5. Pulsa **Pausar** para atender a otra persona. En web y escritorio, **F3** pausa el ticket o abre las ventas en pausa si el actual está vacío. En Flutter el botón cambia a **Retomar** cuando el ticket se vacía. Los folios son locales a la sucursal. Al retomar se revisan precios y existencias. Los productos en pausa siguen disponibles para otros compradores.
 
 ### Administrar la tienda
@@ -152,15 +156,15 @@ En móvil, abre **Más** para entrar a los tres módulos. En web y macOS están 
 
 En devoluciones mixtas, la demo aplica primero el saldo en efectivo y después tarjeta, transferencia y NFC hasta cubrir el reembolso. En cambios mixtos se reutiliza el importe acreditado y se cobra en efectivo cualquier diferencia a favor de la tienda. En Finanzas las devoluciones ajustan la venta original. En Conciliación cuentan en la fecha y caja de cada movimiento.
 
-## Point Wallet
+## Cobrario Wallet
 
-1. Inicia `bun run start`. Abre [Point Wallet](http://localhost:4203/) para explorar la cuenta pública de Valeria Torres, **55 1234 5678**, con PIN de ejemplo **123456**. Para probar tu propia cuenta, entra en [Crear mi Wallet](http://localhost:4203/#registro) con un celular ficticio, elige otro PIN de seis dígitos y escribe tu nombre. Solo se pide el nombre en el primer registro.
-2. En [Punto de venta](http://localhost:4200/#vender), agrega un producto y escanea el QR personal con un lector 2D. También puedes abrir **Point Wallet** para buscar por celular, activar la cámara o subir una captura. En Tauri puedes leer el QR desde el celular vinculado con **Lector PC**. Al cobrar, **Asignar por celular** busca el número en Wallet. El PIN se introduce únicamente en el dispositivo del comprador.
+1. Inicia `bun run start`. Abre [Cobrario Wallet](http://localhost:4203/) para explorar la cuenta pública de Valeria Torres, **55 1234 5678**, con PIN de ejemplo **123456**. Para probar tu propia cuenta, entra en [Crear mi Wallet](http://localhost:4203/#registro) con un celular ficticio, elige otro PIN de seis dígitos y escribe tu nombre. Solo se pide el nombre en el primer registro.
+2. En [Punto de venta](http://localhost:4200/#vender), agrega un producto y escanea el QR personal con un lector 2D. También puedes abrir **Cobrario Wallet** para buscar por celular, activar la cámara o subir una captura. En Tauri puedes leer el QR desde el celular vinculado con **Lector PC**. Al cobrar, **Asignar por celular** busca el número en Wallet. El PIN se introduce únicamente en el dispositivo del comprador.
 3. La caja indica **Wallet vinculada**. Confirma el pago. En Wallet aparecerá el ticket en unos segundos. Pulsa el ticket para obtener el PDF a tu nombre o presentar el QR de cambios y devoluciones en la caja de origen. Los tickets ilustrativos de Valeria solo sirven para explorar.
 4. Repite la compra en **Sucursal Norte** con el mismo número. Wallet reúne ambas compras. La caja recibe una referencia de entrega diferente por vinculación. Las devoluciones y los cambios conservan la ruta de entrega de la venta original. Si falla el envío, la caja guarda una copia pendiente y reintenta sin duplicar el ticket.
-5. Para invitar al comprador, abre **Configuración → Point Wallet** o **Punto de venta → Point Wallet → Crear Point Wallet**. El QR abre Wallet en el navegador del comprador. Cada comercio puede mostrar o imprimir el mismo QR muchas veces.
+5. Para invitar al comprador, abre **Configuración → Cobrario Wallet** o **Punto de venta → Cobrario Wallet → Crear Cobrario Wallet**. El QR abre Wallet en el navegador del comprador. Cada comercio puede mostrar o imprimir el mismo QR muchas veces.
 
-En Chrome abre **Cuenta → Instalar Point Wallet** desde localhost o HTTPS. En Android conectado a la Mac ejecuta `adb reverse tcp:4203 tcp:4203` y abre [localhost:4203](http://localhost:4203/) desde el teléfono. Al desconectar el cable se pierde ese enlace. La dirección HTTP de la red local indicada por Bun permite probar la versión web. La PWA guarda la última sesión, el QR y los tickets en ese navegador. Al cerrar sesión se borra la copia local y se cierran las otras pestañas del mismo perfil.
+En Chrome abre **Cuenta → Instalar Cobrario Wallet** desde localhost o HTTPS. En Android conectado a la Mac ejecuta `adb reverse tcp:4203 tcp:4203` y abre [localhost:4203](http://localhost:4203/) desde el teléfono. Al desconectar el cable se pierde ese enlace. La dirección HTTP de la red local indicada por Bun permite probar la versión web. La PWA guarda la última sesión, el QR y los tickets en ese navegador. Al cerrar sesión se borra la copia local y se cierran las otras pestañas del mismo perfil.
 
 **Alcance de la demo.** El proceso local de Bun en el puerto 4203 simula cuentas, entrega y consultas compartidas. Guarda los datos ficticios en `.tools/wallet-demo.json`, fuera de Git. Usa una red de confianza y datos de prueba. El PIN forma parte de la simulación. No hay verificación real de propiedad del número, recuperación de cuenta, SMS, notificaciones push ni un servicio de producción. La PWA consulta la demo mientras está visible. Puntos y garantías son ejemplos. Los datos operativos de las cajas permanecen separados.
 
@@ -176,8 +180,8 @@ Los catálogos iniciales parten de [20 artículos](mobile/assets/catalog.json) c
 ## Usar el celular como lector de la caja
 
 1. Conecta ambos equipos a la misma red local. El teléfono puede usar Wi-Fi y la computadora puede estar por cable. No necesitas USB. Usa una red que permita comunicación entre equipos.
-2. En **Point de escritorio** (Tauri), abre una caja y entra en **Punto de venta → Vincular celular**. Si hay varias interfaces de red, selecciona la dirección de la red del teléfono. Permite el acceso a la red local de Point si lo solicita el sistema.
-3. En el teléfono, abre **Point → Lector PC** desde Resumen o Vender y apunta al QR con la cámara de Point. Este método funciona aunque la cámara del sistema indique que no encuentra una app para abrir el código. El QR es de un solo uso y caduca en dos minutos. Comprueba el nombre de la sucursal y la caja antes de leer productos.
+2. En **Cobrario de escritorio** (Tauri), abre una caja y entra en **Punto de venta → Vincular celular**. Si hay varias interfaces de red, selecciona la dirección de la red del teléfono. Permite el acceso a la red local de Cobrario si lo solicita el sistema.
+3. En el teléfono, abre **Cobrario → Lector PC** desde Resumen o Vender y apunta al QR con la cámara de Cobrario. Este método funciona aunque la cámara del sistema indique que no encuentra una app para abrir el código. El QR es de un solo uso y caduca en dos minutos. Comprueba el nombre de la sucursal y la caja antes de leer productos.
 4. Escanea un producto. El teléfono muestra el nombre, la cantidad en el ticket y el total confirmado por la caja. **Sumar otra unidad** repite la lectura. Cobra en la computadora. Si se pierde la conexión, revisa el ticket antes de repetir una lectura.
 5. Para terminar, toca **Desconectar** en el teléfono o **Celular conectado → Desconectar celular** en la computadora. Cambiar de caja o salir de Punto de venta en el escritorio también corta el enlace.
 
@@ -196,21 +200,21 @@ La app de escritorio abre una conexión TLS local temporal para un solo teléfon
 
 ## Entregar un ticket digital
 
-Después de cobrar, pulsa **Ticket** en el aviso del celular o **Mostrar QR del ticket** en la computadora. También puedes abrir la venta en **Historial**. El comprador apunta la cámara normal de su teléfono y abre el enlace para descargar el PDF. No requiere Point ni una cuenta. El PDF muestra sucursal, caja, fecha, estado, productos, cantidades, precios, total en MXN y forma de pago. En efectivo incluye importe recibido y cambio.
+Después de cobrar, pulsa **Ticket** en el aviso del celular o **Mostrar QR del ticket** en la computadora. También puedes abrir la venta en **Historial**. El comprador apunta la cámara normal de su teléfono y abre el enlace para descargar el PDF. No requiere Cobrario ni una cuenta. El PDF muestra sucursal, caja, fecha, estado, productos, cantidades, precios, total en MXN y forma de pago. En efectivo incluye importe recibido y cambio.
 
-- **Android, iOS y Tauri**. El QR contiene un enlace HTTP temporal con una ruta aleatoria. Muestra un solo PDF en la red local durante tres minutos o hasta cerrar el QR. Mantén Point abierto y espera a que el comprador termine de descargarlo. Si hay varias redes elige la dirección del Wi-Fi compartido. Usa una red de confianza con comunicación entre equipos. El enlace del PDF es independiente del QR cifrado de vinculación.
+- **Android, iOS y Tauri**. El QR contiene un enlace HTTP temporal con una ruta aleatoria. Muestra un solo PDF en la red local durante tres minutos o hasta cerrar el QR. Mantén Cobrario abierto y espera a que el comprador termine de descargarlo. Si hay varias redes elige la dirección del Wi-Fi compartido. Usa una red de confianza con comunicación entre equipos. El enlace del PDF es independiente del QR cifrado de vinculación.
 - **Web**. El visor genera el PDF en el navegador del comprador. Los datos de la copia están comprimidos en el fragmento del enlace. El PDF compartido por la caja omite nombre, número y referencia de Wallet. Quien conserve el QR puede volver a crear esa copia. La web ofrece descarga directa si el ticket es demasiado largo para el QR. En desarrollo, `bun run start` sirve los archivos estáticos del visor en una dirección privada de la Mac y comunica la dirección a la caja por el puerto local 4202. Reinicia el comando si cambia la red. Si la web se aloja en una URL pública, el QR utiliza esa URL y el comprador puede usar sus datos móviles.
 
 ## Privacidad y cobro opcional
 
 La caja vende sin pedir datos. Usa **Quitar** para desvincular una Wallet y **Omitir** para descartar un número desconocido. La caja enmascara el número durante la captura y lo descarta tras la vinculación o al salir del cobro. Los datos de registro se introducen en Wallet. El comercio conserva las ventas, importes, movimientos y devoluciones. El historial admite búsquedas por ticket y producto. El CSV de ventas y las copias públicas de tickets omiten los datos personales.
 
-Al cargar una instalación anterior, Point retira el directorio local y los campos de identificación personal de las ventas de demostración guardadas. Conserva tickets, artículos, existencias e importes. Los perfiles locales antiguos no se convierten en cuentas Wallet. Los archivos exportados y los PDF descargados anteriormente permanecen intactos.
+Al cargar una instalación anterior, Cobrario retira el directorio local y los campos de identificación personal de las ventas de demostración guardadas. Conserva tickets, artículos, existencias e importes. Los perfiles locales antiguos no se convierten en cuentas Wallet. Los archivos exportados y los PDF descargados anteriormente permanecen intactos.
 
 ## Cartel para mostrador
 
-- Web y escritorio. Entra en **Configuración → Point Wallet → Imprimir QR**. Revisa la vista previa y elige **Imprimir cartel**.
-- Android e iOS. Desde **Resumen** o **Vender**, toca el icono QR de Point Wallet y luego **Imprimir o compartir cartel**.
+- Web y escritorio. Entra en **Configuración → Cobrario Wallet → Imprimir QR**. Revisa la vista previa y elige **Imprimir cartel**.
+- Android e iOS. Desde **Resumen** o **Vender**, toca el icono QR de Cobrario Wallet y luego **Imprimir o compartir cartel**.
 - El cartel dirige al comprador a Wallet en el puerto 4203 de la Mac. Mantén la demo activa y utiliza el mismo Wi-Fi. Imprime un cartel nuevo si cambia la IP o si tenías un cartel nativo anterior. Los antiguos carteles de la caja web redirigen a Wallet mientras siga disponible la misma dirección del visor web.
 
 ## Cambios y devoluciones con el QR del comprobante
@@ -221,11 +225,11 @@ El QR de la pantalla de cobro sirve para descargar el PDF. El QR **Cambios y dev
 2. En Flutter, usa **Historial → Devolver o cambiar con QR** o la cámara de **Venta exprés**. En la computadora, entra a **Devolución o cambio** en Punto de venta o Historial. Puedes usar una cámara, una imagen del QR o un lector 2D que envíe Enter. Si el celular ya está vinculado por **Lector PC**, apunta al QR en Punto de venta y continúa la operación en la computadora. También se puede abrir una venta desde el historial con **Devolver o cambiar**.
 3. Comprueba la compra y elige **Devolución** o **Cambio**. Selecciona **Todo** o **Por producto**. En la selección individual, marca las líneas y usa los botones de cantidad. Al volver a abrir una compra con devolución parcial, **Lo pendiente** selecciona solo las unidades disponibles.
 4. Para un cambio, pulsa **Escanear producto nuevo**. Lee una o varias etiquetas con la cámara en móvil, el lector USB o el teléfono vinculado en escritorio. También puedes buscar por nombre. Ajusta cantidades, quita artículos y comprueba si toca cobrar, devolver o entregar sin diferencia. Al confirmar se genera un ticket relacionado, con su propio QR y el desglose correspondiente al cambio.
-5. Para una devolución, comprueba el importe y confirma. La devolución se valora al precio original de cada unidad y se registra con su fecha y caja. Point repone las unidades elegidas. En web y escritorio, si se pagó en efectivo se descuenta ese importe de la caja que procesa la devolución. El resumen de ventas y los productos más vendidos reflejan el neto en la fecha de la venta original. El dinero y los pagos son simulados.
+5. Para una devolución, comprueba el importe y confirma. La devolución se valora al precio original de cada unidad y se registra con su fecha y caja. Cobrario repone las unidades elegidas. En web y escritorio, si se pagó en efectivo se descuenta ese importe de la caja que procesa la devolución. El resumen de ventas y los productos más vendidos reflejan el neto en la fecha de la venta original. El dinero y los pagos son simulados.
 
 En un cambio, el valor a favor se calcula al precio original y lo nuevo al precio vigente. Por ejemplo, un refresco de $20.00 por una leche de $28.50 deja $8.50 por cobrar. Por unas papas de $18.00 se devuelven $2.00. En efectivo la caja registra solo el efecto neto. Los productos nuevos se registran en la fecha del cambio. La selección se mantiene separada de una venta en curso.
 
-El código solo contiene una referencia aleatoria que Point compara con el historial local, sin datos del cliente ni importes. La copia descargada no cambia al devolver un artículo. Una nueva copia conserva la referencia y refleja la devolución. Conservar o fotografiar un código no autoriza un reembolso automático. Una vez devueltas todas las unidades, no se permite volver a confirmar esa compra. El prototipo no sincroniza historiales entre instalaciones.
+El código solo contiene una referencia aleatoria que Cobrario compara con el historial local, sin datos del cliente ni importes. La copia descargada no cambia al devolver un artículo. Una nueva copia conserva la referencia y refleja la devolución. Conservar o fotografiar un código no autoriza un reembolso automático. Una vez devueltas todas las unidades, no se permite volver a confirmar esa compra. El prototipo no sincroniza historiales entre instalaciones.
 
 ## Prueba de caja con teclado o lector USB/Bluetooth
 

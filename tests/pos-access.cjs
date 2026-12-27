@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const { chromium } = require('playwright-core');
 const root = join(process.cwd(), process.env.POINT_POS_ACCESS_BUILD || 'dist/release/point/browser');
-const origin = 'https://point.asaedrm.com';
-const gateway = 'https://wallet.asaedrm.com';
+const origin = 'https://caja.cobrario.com';
+const gateway = 'https://api.cobrario.com';
 const login = { tenant: 'bazar', login: 'ana' };
 const contacts = { email: 'ana@example.invalid', phone: '+525512345678' };
 const signup = { ...login, ...contacts };
@@ -172,7 +172,7 @@ const providers = {
     assert.deepEqual(calls.at(-1).data, { ...login, password });
     assert.deepEqual(errors, []);
     console.log(
-      'OK · Point · páginas de acceso, registro guiado, verificación, recuperación y flujos sociales con respuestas locales',
+      'OK · Cobrario · páginas de acceso, registro guiado, verificación, recuperación y flujos sociales con respuestas locales',
     );
   } finally {
     await browser.close();

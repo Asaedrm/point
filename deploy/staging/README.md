@@ -1,13 +1,14 @@
-# Point · Staging
+# Cobrario · Web pública y aplicaciones de prueba
 
 [Proyecto en Coolify](https://coolify.asaedrm.com/project/ee5glgyatg2nttqoaw3cxcil/environment/ajwy8vimhb261er5pfmvmj0f) · [Frontends](https://coolify.asaedrm.com/project/ee5glgyatg2nttqoaw3cxcil/environment/ajwy8vimhb261er5pfmvmj0f/service/dctvpsbvabx3xjgqecmvmrxm) · [Backend](https://coolify.asaedrm.com/project/ee5glgyatg2nttqoaw3cxcil/environment/ajwy8vimhb261er5pfmvmj0f/service/arzszjqlmokvbuqv3usjs8rb)
 
 | Aplicación | Acceso de prueba |
 | --- | --- |
-| [Point · Caja](https://point-staging.asaedrm.com/) | Negocio `point-staging`, usuario `owner` |
-| [Admin · Panel del propietario](https://admin-point-staging.asaedrm.com/) | Mismo negocio, usuario y contraseña que Caja |
-| [Wallet y tienda](https://wallet-staging.asaedrm.com/) | Celular ficticio `0000000001` y PIN de prueba |
-| [API · Estado](https://api-point-staging.asaedrm.com/readyz) | Debe devolver `environment: staging` y `ready: true` |
+| [Web de Cobrario](https://cobrario.com/) | Portada indexable y demo sin conexión a la API |
+| [Caja](https://caja.cobrario.com/) | Negocio `point-staging`, usuario `owner` |
+| [Admin · Panel del propietario](https://admin.cobrario.com/) | Mismo negocio, usuario y contraseña que Caja |
+| [Wallet y tienda](https://wallet.cobrario.com/) | Celular ficticio `0000000001` y PIN de prueba |
+| [API · Estado](https://api.cobrario.com/readyz) | Debe devolver `environment: staging` y `ready: true` |
 
 La contraseña está en `.tools/point-staging/owner.json` y el PIN en `.tools/point-staging/wallet.json` en el equipo de despliegue. Son archivos privados fuera de Git. Si cambias algún dato de acceso, actualiza el archivo correspondiente. La cuenta de comprador se creó una sola vez por entrada estándar mediante [el alta privada de staging](../../scripts/provision-staging-wallet.ts) con el servicio detenido y el contenedor sin red.
 
@@ -17,8 +18,8 @@ Usa datos ficticios y verifica que las tres pestañas tengan el título **Stagin
 
 1. Entra a Caja y Admin con el propietario. Comprueba que aparece la misma sucursal. Entra a Wallet con el comprador.
 2. En Caja, crea un producto de prueba con existencias y abre una caja. Vincula al comprador con el QR de Wallet y registra una venta en efectivo.
-3. Revisa el ticket en Wallet, las existencias en Caja y los indicadores de Admin. Si pruebas pedidos, activa la tienda y usa **Compartir tienda**. El enlace debe abrir `wallet-staging.asaedrm.com/#tienda/…`.
-4. Para probar Flutter desde la raíz, conecta un dispositivo y ejecuta `sh mobile/run.sh --dart-define=POINT_POS_URL=https://api-point-staging.asaedrm.com`.
+3. Revisa el ticket en Wallet, las existencias en Caja y los indicadores de Admin. Si pruebas pedidos, activa la tienda y usa **Compartir tienda**. El enlace debe abrir `wallet.cobrario.com/#tienda/…`.
+4. Para probar Flutter desde la raíz, conecta un dispositivo y ejecuta `sh mobile/run.sh --dart-define=POINT_POS_URL=https://api.cobrario.com`.
 
 Las pruebas automatizadas se ejecutan desde la raíz del proyecto.
 
@@ -27,14 +28,16 @@ bun deploy/staging/verify.ts
 bun deploy/staging/verify-web.ts
 ```
 
-La primera verifica HTTPS, SQLite, orígenes, cookies, WebSocket, sesiones de las tres aplicaciones, acceso móvil y revocación. El vínculo y la consulta de saldo dejan constancia en la auditoría. No crean ventas ni modifican inventario. Sin `wallet.json` se omite la prueba de comprador. La segunda compara cada recurso HTTPS con `dist/staging` y exige la política de conexión de staging. Usa la misma compilación que se subió porque el precaché incluye la hora de compilación.
+La primera comprueba HTTPS, SQLite, permisos, cookies, sesiones, WSS, acceso móvil y revocación. Vincular una cuenta y consultar el saldo deja un registro de auditoría. La segunda compara con los archivos locales de la misma compilación y comprueba las redirecciones y la indexación.
 
-## Aislamiento y versiones
+## Despliegue de Cobrario
 
-- El proxy dirige los tres dominios web al puerto interno 8080 de `point-web-staging`. [El servidor web](web.ts) selecciona los archivos según el dominio. El contenedor es de solo lectura y no monta SQLite. La política de contenido limita las conexiones al propio origen y a la API de staging por HTTPS y WSS.
-- El host `api-point-staging.asaedrm.com` apunta al puerto interno 4303 de `point-api-staging`. Bun valida los [orígenes permitidos](origins.ts) y genera los enlaces públicos de Wallet. Rust escucha en loopback. SQLite persiste en `/data/point-staging/sqlite/point.sqlite` del VPS, con zona horaria `America/Mexico_City`. El respaldo previo al alta está en el mismo directorio, en `antes-web-6d8693.sqlite`. No se configuraron copias externas.
-- Las imágenes locales del despliegue son `point-web-staging:6d86933efbbf` y `point-staging:95bb0cbb99ab`. Los contextos usados están en `/root/point-web-6d86933efbbf/web` y `/root/point-web-6d86933efbbf/api` en el VPS. El Dockerfile web final asigna los archivos al usuario bun. Para reconstruir usa el Dockerfile del directorio web o el del proyecto, pues el tar inicial precede a este ajuste. La API anterior era `point-staging:ecf03e409aec`.
-- La promoción es manual. No hay automatización que bloquee la rama principal ni que publique pruebas en producción. Usa la revisión aprobada con los orígenes, credenciales y datos propios de producción. Evita trasladar el contenido de SQLite o las imágenes de staging.
+- IONOS apunta el dominio raíz y los cinco registros A de www, caja, admin, wallet y api a 66.179.241.24. Coolify termina HTTPS. Se conservaron los registros de correo.
+- La imagen `point-web-staging:11ab92399931` sirve la portada y las tres aplicaciones en el puerto interno 8080. El servidor [web.ts](web.ts) separa los hosts. Solo la portada admite indexación. www redirige al dominio raíz mediante 308.
+- La imagen `point-staging:11ab92399931` sirve la API en el puerto 4303 y reutiliza el binario de Rust de `point-staging:cca3473e028f` con el puente Bun actualizado. SQLite conserva el montaje `/data/point-staging/sqlite`. Antes del reinicio se verificó una copia en `antes-cobrario-11ab9239.sqlite` dentro de ese directorio. No hay una copia externa configurada.
+- El paquete de esta publicación está en `/root/cobrario-11ab9239` en el VPS. Las imágenes anteriores son `point-web-staging:6d86933efbbf` y `point-staging:cca3473e028f`. Para revertir también deben restaurarse las rutas anteriores. No reemplazar la base de datos por la copia si hay operaciones posteriores.
+- Las entradas de point.asaedrm.com y wallet.asaedrm.com se redirigen con la configuración dinámica de Traefik [cobrario-legacy.yaml](cobrario-legacy.yaml). Las tres entradas antiguas de staging se redirigen en el servidor web. El alias api-point-staging.asaedrm.com sigue disponible para clientes anteriores. Antes de retirar los orígenes antiguos, comprobar que nadie tenga operaciones locales pendientes. Los datos locales, las sesiones y las llaves de acceso pertenecen al origen anterior. Se debe volver a iniciar sesión. La antigua demo de Wallet está separada de la base de pruebas.
+- La promoción a producción es manual. Los nombres de Cobrario están ocupados por staging. Antes de admitir negocios reales, separar hosts, datos, permisos y credenciales. No conectar una compilación de distribución al entorno actual con datos reales.
 
 ## Publicar otro candidato
 
@@ -47,6 +50,7 @@ bun test tests
 bun run test:backend
 bun run test:release
 bun scripts/release.ts --staging
+(cd marketing && npm ci && npm run build)
 mkdir -p .tools/point-staging
 out="$(mktemp -d .tools/point-staging/candidato.XXXXXXXX)"
 sh deploy/staging/package-web.sh > "$out/web.tar.gz"
@@ -74,6 +78,6 @@ docker build -t "point-staging:$api" -f api/deploy/staging/Dockerfile api
 echo "point-staging:$api"
 ```
 
-Antes de migrar SQLite, genera una [copia verificada](../../backend/README.md#copia-y-recuperación) en una ruta privada nueva. Conserva la versión anterior. En **Point → staging** abre el servicio correspondiente, selecciona **Edit Compose file** y cambia la etiqueta de la imagen. Mantén la red aislada y los montajes de [Compose web](compose-web.yaml) y [Compose de la API](compose.yaml). Guarda, reinicia el servicio con la imagen local y verifica el estado de salud. Repite las pruebas y registra las versiones aprobadas.
+Antes de migrar SQLite, genera una [copia verificada](../../backend/README.md#copia-y-recuperación) en una ruta privada nueva. Conserva la versión anterior. En **Cobrario → staging** abre el servicio correspondiente, selecciona **Edit Compose file** y cambia la etiqueta de la imagen. Mantén la red aislada y los montajes de [Compose web](compose-web.yaml) y [Compose de la API](compose.yaml). Guarda, reinicia el servicio con la imagen local y verifica el estado de salud. Repite las pruebas y registra las versiones aprobadas.
 
 Si una prueba falla, vuelve a las etiquetas anteriores compatibles. Ante una migración incompatible, detén las escrituras y restaura el respaldo en otra ruta antes de cambiar el montaje.

@@ -14,17 +14,17 @@
         </dict>
     </array>
     <key>NSFaceIDUsageDescription</key>
-    <string>Usa Face ID para desbloquear tu sesión de Point en este dispositivo.</string>
+    <string>Usa Face ID para desbloquear tu sesión de Cobrario en este dispositivo.</string>
     <key>NSCameraUsageDescription</key>
-    <string>Point usa la cámara para leer códigos de productos y el QR de tu caja.</string>
+    <string>Cobrario usa la cámara para leer códigos de productos y el QR de tu caja.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Envía los códigos de barras a la caja de Point que vinculaste en tu red local.</string>
+    <string>Envía los códigos de barras a la caja de Cobrario que vinculaste en tu red local.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Point</string>
+	<string>Cobrario</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

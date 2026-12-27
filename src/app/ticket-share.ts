@@ -9,7 +9,7 @@ import { Sale, money } from './model';
     @if (qr) {
       <img [src]="qr" alt="QR para descargar el ticket PDF" />
       <h3>Escanea para descargar el PDF</h3>
-      <p>Usa la cámara de tu teléfono. No necesitas instalar Point.</p>
+      <p>Usa la cámara de tu teléfono. No necesitas instalar Cobrario.</p>
       @if (local) {
         <small>Conéctate al mismo Wi-Fi que la caja.</small>
       }

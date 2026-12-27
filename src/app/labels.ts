@@ -86,8 +86,8 @@ export type LabelPlan = ReturnType<typeof labelPlan>;
 export async function labelsPdf(plan: LabelPlan) {
   const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
   const doc = await PDFDocument.create();
-  doc.setTitle('Etiquetas de productos · Point');
-  doc.setAuthor('Point');
+  doc.setTitle('Etiquetas de productos · Cobrario');
+  doc.setAuthor('Cobrario');
   const body = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const guide = rgb(0.73, 0.75, 0.79);

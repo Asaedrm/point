@@ -147,7 +147,7 @@ class _ScanViewState extends State<ScanView> with WidgetsBindingObserver {
             const SizedBox(height: 6),
             Text(
               denied
-                  ? 'Permite el uso de la cámara en los ajustes de Point.'
+                  ? 'Permite el uso de la cámara en los ajustes de Cobrario.'
                   : 'No se pudo abrir la cámara.',
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white),

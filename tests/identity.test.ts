@@ -23,7 +23,7 @@ test('Twilio no recurre al token de la cuenta si la clave de API está incomplet
 });
 
 test('Resend requiere una clave y un único remitente de correo válido', () => {
-  const env = { POINT_RESEND_KEY: 're_demo', POINT_MAIL_FROM: 'Point <seguridad@avisos.asaedrm.com>' };
+  const env = { POINT_RESEND_KEY: 're_demo', POINT_MAIL_FROM: 'Cobrario <seguridad@avisos.cobrario.com>' };
   expect(resendConfig(env)?.sender).toBe(env.POINT_MAIL_FROM);
   expect(resendConfig({ ...env, POINT_RESEND_KEY: '' })).toBeUndefined();
   for (const sender of ['a@b', 'x@x.org, y@y.org', 'A\n<y@y.org>', 'Nombre <a@b>'])

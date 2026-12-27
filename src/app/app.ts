@@ -242,7 +242,7 @@ export class App {
       this.box.open &&
       !this.drawer &&
       !this.choosing &&
-      ['', 'Point Wallet', 'Cobrar venta'].includes(this.modal) &&
+      ['', 'Cobrario Wallet', 'Cobrar venta'].includes(this.modal) &&
       (this.modal !== 'Cobrar venta' || this.payment.stage === 'edit')
     )
       return this.findWallet(code);
@@ -437,7 +437,7 @@ export class App {
   due = '';
   newReservation() {
     if (!this.box.open || this.walletBusy) {
-      this.toast(this.walletBusy ? 'Buscando Point Wallet…' : 'Abre la caja antes de apartar.');
+      this.toast(this.walletBusy ? 'Buscando Cobrario Wallet…' : 'Abre la caja antes de apartar.');
       return;
     }
     this.priceCart();
@@ -613,7 +613,7 @@ export class App {
   private resumePayment = false;
   readWallet() {
     this.resumePayment = this.modal === 'Cobrar venta';
-    this.open('Point Wallet');
+    this.open('Cobrario Wallet');
   }
   walletOffline = false;
   walletQR = '';
@@ -645,12 +645,12 @@ export class App {
       this.resumePayment = true;
       this.enteringPhone = false;
     }
-    this.open('Crear Point Wallet');
+    this.open('Crear Cobrario Wallet');
     this.walletQR = '';
     try {
       this.walletQR = await walletSignup();
     } catch {
-      this.error = 'Comprueba la conexión con Point Wallet y vuelve a intentarlo.';
+      this.error = 'Comprueba la conexión con Cobrario Wallet y vuelve a intentarlo.';
     }
     this.cd.markForCheck();
   }
@@ -685,7 +685,7 @@ export class App {
     if (result) {
       this.resetBuyer();
       this.wallet = result;
-      if (this.modal === 'Point Wallet') this.close();
+      if (this.modal === 'Cobrario Wallet') this.close();
       this.toast('Wallet vinculada');
     } else if (!fromInput || isWalletCode(value) || this.walletOffline) {
       if (this.modal) this.error = message;
@@ -936,7 +936,7 @@ export class App {
       this.posterSrc = await posterImage(url, this.shop.name);
     } catch {
       if (this.modal === 'Cartel de registro')
-        this.error = 'Revisa la conexión con Point Wallet y vuelve a intentarlo.';
+        this.error = 'Revisa la conexión con Cobrario Wallet y vuelve a intentarlo.';
     }
     this.cd.markForCheck();
   }
@@ -1047,7 +1047,7 @@ export class App {
     if (this.pos && PointAccess.isAccessPage(location.hash)) {
       history.replaceState(null, '', '#' + page);
     } else if (location.hash !== '#' + page) location.hash = page;
-    setPageTitle(this.title + ' · Point');
+    setPageTitle(this.title + ' · Cobrario');
     requestAnimationFrame(() =>
       document.querySelector('aside nav a.selected')?.scrollIntoView({ block: 'nearest' }),
     );
@@ -1077,7 +1077,7 @@ export class App {
     this.enteringPhone = false;
     if (
       this.resumePayment &&
-      ['Point Wallet', 'Crear Point Wallet', 'Cartel de registro'].includes(this.modal)
+      ['Cobrario Wallet', 'Crear Cobrario Wallet', 'Cartel de registro'].includes(this.modal)
     ) {
       this.resumePayment = false;
       this.open('Cobrar venta');
@@ -1431,7 +1431,7 @@ export class App {
       return;
     }
     if (this.walletBusy) {
-      this.toast('Buscando Point Wallet…');
+      this.toast('Buscando Cobrario Wallet…');
       return;
     }
     if (!this.box.open) {

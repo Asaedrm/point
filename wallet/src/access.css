@@ -125,7 +125,7 @@ aside p {
   overflow-wrap: anywhere;
 }
 .access h1 {
-  font-size: 31px;
+  font-size: 30px;
 }
 .access p {
   margin-top: 9px;
@@ -137,12 +137,12 @@ fieldset {
   min-width: 0;
 }
 form label {
-  margin-top: 18px;
+  margin-top: 16px;
   font-size: 14px;
 }
 form input {
   font-size: 16px;
-  min-height: 47px;
+  min-height: 48px;
 }
 form input[readonly] {
   background: var(--subtle);
@@ -171,7 +171,34 @@ form input[readonly] {
 }
 .resend,
 .forgot {
-  margin-top: 12px;
+  margin-top: 8px;
+  min-height: 32px;
+}
+.passkey {
+  width: 100%;
+  margin-top: 16px;
+  padding: 12px;
+  gap: 12px;
+  border-radius: 12px;
+  background: var(--pale);
+  color: var(--blue);
+  font-weight: 650;
+  text-align: left;
+}
+.passkey wi {
+  font-size: 28px;
+}
+.passkey:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+#passkey-hint {
+  display: block;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--secondary);
+}
+.access .wide {
+  margin-top: 16px;
 }
 .separator {
   display: flex;
@@ -179,7 +206,7 @@ form input[readonly] {
   align-items: center;
   color: var(--grey);
   font-size: 13px;
-  margin: 18px 0 0;
+  margin: 16px 0 0;
 }
 .separator:before,
 .separator:after {
@@ -189,7 +216,7 @@ form input[readonly] {
   background: var(--border);
 }
 .alternative {
-  min-height: 46px;
+  min-height: 48px;
   width: 100%;
   border: 1px solid var(--border);
   font-weight: 640;
@@ -200,18 +227,22 @@ form input[readonly] {
   background: var(--hover);
 }
 form small {
-  margin-top: 14px;
+  margin-top: 4px;
   text-align: center;
 }
 footer {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 4px;
   justify-content: center;
-  margin-top: 22px;
+  margin-top: 16px;
   text-align: center;
   font-size: 14px;
   color: var(--grey);
+}
+footer .link {
+  min-height: 32px;
 }
 .explore {
   font-size: 13px;

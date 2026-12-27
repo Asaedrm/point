@@ -1,9 +1,9 @@
 import { walletSession } from './wallet-session';
 import type { Server, ServerWebSocket } from 'bun';
 import {
-  pointOrigin,
-  walletOrigin,
-  adminOrigin,
+  releasePointOrigins,
+  releaseWalletOrigins,
+  releaseAdminOrigins,
   rustPointOrigins,
   rustWalletOrigins,
   rustAdminOrigins,
@@ -59,7 +59,7 @@ function subscribe(data: Data, input: any, release: boolean) {
 export function liveBridge(port: number, token: string, release = false) {
   const clients = new Set<Socket>();
   const allowed = release
-    ? [[pointOrigin], [adminOrigin], [walletOrigin]]
+    ? [releasePointOrigins, releaseAdminOrigins, releaseWalletOrigins]
     : [rustPointOrigins, rustAdminOrigins, rustWalletOrigins];
   async function call(path: string, body: unknown) {
     const response = await fetch('http://127.0.0.1:' + port + '/v1/live/' + path, {

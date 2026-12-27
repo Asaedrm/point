@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Point",
+  "productName": "Cobrario",
   "version": "0.1.0",
   "identifier": "com.point.tienda",
   "build": {
@@ -10,7 +10,7 @@
     "frontendDist": "../dist/point/browser"
   },
   "app": {
-    "windows": [{ "title": "Point", "width": 1360, "height": 900, "minWidth": 720, "minHeight": 600 }]
+    "windows": [{ "title": "Cobrario", "width": 1360, "height": 900, "minWidth": 720, "minHeight": 600 }]
   },
   "bundle": { "active": true, "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"] }
 }

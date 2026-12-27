@@ -10,7 +10,7 @@ import { phoneKey } from './model';
 import type { RegisterSync } from './pos-sync';
 
 const titles = {
-  login: 'Iniciar sesión',
+  login: 'Entrar a la caja',
   registro: 'Crear un negocio',
   recuperar: 'Recuperar contraseña',
   vincular: 'Verificar mis datos',
@@ -121,7 +121,7 @@ export class PointAccess {
   readPage() {
     const next = PointAccess.isAccessPage(location.hash) ? (location.hash.slice(1) as Page) : 'login';
     if (next !== this.page) this.switchTo(next);
-    setPageTitle(titles[this.page] + ' · Point');
+    setPageTitle(titles[this.page] + ' · Cobrario');
   }
   navigate(next: Page, replace = false) {
     if (replace) history.replaceState(null, '', '#' + next);
@@ -137,7 +137,7 @@ export class PointAccess {
     if (this.page === 'registro' || next === 'registro') this.tenant = this.login = '';
     this.page = next;
     this.stage = 0;
-    setPageTitle(titles[next] + ' · Point');
+    setPageTitle(titles[next] + ' · Cobrario');
     this.focusHeading();
   }
   private focusHeading() {

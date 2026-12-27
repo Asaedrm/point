@@ -75,25 +75,27 @@ class _AccessScaffold extends StatelessWidget {
                               icon: const Icon(Icons.arrow_back),
                             ),
                           Icon(Icons.layers, color: context.accent, size: 30),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Point',
+                              'Cobrario',
                               style: bold(24, context.accent),
                             ),
                           ),
                           const ThemeButton(),
                         ],
                       ),
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 16),
                       if (current != null) ...[
                         Row(
                           children: [
-                            Text(
-                              'Paso $current de $steps',
-                              style: context.small,
+                            Flexible(
+                              child: Text(
+                                'Paso $current de $steps',
+                                style: context.small,
+                              ),
                             ),
-                            const SizedBox(width: 14),
+                            const SizedBox(width: 12),
                             Expanded(
                               child: LinearProgressIndicator(
                                 value: current / steps,
@@ -110,7 +112,7 @@ class _AccessScaffold extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(subtitle, style: context.note),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
                       ...children,
                     ],
                   ),
@@ -260,59 +262,66 @@ class _AccessInputState extends State<_AccessInput> {
   Widget build(BuildContext context) {
     final kind = widget.kind;
     final hint = kind.hint;
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 21;
+    final field = TextFormField(
+      controller: widget.controller,
+      obscureText: kind.secret && !visible,
+      enabled: !widget.busy,
+      autocorrect: false,
+      enableSuggestions: false,
+      keyboardType: kind.keyboard,
+      autofillHints: hint == null ? null : [hint],
+      textInputAction: widget.onDone == null
+          ? TextInputAction.next
+          : TextInputAction.done,
+      onFieldSubmitted: widget.onDone == null ? null : (_) => widget.onDone!(),
+      inputFormatters: kind.digits == 0
+          ? null
+          : [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(kind.digits),
+            ],
+      decoration: InputDecoration(
+        labelText: largeText ? null : kind.label,
+        helperMaxLines: 3,
+        errorMaxLines: 3,
+        helperText: widget.help,
+        prefixIcon: largeText ? null : Icon(kind.icon),
+        suffixIcon: kind.secret
+            ? IconButton(
+                onPressed: widget.busy
+                    ? null
+                    : () => setState(() => visible = !visible),
+                tooltip: visible ? 'Ocultar contraseña' : 'Mostrar contraseña',
+                icon: Icon(
+                  visible
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                ),
+              )
+            : null,
+      ),
+      validator: (raw) {
+        final issue = kind.validate(raw ?? '');
+        if (issue != null) return issue;
+        if (widget.match != null && raw != widget.match!.text) {
+          return 'Las contraseñas no coinciden';
+        }
+        return null;
+      },
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: TextFormField(
-        controller: widget.controller,
-        obscureText: kind.secret && !visible,
-        enabled: !widget.busy,
-        autocorrect: false,
-        enableSuggestions: false,
-        keyboardType: kind.keyboard,
-        autofillHints: hint == null ? null : [hint],
-        textInputAction: widget.onDone == null
-            ? TextInputAction.next
-            : TextInputAction.done,
-        onFieldSubmitted: widget.onDone == null
-            ? null
-            : (_) => widget.onDone!(),
-        inputFormatters: kind.digits == 0
-            ? null
-            : [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(kind.digits),
+      child: largeText
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ExcludeSemantics(child: Text(kind.label, style: context.note)),
+                const SizedBox(height: 8),
+                Semantics(label: kind.label, child: field),
               ],
-        decoration: InputDecoration(
-          labelText: kind.label,
-          helperMaxLines: 3,
-          errorMaxLines: 3,
-          helperText: widget.help,
-          prefixIcon: Icon(kind.icon),
-          suffixIcon: kind.secret
-              ? IconButton(
-                  onPressed: widget.busy
-                      ? null
-                      : () => setState(() => visible = !visible),
-                  tooltip: visible
-                      ? 'Ocultar contraseña'
-                      : 'Mostrar contraseña',
-                  icon: Icon(
-                    visible
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
-                  ),
-                )
-              : null,
-        ),
-        validator: (raw) {
-          final issue = kind.validate(raw ?? '');
-          if (issue != null) return issue;
-          if (widget.match != null && raw != widget.match!.text) {
-            return 'Las contraseñas no coinciden';
-          }
-          return null;
-        },
-      ),
+            )
+          : field,
     );
   }
 }
@@ -560,7 +569,7 @@ class _AccessPageState extends State<_AccessPage> {
     if (mode.social) {
       return finalStep
           ? 'Escribe los ocho dígitos del navegador antes de que pasen dos minutos.'
-          : 'Usa el mismo correo que verificaste en Point. Te llevaremos a ${mode.label} en tu navegador.';
+          : 'Usa el mismo correo que verificaste en Cobrario. Te llevaremos a ${mode.label} en tu navegador.';
     }
     if (finalStep) {
       if (!verifiedFlow) {
@@ -572,15 +581,15 @@ class _AccessPageState extends State<_AccessPage> {
     }
     if (signup) {
       if (step == 1) {
-        return 'Elige un identificador para entrar a Point y nombra tu primera sucursal.';
+        return 'Elige un identificador para entrar a Cobrario y nombra tu primera sucursal.';
       }
       return verifiedFlow
           ? 'Verificaremos tu correo y tu celular para que puedas recuperar el acceso.'
-          : 'Elige cómo quieres entrar a Point.';
+          : 'Elige cómo quieres entrar a Cobrario.';
     }
     return linking
         ? 'Vincula tus datos a tu cuenta para recuperar el acceso y entrar con tu correo verificado.'
-        : 'Escribe el correo y el celular que verificaste en Point. Necesitas tener acceso a ambos.';
+        : 'Escribe el correo y el celular que verificaste en Cobrario. Necesitas tener acceso a ambos.';
   }
 
   String get action {

@@ -55,13 +55,13 @@ try {
             'Referrer-Policy': 'no-referrer',
             'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
             'Content-Security-Policy':
-              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; connect-src 'self' https://wallet.asaedrm.com wss://wallet.asaedrm.com; object-src 'none'; form-action 'self'",
+              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; connect-src 'self' https://api.cobrario.com wss://api.cobrario.com; object-src 'none'; form-action 'self'",
           },
         });
       },
     });
   }
-  console.log('Point local · 4301, 4303, 4304 · requiere proxy HTTPS');
+  console.log('Cobrario local · 4301, 4303, 4304 · requiere proxy HTTPS');
   process.on('SIGTERM', () => api.kill());
   process.on('SIGINT', () => api.kill());
   await api.exited;

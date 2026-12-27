@@ -44,6 +44,7 @@
     "test:ticket": "node tests/ticket-browser.cjs",
     "test:registro": "node tests/exchange-registration.cjs && node tests/poster.cjs",
     "mobile:rust": "mobile/run.sh --dart-define=POINT_POS_URL=http://127.0.0.1:4303",
+    "mobile:staging": "mobile/run.sh --dart-define=POINT_POS_URL=https://api.cobrario.com",
     "mobile:usb": "cargo build --offline --manifest-path backend/Cargo.toml --release --locked && bun scripts/phone-test.ts",
     "mobile": "mobile/run.sh"
   },

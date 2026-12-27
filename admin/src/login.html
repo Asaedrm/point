@@ -1,6 +1,6 @@
 <main class="login">
   <header class="between">
-    <div class="brand"><img src="point.svg" alt="" />Point<span>Admin</span></div>
+    <div class="brand"><img src="point.svg" alt="" />Cobrario<span>Admin</span></div>
     <div class="row">
       <point-theme />
       <div class="demo"><i></i>Modo demo</div>
@@ -8,13 +8,13 @@
   </header>
   <section class="intro">
     <img class="network" src="network.svg" alt="" />
-    <h2>Todo Point en un solo lugar</h2>
-    <p>Supervisa ventas, comercios y la actividad de la plataforma desde un solo panel.</p>
+    <h2>Comercios de Cobrario</h2>
+    <p>Consulta las ventas de cada negocio y revisa las alertas de la plataforma.</p>
   </section>
   <div class="access">
     <form (ngSubmit)="submit()" ngNativeValidate>
       <h1>Iniciar sesión</h1>
-      <p>Accede al panel de administración de Point.</p>
+      <p>Prueba el panel con la cuenta de demostración.</p>
       <label for="email">Correo electrónico</label>
       <div class="field">
         <svg viewBox="0 0 24 24" class="glyph" aria-hidden="true">
@@ -27,6 +27,8 @@
           name="email"
           required
           autocomplete="username"
+          autocapitalize="none"
+          spellcheck="false"
           [(ngModel)]="email"
           (input)="error = false"
         />
@@ -43,12 +45,15 @@
           name="password"
           required
           autocomplete="current-password"
+          autocapitalize="none"
+          spellcheck="false"
           [(ngModel)]="password"
           (input)="error = false"
         />
         <button
           type="button"
           class="icon-btn"
+          aria-controls="password"
           [attr.aria-label]="reveal ? 'Ocultar contraseña' : 'Mostrar contraseña'"
           (click)="reveal = !reveal"
         >

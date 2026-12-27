@@ -157,7 +157,7 @@ void main() {
     await tap('Asignar por celular');
     await t.enterText(find.byKey(const Key('wallet-phone')), '55 1234 5678');
     await t.pumpAndSettle();
-    expect(find.text('El ticket llegará a Point Wallet'), findsOneWidget);
+    expect(find.text('El ticket llegará a Cobrario Wallet'), findsOneWidget);
     api.offline = true;
     await tap('Confirmar cobro');
     expect(db.history.first['walletPending'], 1);
@@ -205,7 +205,7 @@ void main() {
   });
 
   test(
-    'El lector solo permite QR de Point locales y códigos sin controles',
+    'El lector solo permite QR de Cobrario locales y códigos sin controles',
     () {
       final suffix = ":41922:${'a' * 64}:${'c' * 32}";
       expect(PairCode.parse('point:1:192.168.10.1$suffix'), isNotNull);
@@ -359,7 +359,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('buyer-name')), findsNothing);
       expect(find.textContaining('Sin Wallet vinculada'), findsOneWidget);
-      await tap('Crear Point Wallet');
+      await tap('Crear Cobrario Wallet');
       expect(find.text('Imprimir o compartir cartel'), findsOneWidget);
       await tap('Listo');
       await tap('Confirmar cobro');
@@ -395,7 +395,7 @@ void main() {
     final url = await db.walletApi.signup();
     expect(url, 'http://127.0.0.1:4203/#registro');
     final svg = await posterSvg(url, 'Sucursal Centro');
-    expect(svg, contains('Point Wallet'));
+    expect(svg, contains('Cobrario Wallet'));
     expect((await posterPdf(svg)).length, greaterThan(1500));
   });
   test('Una etiqueta sostenida no se cobra dos veces', () {
@@ -554,7 +554,7 @@ void main() {
       expect(db.cart.keys, [1]);
       camera.scan('https://example.com', qr: true);
       await t.pumpAndSettle();
-      expect(find.text('Ese QR no es de una caja Point.'), findsOneWidget);
+      expect(find.text('Ese QR no es de una caja Cobrario.'), findsOneWidget);
     },
   );
 }

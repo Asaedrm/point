@@ -36,7 +36,7 @@ const market = rust ? null : marketDemo(file + '.stores', publicUrl);
 const apiPort = Number(process.env.POINT_API_PORT ?? 4300);
 const apiToken = process.env.POINT_API_TOKEN ?? '';
 if (rust && (hosted || !/^[a-f0-9]{64}$/i.test(apiToken))) {
-  throw Error('Point API requiere modo local y una credencial de servicio.');
+  throw Error('Cobrario API requiere modo local y una credencial de servicio.');
 }
 const bridge = rust ? rustBridge(apiPort, apiToken) : undefined;
 if (!rust) mkdirSync(dirname(file), { recursive: true });
@@ -351,5 +351,5 @@ if (import.meta.main) {
       }
     });
   }
-  console.log('Point Wallet · ' + publicUrl);
+  console.log('Cobrario Wallet · ' + publicUrl);
 }

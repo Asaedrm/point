@@ -11,6 +11,7 @@ extension PosSession on PosApi {
         'session': _session,
         'expires': expires,
       }),
+      origin: origin.origin,
     );
   }
 

@@ -8,9 +8,10 @@ import {
   rustPointOrigins,
   rustAdminOrigins,
   rustWalletOrigins,
-  pointOrigin,
+  releasePointOrigins,
   walletOrigin,
-  adminOrigin,
+  releaseAdminOrigins,
+  releaseWalletOrigins,
 } from '../src/wallet-origins';
 
 const buyer = new Set(['identity', 'login', 'logout', 'read', 'demo', 'store', 'place', 'track']);
@@ -28,11 +29,11 @@ const register = new Set([
 // Local, server-side adapter. Never forward caller-supplied authorization or arbitrary URLs.
 export function rustBridge(port: number, token: string, release = false) {
   const publicUrl = (release ? walletOrigin : rustWalletOrigins[0]) + '/';
-  const customers = release ? [walletOrigin] : rustWalletOrigins;
-  const employees = release ? [pointOrigin] : rustPointOrigins;
-  const owners = release ? [adminOrigin] : rustAdminOrigins;
+  const customers = release ? releaseWalletOrigins : rustWalletOrigins;
+  const employees = release ? releasePointOrigins : rustPointOrigins;
+  const owners = release ? releaseAdminOrigins : rustAdminOrigins;
   if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^[a-f0-9]{64}$/i.test(token))
-    throw Error('Falta la conexión privada a Point API.');
+    throw Error('Falta la conexión privada a Cobrario API.');
   const accounts = identityGateway(port, token, release);
   const tenant = process.env.POINT_MP_TENANT;
   let terminal: ReturnType<typeof sandbox> | undefined;
@@ -250,7 +251,7 @@ export function rustBridge(port: number, token: string, release = false) {
       });
     } catch (error) {
       if (error instanceof AuthError) return json({ error: 'identity' }, error.status);
-      return json({ error: 'Point API no disponible.' }, 503);
+      return json({ error: 'Cobrario API no disponible.' }, 503);
     }
   };
 }

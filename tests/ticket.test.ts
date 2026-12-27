@@ -39,7 +39,7 @@ test('Los tickets largos de una venta devuelta se distribuyen en varias páginas
   expect(r.paid).toBe(false);
   const pdf = await PDFDocument.load(await makePdf(r));
   expect(pdf.getPageCount()).toBeGreaterThan(1);
-  expect(pdf.getTitle()).toBe('Point · Ticket #9012');
+  expect(pdf.getTitle()).toBe('Cobrario · Ticket #9012');
 });
 
 test('La caja y el QR público omiten los datos antiguos. Solo Wallet personaliza su PDF', async () => {

@@ -1,12 +1,16 @@
 <header class="bar">
   <div class="frame">
     <button class="logo" (click)="go('inicio')">
-      <img src="/icon-192.png" alt="" />Point <span>Wallet</span>
+      <img src="/icon-192.png" alt="" />Cobrario <span>Wallet</span>
     </button>
     @if (profile && !access) {
       <nav>
         @for (link of tabs; track link[0]) {
-          <button [class.active]="tab === link[0]" (click)="go(link[0])">
+          <button
+            [class.active]="tab === link[0]"
+            [attr.aria-current]="tab === link[0] ? 'page' : null"
+            (click)="go(link[0])"
+          >
             <wi [name]="link[2]" />{{ link[1] }}
           </button>
         }
@@ -25,7 +29,7 @@
 </header>
 <main class="frame">
   @if (offline) {
-    <p class="offline">
+    <p class="offline" role="status">
       {{
         profile
           ? 'Sin conexión · Estás viendo tus últimos tickets disponibles.'
@@ -78,7 +82,7 @@
               }
             </svg>
             <span class="pass-content">
-              <span class="brand"><wi name="point" />Point</span>
+              <span class="brand"><wi name="point" />Cobrario</span>
               <span class="id"
                 ><b>{{ user.name }}</b
                 ><span>{{ formattedPhone }}</span></span
@@ -86,16 +90,18 @@
               <span class="expand">Mostrar mi QR <wi name="expand" /></span>
             </span>
             @if (personalQR) {
-              <img [src]="personalQR" alt="QR personal de Point Wallet" />
+              <img [src]="personalQR" alt="QR personal de Cobrario Wallet" />
             }
           </button>
           <button class="paper benefits-link" (click)="show('benefits')">
             <wi name="gift" /><span>Puntos y garantías</span><wi name="right" />
           </button>
-          <article class="paper spend" (click)="go('gastos')">
+          <article class="paper spend">
             <div class="spread">
               <h2>Gasto de {{ monthName.split(' ')[0] }}</h2>
-              <button aria-label="Ver desglose" class="link"><wi name="arrow" /></button>
+              <button aria-label="Ver desglose" class="link" (click)="go('gastos')">
+                <wi name="arrow" />
+              </button>
             </div>
             <div class="spend-line">
               <strong>{{ money(spending) }}</strong><small
@@ -125,7 +131,7 @@
             <div class="empty">
               <wi name="tickets" />
               <h2>Tu primer ticket aparecerá aquí</h2>
-              <p>En una tienda con Point, muestra tu QR o da tu número antes de pagar.</p>
+              <p>En una tienda con Cobrario, muestra tu QR o da tu número antes de pagar.</p>
               <button class="primary" (click)="show('qr')">Ver mi QR</button>
             </div>
           }
@@ -205,7 +211,7 @@
           <div class="avatar">{{ initials }}</div>
           <div>
             <h2>{{ user.name }}</h2>
-            <p>{{ formattedPhone }} · {{ user.demo ? 'Cuenta demo' : 'Cuenta Point' }}</p>
+            <p>{{ formattedPhone }} · {{ user.demo ? 'Cuenta demo' : 'Cuenta Cobrario' }}</p>
           </div>
         </div>
         @if (user.demo) {
@@ -219,7 +225,7 @@
         </button>
         @if (!installed) {
           <button class="option" (click)="install()">
-            <wi name="download" />Instalar Point Wallet<wi name="right" />
+            <wi name="download" />Instalar Cobrario Wallet<wi name="right" />
           </button>
         }
         @if (!user.demo) {
@@ -270,7 +276,7 @@
 @if (notice && !modal) {
   <div class="toast" role="status">{{ notice }}</div>
 }
-<dialog #sheet (cancel)="close()" (click)="backdrop($event)" aria-label="Point Wallet">
+<dialog #sheet (cancel)="close()" (click)="backdrop($event)" aria-label="Cobrario Wallet">
   <div class="inner">
     <button class="close" aria-label="Cerrar" (click)="close()"><wi name="close" /></button>
     @switch (modal) {
@@ -281,7 +287,7 @@
           <img class="qr" [src]="personalQR" alt="Mi QR para la caja" />
           <h2>{{ profile?.name }}</h2>
           <p>{{ formattedPhone }}</p>
-          <a class="primary wide" [href]="personalQR" download="Point-Wallet-QR.png"
+          <a class="primary wide" [href]="personalQR" download="Cobrario-Wallet-QR.png"
             ><wi name="download" />Guardar QR</a
           >
           <small>Este código recibe tickets. No autoriza pagos.</small>
@@ -439,7 +445,7 @@
         }
       }
       @case ('install') {
-        <h2>Instalar Point Wallet</h2>
+        <h2>Instalar Cobrario Wallet</h2>
         <p>
           En Android, abre el menú de Chrome y elige «Instalar aplicación» o «Agregar a pantalla
           principal».

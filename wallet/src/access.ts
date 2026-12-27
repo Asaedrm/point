@@ -49,6 +49,8 @@ export class WalletAccess {
   socialUrl = '';
   stage: Stage = 'details';
   error = '';
+  passkeyError = '';
+  usingPasskey = false;
   busy = false;
   local = false;
   seconds = 0;
@@ -92,38 +94,45 @@ export class WalletAccess {
     this.reset();
     this.phone = this.linking ? this.accountPhone : '';
     this.email = this.name = '';
-    setPageTitle(this.heading + ' · Point Wallet');
+    setPageTitle(this.heading + ' · Cobrario Wallet');
   }
   ngOnDestroy() {
     this.reset();
-    setPageTitle('Point Wallet · Mis tickets');
+    setPageTitle('Cobrario Wallet · Mis tickets');
   }
   reset() {
     this.version++;
     clearInterval(this.countdown);
     this.stage = 'details';
-    this.busy = this.local = false;
+    this.busy = this.local = this.usingPasskey = false;
+    this.passkeyError = '';
     this.pin = this.confirm = this.error = this.request = this.challenge = this.socialUrl = '';
     this.smsCode = this.emailCode = this.code = '';
   }
-  private async run(operation: (version: number) => Promise<void>) {
+  private async run(operation: (version: number) => Promise<void>, method?: 'passkey') {
     if (this.busy || this.pending) return;
-    this.error = '';
+    this.error = this.passkeyError = '';
+    this.usingPasskey = method === 'passkey';
     this.busy = true;
     const id = ++this.version;
     try {
       await operation(id);
     } catch (e) {
       if (id !== this.version) return;
-      this.error =
-        e instanceof DOMException && e.name === 'NotAllowedError'
-          ? 'El acceso se canceló. Inténtalo de nuevo o usa tu PIN.'
-          : e instanceof Error && e.name === 'Error' && e.message.includes(' ')
+      if (this.usingPasskey) {
+        this.passkeyError =
+          e instanceof DOMException && e.name === 'NotAllowedError'
+            ? 'El acceso se canceló. Inténtalo de nuevo o usa tu PIN de Wallet.'
+            : 'No se pudo usar la llave. Inténtalo de nuevo o entra con tu PIN de Wallet.';
+      } else {
+        this.error =
+          e instanceof Error && e.name === 'Error' && e.message.includes(' ')
             ? e.message
             : 'No pudimos completar la solicitud. Revisa tu conexión e inténtalo de nuevo.';
+      }
     } finally {
       if (id === this.version) {
-        this.busy = false;
+        this.busy = this.usingPasskey = false;
         this.cd.markForCheck();
       }
     }
@@ -167,7 +176,7 @@ export class WalletAccess {
     return this.run(async (id) => {
       const { ticket } = await passkeyLogin();
       if (id === this.version) await this.signIn(id, { ticket });
-    });
+    }, 'passkey');
   }
   social(provider: 'google' | 'apple') {
     return this.run(async (id) => {

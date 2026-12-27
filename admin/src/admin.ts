@@ -18,7 +18,7 @@ const pages: { id: Page; label: string; icon: string; section?: string }[] = [
   { id: 'ventas', label: 'Ventas', icon: 'receipt-text', section: 'Operación' },
   { id: 'pedidos', label: 'Pedidos', icon: 'shopping-bag' },
   { id: 'inventario', label: 'Inventario', icon: 'package' },
-  { id: 'wallet', label: 'Point Wallet', icon: 'wallet' },
+  { id: 'wallet', label: 'Cobrario Wallet', icon: 'wallet' },
   { id: 'sistema', label: 'Estado del sistema', icon: 'monitor', section: 'Supervisión' },
   { id: 'alertas', label: 'Alertas', icon: 'bell' },
   { id: 'auditoria', label: 'Auditoría', icon: 'audit' },

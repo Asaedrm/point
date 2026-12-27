@@ -1,6 +1,6 @@
 <main>
   <header class="between">
-    <div class="brand"><img src="point.svg" alt="" />Point <span>Admin</span></div>
+    <div class="brand"><img src="point.svg" alt="" />Cobrario <span>Admin</span></div>
     <div class="row"><point-theme />@if(data){<button (click)="leave()">Salir</button>}</div>
   </header>
   @if(data; as d){
@@ -33,14 +33,26 @@
       }
     </section>
   } @else {
-    <form (ngSubmit)="refresh(true)" ngNativeValidate>
+    <form (ngSubmit)="refresh(true)" ngNativeValidate [attr.aria-busy]="busy">
       <h1>Acceso de propietario</h1>
       <p>Consulta las ventas y el inventario de tu negocio.</p>
-      <label>Negocio<input required name="tenant" [(ngModel)]="tenant" autocomplete="organization" /></label>
-      <label>Usuario<input required name="login" [(ngModel)]="login" autocomplete="username" /></label>
-      <label>Contraseña<input required name="password" type="password" [(ngModel)]="password" autocomplete="current-password" /></label>
+      <label>Identificador del negocio
+        <input required name="tenant" [(ngModel)]="tenant" autocomplete="organization"
+          placeholder="mi-tienda" autocapitalize="none" spellcheck="false" />
+      </label>
+      <label>Usuario
+        <input required name="login" [(ngModel)]="login" autocomplete="username"
+          autocapitalize="none" spellcheck="false" />
+      </label>
+      <label for="owner-password">Contraseña</label>
+      <div class="password">
+        <input required id="owner-password" name="password" [type]="reveal ? 'text' : 'password'"
+          [(ngModel)]="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" />
+        <button type="button" class="reveal" aria-controls="owner-password"
+          [disabled]="busy" (click)="reveal = !reveal">{{reveal ? 'Ocultar' : 'Mostrar'}}</button>
+      </div>
       @if(error){<p role="alert">{{error}}</p>}
-      <button [disabled]="busy">{{busy?'Conectando…':'Entrar al panel'}}</button>
+      <button type="submit" [disabled]="busy">{{busy?'Conectando…':'Entrar al panel'}}</button>
     </form>
   }
 </main>

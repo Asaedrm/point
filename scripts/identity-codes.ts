@@ -102,9 +102,9 @@ export function delivery(release: boolean) {
   const { sid, from, user, password } = sms;
   const { key, sender } = mail;
   return async ({ app, purpose, phone, email, emailCode, smsCode }: Message) => {
-    const brand = app === 'wallet' ? 'Point Wallet' : 'Point';
+    const brand = app === 'wallet' ? 'Cobrario Wallet' : 'Cobrario';
     const action = { signup: 'Registro', reset: 'Recuperación', link: 'Vinculación' }[purpose];
-    const short = brand + '. ' + action + ' ' + smsCode + '. Vence en 10 min. No lo compartas.';
+    const short = brand + '. ' + action + ' ' + smsCode + '. Dura 10 min. No lo compartas.';
     const message = (code: string) =>
       brand +
       ' · ' +

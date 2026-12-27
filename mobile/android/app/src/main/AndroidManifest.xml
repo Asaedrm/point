@@ -6,7 +6,7 @@
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <application
         android:allowBackup="false"
-        android:label="Point"
+        android:label="Cobrario"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

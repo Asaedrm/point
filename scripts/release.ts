@@ -26,7 +26,7 @@ for (const app of ['point', 'wallet', 'admin']) {
     const scripts = Array.from(new Bun.Glob('**/*.js').scanSync({ cwd: dir, onlyFiles: true }));
     const js = (await Promise.all(scripts.map((file) => Bun.file(dir + '/' + file).text()))).join('\n');
     if (
-      !js.includes('https://api-point-staging.asaedrm.com') ||
+      !js.includes('https://api.cobrario.com') ||
       /\b(?:point|wallet|admin)\.asaedrm\.com/.test(js)
     )
       throw Error('Revisa los destinos del cliente de staging de ' + app);
@@ -36,7 +36,7 @@ for (const app of ['point', 'wallet', 'admin']) {
       const data = await Bun.file(manifest).json();
       await Bun.write(
         manifest,
-        JSON.stringify({ ...data, name: 'Point Wallet Staging', short_name: 'Wallet Stg' }),
+        JSON.stringify({ ...data, name: 'Cobrario Wallet Staging', short_name: 'Wallet Stg' }),
       );
     }
   }

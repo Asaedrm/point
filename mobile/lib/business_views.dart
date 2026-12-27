@@ -299,7 +299,7 @@ class BusinessMenu extends StatelessWidget {
                   ),
                 ],
               ]),
-              section('Point Wallet', [
+              section('Cobrario Wallet', [
                 entry(
                   Icons.redeem_outlined,
                   'Recompensas',
@@ -332,7 +332,7 @@ class BusinessMenu extends StatelessWidget {
           ),
           if (db.pos == null)
             Text(
-              'Point · Datos de prueba en MXN',
+              'Cobrario · Datos de prueba en MXN',
               style: context.note,
               textAlign: TextAlign.center,
             ),

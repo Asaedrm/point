@@ -97,7 +97,7 @@ const { chromium } = require('playwright-core'),
     await p.getByText('Comercio reactivado', { exact: true }).first().waitFor();
     await go('resumen');
     await button('Buscar');
-    const search = p.getByRole('dialog', { name: 'Buscar en Point' });
+    const search = p.getByRole('dialog', { name: 'Buscar en Cobrario' });
     await search.getByRole('searchbox').fill('cafe bruma');
     await search.getByRole('button', { name: /Café Bruma/ }).click();
     await detail.getByRole('heading', { name: 'Café Bruma' }).waitFor();
@@ -191,7 +191,7 @@ const { chromium } = require('playwright-core'),
     await p.reload();
     await login.waitFor();
     assert.deepEqual(errors, []);
-    console.log('OK Point Admin');
+    console.log('OK Cobrario Admin');
   } catch (e) {
     console.error(errors, e);
     process.exitCode = 1;

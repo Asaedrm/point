@@ -76,7 +76,7 @@ export function decodeTicket(hash: string): Receipt {
   return r;
 }
 export async function displayReceipt() {
-  setPageTitle('Point · Ticket digital');
+  setPageTitle('Cobrario · Ticket digital');
   const surface = document.createElement('section');
   surface.style.cssText =
     'background:var(--surface);padding:32px 24px;margin:10vh auto;max-width:360px;font:16px/1.55 system-ui;color:var(--ink);text-align:center;border:1px solid var(--border);border-radius:16px';
@@ -93,7 +93,7 @@ export async function displayReceipt() {
       el.style.cssText = style;
       surface.append(el);
     }
-    label('Point', 'color:var(--blue);font-weight:bold;font-size:28px');
+    label('Cobrario', 'color:var(--blue);font-weight:bold;font-size:28px');
     label('Ticket #' + r.number + ' · ' + r.branch, 'margin-top:20px;overflow-wrap:anywhere');
     label(r.date, 'font-size:14px;color:var(--muted)');
     label(price(sum(r)) + ' MXN', 'font-weight:bold;font-size:26px;margin:16px 0');

@@ -5,7 +5,7 @@
   <path d="M27 38L40 31L53 38L40 45Z" fill="#698fff"/>
   <path d="M27 32L40 25L53 32L40 39Z" fill="#2454dc"/>
   <g fill="#15223c" font-family="Helvetica,Arial,sans-serif">
-    <text x="59" y="46" font-size="21" font-weight="bold">Point Wallet</text>
+    <text x="59" y="46" font-size="18" font-weight="bold">Cobrario Wallet</text>
     <text x="404" y="43" text-anchor="end" font-weight="bold" font-size="__SIZE__">__SHOP__</text>
     <path d="M28 68H404" fill="none" stroke="#d3def4"/>
     <g text-anchor="middle">

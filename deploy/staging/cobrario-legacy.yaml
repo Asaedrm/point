@@ -1,0 +1,27 @@
+http:
+  routers:
+    cobrario-caja-legacy:
+      entryPoints: [https]
+      rule: 'Host(`point.asaedrm.com`) && (Path(`/`) || Path(`/index.html`)) && (Method(`GET`) || Method(`HEAD`))'
+      priority: 250
+      tls: {}
+      service: noop@internal
+      middlewares: [cobrario-caja-move]
+    cobrario-wallet-legacy:
+      entryPoints: [https]
+      rule: 'Host(`wallet.asaedrm.com`) && (Path(`/`) || Path(`/index.html`)) && (Method(`GET`) || Method(`HEAD`))'
+      priority: 250
+      tls: {}
+      service: noop@internal
+      middlewares: [cobrario-wallet-move]
+  middlewares:
+    cobrario-caja-move:
+      redirectRegex:
+        regex: '^https://[^/]+/(index[.]html)?([?].*)?$'
+        replacement: 'https://caja.cobrario.com/$2'
+        permanent: false
+    cobrario-wallet-move:
+      redirectRegex:
+        regex: '^https://[^/]+/(index[.]html)?([?].*)?$'
+        replacement: 'https://wallet.cobrario.com/$2'
+        permanent: false

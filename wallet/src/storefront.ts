@@ -163,7 +163,7 @@ export class StorefrontPage {
         return;
       }
       this.store = data;
-      setPageTitle(data.name + ' · Point');
+      setPageTitle(data.name + ' · Cobrario');
       if (restore && this.previous) this.ticket = await this.api('track', { id: this.previous });
     } catch {
       this.error = 'Sin conexión. Comprueba tu conexión y vuelve a intentarlo.';

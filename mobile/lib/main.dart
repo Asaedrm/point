@@ -35,7 +35,7 @@ Future<void> main() async {
       const MaterialApp(
         home: Scaffold(
           body: Center(
-            child: Text('Configura POINT_POS_URL con HTTPS para usar Point.'),
+            child: Text('Configura POINT_POS_URL con HTTPS para usar Cobrario.'),
           ),
         ),
       ),
@@ -142,7 +142,7 @@ class _HomeState extends State<Home> {
     if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
     final code = PairCode.parse(raw);
     if (code == null) {
-      message('QR no válido. Abre Lector PC y escanea el QR de Point.');
+      message('QR no válido. Abre Lector PC y escanea el QR de Cobrario.');
       return;
     }
     final approved = await showDialog<bool>(
@@ -150,7 +150,7 @@ class _HomeState extends State<Home> {
       builder: (ctx) => AlertDialog(
         title: const Text('¿Vincular con la caja?'),
         content: Text(
-          'Point usará la cámara para enviar códigos a ${code.address}. Continúa solo si escaneaste el QR en tu computadora.',
+          'Cobrario usará la cámara para enviar códigos a ${code.address}. Continúa solo si escaneaste el QR en tu computadora.',
         ),
         actions: [
           TextButton(
@@ -553,7 +553,7 @@ class _HomeState extends State<Home> {
         actions: [
           if (db.pos == null && (tab == 0 || tab == 1))
             IconButton(
-              tooltip: 'Registro en Point Wallet',
+              tooltip: 'Registro en Cobrario Wallet',
               onPressed: () => showWalletSignup(context, db),
               icon: const Icon(Icons.qr_code_rounded),
             ),
@@ -1039,8 +1039,8 @@ class Dashboard extends StatelessWidget {
         Center(
           child: Text(
             db.pos == null
-                ? 'Point · Datos de prueba en MXN'
-                : 'Point · ${db.shop['name']} · MXN',
+                ? 'Cobrario · Datos de prueba en MXN'
+                : 'Cobrario · ${db.shop['name']} · MXN',
             style: TextStyle(color: context.muted),
           ),
         ),

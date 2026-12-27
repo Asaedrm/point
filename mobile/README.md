@@ -1,4 +1,4 @@
-# Point móvil
+# Cobrario móvil
 
 Cliente Flutter para Android e iOS. En desarrollo, sin `POINT_POS_URL` abre la demostración con catálogo y perfiles locales. Para operar sobre los datos de Rust usa el modo conectado.
 
@@ -7,6 +7,12 @@ Cliente Flutter para Android e iOS. En desarrollo, sin `POINT_POS_URL` abre la d
 En teléfono y tablet, abre **Más** y pulsa la luna junto a **Mi negocio** para usar el tema oscuro. El sol vuelve al tema claro. En modo conectado también puedes hacerlo antes de entrar. La preferencia se guarda en este dispositivo.
 
 ## Caja e inventario con Rust
+
+### Pruebas con el VPS
+
+Ejecuta `bun run mobile:staging` desde la raíz. La app instalada usa `https://api.cobrario.com` por Wi-Fi o datos móviles. Puedes desconectar el cable y apagar la Mac. El negocio `point-staging` aparece precargado. Usa únicamente [cuentas y datos de prueba](../deploy/staging/README.md). Tras cambiar de servidor, inicia sesión con la contraseña del nuevo entorno antes de activar la biometría.
+
+### Servidor local
 
 Inicia `bun run start:rust` en la raíz. Con Android conectado por USB ejecuta en otra terminal desde la raíz los siguientes comandos. Omite el primero en el simulador de iOS.
 
@@ -25,11 +31,13 @@ Puedes abreviar el segundo comando con `bun run mobile:rust`. En otro entorno in
 
 ### Acceso, registro y recuperación
 
+Cuando Cobrario valida el usuario y la contraseña, el gestor de contraseñas del dispositivo puede ofrecer guardarlos. Acepta para poder autocompletar ambos campos al volver. Cobrario no guarda la contraseña en sus preferencias.
+
 El acceso de la caja conectada conserva su propia pantalla. **Registrar un negocio** abre una página con tres pasos. Elige el identificador del negocio y la primera sucursal, escribe los datos de la persona propietaria y confirma la contraseña con los dos códigos de verificación. Esta ruta crea un negocio independiente. El propietario da de alta a sus empleados desde **Equipo y permisos**.
 
 - **Verificar correo y celular** vincula ambos datos por primera vez a una cuenta existente. Necesitas la contraseña actual, el código del correo y el del SMS.
 - **Olvidé mi contraseña** pide el identificador del negocio, el usuario y los dos contactos verificados. Usa los códigos de seis dígitos antes de que pasen diez minutos. Tras cambiar la contraseña, vuelve a entrar. Se invalidan las sesiones anteriores.
-- **Continuar con Google** o **Continuar con Apple** abre el navegador del sistema para autorizar la cuenta con el correo verificado. Vuelve a Point y escribe el código de ocho dígitos antes de que pasen dos minutos. La app solo admite los dominios HTTPS de esos proveedores. Las credenciales de integración se configuran en el servidor.
+- **Continuar con Google** o **Continuar con Apple** abre el navegador del sistema para autorizar la cuenta con el correo verificado. Vuelve a Cobrario y escribe el código de ocho dígitos antes de que pasen dos minutos. La app solo admite los dominios HTTPS de esos proveedores. Las credenciales de integración se configuran en el servidor.
 - El servidor comunica qué opciones están habilitadas. En HTTPS el registro público requiere la verificación de ambos canales. El modo local sin verificación permite el registro de desarrollo solo en loopback. Si falla la carga de opciones puedes reintentar sin perder el acceso por contraseña o biometría.
 
 Para probar el registro verificado sin enviar correos ni SMS reales, inicia el servidor con una base desechable desde la raíz del repositorio.
@@ -93,13 +101,13 @@ En **Más** puedes cambiar de operador, revisar **Modo propietario**, configurar
 
 En **Más** encontrarás **Compras y proveedores**, **Gastos y rentabilidad** y **Conciliación de pagos**. Las instrucciones de la [prueba completa](../README.md#fase-2--operación-comercial) incluyen ejemplos y criterios para los reembolsos. Todos los cobros son simulados.
 
-## Point Wallet
+## Cobrario Wallet
 
-Inicia `bun run start` en la raíz de Point. Con Android conectado por USB, ejecuta `adb reverse tcp:4203 tcp:4203` y deja el cable conectado. El simulador de iOS utiliza el puerto local de la Mac. Para configurar otra dirección durante el desarrollo usa `flutter run --dart-define=POINT_WALLET_URL=http://IP_DE_LA_MAC:4203` en una red privada de prueba que admita HTTP local.
+Inicia `bun run start` en la raíz de Cobrario. Con Android conectado por USB, ejecuta `adb reverse tcp:4203 tcp:4203` y deja el cable conectado. El simulador de iOS utiliza el puerto local de la Mac. Para configurar otra dirección durante el desarrollo usa `flutter run --dart-define=POINT_WALLET_URL=http://IP_DE_LA_MAC:4203` en una red privada de prueba que admita HTTP local.
 
 - Abre [Wallet](http://localhost:4203) en la Mac y muestra el QR de Valeria. En **Vender → Venta exprés**, lee el QR personal y después los productos. Pulsa **Quitar** si se equivocaron de cuenta. También puedes usar **Cobrar → Asignar por celular** con **55 1234 5678**.
-- Desde **Resumen** o **Vender** abre el icono de QR de Point Wallet. El comprador se registra en su propio dispositivo con un celular ficticio, nombre y PIN de seis dígitos. El código **123456** está reservado a la cuenta de ejemplo. El personal de caja nunca solicita el PIN.
-- Los tickets se envían al guardar la venta. Un envío pendiente se reintenta automáticamente mientras Point está abierto. **Lector PC** envía el QR a la caja vinculada y deja intacto el carrito móvil.
+- Desde **Resumen** o **Vender** abre el icono de QR de Cobrario Wallet. El comprador se registra en su propio dispositivo con un celular ficticio, nombre y PIN de seis dígitos. El código **123456** está reservado a la cuenta de ejemplo. El personal de caja nunca solicita el PIN.
+- Los tickets se envían al guardar la venta. Un envío pendiente se reintenta automáticamente mientras Cobrario está abierto. **Lector PC** envía el QR a la caja vinculada y deja intacto el carrito móvil.
 
 Consulta la [guía de Wallet](../README.md#point-wallet) para instalar la PWA y probar dos tiendas.
 
@@ -128,7 +136,7 @@ La prueba consulta el enlace de registro, vincula la cuenta de muestra, lee el s
 
 En **Vender → Venta exprés** centra un solo código de barras en la cámara. Puedes encender la linterna, tocar para enfocar, pausar la cámara, corregir las cantidades o buscar en **Catálogo**. Se aceptan EAN, UPC y Code 128, entre otros formatos. El teléfono guarda las ventas de demostración sin conexión.
 
-En **Resumen** o **Vender** toca **Lector PC** para escanear el QR de una caja de escritorio. Si el lector de la cámara del sistema reconoce el enlace `point:`, también podrás abrir Point desde ese lector y confirmar la vinculación. Si aparece un aviso de que no hay una aplicación disponible, usa la cámara de **Lector PC**. Las instrucciones y [etiquetas de prueba](../public/codigos.html) están en la [guía de caja](../README.md).
+En **Resumen** o **Vender** toca **Lector PC** para escanear el QR de una caja de escritorio. Si el lector de la cámara del sistema reconoce el enlace `point:`, también podrás abrir Cobrario desde ese lector y confirmar la vinculación. Si aparece un aviso de que no hay una aplicación disponible, usa la cámara de **Lector PC**. Las instrucciones y [etiquetas de prueba](../public/codigos.html) están en la [guía de caja](../README.md).
 
 En **Inventario → + Producto**, toca el icono de lectura junto a **Código de barras** para capturar una etiqueta. En venta, desliza el producto a la izquierda para quitarlo o toca **Quitar** para seleccionar varios. En modo lector, **Quitar productos** modifica el ticket de la computadora.
 
@@ -142,7 +150,7 @@ En **Cambio**, marca los artículos que trae el comprador y toca **Escanear prod
 
 **Confirmar cobro** permite vender sin pedir datos. Al asociar la cuenta por número o QR, la caja indica **Wallet vinculada**. Pulsa **Quitar** para desvincularla u **Omitir** si el número no tiene cuenta. Los tickets de caja y el historial omiten los datos personales. Solo el comprador puede descargar desde Wallet una copia a su nombre.
 
-En **Resumen → Registro en Point Wallet → Imprimir o compartir cartel**, la tienda obtiene un QR reutilizable que abre Wallet en la red local. Reemplaza los carteles nativos de versiones anteriores o cuando cambie la dirección de la demo.
+En **Resumen → Registro en Cobrario Wallet → Imprimir o compartir cartel**, la tienda obtiene un QR reutilizable que abre Wallet en la red local. Reemplaza los carteles nativos de versiones anteriores o cuando cambie la dirección de la demo.
 
 ## Desarrollo
 
@@ -167,6 +175,13 @@ Para reutilizar el NDK 27.1 instalado en este equipo en lugar de descargar otro,
 
 ```sh
 ./gradlew -I ndk-local.gradle -PpointNdkVersion=27.1.12297006 -Ptarget-platform=android-arm64 :app:assembleDebug
+```
+
+Para generar la variante de staging con ese mismo NDK, usa este comando desde `mobile/android`.
+
+```sh
+./gradlew -I ndk-local.gradle -PpointNdkVersion=27.1.12297006 -Ptarget-platform=android-arm64 \
+  -Pdart-defines="$(printf %s 'POINT_POS_URL=https://api.cobrario.com' | base64)" :app:assembleDebug
 ```
 
 El APK de prueba se genera en `mobile/build/app/outputs/flutter-apk/app-debug.apk`.

@@ -8,7 +8,7 @@ import 'store.dart';
 
 Future<Uint8List> quotePdf(RecordMap document) async {
   final folio = "C${document['id']}";
-  final pdf = pw.Document(title: 'Cotización $folio', author: 'Point');
+  final pdf = pw.Document(title: 'Cotización $folio', author: 'Cobrario');
   const ink = PdfColor.fromInt(0xff182137),
       blue = PdfColor.fromInt(0xff2859eb),
       soft = PdfColor.fromInt(0xffedf3ff),
@@ -116,7 +116,7 @@ Future<Uint8List> quotePdf(RecordMap document) async {
 <path fill="#2859EB" d="M0 8 L16 0 L32 8 L16 16 Z"/></svg>''',
             ),
             pw.SizedBox(width: 8),
-            text('Point', size: 25, bold: true),
+            text('Cobrario', size: 25, bold: true),
             pw.Spacer(),
             text('Cotización $folio', size: 21, bold: true),
           ],
@@ -131,7 +131,7 @@ Future<Uint8List> quotePdf(RecordMap document) async {
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
           children: [
             text(
-              'Point · Cotización $folio · Documento de demostración',
+              'Cobrario · Cotización $folio · Documento de demostración',
               size: 9,
               color: gray,
             ),

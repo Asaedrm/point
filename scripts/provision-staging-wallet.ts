@@ -1,10 +1,11 @@
 // One fictitious buyer, offline, in the isolated staging image only.
 import { startApi } from './point-api';
-import { walletOrigin } from '../src/wallet-origins';
+import { stagingImage, walletOrigin } from '../src/wallet-origins';
 
 const database = process.env.POINT_API_DB;
 if (
-  walletOrigin !== 'https://wallet-staging.asaedrm.com' ||
+  !stagingImage ||
+  walletOrigin !== 'https://wallet.cobrario.com' ||
   database !== '/data/point.sqlite' ||
   process.stdin.isTTY ||
   !(await Bun.file(database).exists())

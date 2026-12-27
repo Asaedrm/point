@@ -34,6 +34,7 @@ export class Owner {
   tenant = '';
   login = '';
   password = '';
+  reveal = false;
   error = '';
   busy = false;
   updated = '';
@@ -77,6 +78,7 @@ export class Owner {
       if (signIn) {
         const payload = { tenant: this.tenant, login: this.login, password: this.password };
         this.password = '';
+        this.reveal = false;
         const { scope } = await this.request('login', payload);
         if (scope.role !== 'owner') throw 403;
       }
@@ -98,7 +100,7 @@ export class Owner {
             ? 'Se requiere una cuenta de propietario.'
             : e === 401
               ? 'Revisa tu acceso o vuelve a ingresar.'
-              : 'No se pudo conectar a Point.',
+              : 'No se pudo conectar a Cobrario.',
         );
       else this.error = 'No se pudo actualizar. Se muestra la última lectura.';
     } finally {

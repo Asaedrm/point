@@ -6,7 +6,6 @@
   --blue: #2d5df5;
   --pale: #edf3ff;
   --line: #e3e8f1;
-  --green: #08835e;
   --red: #c03e46;
   font:
     14px/1.45 'DM Sans Variable',
@@ -14,6 +13,7 @@
   color: var(--ink);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
 }
 * {
   box-sizing: border-box;
@@ -81,7 +81,7 @@ button:disabled {
   cursor: default;
 }
 :focus-visible {
-  outline: 3px solid #94b4ff;
+  outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 pt-icon {
@@ -172,6 +172,7 @@ pt-icon {
   color: var(--muted);
 }
 .link {
+  min-height: 24px;
   color: var(--blue);
   font-weight: 600;
   gap: 5px;
@@ -200,7 +201,7 @@ pt-icon {
   border-color: #b9c4d7;
 }
 .pick:focus-within {
-  outline: 3px solid #94b4ff;
+  outline: 2px solid var(--blue);
 }
 .pick select {
   position: absolute;

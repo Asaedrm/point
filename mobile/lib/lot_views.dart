@@ -284,7 +284,7 @@ class _LotsPageState extends State<LotsPage> {
               ),
               _gap,
               Text(
-                'Point vende primero los lotes que vencen antes y bloquea los caducados.',
+                'Cobrario vende primero los lotes que vencen antes y bloquea los caducados.',
                 style: context.note,
               ),
               _gap,

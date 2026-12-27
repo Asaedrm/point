@@ -7,7 +7,7 @@
     }
     <aside>
       <a class="brand" href="#resumen" (click)="closeDrawer()"
-        ><img src="point.svg" alt="" /><span class="name">Point</span><span>Admin</span></a
+        ><img src="point.svg" alt="" /><span class="name">Cobrario</span><span>Admin</span></a
       >
       <nav aria-label="Administración">
         @for (item of pages; track item.id) {
@@ -61,9 +61,9 @@
           <button class="icon-btn mobile" aria-label="Abrir menú" (click)="drawer = true">
             <pt-icon name="menu" />
           </button>
-          <a class="mobile brand" href="#resumen"><img src="point.svg" alt="" />Point</a>
+          <a class="mobile brand" href="#resumen"><img src="point.svg" alt="" />Cobrario</a>
           <button class="search" (click)="openSearch()" aria-label="Buscar">
-            <pt-icon name="search" /><span>Buscar en Point</span><kbd>{{ shortcut }}</kbd>
+            <pt-icon name="search" /><span>Buscar en Cobrario</span><kbd>{{ shortcut }}</kbd>
           </button>
         </div>
         <div class="row info">
@@ -136,7 +136,7 @@
   </div>
   <dialog
     #searchDialog
-    aria-label="Buscar en Point"
+    aria-label="Buscar en Cobrario"
     (click)="$event.target === searchDialog ? searchDialog.close() : null"
   >
     <div class="dialog-body">
@@ -272,7 +272,7 @@
         }
         @if (s.walletId) {
           <div class="between">
-            Point Wallet<b>{{ s.walletId }}</b>
+            Cobrario Wallet<b>{{ s.walletId }}</b>
           </div>
         }
         <div class="between">

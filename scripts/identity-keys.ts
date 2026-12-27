@@ -37,8 +37,8 @@ export function passkeys(release: boolean, request: (body: Data) => Promise<any>
         const options = enroll
           ? await generateRegistrationOptions({
               rpID,
-              rpName: 'Point Wallet',
-              userName: 'Point Wallet · ' + handle.slice(-6),
+              rpName: 'Cobrario Wallet',
+              userName: 'Cobrario Wallet · ' + handle.slice(-6),
               userID: Buffer.from(handle, 'base64url'),
               excludeCredentials: keys.map(({ id }: { id: string }) => ({ id })),
               attestationType: 'none',

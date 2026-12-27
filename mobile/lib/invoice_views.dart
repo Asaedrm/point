@@ -42,7 +42,7 @@ class _InvoicePreviewState extends State<_InvoicePreview> {
       final bytes = await invoicePdf(invoice, profile: issued ? profile : null);
       await Printing.sharePdf(
         bytes: bytes,
-        filename: "Point-${invoice['folio']}.pdf",
+        filename: "Cobrario-${invoice['folio']}.pdf",
       );
     } catch (_) {
       if (mounted) {

@@ -373,7 +373,7 @@ class _PaymentState extends State<Payment> {
           color: context.accent,
         ),
         title: const Text('Wallet vinculada'),
-        subtitle: const Text('El ticket llegará a Point Wallet'),
+        subtitle: const Text('El ticket llegará a Cobrario Wallet'),
         trailing: IconButton(
           tooltip: 'Quitar Wallet',
           icon: const Icon(Icons.close),
@@ -394,7 +394,7 @@ class _PaymentState extends State<Payment> {
           Text('Opcional', style: Theme.of(context).textTheme.bodySmall),
           if (widget.db.pos == null)
             IconButton(
-              tooltip: 'Registro en Point Wallet',
+              tooltip: 'Registro en Cobrario Wallet',
               icon: const Icon(Icons.qr_code),
               onPressed: invite,
             ),
@@ -429,7 +429,7 @@ class _PaymentState extends State<Payment> {
           ],
         ),
         if (looking)
-          const Text('Buscando Point Wallet…')
+          const Text('Buscando Cobrario Wallet…')
         else if (offline)
           TextButton(
             onPressed: () => lookupBuyer(phone.text),
@@ -441,7 +441,7 @@ class _PaymentState extends State<Payment> {
             TextButton.icon(
               onPressed: invite,
               icon: const Icon(Icons.qr_code),
-              label: const Text('Crear Point Wallet'),
+              label: const Text('Crear Cobrario Wallet'),
             ),
         ] else if (invalidPhone)
           const Text('Completa el número o pulsa Omitir.')

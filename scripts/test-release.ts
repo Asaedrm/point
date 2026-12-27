@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { startApi } from './point-api';
 import { rustBridge } from './rust-bridge';
 import { liveBridge } from './live';
-import { adminOrigin, pointOrigin, walletOrigin } from '../src/wallet-origins';
+import { gatewayOrigin, adminOrigin, pointOrigin, walletOrigin } from '../src/wallet-origins';
 
 const id = () => crypto.randomUUID().replaceAll('-', '');
 process.env.POINT_RELEASE = '1';
@@ -54,7 +54,7 @@ globalThis.fetch = Object.assign(async (input: any, init?: RequestInit) => {
     smsCode = text.match(/\b\d{6}\b/)![0];
   } else if (url.hostname === 'api.resend.com') {
     assert.equal(new Headers(init!.headers).get('Authorization'), 'Bearer re_fake');
-    assert.equal(JSON.parse(String(init!.body)).from, 'Point <point@example.test>');
+    assert.equal(JSON.parse(String(init!.body)).from, 'Cobrario <point@example.test>');
     emailCode = JSON.parse(String(init!.body)).text.match(/\b\d{6}\b/)[0];
   } else throw Error('Conexión externa bloqueada en la prueba.');
   return Response.json({}, { status: 201 });
@@ -152,7 +152,7 @@ try {
     POINT_TWILIO_KEY_SECRET: 'fake',
     POINT_TWILIO_FROM: '+12025550123',
     POINT_RESEND_KEY: 're_fake',
-    POINT_MAIL_FROM: 'Point <point@example.test>',
+    POINT_MAIL_FROM: 'Cobrario <point@example.test>',
   });
   bridge = rustBridge(port, env.POINT_API_TOKEN, true);
   const proof = async (app: 'pos' | 'wallet', data: object, purpose: string) => {
@@ -201,7 +201,7 @@ try {
     const { data: start } = await send(endpoint, origin, { ...user, action: 'social', provider });
     const url = new URL(start.url);
     const redirect = new URL(url.searchParams.get('redirect_uri')!);
-    assert.equal(redirect.origin, walletOrigin);
+    assert.equal(redirect.origin, gatewayOrigin);
     assert.equal(redirect.pathname, '/mock/identity/' + provider);
     providerToken = await new SignJWT({
       nonce: url.searchParams.get('nonce'),
@@ -275,7 +275,7 @@ try {
     { action: 'enroll-options', session },
     jar,
   );
-  assert.equal(keyOptions.data.options.rp.id, 'wallet.asaedrm.com');
+  assert.equal(keyOptions.data.options.rp.id, 'wallet.cobrario.com');
   assert.equal(keyOptions.data.options.authenticatorSelection.userVerification, 'required');
   // A fresh gateway has no stale code or resend state, but can still use the same DB.
   bridge = rustBridge(port, env.POINT_API_TOKEN, true);
@@ -304,7 +304,7 @@ try {
   );
   await send('/mock/read', walletOrigin, { session }, jar, 401);
   console.log(
-    'OK · Release local · altas verificadas, Google y Apple simulados, recuperación en Point y Wallet, efectivo, cookies y revocación WebSocket',
+    'OK · Release local · altas verificadas, Google y Apple simulados, recuperación en Cobrario y Wallet, efectivo, cookies y revocación WebSocket',
   );
 } finally {
   server.stop(true);

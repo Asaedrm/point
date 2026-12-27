@@ -19,7 +19,7 @@ fn main() {
             reader::stop_reader
         ])
         .run(tauri::generate_context!())
-        .expect("No se pudo iniciar Point");
+        .expect("No se pudo iniciar Cobrario");
 }
 
 #[tauri::command]

@@ -65,8 +65,8 @@ type ReaderEvent =
       } @else {
         <ol>
           <li>Conecta el celular a la misma red que la caja.</li>
-          <li>En el celular, abre <b>Point → Lector PC</b>.</li>
-          <li>Escanea este QR con la cámara de <b>Point</b>.</li>
+          <li>En el celular, abre <b>Cobrario → Lector PC</b>.</li>
+          <li>Escanea este QR con la cámara de <b>Cobrario</b>.</li>
         </ol>
         @if (qr) {
           <img [src]="qr" alt="Código QR de vinculación de un solo uso" />

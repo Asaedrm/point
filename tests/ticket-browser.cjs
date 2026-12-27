@@ -45,7 +45,7 @@ const { PDFDocument } = require('pdf-lib');
     const file = await waiting;
     assert.equal(file.suggestedFilename(), 'ticket-9001.pdf');
     const pdf = await PDFDocument.load(await fs.readFile(await file.path()));
-    assert.equal(pdf.getTitle(), 'Point · Ticket #9001');
+    assert.equal(pdf.getTitle(), 'Cobrario · Ticket #9001');
     assert.equal(pdf.getPageCount(), 1);
     if (process.env.POINT_SAMPLES_DIR) await file.saveAs(process.env.POINT_SAMPLES_DIR + '/browser.pdf');
     console.log('QR de ticket descargado y validado desde una sesión independiente.');

@@ -1,6 +1,6 @@
 services:
   point-web:
-    image: point-web-staging:6d86933efbbf
+    image: point-web-staging:11ab92399931
     pull_policy: never
     restart: unless-stopped
     init: true

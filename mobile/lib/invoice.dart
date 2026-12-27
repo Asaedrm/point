@@ -74,7 +74,7 @@ Future<Uint8List> invoicePdf(
   DemoTaxProfile? profile,
 }) async {
   final doc = pw.Document(
-    author: 'Point',
+    author: 'Cobrario',
     title: "Factura de prueba · ${invoice['folio']}",
   );
   const ink = PdfColor.fromInt(0xff182137), blue = PdfColor.fromInt(0xff2859eb);
@@ -101,7 +101,7 @@ Future<Uint8List> invoicePdf(
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
           children: [
             pw.Text(
-              'Point',
+              'Cobrario',
               style: pw.TextStyle(
                 fontSize: 26,
                 color: blue,

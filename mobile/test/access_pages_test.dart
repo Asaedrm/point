@@ -1,18 +1,24 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:point/biometrics.dart';
 import 'package:point/main.dart';
 import 'package:point/store.dart';
 import 'package:point/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _AuthServer extends PosApi {
-  _AuthServer({String url = 'https://point.example'}) : super(url);
+  _AuthServer({
+    String url = 'https://point.example',
+    super.session,
+    super.expires,
+  }) : super(url);
 
   RecordMap config = {'verification': true, 'google': true, 'apple': true};
   String redirect =
       'https://accounts.google.com/o/oauth2/v2/auth?client_id=fake';
   final calls = <RecordMap>[];
+  bool rejectLogin = false;
 
   @override
   Future<RecordMap> request(String path, [RecordMap? data]) async {
@@ -39,12 +45,19 @@ class _AuthServer extends PosApi {
   @override
   Future<PosApi> login(RecordMap data, {bool register = false}) async {
     calls.add({'register': register, ...data});
+    if (rejectLogin) throw const PosFailure(401);
     return this;
   }
 }
 
-Future<void> _show(WidgetTester t, _AuthServer api) async {
-  SharedPreferences.setMockInitialValues({});
+Future<void> _show(
+  WidgetTester t,
+  _AuthServer api, {
+  bool saved = false,
+}) async {
+  SharedPreferences.setMockInitialValues({
+    if (saved) BiometricVault.marker: true,
+  });
   final prefs = await SharedPreferences.getInstance();
   await t.pumpWidget(
     PointAppearance(
@@ -74,9 +87,163 @@ Future<void> _fill(WidgetTester t, List<String> values) async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  group('Acceso biométrico', () {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var available = true;
+    var expired = false;
+    var reads = 0;
+    var clears = 0;
+    String? savedSession;
+    setUp(() {
+      savedSession = null;
+      available = true;
+      expired = false;
+      reads = clears = 0;
+      messenger.setMockMethodCallHandler(BiometricVault.channel, (call) async {
+        switch (call.method) {
+          case 'available':
+            return available;
+          case 'save':
+            savedSession = call.arguments as String;
+            return true;
+          case 'read':
+            reads++;
+            if (expired) {
+              return '{"origin":"https://point.example","session":"${'a' * 64}","expires":0}';
+            }
+            if (reads > 1 && savedSession != null) return savedSession;
+            throw PlatformException(code: 'cancelled');
+          case 'clear':
+            clears++;
+            savedSession = null;
+            return null;
+          default:
+            throw MissingPluginException();
+        }
+      });
+    });
+    tearDown(
+      () => messenger.setMockMethodCallHandler(BiometricVault.channel, null),
+    );
+
+    testWidgets(
+      'Cancelar permite reintentar o entrar con contraseña sin borrar la sesión',
+      (t) async {
+        final api = _AuthServer();
+        await _show(t, api, saved: true);
+        expect(find.byType(TextFormField), findsNothing);
+        expect(reads, 0);
+        await _tap(t, 'Entrar con huella o rostro');
+        expect(reads, 1);
+        expect(find.textContaining('Cancelaste'), findsOneWidget);
+        expect(api.calls, isEmpty);
+        await _tap(t, 'Usar contraseña');
+        expect(find.byType(TextFormField), findsNWidgets(3));
+        expect(find.text('Olvidé mi contraseña'), findsOneWidget);
+        expect(clears, 0);
+        await _tap(t, 'Entrar con huella o rostro');
+        expect(reads, 2);
+        await _tap(t, 'Quitar acceso biométrico');
+        await _tap(t, 'Cancelar');
+        expect(clears, 0);
+        await _tap(t, 'Quitar acceso biométrico');
+        await _tap(t, 'Quitar acceso');
+        expect(clears, 1);
+        expect(find.byType(TextFormField), findsNWidgets(3));
+      },
+    );
+
+    testWidgets(
+      'Al volver a la app, cancelar o retroceder mantiene la caja bloqueada',
+      (t) async {
+        final api = _AuthServer(
+          session: 'a' * 64,
+          expires: DateTime.now().millisecondsSinceEpoch + 60000,
+        );
+        await _show(t, api);
+        await _fill(t, ['local-shop', 'owner', 'Clave de pruebas 12345']);
+        await _tap(t, 'Usar huella o rostro');
+        await _tap(t, 'Entrar');
+        expect(find.text('Elige una sucursal'), findsOneWidget);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await t.pumpAndSettle();
+        await _tap(t, 'Desbloquear con huella o rostro');
+        await t.binding.handlePopRoute();
+        await t.pumpAndSettle();
+        expect(find.text('Cobrario bloqueado'), findsOneWidget);
+        expect(find.text('Elige una sucursal'), findsNothing);
+        await _tap(t, 'Desbloquear con huella o rostro');
+        expect(find.text('Elige una sucursal'), findsOneWidget);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets('Una sesión vencida devuelve al formulario', (t) async {
+      expired = true;
+      await _show(t, _AuthServer(), saved: true);
+      await _tap(t, 'Entrar con huella o rostro');
+      expect(clears, 1);
+      expect(find.textContaining('sesión vencida'), findsOneWidget);
+      expect(find.byType(TextFormField), findsNWidgets(3));
+    });
+
+    testWidgets('Sin sensor, el formulario sigue disponible con texto grande', (
+      t,
+    ) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 640);
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.view.reset);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      available = false;
+      await _show(t, _AuthServer(), saved: true);
+      expect(find.text('Entrar con huella o rostro'), findsNothing);
+      expect(find.text('Identificador del negocio'), findsOneWidget);
+      expect(find.byType(TextFormField), findsNWidgets(3));
+      expect(reads, 0);
+    });
+  });
+
   const email = 'owner@example.org',
       phone = '55 1234 5678',
       pw = 'Clave de pruebas 12345';
+  testWidgets('Staging pide su propia sesión y precarga el negocio', (t) async {
+    final api = _AuthServer(url: PosApi.stagingOrigin)..config = {};
+    await _show(t, api, saved: true);
+    expect(find.text('point-staging'), findsOneWidget);
+    expect(find.text('Entrar con huella o rostro'), findsNothing);
+    expect(find.text('Registrar un negocio'), findsNothing);
+    expect(await api.signup(), 'https://wallet.cobrario.com/#registro');
+  });
+
+  testWidgets(
+    'El gestor solo recibe la orden de guardar si el login se acepta',
+    (t) async {
+      final api = _AuthServer()..rejectLogin = true;
+      await _show(t, api);
+      final fields = t.widgetList<TextField>(find.byType(TextField)).toList();
+      expect(fields[1].autofillHints, [AutofillHints.username]);
+      expect(fields[2].autofillHints, [AutofillHints.password]);
+      final finished = t.testTextInput.log
+          .where((call) => call.method == 'TextInput.finishAutofillContext')
+          .map((call) => call.arguments);
+      await _fill(t, ['local-shop', 'owner', 'incorrecta']);
+      await _tap(t, 'Entrar');
+      expect(finished, [false]);
+      expect(fields[2].controller!.text, isEmpty);
+      api.rejectLogin = false;
+      await t.enterText(find.byType(TextFormField).last, pw);
+      await _tap(t, 'Entrar');
+      expect(find.text('Elige una sucursal'), findsOneWidget);
+      expect(finished.where((save) => save == true), hasLength(1));
+      expect(fields[2].controller!.text, isEmpty);
+      expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
+    },
+  );
+
   testWidgets(
     'Alta de desarrollo en loopback sin códigos solo si el servidor lo permite',
     (t) async {

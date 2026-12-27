@@ -63,7 +63,7 @@
         }
         @case ('recuperar') {
           <div class="caption">Recupera el acceso</div>
-          <p>Necesitarás el correo y el celular que verificaste en Point.</p>
+          <p>Necesitarás el correo y el celular que verificaste en Cobrario.</p>
         }
         @case ('vincular') {
           <div class="caption">Protege tu cuenta</div>
@@ -78,7 +78,7 @@
 
     <div class="content">
       <div class="wordmark">
-        <img src="point.svg" alt="" />Point
+        <img src="point.svg" width="34" height="34" alt="" />Cobrario
         <point-theme />
       </div>
       <div class="intro">
@@ -103,9 +103,6 @@
           }
         } @else if (supported) {
           @switch (page) {
-            @case ('login') {
-              <p>Usa los datos de acceso de tu equipo.</p>
-            }
             @case ('registro') {
               <p>
                 {{
@@ -191,7 +188,9 @@
             } @else {
               @if (page !== 'registro' || stage === 0) {
                 <label
-                  >{{ page === 'registro' ? 'Identificador del negocio' : 'Negocio' }}
+                  >{{
+                    page === 'registro' || page === 'login' ? 'Identificador del negocio' : 'Negocio'
+                  }}
                   <input
                     name="tenant"
                     placeholder="mi-tienda"
@@ -290,6 +289,8 @@
                   id="pos-password"
                   name="password"
                   [type]="showPassword ? 'text' : 'password'"
+                  autocapitalize="none"
+                  spellcheck="false"
                   required
                   minlength="15"
                   maxlength="256"
@@ -331,6 +332,7 @@
             }
             @if (page === 'login' && !social && (config?.apple || config?.google)) {
               <div class="separator">O usa tu correo verificado</div>
+              <small class="provider-hint">Solo necesitas tu negocio y usuario.</small>
               <div class="providers">
                 @for (provider of providers; track provider) {
                   @if (config?.[provider]) {
@@ -345,7 +347,6 @@
                   }
                 }
               </div>
-              <small>Escribe tu negocio y usuario antes de continuar.</small>
             }
           </fieldset>
         </form>

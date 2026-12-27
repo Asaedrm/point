@@ -1,6 +1,6 @@
-# Point · Diagnóstico y plan de producción
+# Cobrario · Diagnóstico y plan de producción
 
-**Decisión actual — apto para pruebas integradas con datos ficticios.** Hay una compilación separada para ensayar la operación en efectivo. Siguen pendientes los controles de primera apertura, la validación física y la operación de cobros reales. No se ha publicado código ni se han sustituido los servicios existentes.
+**Decisión actual — apto para pruebas integradas con datos ficticios.** Hay una compilación separada para ensayar la operación en efectivo. Siguen pendientes los controles de primera apertura, la validación física y la operación de cobros reales. La web pública está en cobrario.com. Las aplicaciones conectadas usan la [instalación de pruebas](deploy/staging/README.md).
 
 La [guía de acceso y registro](ACCESO.md) explica el alta guiada de negocios, las cuentas de Wallet, la recuperación y la configuración de los proveedores de identidad.
 
@@ -29,14 +29,14 @@ Crea el negocio de desarrollo con identificador `negocio` en [Caja](http://local
 
 - Para Flutter conectado ejecuta `bun run mobile:rust`. En Android por USB ejecuta antes `adb reverse tcp:4303 tcp:4303`. Para escritorio usa `bun run desktop:rust` en lugar de levantar dos veces los mismos puertos.
 - En un dispositivo personal marca **Usar huella o rostro** al iniciar sesión con contraseña. El sistema elige un sensor compatible. Al volver del segundo plano desbloquea la sesión. Al reiniciar la app, **Entrar con huella o rostro** recupera la sesión protegida y vuelve a consultar al servidor. La sesión vence en un máximo de 12 horas. Al salir se borra el acceso guardado. Si el sensor falla, usa la contraseña.
-- Point conserva una sesión protegida por dispositivo. No obtiene la huella, la imagen del rostro ni la contraseña del usuario para guardarlas. La implementación usa Android 11 o posterior con biometría fuerte y Keystore, o Face ID y Touch ID con Keychain en iOS. Consulta las guías de [Android](https://developer.android.com/identity/sign-in/biometric-auth) y [Apple](https://developer.apple.com/documentation/localauthentication/accessing-keychain-items-with-face-id-or-touch-id).
+- Cobrario conserva una sesión protegida por dispositivo. No obtiene la huella, la imagen del rostro ni la contraseña del usuario para guardarlas. La implementación usa Android 11 o posterior con biometría fuerte y Keystore, o Face ID y Touch ID con Keychain en iOS. Consulta las guías de [Android](https://developer.android.com/identity/sign-in/biometric-auth) y [Apple](https://developer.apple.com/documentation/localauthentication/accessing-keychain-items-with-face-id-or-touch-id).
 - El WebSocket de `/api/pos/live` valida origen, sesión y ámbito. Los mensajes `ready` y `changed` indican al cliente cuándo consultar la API. Un usuario de Wallet ve cambios de su cuenta y la tienda solo observa el catálogo público y el pedido seleccionado. El cliente recupera el estado al reconectar y conserva consultas periódicas de respaldo. Durante un corte se deben resolver conflictos antes de descartar operaciones.
 
 ### Mercado Pago en México
 
 Se crearon el vendedor de prueba **Point México** y su aplicación **Point MX Sandbox**. La credencial de prueba inicial devolvió HTTP 403. El adaptador usa exclusivamente la credencial del vendedor ficticio en `.tools/mp-seller-token`, con permisos 0600. La inicial quedó en `.tools/mp-test-token` con los mismos permisos. Ambas están fuera de Git y del contexto de Docker. No copiar estas claves a un frontend, imagen ni canal de CI.
 
-La integración usa la [terminal virtual oficial](https://www.mercadopago.com.mx/developers/es/docs/mp-point/integration-test) y el [flujo de órdenes de Point](https://www.mercadopago.com.mx/developers/es/docs/mp-point/payment-processing). En desarrollo **Tarjeta** simula la acreditación y consulta el resultado al proveedor. La referencia vincula negocio, sucursal, usuario, intento, importe y líneas. Rust comprueba el total y guarda la aprobación. Al confirmar la venta, marca esa aprobación como usada dentro de la misma transacción. Si se pierde la respuesta, reintenta con el mismo identificador. No conviertas una devolución local en prueba de un reembolso bancario.
+La integración usa la [terminal virtual oficial](https://www.mercadopago.com.mx/developers/es/docs/mp-point/integration-test) y el [flujo de órdenes de Cobrario](https://www.mercadopago.com.mx/developers/es/docs/mp-point/payment-processing). En desarrollo **Tarjeta** simula la acreditación y consulta el resultado al proveedor. La referencia vincula negocio, sucursal, usuario, intento, importe y líneas. Rust comprueba el total y guarda la aprobación. Al confirmar la venta, marca esa aprobación como usada dentro de la misma transacción. Si se pierde la respuesta, reintenta con el mismo identificador. No conviertas una devolución local en prueba de un reembolso bancario.
 
 `bun run test:mp` genera una nueva orden ficticia de $24 MXN en el proveedor y usa una base local temporal. Es una prueba explícita, excluida de CI. La prueba completa confirmó un solo ticket tras reintentar y rechazó aplicar la misma orden a otra venta. El modo de producción bloquea esta ruta y solo acepta efectivo.
 
@@ -44,14 +44,15 @@ La integración usa la [terminal virtual oficial](https://www.mercadopago.com.mx
 
 1. Ejecuta `bun run build:release` y `bun run test:release`. Se producen `dist/release/{point,wallet,admin}/browser` y `backend/target/release/point-api`. La prueba usa una base temporal propia. El flujo local de GitHub Actions requiere ejecución manual con `publish_demo` para enviar el webhook de las demos anteriores. No hay publicación de esta compilación.
 2. Define `POINT_API_DB` con una ruta absoluta privada fuera de los archivos web. Usa una base nueva, un directorio con permisos 0700 y la zona horaria contable elegida. Desactiva las variables de demo y sandbox. Con el servicio detenido, entrega a `bun run provision:release` por entrada estándar un JSON con `tenant`, `login`, `name`, `branchName` y `password` desde un gestor de secretos. La contraseña requiere al menos 15 caracteres. El alta privada cierra la sesión inicial. El registro público solo se activa con SMS y correo configurados. Ejecuta `bun run check:identity` antes de habilitarlo.
-3. `bun run serve:release` escucha solo en loopback. El perfil compilado presupone un proxy HTTPS con los tres nombres de la tabla. No apuntar los clientes a los dominios actuales hasta aprobar el cambio. El ensayo local con solicitudes directas no acredita TLS ni DNS.
-4. Para empaquetar escritorio se preparó `src-tauri/tauri.release.conf.json`. En Flutter usa `--dart-define=POINT_POS_URL=https://wallet.asaedrm.com` únicamente cuando el origen esté validado. Android ya no firma la distribución con la clave de depuración. Falta configurar la firma externa.
+3. `bun run serve:release` escucha solo en loopback. El perfil compilado presupone un proxy HTTPS con los cuatro nombres de la tabla. No apuntar los clientes a los dominios actuales hasta aprobar el cambio. El ensayo local con solicitudes directas no acredita TLS ni DNS.
+4. Para empaquetar escritorio se preparó `src-tauri/tauri.release.conf.json`. En Flutter usa `--dart-define=POINT_POS_URL=https://api.cobrario.com` únicamente cuando el origen esté validado. Android ya no firma la distribución con la clave de depuración. Falta configurar la firma externa.
 
 | Origen previsto | Destino local | Requisito del proxy |
 | --- | --- | --- |
-| `point.asaedrm.com` | 127.0.0.1:4301 | Caja y recursos estáticos |
-| `wallet.asaedrm.com` | 127.0.0.1:4303 | Wallet, tienda, API de caja y WebSocket. Conservar Origin, cookies y Upgrade. Excluir la API de caché |
-| `admin.asaedrm.com` | 127.0.0.1:4304 | Panel del propietario. El nombre es una propuesta sin configurar |
+| `caja.cobrario.com` | 127.0.0.1:4301 | Caja y recursos estáticos |
+| `wallet.cobrario.com` | 127.0.0.1:4303 | Wallet y tienda. Solo archivos estáticos |
+| `api.cobrario.com` | 127.0.0.1:4303 | API de Caja y Wallet y WebSocket. Conservar Origin, cookies y Upgrade. Excluir la API de caché |
+| `admin.cobrario.com` | 127.0.0.1:4304 | Panel del propietario. Solo archivos estáticos |
 
 El prefijo `/mock/` se conserva por compatibilidad con Wallet. En esta compilación apunta a Rust y bloquea las operaciones de demostración. Mantener privados el puerto dinámico de Rust, la credencial efímera, `/health`, `/metrics`, las copias y la base SQLite. No publicar el directorio del repositorio.
 

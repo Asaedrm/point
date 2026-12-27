@@ -32,7 +32,7 @@ Future<Uint8List> labelsPdf(Store db, Map<int, int> copies) async {
     items.addAll(List.filled(entry.value, p));
   }
   final cols = items.any((p) => wideLabel(p['code'])) ? 1 : 2;
-  final pdf = pw.Document(title: 'Etiquetas de barras', author: 'Point');
+  final pdf = pw.Document(title: 'Etiquetas de barras', author: 'Cobrario');
   const mm = PdfPageFormat.mm;
   final w = 190 * mm / cols;
   pw.Widget sticker(RecordMap p) => pw.Container(

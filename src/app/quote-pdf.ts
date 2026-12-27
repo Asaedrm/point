@@ -7,7 +7,7 @@ import { savings } from './phase3';
 // push the totals or the terms past the paper edge.
 export async function quotePdf(q: Quote) {
   const doc = await PDFDocument.create();
-  doc.setAuthor('Point');
+  doc.setAuthor('Cobrario');
   doc.setTitle('Cotización C' + q.id + ' · ' + q.shop);
   const text = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -63,7 +63,7 @@ export async function quotePdf(q: Quote) {
       'M4 13 20 4l16 9-16 9zM4 19l4-2.25L20 23.5l12-6.75L36 19v3l-16 9-16-9zM4 25l16 9 16-9v5l-16 9-16-9z',
       { x: 37, y: 762, scale: 0.77, color: blue },
     );
-    draw('Point', 74, 53, 20, true);
+    draw('Cobrario', 74, 53, 20, true);
     draw(q.shop, 572, 51, 13, true, ink, 387, true);
     rule(78);
     draw('Cotización', 40, 123, 27, true);

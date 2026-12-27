@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-// Preferences only contain a discovery flag. The native vault requires a new
+// Preferences only identify the server. The native vault requires a new
 // biometric operation for each read, even while the device is unlocked.
 class BiometricVault {
   static const channel = MethodChannel('point/biometrics');
@@ -9,7 +9,12 @@ class BiometricVault {
   final SharedPreferences prefs;
   const BiometricVault(this.prefs);
 
-  bool get enabled => prefs.getBool(marker) == true;
+  bool get enabled => prefs.get(marker) == true || prefs.get(marker) is String;
+
+  // Older installations stored only a flag. The encrypted origin is always
+  // checked again on unlock, even when the displayed shortcut matches.
+  bool enabledFor(String origin, {bool allowLegacy = false}) =>
+      prefs.get(marker) == origin || (allowLegacy && prefs.get(marker) == true);
 
   Future<bool> available() async {
     try {
@@ -21,9 +26,9 @@ class BiometricVault {
     }
   }
 
-  Future<void> save(String value) async {
+  Future<void> save(String value, {required String origin}) async {
     if (await channel.invokeMethod<bool>('save', value) != true ||
-        !await prefs.setBool(marker, true)) {
+        !await prefs.setString(marker, origin)) {
       await channel.invokeMethod<void>('clear');
       await prefs.remove(marker);
       throw PlatformException(code: 'unavailable');

@@ -93,7 +93,7 @@ export class ReturnScan {
   }
   read(code: string) {
     if (this.wallet && !isWalletCode(code) && !phoneKey(code))
-      this.error = 'Revisa el celular o usa el QR personal de Point Wallet.';
+      this.error = 'Revisa el celular o usa el QR personal de Cobrario Wallet.';
     else if (!this.wallet && !isReceiptCode(code))
       this.error = 'Usa el QR del ticket en Wallet o al pie del PDF.';
     else {

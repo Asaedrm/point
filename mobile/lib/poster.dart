@@ -43,7 +43,7 @@ Future<Uint8List> posterPdf(
   String svg, {
   PdfPageFormat format = PdfPageFormat.letter,
 }) async {
-  final doc = pw.Document(title: 'Point Wallet · Registro', author: 'Point');
+  final doc = pw.Document(title: 'Cobrario Wallet · Registro', author: 'Cobrario');
   final width = min(
     162 * PdfPageFormat.mm,
     min(format.availableWidth, format.availableHeight * 432 / 604),
@@ -89,7 +89,7 @@ Future<void> showWalletSignup(BuildContext context, Store db) {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Point Wallet',
+                    'Cobrario Wallet',
                     style: Theme.of(ctx).textTheme.titleLarge,
                   ),
                 ),
@@ -125,7 +125,7 @@ Future<void> showWalletSignup(BuildContext context, Store db) {
                         data: data.data!,
                         size: 244,
                         backgroundColor: Colors.white,
-                        semanticsLabel: 'Registro en Point Wallet',
+                        semanticsLabel: 'Registro en Cobrario Wallet',
                       ),
                     ),
                     const Text(
@@ -210,11 +210,11 @@ class _StorePosterState extends State<_StorePoster> {
       if (share) {
         await Printing.sharePdf(
           bytes: await posterPdf(svg!),
-          filename: 'Point-registro.pdf',
+          filename: 'Cobrario-registro.pdf',
         );
       } else {
         await Printing.layoutPdf(
-          name: 'Point Wallet · Registro',
+          name: 'Cobrario Wallet · Registro',
           format: PdfPageFormat.letter,
           onLayout: (format) => posterPdf(svg!, format: format),
         );
@@ -259,7 +259,7 @@ class _StorePosterState extends State<_StorePoster> {
             ),
             const SizedBox(height: 12),
             const Text(
-              'Registro en Point Wallet',
+              'Registro en Cobrario Wallet',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
             ),

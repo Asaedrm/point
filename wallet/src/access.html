@@ -15,13 +15,13 @@
             />
           }
         </svg>
-        <span><wi name="point" />Point</span>
+        <span><wi name="point" />Cobrario</span>
         <wi name="qr" />
       </div>
     </div>
-    <h2>Todos tus tickets<br />en un solo lugar.</h2>
+    <h2>Tus tickets y garantías</h2>
     <p>
-      Presenta tu QR al pagar y consulta tus compras, puntos y garantías desde cualquier dispositivo.
+      Presenta tu QR al pagar y consulta tus compras y puntos desde cualquier dispositivo.
     </p>
   </aside>
   <section class="access paper" [attr.aria-busy]="busy || pending">
@@ -44,14 +44,33 @@
           @switch (stage) {
             @case ('details') {
               @if (page === 'login') {
-                <p>Accede a Point Wallet con tu celular y tu PIN.</p>
+                @if (hasPasskeySupport) {
+                  <button
+                    type="button"
+                    class="passkey"
+                    aria-labelledby="passkey-label"
+                    aria-describedby="passkey-hint"
+                    (click)="passkey()"
+                  >
+                    <wi name="fingerprint" />
+                    <span>
+                      <span id="passkey-label">{{
+                        usingPasskey ? 'Verificando…' : 'Usar llave de acceso'
+                      }}</span>
+                      <span id="passkey-hint">Huella, rostro o PIN del dispositivo</span>
+                    </span>
+                  </button>
+                  @if (passkeyError) {
+                    <p role="alert">{{ passkeyError }}</p>
+                  }
+                  <div class="separator">O usa tu celular y PIN de Wallet</div>
+                }
               } @else if (signup) {
                 <p>
                   {{
                     legacy
                       ? 'Usa un número ficticio para probar Wallet.'
-                      : 'Verifica tu celular y tu correo para
-          recibir tus tickets.'
+                      : 'Verifica tu celular y tu correo para recibir tus tickets.'
                   }}
                 </p>
                 @if (!legacy) {
@@ -77,6 +96,7 @@
                   name="phone"
                   [attr.name]="legacy && page === 'login' ? 'loginPhone' : 'phone'"
                   type="tel"
+                  inputmode="tel"
                   [attr.autocomplete]="page === 'login' ? 'username' : 'tel'"
                   [(ngModel)]="phone"
                   placeholder="10 dígitos en México"
@@ -110,6 +130,8 @@
                     name="email"
                     type="email"
                     autocomplete="email"
+                    autocapitalize="none"
+                    spellcheck="false"
                     maxlength="254"
                     [(ngModel)]="email"
                     placeholder="nombre@ejemplo.com"
@@ -238,30 +260,19 @@
             <p role="alert">{{ error || message }}</p>
           }
           <button type="submit" class="primary wide">
-            {{ busy || pending ? 'Un momento…' : next }}<wi name="arrow" />
+            {{ (busy || pending) && !usingPasskey ? 'Un momento…' : next }}<wi name="arrow" />
           </button>
-          @if (
-            page === 'login' &&
-            stage === 'details' &&
-            (hasPasskeySupport || options.google || options.apple)
-          ) {
-            <div class="separator">Otras formas de entrar</div>
-            @if (hasPasskeySupport) {
-              <button type="button" class="alternative" (click)="passkey()">
-                <wi name="fingerprint" />Usar llave de acceso
-              </button>
-            }
-            @if (options.google || options.apple) {
-              <small>Escribe tu celular y elige la cuenta de tu correo verificado.</small>
-              <div class="providers">
-                @if (options.google) {
-                  <button type="button" class="alternative" (click)="social('google')">Google</button>
-                }
-                @if (options.apple) {
-                  <button type="button" class="alternative" (click)="social('apple')">Apple</button>
-                }
-              </div>
-            }
+          @if (page === 'login' && stage === 'details' && (options.google || options.apple)) {
+            <div class="separator">O usa tu correo verificado</div>
+            <small>Solo necesitas escribir tu celular.</small>
+            <div class="providers">
+              @if (options.google) {
+                <button type="button" class="alternative" (click)="social('google')">Google</button>
+              }
+              @if (options.apple) {
+                <button type="button" class="alternative" (click)="social('apple')">Apple</button>
+              }
+            </div>
           }
         </fieldset>
       </form>

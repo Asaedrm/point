@@ -292,7 +292,7 @@ class _WarrantyPageState extends State<WarrantyPage> {
       _gap,
       if (covered.isEmpty)
         Text(
-          'Activa una garantía para que su vigencia y condiciones aparezcan en el ticket y en Point Wallet.',
+          'Activa una garantía para que su vigencia y condiciones aparezcan en el ticket y en Cobrario Wallet.',
           style: context.note,
         ),
       for (final p in covered)
