@@ -1,4 +1,5 @@
 mod auth;
+mod business;
 mod catalog;
 mod commerce;
 mod db;
@@ -8,8 +9,12 @@ mod live;
 mod market;
 mod membership;
 mod operations;
+mod push;
 mod sales;
+mod security;
+mod shops;
 mod snapshot;
+mod support;
 mod terminal;
 mod wallet;
 
@@ -91,6 +96,7 @@ impl Metrics {
 struct Guard {
     authorization: Arc<str>,
     capacity: Arc<Semaphore>,
+    storefront: Arc<Semaphore>,
     metrics: Arc<Metrics>,
 }
 
@@ -108,7 +114,15 @@ async fn private_api(
         guard.metrics.record(StatusCode::UNAUTHORIZED, start);
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let Ok(_permit) = guard.capacity.try_acquire() else {
+    // A burst of anonymous shop traffic cannot consume all POS permits.
+    let capacity = if req.uri().path().starts_with("/v1/store")
+        || matches!(req.uri().path(), "/v1/place" | "/v1/track")
+    {
+        &guard.storefront
+    } else {
+        &guard.capacity
+    };
+    let Ok(_permit) = capacity.try_acquire() else {
         guard.metrics.record(StatusCode::SERVICE_UNAVAILABLE, start);
         return market::Error::Busy.into_response();
     };
@@ -128,12 +142,16 @@ fn app(db: Database, token: &str) -> Router {
     let guard = Guard {
         authorization: format!("Bearer {token}").into(),
         capacity: Arc::new(Semaphore::new(32)),
+        storefront: Arc::new(Semaphore::new(16)),
         metrics: metrics.clone(),
     };
     let pos = commerce::routes()
+        .merge(shops::routes())
         .merge(snapshot::routes())
         .merge(inventory::routes())
+        .merge(push::routes())
         .merge(membership::routes())
+        .merge(support::routes())
         .merge(sales::routes())
         .merge(operations::routes());
     let mut api = Router::new()
@@ -141,10 +159,15 @@ fn app(db: Database, token: &str) -> Router {
         .merge(identity::routes())
         .nest("/v1/pos", auth::routes(db.clone(), pos))
         .route("/v1/live/wait", post(live::wait))
+        .route("/v1/push/claim", post(push::claim))
+        .route("/v1/push/finish", post(push::finish))
         .route("/v1/live/versions", post(live::versions))
+        .route("/v1/point/event", terminal::events())
         .route("/health", get(ready))
         .route("/metrics", get(move || async move { metrics.render() }))
         .route("/v1/store", post(market::store))
+        .route("/v1/store-domain", post(shops::resolve))
+        .route("/v1/store-event", post(shops::event))
         .route("/v1/place", post(market::place))
         .route("/v1/track", post(market::track));
     if cfg!(test) || env::var("POINT_WALLET_DEMO").as_deref() == Ok("1") {

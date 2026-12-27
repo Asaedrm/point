@@ -16,6 +16,8 @@ subtle = "2.6"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+ring = "0.17.14"
+data-encoding = "2.11.0"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
@@ -24,3 +26,11 @@ tower = { version = "0.5", features = ["util"] }
 lto = "thin"
 strip = "symbols"
 codegen-units = 1
+
+# Exercise the release password cost within the same HTTP timeout. Unoptimized
+# hashing can exhaust the two shared hash slots during parallel integration tests.
+[profile.test.package.argon2]
+opt-level = 3
+
+[profile.test.package.blake2]
+opt-level = 3

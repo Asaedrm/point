@@ -56,9 +56,11 @@ type ReaderEvent =
           {{
             edit
               ? 'Los códigos que leas con el celular se agregarán al ticket de esta caja.'
-              : checkout.startsWith('Inventario · Conteo · ')
-                ? 'Cada lectura suma una unidad al conteo de esta sucursal.'
-                : 'El lector rellenará el código del producto.'
+              : checkout.startsWith('Pedido · ')
+                ? 'Cada lectura verifica una unidad del pedido.'
+                : checkout.startsWith('Inventario · Conteo · ')
+                  ? 'Cada lectura suma una unidad al conteo de esta sucursal.'
+                  : 'El lector rellenará el código del producto.'
           }}
         </p>
         <button type="button" class="btn danger" (click)="stop(); dismiss()">Desconectar celular</button>

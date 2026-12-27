@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>FirebaseMessagingInstallationIdEnabled</key>
+    <true/>
+    <key>FirebaseMessagingAutoInitEnabled</key>
+    <false/>
+    <key>UIBackgroundModes</key>
+    <array><string>remote-notification</string><string>fetch</string></array>
     <key>FlutterDeepLinkingEnabled</key>
     <false/>
     <key>CFBundleURLTypes</key>
@@ -17,6 +23,10 @@
     <string>Usa Face ID para desbloquear tu sesión de Cobrario en este dispositivo.</string>
     <key>NSCameraUsageDescription</key>
     <string>Cobrario usa la cámara para leer códigos de productos y el QR de tu caja.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Usa tu ubicación una vez para ubicar la sucursal. Revisa las coordenadas antes de guardarlas o escribe la dirección sin dar permiso.</string>
+    <key>NSLocationDefaultAccuracyReduced</key>
+    <true/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Envía los códigos de barras a la caja de Cobrario que vinculaste en tu red local.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

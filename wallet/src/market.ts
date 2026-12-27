@@ -8,7 +8,60 @@ export type Listing = {
   image?: string;
   offers?: { min: number; percent: number }[];
 };
-export type Storefront = { name: string; open: boolean; pickup: string; products: Listing[] };
+export type ShopProfile = Partial<
+  Record<'color' | 'logo' | 'cover' | 'description' | 'hours' | 'location' | 'contact', string>
+>;
+export type Storefront = {
+  name: string;
+  open: boolean;
+  pickup: string;
+  products: Listing[];
+  status?: string;
+  profile?: ShopProfile;
+  profileVersion?: number;
+};
+
+/** Only the public allowlist, with JPEG data inlined by the gateway. */
+export function publicStore(data: Storefront): Storefront {
+  const { name, pickup, status } = data;
+  // Local mock catalogues predate the subscription status field.
+  if (!data.open || (status && status !== 'active')) {
+    return {
+      name,
+      pickup: status && status !== 'active' ? '' : pickup,
+      status,
+      open: false,
+      products: [],
+    };
+  }
+  const p = data.profile;
+  if (!p) return data;
+  const jpeg = (src: unknown, maxKiB: number) =>
+    typeof src === 'string' &&
+    src.length <= 23 + Math.ceil((maxKiB * 1024) / 3) * 4 &&
+    /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(src)
+      ? src
+      : '';
+  const profile: ShopProfile = {
+    logo: jpeg(p.logo, 24),
+    cover: jpeg(p.cover, 90),
+    color: /^#[\da-f]{6}$/i.test(p.color ?? '') ? p.color : undefined,
+  };
+  for (const key of ['description', 'hours', 'location', 'contact'] as const) {
+    if (typeof p[key] === 'string') profile[key] = p[key].trim().slice(0, 300);
+  }
+  return { ...data, profile };
+}
+
+/** Choose the higher WCAG contrast ratio for a merchant's custom button. */
+export function brandText(hex?: string) {
+  if (!hex) return undefined;
+  const [r, g, b] = [1, 3, 5].map((index) => {
+    const c = parseInt(hex.slice(index, index + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000' : '#fff';
+}
 export type RemoteOrder = {
   id: string;
   at: number;

@@ -302,36 +302,103 @@ class _PaymentState extends State<Payment> {
   String? failure;
   String method = methods.first;
   bool confirmed = false;
-  String? terminalAttempt, order;
+  static const terminalPolls = 50;
+  static const terminalInterval = Duration(milliseconds: 1600);
+  String? terminalAttempt, order, terminalBasket;
+  bool checkingTerminal = false, unavailable = false;
+  RecordMap? recovery;
   String get card => widget.till.local
       ? 'disabled'
       : widget.db.pos == null
       ? 'demo'
       : widget.db.pos!.profile['card'] ?? 'disabled';
 
+  @override
+  void initState() {
+    super.initState();
+    if (card == 'sandbox') restoreTerminal();
+  }
+
+  Future<void> restoreTerminal() async {
+    final db = widget.db;
+    checkingTerminal = true;
+    try {
+      final pending = await db.pos!.api.request('terminal/pending');
+      if (!mounted || pending.isEmpty) return;
+      if (pending['amount'] is! int ||
+          pending['lines'] is! List ||
+          pending['attempt'] is! String ||
+          pending['created'] is! int) {
+        throw const PosFailure(502);
+      }
+      final lines = posLines(rows(pending['lines']));
+      final basket = jsonEncode([pending['amount'], lines]);
+      final alreadySold =
+          pending['order'] != null &&
+          db.history.any(
+            (sale) => sale['paymentRef'] == "MP-${pending['order']}",
+          );
+      final matches =
+          basket == jsonEncode([total(db.lines), posLines(db.lines)]);
+      recovery = {...pending, 'lines': lines, 'sold': alreadySold};
+      if (matches && !alreadySold) {
+        method = 'Tarjeta';
+        order = pending['order'];
+        terminalAttempt = pending['attempt'];
+        terminalBasket = basket;
+      }
+    } catch (_) {
+      unavailable = true;
+    } finally {
+      if (mounted) setState(() => checkingTerminal = false);
+    }
+  }
+
   Future<String> terminal(PaymentDraft draft) async {
     final db = widget.db;
     final items = posLines(db.lines);
+    // Mercado Pago uses the attempt, amount and basket for idempotency.
+    // Reuse all three even if the first response was lost.
+    final basket = jsonEncode([draft.total, items]);
+    terminalBasket ??= basket;
+    if (terminalBasket != basket) {
+      throw StateError('El ticket cambió. Revisa la orden antes de cobrar.');
+    }
     terminalAttempt ??= newOrderId();
-    for (var i = 0; i < 15 && mounted; i++) {
+    for (var i = 0; i < terminalPolls && mounted; i++) {
       final status = await db.pos!.api.request('terminal', {
         'attempt': terminalAttempt,
         'lines': items,
         'amount': draft.total,
         'order': ?order,
       });
-      order = status['order'];
-      if (status['state'] == 'approved' &&
-          jsonEncode(posLines(db.lines)) == jsonEncode(items)) {
+      if (!mounted) break;
+      final id = status['order'];
+      if (id is! String || id.isEmpty || (order != null && id != order)) {
+        throw StateError('La referencia no coincide. Consulta la misma orden.');
+      }
+      if (order == null) setState(() => order = id);
+      if (status['state'] == 'approved') {
+        if (jsonEncode(posLines(db.lines)) != jsonEncode(items)) {
+          throw StateError(
+            'El ticket cambió. Revisa la orden antes de cobrar.',
+          );
+        }
         return 'MP-$order';
       }
-      if (status['state'] != 'pending') {
-        terminalAttempt = order = null;
+      if (status['state'] == 'rejected') {
+        recovery = null;
+        terminalAttempt = order = terminalBasket = null;
         throw StateError('La terminal no aprobó la orden de prueba.');
       }
-      await Future<void>.delayed(const Duration(seconds: 1));
+      if (status['state'] != 'pending') break;
+      if (i + 1 < terminalPolls && mounted) {
+        await Future<void>.delayed(terminalInterval);
+      }
     }
-    throw StateError('Orden pendiente. Reintenta para verificarla.');
+    throw StateError(
+      'Orden pendiente. Consulta su estado sin repetir el cobro.',
+    );
   }
 
   final phone = TextEditingController();
@@ -514,7 +581,9 @@ class _PaymentState extends State<Payment> {
         if (mounted) {
           setState(() {
             confirmed = false;
-            failure = e is StateError ? e.message : 'No se confirmó la orden de prueba. Revisa la conexión y reintenta.';
+            failure = e is StateError
+                ? e.message
+                : 'Revisa la conexión y consulta el estado de la misma orden.';
           });
         }
         return;
@@ -709,11 +778,96 @@ class _PaymentState extends State<Payment> {
     };
     final disabled =
         confirmed ||
+        checkingTerminal ||
+        (method == 'Tarjeta' && unavailable) ||
         invalidPhone ||
         looking ||
         offline ||
         (warning != null && (warning != failure || card != 'sandbox')) ||
         till.cart.isEmpty;
+    final pending = recovery;
+    if (checkingTerminal) {
+      return const PointSheet(
+        title: 'Revisando cobros',
+        children: [
+          LinearProgressIndicator(),
+          Text('Consultando si tienes un cobro de prueba pendiente…'),
+        ],
+      );
+    }
+    if (pending != null && terminalAttempt == null) {
+      final names = {for (final p in db.products) p['id']: p['name']};
+      return PointSheet(
+        title: 'Cobro pendiente',
+        children: [
+          Text(money(pending['amount']), style: bold(30, context.accent)),
+          Text("Terminal de prueba · ${date(pending['created'])}"),
+          const SizedBox(height: 12),
+          if (pending['sold'] == true)
+            const Text(
+              'La venta ya está en este dispositivo. Sincroniza la caja antes de volver a cobrar.',
+            )
+          else ...[
+            const Text(
+              'Vuelve a armar el ticket anterior en este orden y con los mismos precios. Revisa la orden antes de cobrar otra vez.',
+            ),
+            for (final line in rows(pending['lines']))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  "${line['qty']} × ${names[line['id']] ?? 'Producto #${line['id']}'} · ${money(line['price'])} c/u",
+                ),
+              ),
+          ],
+          OutlinedButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Volver al ticket'),
+          ),
+        ],
+      );
+    }
+    if (terminalAttempt != null) {
+      return PopScope(
+        canPop: !confirmed,
+        child: PointSheet(
+          title: 'Terminal virtual de Mercado Pago',
+          canClose: !confirmed,
+          footer: FilledButton(
+            onPressed: disabled ? null : () => submit(draft),
+            child: Text(confirmed ? 'Consultando estado…' : 'Consultar estado'),
+          ),
+          children: [
+            Text(money(amount), style: bold(32, context.accent)),
+            const Text('Pago de prueba · Sin cargos reales'),
+            if (order != null) Text('Orden $order'),
+            if (pending != null) ...[
+              Text(date(pending['created'])),
+              Text(
+                pending['state'] == 'approved'
+                    ? 'El cobro fue aprobado. Consulta la misma orden para terminar el ticket sin repetir el cobro.'
+                    : 'Recuperamos un cobro pendiente para este ticket. Consulta la misma orden antes de continuar.',
+              ),
+            ],
+            const SizedBox(height: 14),
+            if (confirmed) ...[
+              const LinearProgressIndicator(),
+              const SizedBox(height: 12),
+              Semantics(
+                liveRegion: true,
+                child: const Text(
+                  'Esperando a Mercado Pago. Puede tardar más de un minuto. '
+                  'Mantén esta ventana abierta y evita repetir el cobro.',
+                ),
+              ),
+            ] else if (warning != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(warning, style: bold(14, context.warning)),
+              ),
+          ],
+        ),
+      );
+    }
     // Keep the change beside confirmation unless it would crowd out the
     // amount field. Validation messages can include long product names.
     final pinSummary =
@@ -844,12 +998,17 @@ class _PaymentState extends State<Payment> {
               },
             ),
           const SizedBox(height: 6),
+          if (unavailable)
+            Text(
+              'No pudimos verificar la terminal. Revisa tu conexión y vuelve a abrir el cobro antes de repetir un pago con tarjeta.',
+              style: bold(14, context.warning),
+            ),
           TenderPicker(
             method,
             (next) => selectTender(draft, next),
             options: card == 'demo'
                 ? null
-                : card == 'sandbox'
+                : card == 'sandbox' && !unavailable
                 ? const ['Efectivo', 'Tarjeta']
                 : const ['Efectivo'],
           ),

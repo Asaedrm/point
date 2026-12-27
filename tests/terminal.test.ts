@@ -37,8 +37,8 @@ test('Solo un pago acreditado por el importe y referencia correctos puede cerrar
   expect((await check({})).state).toBe('approved');
   expect((await check({ status: 'at_terminal' })).state).toBe('pending');
   expect((await check({ status: 'failed' })).state).toBe('rejected');
-  expect((await check({ total_paid_amount: '24.10' })).state).toBe('rejected');
-  expect((await check({ currency: 'USD' })).state).toBe('rejected');
+  expect((await check({ total_paid_amount: '24.10' })).state).toBe('pending');
+  expect((await check({ currency: 'USD' })).state).toBe('pending');
   await expect(check({ external_reference: 'otra' })).rejects.toThrow();
   await expect(check({ live_mode: true })).rejects.toThrow();
 });
@@ -49,6 +49,8 @@ test('El puente cerrado no expone aprobaciones, demo, registro público ni sandb
     '/mock/deliver',
     '/api/pos/register',
     '/api/pos/internal-approval',
+    '/api/pos/internal-terminal',
+    '/api/pos/terminal/pending',
     '/api/pos/terminal',
   ]) {
     const response = await bridge(

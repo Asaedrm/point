@@ -1,7 +1,13 @@
 import { posApi, buyerApi, release, connectedWallet } from './connection';
 
 type Product = 'wallet' | 'pos';
-export type AuthConfig = { verification: boolean; legacy: boolean; google: boolean; apple: boolean };
+export type AuthConfig = {
+  emailOnly?: boolean;
+  verification: boolean;
+  legacy: boolean;
+  google: boolean;
+  apple: boolean;
+};
 const inactive: AuthConfig = { verification: false, legacy: false, google: false, apple: false };
 
 export async function identity(app: Product, data: Record<string, unknown>): Promise<any> {
@@ -39,6 +45,7 @@ export async function authConfig(app: Product): Promise<AuthConfig> {
   try {
     const result = await identity(app, { action: 'config' });
     return {
+      emailOnly: result.emailOnly === true,
       verification: result.verification === true,
       legacy: !release && result.legacy === true,
       google: result.google === true,

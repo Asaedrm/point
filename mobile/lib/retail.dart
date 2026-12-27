@@ -133,12 +133,13 @@ extension Retail on Store {
       .fold<int>(0, (n, l) => n + (l['qty'] as int));
 
   int available(RecordMap p, {DateTime? through}) {
-    if (lots.isEmpty) return p['stock'];
+    final int free = p['stock'] - (p['pickupHeld'] ?? 0);
+    if (lots.isEmpty) return free;
     final day = today(through).millisecondsSinceEpoch;
     final held = lots
         .where((l) => l['product'] == p['id'] && l['expires'] < day)
         .fold<int>(0, (n, l) => n + (l['qty'] as int));
-    return p['stock'] - held;
+    return free - held;
   }
 
   void assignLot(RecordMap p, String code, int qty, DateTime expires) {

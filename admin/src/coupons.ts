@@ -27,6 +27,15 @@ function local(ms: number) {
   styleUrl: './coupons.css',
 })
 export class Coupons {
+  global = input(false);
+  query = '';
+  condition = '';
+  offset = 0;
+  history = signal<{
+    code: string;
+    more: boolean;
+    rows: { tenant: string; plan: string; at: number; due: number; months: number; until: number }[];
+  } | null>(null);
   request = input.required<(path: string, body?: object) => Promise<any>>();
   rows = signal<Coupon[]>([]);
   busy = signal(false);
@@ -49,7 +58,51 @@ export class Coupons {
     if (c.used >= c.maxUses) return 'Agotado';
     return c.starts > Date.now() ? 'Programado' : 'Disponible';
   }
+  filtered() {
+    return this.rows().filter(
+      (c) =>
+        c.code.includes(this.query.trim().toUpperCase()) &&
+        (!this.condition || this.status(c) === this.condition),
+    );
+  }
+  preview(price: number) {
+    const d = this.draft;
+    if (!d || d.kind === 'months') return money(0);
+    const cents =
+      d.kind === 'percent'
+        ? Math.round((price * (100 - d.benefit)) / 100)
+        : price - Math.round(d.benefit * 100);
+    return money(Math.max(0, cents));
+  }
+  duplicate(row: Coupon) {
+    this.edit({
+      ...row,
+      code: '',
+      starts: Date.now(),
+      ends: Date.now() + 30 * 86400000,
+      version: 0,
+      used: 0,
+      total: 0,
+      active: false,
+    });
+  }
+  async show(code: string, offset = 0) {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.alert.set('');
+    this.message.set('');
+    try {
+      const data = await this.request()('coupons/history', { code, offset });
+      this.history.set({ code, ...data });
+      this.offset = offset;
+    } catch {
+      this.alert.set('No se pudo consultar el historial de canjes.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
   edit(row?: Coupon) {
+    this.history.set(null);
     const now = Date.now();
     this.message.set('');
     this.alert.set('');
@@ -107,6 +160,7 @@ export class Coupons {
         ends: end,
       });
       this.draft = undefined;
+      this.query = this.condition = '';
       this.message.set('Cupón ' + code.trim().toUpperCase() + ' guardado.');
       await this.load();
     } catch (e) {

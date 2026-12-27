@@ -1,111 +1,206 @@
 <div class="between">
   <h2>Cupones de suscripción</h2>
-  @if(!draft){
-  <button class="solid" [disabled]="busy()" (click)="edit()">Crear cupón</button>
+  @if (!draft && !history()) {
+    <button class="solid" [disabled]="busy()" (click)="edit()">Crear cupón</button>
   }
 </div>
 <p>Cada negocio puede canjear un código una sola vez. Las cotizaciones no reservan lugares.</p>
-@if(draft; as d){
-<form (ngSubmit)="save()" ngNativeValidate>
-  <h3>{{d.version ? 'Editar ' + d.code : 'Nuevo cupón'}}</h3>
-  <fieldset [disabled]="busy()">
+<p>Las activaciones y los importes son simulados. No se realizan cargos.</p>
+@if (draft; as d) {
+  <form (ngSubmit)="save()" ngNativeValidate>
+    <h3>{{ d.version ? 'Editar ' + d.code : 'Nuevo cupón' }}</h3>
+    <fieldset [disabled]="busy()">
+      <label
+        >Código
+        <input
+          required
+          name="code"
+          autocomplete="off"
+          [(ngModel)]="d.code"
+          [disabled]="!!d.version"
+          maxlength="32"
+          pattern="[A-Za-z0-9\-]{3,32}"
+          title="De 3 a 32 letras, números o guiones"
+          placeholder="BIENVENIDA"
+        />
+      </label>
+      <label
+        >Plan
+        <select name="plan" [(ngModel)]="d.plan" [disabled]="!!d.version">
+          <option value="*">Pro y Plus</option>
+          <option>Pro</option>
+          <option>Plus</option>
+        </select>
+      </label>
+      <label
+        >Beneficio
+        <select
+          name="kind"
+          [disabled]="!!d.version"
+          [(ngModel)]="d.kind"
+          (ngModelChange)="d.benefit = 1"
+        >
+          <option value="months">Meses gratis</option>
+          <option value="percent">Porcentaje de descuento</option>
+          <option value="amount">Descuento en pesos</option>
+        </select>
+      </label>
+      <label
+        >{{
+          d.kind === 'months'
+            ? 'Meses (1 a 12)'
+            : d.kind === 'percent'
+              ? 'Descuento (%)'
+              : 'Descuento (MXN)'
+        }}
+        <input
+          required
+          name="benefit"
+          [(ngModel)]="d.benefit"
+          [disabled]="!!d.version"
+          type="number"
+          [min]="d.kind === 'amount' ? 0.01 : 1"
+          [max]="d.kind === 'months' ? 12 : d.kind === 'percent' ? 100 : d.plan === 'Plus' ? 149 : 79"
+          [step]="d.kind === 'amount' ? 0.01 : 1"
+        />
+      </label>
+      <label
+        >Inicio local<input required name="starts" type="datetime-local" [(ngModel)]="d.starts"
+      /></label>
+      <label
+        >Fin local (exclusivo)<input required name="ends" type="datetime-local" [(ngModel)]="d.ends"
+      /></label>
+      <label
+        >Usos totales permitidos<input
+          required
+          name="maxUses"
+          type="number"
+          [min]="d.used || 1"
+          max="1000000"
+          step="1"
+          [(ngModel)]="d.maxUses"
+      /></label>
+      <label class="check"
+        ><input type="checkbox" name="active" [(ngModel)]="d.active" /> Habilitar canjes</label
+      >
+    </fieldset>
+    <div class="price">
+      <b>{{ d.kind === 'months' ? 'Periodo gratuito' : 'Primer mes con descuento' }}</b>
+      @if (d.kind === 'months') {
+        <span>{{ d.benefit }} {{ d.benefit === 1 ? 'mes' : 'meses' }}</span>
+      }
+      @if (d.plan !== 'Plus') {
+        <span>Pro {{ preview(7900) }}</span>
+      }
+      @if (d.plan !== 'Pro') {
+        <span>Plus {{ preview(14900) }}</span>
+      }
+    </div>
+    <p>
+      La vigencia define cuándo se puede canjear. El beneficio empieza al activar el plan. Los descuentos
+      se aplican al primer mes.
+    </p>
+    <div class="row">
+      <button class="solid" [disabled]="busy()">Guardar cupón</button>
+      <button type="button" [disabled]="busy()" (click)="draft = undefined; alert.set('')">
+        Cancelar
+      </button>
+    </div>
+  </form>
+}
+@if (alert()) {
+  <p role="alert">{{ alert() }}</p>
+}
+@if (message()) {
+  <p role="status">{{ message() }}</p>
+}
+@if (history(); as h) {
+  <div class="between tools">
+    <h3>Canjes de {{ h.code }}</h3>
+    <button (click)="history.set(null)" [disabled]="busy()">Volver a cupones</button>
+  </div>
+  <div class="ledger">
+    @for (row of h.rows; track row.tenant) {
+      <div class="coupon">
+        <strong>{{ row.tenant }}</strong>
+        <div>
+          <b>{{ row.plan }} · {{ row.months }} {{ row.months === 1 ? 'mes' : 'meses' }}</b>
+          <p>{{ when(row.at) }}</p>
+        </div>
+        <div>
+          {{ money(row.due) }}
+          <p>Vigencia inicial hasta {{ when(row.until) }}</p>
+        </div>
+      </div>
+    } @empty {
+      <p>No hay canjes registrados.</p>
+    }
+  </div>
+  @if (offset || h.more) {
+    <div class="row">
+      <button [disabled]="!offset || busy()" (click)="show(h.code, offset - 20)">Anteriores</button>
+      <button [disabled]="!h.more || busy()" (click)="show(h.code, offset + 20)">Siguientes</button>
+    </div>
+  }
+} @else if (!draft) {
+  <div class="tools">
     <label
-      >Código
-      <input
-        required
-        name="code"
-        autocomplete="off"
-        [(ngModel)]="d.code"
-        [disabled]="!!d.version"
-        maxlength="32"
-        pattern="[A-Za-z0-9\-]{3,32}"
-        title="De 3 a 32 letras, números o guiones"
-        placeholder="BIENVENIDA"
-      />
-    </label>
-    <label
-      >Plan
-      <select name="plan" [(ngModel)]="d.plan" [disabled]="!!d.version">
-        <option value="*">Pro y Plus</option>
-        <option>Pro</option>
-        <option>Plus</option>
-      </select>
-    </label>
-    <label
-      >Beneficio
-      <select name="kind" [disabled]="!!d.version" [(ngModel)]="d.kind" (ngModelChange)="d.benefit=1">
-        <option value="months">Meses gratis</option>
-        <option value="percent">Porcentaje de descuento</option>
-        <option value="amount">Descuento en pesos</option>
-      </select>
-    </label>
-    <label
-      >{{d.kind==='months'?'Meses (1 a 12)':d.kind==='percent'?'Descuento (%)':'Descuento (MXN)'}}
-      <input
-        required
-        name="benefit"
-        [(ngModel)]="d.benefit"
-        [disabled]="!!d.version"
-        type="number"
-        [min]="d.kind==='amount'?0.01:1"
-        [max]="d.kind==='months'?12:d.kind==='percent'?100:d.plan==='Plus'?149:79"
-        [step]="d.kind==='amount'?0.01:1"
-      />
-    </label>
-    <label
-      >Inicio local<input required name="starts" type="datetime-local" [(ngModel)]="d.starts"
+      >Buscar por código<input type="search" [(ngModel)]="query" maxlength="32" placeholder="Ej. VERANO"
     /></label>
     <label
-      >Fin local (exclusivo)<input required name="ends" type="datetime-local" [(ngModel)]="d.ends"
-    /></label>
-    <label
-      >Usos totales permitidos<input
-        required
-        name="maxUses"
-        type="number"
-        [min]="d.used || 1"
-        max="1000000"
-        step="1"
-        [(ngModel)]="d.maxUses"
-    /></label>
-    <label class="check"
-      ><input type="checkbox" name="active" [(ngModel)]="d.active" /> Habilitar canjes</label
+      >Estado<select [(ngModel)]="condition">
+        <option value="">Todos</option>
+        @for (state of ['Disponible', 'Programado', 'Agotado', 'En pausa', 'Vencido']; track state) {
+          <option>{{ state }}</option>
+        }
+      </select></label
     >
-  </fieldset>
-  <p>
-    La vigencia define cuándo se puede canjear. El beneficio empieza al activar el plan. Los descuentos
-    se aplican al primer mes.
-  </p>
-  <div class="row">
-    <button class="solid" [disabled]="busy()">Guardar cupón</button>
-    <button type="button" [disabled]="busy()" (click)="draft=undefined; alert.set('')">Cancelar</button>
   </div>
-</form>
-} @if(alert()){
-<p role="alert">{{alert()}}</p>
-} @if(message()){
-<p role="status">{{message()}}</p>
-} @if(!draft){
-<div class="ledger">
-  @for(c of rows();track c.code){
-  <div class="coupon">
-    <div>
-      <strong>{{c.code}}</strong>
-      <p>{{describe(c)}} · {{c.plan==='*'?'Pro y Plus':c.plan}}</p>
-    </div>
-    <div>
-      <b>{{status(c)}}</b>
-      <p>{{when(c.starts)}} a {{when(c.ends)}}</p>
-    </div>
-    <div>
-      <b>{{c.used}} / {{c.maxUses}} usos</b>
-      <p>{{money(c.total)}} simulados</p>
-    </div>
-    <button [disabled]="busy()" (click)="edit(c)" [attr.aria-label]="'Editar '+c.code">Editar</button>
+  <div class="ledger">
+    @for (c of filtered(); track c.code) {
+      <div class="coupon">
+        <div>
+          <strong>{{ c.code }}</strong>
+          <p>{{ describe(c) }} · {{ c.plan === '*' ? 'Pro y Plus' : c.plan }}</p>
+        </div>
+        <div>
+          <b>{{ status(c) }}</b>
+          <p>{{ when(c.starts) }} a {{ when(c.ends) }}</p>
+        </div>
+        <div>
+          <b>{{ c.used }} / {{ c.maxUses }} usos</b>
+          <progress
+            [value]="c.used"
+            [max]="c.maxUses"
+            [attr.aria-label]="'Canjes de ' + c.code"
+          ></progress>
+          <p>{{ money(c.total) }} simulados</p>
+        </div>
+        <div class="actions">
+          @if (global()) {
+            <button [disabled]="busy()" (click)="show(c.code)" [attr.aria-label]="'Canjes de ' + c.code">
+              Canjes
+            </button>
+          }
+          <button [disabled]="busy()" (click)="duplicate(c)" [attr.aria-label]="'Duplicar ' + c.code">
+            Duplicar
+          </button>
+          <button [disabled]="busy()" (click)="edit(c)" [attr.aria-label]="'Editar ' + c.code">
+            Editar
+          </button>
+        </div>
+      </div>
+    } @empty {
+      @if (!busy()) {
+        <p>
+          {{
+            rows().length
+              ? 'Ningún cupón coincide con los filtros.'
+              : 'Crea un código para ofrecer una prueba o un descuento en la caja.'
+          }}
+        </p>
+      }
+    }
   </div>
-  } @empty { @if(!busy()){
-  <p>Crea un código para ofrecer una prueba o un descuento en la caja.</p>
-  } }
-</div>
-<button [disabled]="busy()" (click)="load()">Actualizar cupones</button>
+  <button [disabled]="busy()" (click)="load()">Actualizar cupones</button>
 }

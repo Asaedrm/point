@@ -7,6 +7,15 @@
 .methods {
   grid-template-columns: 1fr 1fr 1.45fr 0.82fr;
 }
+.recover {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  overflow-wrap: anywhere;
+}
+.recover p { margin-top: 4px; }
+.recover ol { margin: 8px 0 0; padding-left: 22px; }
 .methods button {
   height: 62px;
   min-width: 0;

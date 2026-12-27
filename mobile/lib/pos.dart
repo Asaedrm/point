@@ -65,6 +65,7 @@ class PosApi extends WalletApi {
     final reply = enroll
         ? await _send('login', data, remember: true)
         : await request(register ? 'register' : 'login', data);
+    if (reply['twoFactorRequired'] == true) throw const PosFailure(428);
     final session = reply['session'];
     if (session is! String || session.isEmpty) throw const PosFailure(401);
     final api = withSession(session, reply['expires']);
@@ -82,7 +83,8 @@ class PosApi extends WalletApi {
       _deviceExpires != null &&
       DateTime.now().millisecondsSinceEpoch < _deviceExpires!;
 
-  Future<RecordMap> request(String path, [RecordMap? data]) => _send(path, data);
+  Future<RecordMap> request(String path, [RecordMap? data]) =>
+      _send(path, data);
 
   Future<RecordMap> _send(
     String path,
@@ -111,7 +113,9 @@ class PosApi extends WalletApi {
         throw PosFailure(res.statusCode);
       }
       final result = jsonDecode(await res.transform(utf8.decoder).join());
-      if (result == null && path == 'resolve') return {};
+      if (result == null && (path == 'resolve' || path == 'terminal/pending')) {
+        return {};
+      }
       if (result is! RecordMap) throw const PosFailure(502);
       return result;
     }
@@ -316,7 +320,7 @@ class PosSync extends ChangeNotifier {
           'walletToken'
               when e.value is String && e.value.startsWith('paused:') =>
             _state['resumed'][e.value],
-          'hidden' => [for (final id in e.value) translated(id)],
+          'hidden' || 'visible' => [for (final id in e.value) translated(id)],
           'id' when e.value is String => e.value,
           'id' ||
           'productId' ||

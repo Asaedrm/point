@@ -1,54 +1,256 @@
 part of 'business_views.dart';
 
-Future<void> _shareStore(BuildContext context, String link) =>
-    showSheetForm<void>(
-      context,
-      title: 'Enlace de compra',
-      builder: (ctx, _) => [
-        Text(
-          'Escanea para elegir productos y pedir en esta sucursal. El pago se hace al recoger.',
-          style: context.note,
-        ),
-        _gap,
-        Center(
-          child: QrImageView(
-            data: link,
-            size: 218,
-            backgroundColor: Colors.white,
-            semanticsLabel: 'QR de tienda en línea',
-          ),
-        ),
-        _gap,
-        SelectableText(link, style: context.note),
-        _gap,
-        FilledButton.icon(
-          icon: const Icon(Icons.copy),
-          label: const Text('Copiar enlace'),
-          onPressed: () async {
-            await Clipboard.setData(ClipboardData(text: link));
-            if (ctx.mounted) Navigator.pop(ctx);
-            if (context.mounted) _notify(context, 'Enlace copiado');
-          },
-        ),
-      ],
-    );
-
-class _StoreSettings extends StatefulWidget {
+class _PickupVerifier extends StatefulWidget {
   final Store db;
-  final VoidCallback save;
-  const _StoreSettings(this.db, this.save);
+  final PickupCounter counter;
+  final VoidCallback onChanged;
+  const _PickupVerifier(this.db, this.counter, this.onChanged);
+
   @override
-  State<_StoreSettings> createState() => _StoreSettingsState();
+  State<_PickupVerifier> createState() => _PickupVerifierState();
 }
 
-class _StoreSettingsState extends State<_StoreSettings> {
+class _PickupVerifierState extends State<_PickupVerifier> {
+  final code = TextEditingController();
+  final focus = FocusNode();
+  bool camera = false;
+  String feedback = '', error = '';
+
+  @override
+  void dispose() {
+    code.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+
+  void read(String raw) {
+    if (widget.counter.complete) return;
+    feedback = error = '';
+    try {
+      feedback = widget.counter.scan(widget.db, raw);
+    } on StateError catch (e) {
+      error = e.message;
+    }
+    code.clear();
+    if (widget.counter.complete) {
+      focus.unfocus();
+      camera = false;
+    } else if (!camera) {
+      focus.requestFocus();
+    }
+    widget.onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (!widget.counter.complete) ...[
+        Text('Escanea cada unidad del pedido', style: bold(16)),
+        _gap,
+        if (camera) SizedBox(height: 180, child: ScanView(onRead: read)),
+        OutlinedButton.icon(
+          onPressed: () {
+            focus.unfocus();
+            setState(() => camera = !camera);
+          },
+          icon: const Icon(Icons.qr_code_scanner),
+          label: Text(camera ? 'Cerrar cámara' : 'Usar cámara'),
+        ),
+        _gap,
+        TextField(
+          key: const ValueKey('pickup-code'),
+          controller: code,
+          focusNode: focus,
+          onSubmitted: read,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: 'Código de barras',
+            suffixIcon: IconButton(
+              onPressed: () => read(code.text),
+              tooltip: 'Validar código',
+              icon: const Icon(Icons.check),
+            ),
+          ),
+        ),
+      ],
+      if (feedback.isNotEmpty || error.isNotEmpty)
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            error.isNotEmpty ? error : feedback,
+            style: bold(
+              15,
+              error.isNotEmpty ? context.warning : context.accent,
+            ),
+          ),
+        ),
+      TextButton(
+        onPressed: () {
+          widget.counter.clear();
+          feedback = error = '';
+          code.clear();
+          widget.onChanged();
+        },
+        child: const Text('Reiniciar conteo'),
+      ),
+    ],
+  );
+}
+
+Future<void> _shareStore(
+  BuildContext context,
+  String link,
+  String? reserved,
+) => showSheetForm<void>(
+  context,
+  title: 'Enlace de compra',
+  builder: (ctx, _) => [
+    Text(
+      'Escanea para elegir productos y pedir en esta sucursal. El pago se hace al recoger.',
+      style: context.note,
+    ),
+    _gap,
+    Center(
+      child: QrImageView(
+        data: link,
+        size: 218,
+        backgroundColor: Colors.white,
+        semanticsLabel: 'QR de tienda en línea',
+      ),
+    ),
+    _gap,
+    SelectableText(link, style: context.note),
+    if (reserved != null)
+      Text(
+        'Reservamos $reserved. Mientras se activa, comparte el enlace de arriba.',
+        style: context.note,
+      ),
+    _gap,
+    FilledButton.icon(
+      icon: const Icon(Icons.copy),
+      label: const Text('Copiar enlace'),
+      onPressed: () async {
+        await Clipboard.setData(ClipboardData(text: link));
+        if (ctx.mounted) Navigator.pop(ctx);
+        if (context.mounted) _notify(context, 'Enlace copiado');
+      },
+    ),
+    OutlinedButton.icon(
+      icon: const Icon(Icons.share_outlined),
+      label: const Text('Compartir enlace y guardar QR en PDF'),
+      onPressed: () async {
+        try {
+          final pdf = await shopQrPdf(link);
+          if (!ctx.mounted) return;
+          final box = ctx.findRenderObject() as RenderBox?;
+          await Printing.sharePdf(
+            bytes: pdf,
+            filename: 'tienda-cobrario.pdf',
+            subject: 'Haz tu pedido',
+            body: 'Elige tus productos y recoge en tienda. $link',
+            bounds: box == null
+                ? null
+                : box.localToGlobal(Offset.zero) & box.size,
+          );
+        } catch (_) {
+          if (ctx.mounted) {
+            _notify(ctx, 'No se pudo compartir el QR. Inténtalo de nuevo.');
+          }
+        }
+      },
+    ),
+  ],
+);
+
+class StoreSettings extends StatefulWidget {
+  final Store db;
+  final VoidCallback save;
+  const StoreSettings(this.db, this.save, {super.key});
+  @override
+  State<StoreSettings> createState() => _StoreSettingsState();
+}
+
+class _StoreSettingsState extends State<StoreSettings> {
   Store get db => widget.db;
   late bool open = db.storefront['open'];
-  late final hidden = Set<int>.from(db.storefront['hidden']);
+  late final hidden = db.excludedProducts;
   late final name = TextEditingController(text: db.storefront['name']);
   late final pickup = TextEditingController(text: db.storefront['pickup']);
   String query = '';
   bool dirty = false, busy = false;
+  RecordMap? access;
+  String? problem;
+  int _generation = 0;
+  @override
+  void initState() {
+    super.initState();
+    if (db.pos != null) reload();
+  }
+
+  Future<void> reload() async {
+    final step = ++_generation;
+    setState(() {
+      problem = null;
+      access = null;
+    });
+    try {
+      final result = await db.pos!.api.request('shop');
+      if (!mounted || step != _generation) return;
+      setState(() => access = result);
+    } catch (e) {
+      if (mounted && step == _generation) {
+        setState(
+          () => problem = e is PosFailure
+              ? e.toString()
+              : 'No se pudo verificar Plus.',
+        );
+      }
+    }
+  }
+
+  Future<void> upgrade() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => SubscriptionPage(db)),
+    );
+    if (mounted) await reload();
+  }
+
+  Future<void> customize() async {
+    if (db.pos == null ||
+        !db.isOwner ||
+        access == null ||
+        !canPublishShop(access!)) {
+      return;
+    }
+    final result = await Navigator.push<RecordMap>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ShopEditor(db.pos!.api, access!, name.text, sample),
+      ),
+    );
+    if (!mounted) return;
+    if (result == null) {
+      await reload();
+    } else {
+      setState(() => access = result);
+      _notify(context, 'Personalización guardada');
+    }
+  }
+
+  List<RecordMap> get sample => db.products
+      .where((p) => db.available(p) > 0 && !hidden.contains(p['id']))
+      .take(3)
+      .map(
+        (p) => <String, dynamic>{
+          'name': p['name'],
+          'price': db.quote(p, 1)['price'],
+        },
+      )
+      .toList();
+
   @override
   void dispose() {
     name.dispose();
@@ -59,25 +261,42 @@ class _StoreSettingsState extends State<_StoreSettings> {
   Future<void> commit({bool share = false}) async {
     if (busy) return;
     FocusScope.of(context).unfocus();
+    setState(() => busy = true);
     try {
+      if (db.pos != null) {
+        final state = await db.pos!.api.request('shop');
+        if (!mounted) return;
+        setState(() => access = state);
+        if (!canPublishShop(state)) return;
+      }
       if (dirty) {
         db.configureStore(name.text, pickup.text, open, hidden);
         setState(() => dirty = false);
         widget.save();
       }
       if (share || db.storefront['url'] != null) {
-        setState(() => busy = true);
         final link = await db.publishStore();
         if (!mounted) return;
         widget.save();
+        if (db.pos != null) {
+          final updated = await db.pos!.api.request('shop');
+          if (!mounted) return;
+          setState(() => access = updated);
+          if (!canPublishShop(updated)) return;
+        }
         if (share) {
-          await _shareStore(context, link);
+          await _shareStore(context, link, db.storefront['reservedDomain']);
           return;
         }
       }
       if (mounted) _notify(context, 'Catálogo actualizado');
     } on StateError catch (e) {
       if (mounted) _notify(context, e.message);
+    } on PosFailure catch (e) {
+      if (mounted) {
+        _notify(context, e.toString());
+        if (e.status == 403) await reload();
+      }
     } catch (_) {
       if (mounted) {
         _notify(
@@ -91,6 +310,25 @@ class _StoreSettingsState extends State<_StoreSettings> {
   }
 
   Future<void> preview() async {
+    if (db.pos != null) {
+      await showSheetForm<void>(
+        context,
+        title: 'Vista del comprador',
+        builder: (_, _) => [
+          ShopPreview(
+            name.text,
+            access?['profile'] ?? <String, dynamic>{},
+            products: sample,
+          ),
+          _gap,
+          Text(
+            'Muestra de hasta tres productos. Al compartir, se publica el catálogo completo que seleccionaste.',
+            style: context.note,
+          ),
+        ],
+      );
+      return;
+    }
     final order = await Navigator.push<RecordMap>(
       context,
       MaterialPageRoute(builder: (_) => _BuyerCart(db, shopChannel)),
@@ -127,6 +365,40 @@ class _StoreSettingsState extends State<_StoreSettings> {
 
   @override
   Widget build(BuildContext context) {
+    final state = access;
+    if (db.pos != null && (state == null || !canPublishShop(state))) {
+      return Scaffold(
+        appBar: AppBar(title: const Text(shopChannel)),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 620),
+              child: state != null
+                  ? ShopAccess(
+                      state,
+                      upgrade: db.isOwner ? upgrade : null,
+                      reload: reload,
+                    )
+                  : problem == null
+                  ? const CircularProgressIndicator()
+                  : Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(problem!, style: context.errorText),
+                          OutlinedButton(
+                            onPressed: reload,
+                            child: const Text('Reintentar'),
+                          ),
+                        ],
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      );
+    }
     final catalog = db.products
         .where(
           (p) =>
@@ -154,6 +426,57 @@ class _StoreSettingsState extends State<_StoreSettings> {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (state != null) ...[
+                          _panel([
+                            Text(
+                              'Tienda personalizada · Plus',
+                              style: bold(18),
+                            ),
+                            if (state['slug'] != null)
+                              Text(
+                                "${state['slug']}.cobrario.com",
+                                style: context.note,
+                              ),
+                            Text(
+                              state['status'] == 'unpublished'
+                                  ? 'Prepara tu diseño y comparte la tienda para publicarla.'
+                                  : state['url'] == state['fallback'] &&
+                                        state['fallback'] != null
+                                  ? 'Dirección reservada. Mientras se activa, el QR abre Wallet.'
+                                  : 'Comparte tu enlace en redes o imprime el QR para tus bolsas y tarjetas.',
+                              style: context.note,
+                            ),
+                            _gap,
+                            if (db.isOwner)
+                              FilledButton.icon(
+                                onPressed: busy ? null : customize,
+                                icon: const Icon(Icons.palette_outlined),
+                                label: const Text('Personalizar tienda'),
+                              )
+                            else
+                              Text(
+                                'El propietario puede personalizar la tienda.',
+                                style: context.note,
+                              ),
+                            OutlinedButton.icon(
+                              onPressed: busy
+                                  ? null
+                                  : () async {
+                                      await Navigator.push<void>(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) =>
+                                              ShopStats(db.pos!.api, name.text),
+                                        ),
+                                      );
+                                      if (mounted) await reload();
+                                    },
+                              icon: const Icon(Icons.insights_outlined),
+                              label: const Text('Estadísticas de tienda'),
+                            ),
+                          ]),
+                          _gap,
+                        ],
                         _panel([
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
@@ -207,7 +530,7 @@ class _StoreSettingsState extends State<_StoreSettings> {
                             Text(
                               db.pos == null
                                   ? 'La vista simula un pedido local. El enlace usa el conector de Cobrario Wallet.'
-                                  : 'Los pedidos registrados en esta vista se envían a la sucursal.',
+                                  : 'La vista previa no genera pedidos.',
                               style: context.note,
                             ),
                         ]),
@@ -234,7 +557,7 @@ class _StoreSettingsState extends State<_StoreSettings> {
                         ),
                         Text('Productos visibles', style: bold(18)),
                         Text(
-                          'Los productos agotados se ocultan automáticamente.',
+                          'Marca hasta 500 productos. Los nuevos quedan ocultos hasta que los elijas. Los agotados vuelven a aparecer al reponerlos.',
                           style: context.note,
                         ),
                         _gap,
@@ -617,14 +940,23 @@ class _PickupState extends State<_PickupPage> {
         error = e.message;
       }
     }
+    final counter = next == pickupStates.last && order['channel'] == shopChannel
+        ? PickupCounter(order)
+        : null;
     final action = await showSheetForm<String>(
       context,
       title: 'Pedido ${pickupCode(order)}',
-      builder: (ctx, _) => [
+      builder: (ctx, refresh) => [
         Text("${order['channel']} · ${order['status']}", style: context.note),
         _gap,
-        for (final l in lines)
+        for (final l in lines) ...[
           _item("${l['qty']} × ${l['name']}", money(l['total'])),
+          if (counter != null && db.open)
+            _item(
+              'Unidades verificadas',
+              "${counter.count(l['id'])} de ${l['qty']}",
+            ),
+        ],
         const Divider(height: 24),
         _item(
           active ? 'Por cobrar' : 'Total',
@@ -652,6 +984,8 @@ class _PickupState extends State<_PickupPage> {
               child: const Text('Actualizar precios'),
             ),
           ] else if (next == pickupStates.last) ...[
+            if (counter != null && db.open)
+              _PickupVerifier(db, counter, () => refresh(() {})),
             Text(
               db.open
                   ? 'Recibe el importe exacto en efectivo antes de entregar.'
@@ -660,7 +994,9 @@ class _PickupState extends State<_PickupPage> {
             ),
             _gap,
             FilledButton(
-              onPressed: db.open ? () => Navigator.pop(ctx, next) : null,
+              onPressed: db.open && (counter == null || counter.complete)
+                  ? () => Navigator.pop(ctx, next)
+                  : null,
               child: const Text('Cobrar y entregar'),
             ),
           ] else
@@ -716,7 +1052,7 @@ class _PickupState extends State<_PickupPage> {
         _notify(context, 'Precios actualizados · ${money(order['total'])}');
         return;
       }
-      final sale = db.changePickup(order, action);
+      final sale = db.changePickup(order, action, counter: counter);
       widget.save();
       if (sale != null) {
         ScaffoldMessenger.of(context).showSnackBar(

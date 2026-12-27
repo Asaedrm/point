@@ -3,7 +3,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resendConfig, twilioConfig, verification } from '../scripts/identity-codes';
+import { brevoConfig, twilioConfig, verification } from '../scripts/identity-codes';
 import { appleSigningKey, providerClaim } from '../scripts/identity-social';
 import { rustBridge } from '../scripts/rust-bridge';
 import { pointOrigin, walletOrigin } from '../src/wallet-origins';
@@ -22,12 +22,16 @@ test('Twilio no recurre al token de la cuenta si la clave de API está incomplet
   expect(twilioConfig({ ...base, POINT_TWILIO_FROM: 'local' })).toBeUndefined();
 });
 
-test('Resend requiere una clave y un único remitente de correo válido', () => {
-  const env = { POINT_RESEND_KEY: 're_demo', POINT_MAIL_FROM: 'Cobrario <seguridad@avisos.cobrario.com>' };
-  expect(resendConfig(env)?.sender).toBe(env.POINT_MAIL_FROM);
-  expect(resendConfig({ ...env, POINT_RESEND_KEY: '' })).toBeUndefined();
+test('Brevo requiere una clave y un único remitente de correo válido', () => {
+  const env = {
+    POINT_BREVO_USER: 'test@smtp-brevo.com',
+    POINT_BREVO_PASSWORD: 'x'.repeat(32),
+    POINT_MAIL_FROM: 'seguridad@avisos.cobrario.com',
+  };
+  expect(brevoConfig(env)?.sender).toBe(env.POINT_MAIL_FROM);
+  expect(brevoConfig({ ...env, POINT_BREVO_PASSWORD: '' })).toBeUndefined();
   for (const sender of ['a@b', 'x@x.org, y@y.org', 'A\n<y@y.org>', 'Nombre <a@b>'])
-    expect(resendConfig({ ...env, POINT_MAIL_FROM: sender })).toBeUndefined();
+    expect(brevoConfig({ ...env, POINT_MAIL_FROM: sender })).toBeUndefined();
 });
 
 test('Apple solo acepta una clave P-256 válida y exige un archivo privado si se monta por ruta', () => {
@@ -153,7 +157,7 @@ test('Los clientes de caja y Wallet no pueden cruzar orígenes de identidad ni p
   expect((await request('/mock/identity', walletOrigin, 'get')).status).toBe(400);
   expect((await request('/mock/identity', walletOrigin, 'enroll-options')).status).toBe(401);
   const result = await request('/api/pos/identity', pointOrigin, 'config');
-  expect(Object.keys(await result.json()).sort()).toEqual(['apple', 'google', 'legacy', 'verification']);
+  expect(Object.keys(await result.json()).sort()).toEqual(['apple', 'emailOnly', 'google', 'legacy', 'verification']);
 });
 
 test('El canje biométrico queda fuera de la web, la caja de escritorio y las rutas GET', async () => {

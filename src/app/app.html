@@ -1,7 +1,14 @@
 @if (pos && !pos.connected) {
   <point-access [pos]="pos" />
 } @else if(lan && pos) {
-  <point-lan [pos]="pos" [context]="lan" (back)="exitLocal()" />
+  @defer (on immediate) {
+    <point-lan [pos]="pos" [context]="lan" (back)="exitLocal()" />
+  } @loading (after 150ms) {
+    <p role="status">Cargando…</p>
+  } @error {
+    <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
+    <button class="btn" (click)="exitLocal()">Volver a Caja</button>
+  }
 } @else {
   <div class="shell" [class.compact]="compact" [class.drawer]="drawer">
     @if (drawer) {
@@ -253,13 +260,19 @@
           @case ('conteo')
           @case ('etiquetas') {
             @for (branch of [shop]; track branch) {
-              <point-stocktake
-                [state]="state"
-                [page]="page"
-                [current]="registerCurrent"
-                (changed)="saveOperation($event)"
-                (notify)="toast($event)"
-              />
+              @defer (on immediate) {
+                <point-stocktake
+                  [state]="state"
+                  [page]="page"
+                  [current]="registerCurrent"
+                  (changed)="saveOperation($event)"
+                  (notify)="toast($event)"
+                />
+              } @loading (after 150ms) {
+                <p role="status">Cargando…</p>
+              } @error {
+                <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
+              }
             }
           }
           @case ('cotizaciones') {
@@ -308,29 +321,43 @@
           }
           @case ('recompensas')
           @case ('garantias') {
-            <point-benefits
-              [pos]="pos"
-              [state]="state"
-              [page]="page"
-              [ticket]="warrantyTicket"
-              [current]="registerCurrent"
-              (saved)="saveOperation($event)"
-            />
+            @defer (on immediate) {
+              <point-benefits
+                [pos]="pos"
+                [state]="state"
+                [page]="page"
+                [ticket]="warrantyTicket"
+                [current]="registerCurrent"
+                (saved)="saveOperation($event)"
+              />
+            } @loading (after 150ms) {
+              <p role="status">Cargando…</p>
+            } @error {
+              <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
+            }
           }
           @case ('pedidos')
           @case ('reabastecimiento')
           @case ('tienda')
           @case ('asistente') {
-            <point-growth
-              [pos]="pos"
-              [state]="state"
-              [history]="history"
-              [page]="page"
-              [current]="registerCurrent"
-              (saved)="saveOperation($event)"
-              (navigate)="go($event)"
-              (paid)="orderPaid($event)"
-            />
+            @defer (on immediate) {
+              <point-growth
+                [pos]="pos"
+                [state]="state"
+                [history]="history"
+                [page]="page"
+                [subscriptionRevision]="subscriptionRevision"
+                (upgrade)="openSubscription(true)"
+                [current]="registerCurrent"
+                (saved)="saveOperation($event)"
+                (navigate)="go($event)"
+                (paid)="orderPaid($event)"
+              />
+            } @loading (after 150ms) {
+              <p role="status">Cargando…</p>
+            } @error {
+              <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
+            }
           }
           @case ('equipo')
           @case ('facturas')
@@ -338,17 +365,23 @@
           @case ('lotes')
           @case ('promociones')
           @case ('propietario') {
-            <point-management
-              [pos]="pos"
-              [state]="state"
-              [history]="history"
-              [page]="page"
-              [invoiceTicket]="invoiceTicket"
-              [current]="registerCurrent"
-              (navigate)="go($event)"
-              (saved)="saveOperation($event)"
-              (switchUser)="switchUser($event)"
-            />
+            @defer (on immediate) {
+              <point-management
+                [pos]="pos"
+                [state]="state"
+                [history]="history"
+                [page]="page"
+                [invoiceTicket]="invoiceTicket"
+                [current]="registerCurrent"
+                (navigate)="go($event)"
+                (saved)="saveOperation($event)"
+                (switchUser)="switchUser($event)"
+              />
+            } @loading (after 150ms) {
+              <p role="status">Cargando…</p>
+            } @error {
+              <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
+            }
           }
           @case ('apartados') {
             <section class="panel reservations">
@@ -428,13 +461,19 @@
           @case ('compras')
           @case ('finanzas')
           @case ('conciliacion') {
-            <point-operations
-              [page]="operationPage"
-              [branch]="shop"
-              [history]="history"
-              [current]="registerCurrent"
-              (saved)="saveOperation($event)"
-            />
+            @defer (on immediate) {
+              <point-operations
+                [page]="operationPage"
+                [branch]="shop"
+                [history]="history"
+                [current]="registerCurrent"
+                (saved)="saveOperation($event)"
+              />
+            } @loading (after 150ms) {
+              <p role="status">Cargando…</p>
+            } @error {
+              <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
+            }
           }
           @case ('inicio') {
             <pt-dashboard
@@ -453,10 +492,10 @@
                   ><pt-icon name="scan-barcode" /><input
                     #scanner
                     [disabled]="choosing"
-                    placeholder="Escanea un producto, ticket o Cobrario Wallet"
+                    placeholder="Busca o escanea un código"
                     aria-label="Código de barras o producto"
                     [value]="query"
-                    (input)="query = scanner.value"
+                    (input)="query = scanner.value; catalogLimit = catalogStep"
                     type="search"
                     autocomplete="off"
                 /></label>
@@ -465,7 +504,7 @@
                     <button
                       class="btn"
                       [class.active]="!onlyFavorites && category === c"
-                      (click)="onlyFavorites = false; category = c"
+                      (click)="onlyFavorites = false; category = c; catalogLimit = catalogStep"
                     >
                       {{ c || 'Todos' }}
                     </button>
@@ -474,7 +513,7 @@
                         class="btn"
                         [class.active]="onlyFavorites"
                         [attr.aria-pressed]="onlyFavorites"
-                        (click)="category = ''; onlyFavorites = !onlyFavorites"
+                        (click)="category = ''; onlyFavorites = !onlyFavorites; catalogLimit = catalogStep"
                       >
                         <pt-icon name="favorite-on" />Favoritos
                       </button>
@@ -482,13 +521,15 @@
                   }
                 </div>
                 <div class="catalog" role="region" aria-label="Catálogo de productos" tabindex="0">
-                  @for (p of items; track p.id) {
-                    @let unitsForSale = available(shop, p);
+                  @let matches = items;
+                  @let index = catalog;
+                  @for (p of matches.slice(0, catalogLimit); track p.id) {
+                    @let unitsForSale = index.stock.get(p.id) ?? 0;
                     @let unit = priced(shop, p);
                     <div class="sale-product">
                       <button class="panel item" [disabled]="!unitsForSale || choosing" (click)="add(p)">
                         @if (p.image) {
-                          <img [src]="'products/' + p.image" alt="" />
+                          <img [src]="'products/' + p.image" [attr.loading]="$index < 6 ? 'eager' : 'lazy'" decoding="async" alt="" />
                         } @else {
                           <pt-icon name="package" />
                         }
@@ -503,12 +544,14 @@
                         <small [class.orange]="unitsForSale <= p.min">{{
                           unitsForSale
                             ? unitsForSale + (unitsForSale === 1 ? ' disponible' : ' disponibles')
-                            : p.stock
-                              ? 'Lote vencido'
-                              : 'Agotado'
+                            : p.pickupHeld
+                              ? 'Reservado'
+                              : p.stock
+                                ? 'Lote vencido'
+                                : 'Agotado'
                         }}</small>
                       </button>
-                      @let favorite = !!shop.favorites?.includes(p.id);
+                      @let favorite = index.favorites.has(p.id);
                       <button
                         class="star"
                         role="checkbox"
@@ -532,6 +575,11 @@
                         Sin productos que coincidan.
                       }
                     </div>
+                  }
+                  @if (matches.length > catalogLimit) {
+                    <button class="btn catalog-more" (click)="catalogLimit = catalogLimit + catalogStep">
+                      Ver más productos · {{ catalogLimit }} de {{ matches.length }}
+                    </button>
                   }
                 </div>
               </section>
@@ -762,6 +810,14 @@
                 }
                 <button class="btn" (click)="open('Sincronización')">Ver sincronización</button>
               </section>
+              @if(pos.scope?.role==='owner'){
+                @for(branch of [profileBranch];track branch) {
+                  @defer (on immediate) {<point-business-profile class="panel tile" [pos]="pos" [branch]="branch"/>}
+                }
+              }
+              <section class="panel tile">
+                @defer (on immediate) {<point-security [request]="securityRequest" (changed)="pos.logout('revoked')"/>}
+              </section>
             } @else {
               <section class="panel tile">
                 <h2>Datos de demostración</h2>
@@ -945,7 +1001,13 @@
         <button class="bare no-print" aria-label="Cerrar" (click)="close()"><pt-icon name="x" /></button>
       </div>
       @if (modal === 'Suscripción' && pos) {
-        <point-subscription [pos]="pos" (changed)="subscriptionChanged($event)" />
+        @defer (on immediate) {
+          <point-subscription [pos]="pos" [preferred]="preferredPlan" (changed)="subscriptionChanged($event)" />
+        } @loading (after 150ms) {
+          <p role="status">Cargando…</p>
+        } @error {
+          <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
+        }
       } @else {
       <form (ngSubmit)="submit()" ngNativeValidate>
         @switch (modal) {

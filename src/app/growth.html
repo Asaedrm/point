@@ -20,7 +20,9 @@
           <button class="btn" (click)="receive()" [disabled]="busy">
             <pt-icon name="download" />Traer pedidos
           </button>
-          @if (!release) { <button class="primary" (click)="message()"><pt-icon name="plus" />Simular mensaje</button> }
+          @if (!release) {
+            <button class="primary" (click)="message()"><pt-icon name="plus" />Simular mensaje</button>
+          }
         </div>
       </div>
       <section class="panel">
@@ -80,6 +82,19 @@
       </section>
     }
     @case ('tienda') {
+      @if (pos) {
+        @for (branch of [remoteId(b)]; track branch) {
+          @defer (on immediate) {
+            <point-shop-studio
+              [pos]="pos" [branch]="b" [online]="online" [revision]="subscriptionRevision" [catalogRevision]="catalogRevision"
+              (catalog)="configure()" (orders)="navigate.emit('pedidos')" (upgrade)="upgrade.emit()"/>
+          } @loading (after 150ms) {
+            <p role="status">Cargando la tienda…</p>
+          } @error {
+            <p role="alert">No se pudo abrir la tienda. Revisa la conexión y vuelve a entrar.</p>
+          }
+        }
+      } @else {
       <div class="row toolbar">
         <div>
           <b>{{ store.open ? 'Tienda abierta' : 'Tienda pausada' }}</b><small
@@ -185,6 +200,7 @@
           <h2>Pedidos en pausa</h2>
           <p>Abre la tienda desde Editar catálogo para recibir nuevas compras.</p>
         </section>
+      }
       }
     }
     @case ('reabastecimiento') {
@@ -457,6 +473,16 @@
               <span>{{ l.qty }} × {{ l.name }}</span
               ><b>{{ money(l.qty * l.price) }}</b>
             </div>
+            @if (counter && till.open) {
+              <div class="pickup-meter">
+                <progress
+                  [attr.aria-label]="l.name"
+                  [value]="counter.count(l.id)"
+                  [max]="l.qty"
+                ></progress>
+                <small>{{ counter.count(l.id) }} de {{ l.qty }}</small>
+              </div>
+            }
           }
           <div class="row total">
             <b>Total</b><b>{{ money(o.total) }}</b>
@@ -485,11 +511,41 @@
             <button class="primary" (click)="changePrice()">Actualizar precios</button>
           } @else if (o.status === 'Listo') {
             @if (till.open) {
+              @if (counter) {
+                <form class="verify" (ngSubmit)="verifyField(scanInput)">
+                  <label for="pickup-code">Escanea cada unidad del pedido</label>
+                  <div class="row">
+                    <input
+                      #scanInput
+                      id="pickup-code"
+                      data-focus
+                      autocomplete="off"
+                      maxlength="100"
+                      placeholder="Código de barras"
+                      [disabled]="counter.complete"
+                    />
+                    <button class="btn" [disabled]="counter.complete">Validar</button>
+                  </div>
+                  @if (desktop && !counter.complete) {
+                    <pt-phone-reader [checkout]="'Pedido · ' + code(o)" [scan]="scanPickup" />
+                  }
+                  @if (scanError) {
+                    <p class="error" role="alert">{{ scanError }}</p>
+                  } @else if (scanFeedback) {
+                    <p class="notice" role="status">{{ scanFeedback }}</p>
+                  }
+                  <button type="button" class="link" (click)="preview(o)">Reiniciar conteo</button>
+                </form>
+              }
               <p>
                 Recibe {{ money(o.total) }} en efectivo. Al confirmar, se descontará el inventario y se
                 generará el ticket.
               </p>
-              <button class="primary" (click)="advance('Entregado')" [disabled]="busy">
+              <button
+                class="primary"
+                (click)="advance('Entregado')"
+                [disabled]="busy || (counter && !counter.complete)"
+              >
                 Cobrar y entregar · {{ money(o.total) }}
               </button>
             } @else {
@@ -559,8 +615,8 @@
           </div>
         </div>
         <small
-          >Se ocultan los agotados. Al guardar se vacía el pedido de prueba y se actualiza el enlace si
-          ya se compartió.</small
+          >Marca hasta 500 productos. Los nuevos quedan ocultos hasta que los elijas. Los agotados
+          vuelven a aparecer al reponerlos.</small
         >
         <button class="primary">Guardar catálogo</button>
       </form>
@@ -571,6 +627,11 @@
         <p>Escanea el QR desde el celular del comprador.</p>
         <a [href]="url" target="_blank" rel="noopener">{{ url }}</a>
         <button class="primary" (click)="copy(url)">Copiar enlace</button>
+        @if (reservedDomain) {
+          <small
+            >Reservamos {{ reservedDomain }}. Mientras se activa, comparte el enlace de arriba.</small
+          >
+        }
         <small>Al compartir se actualizan precios y existencias.</small>
       </div>
     }

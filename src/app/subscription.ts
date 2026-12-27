@@ -1,10 +1,12 @@
 import { Component, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { money } from './model';
+import { PushPreferences } from './push';
 import { HttpFailure, type RegisterSync } from './pos-sync';
 
 export type Membership = {
   plan: string;
+  nextPlan?: string | null;
   until: number | null;
   sandbox: boolean;
   couponAdmin: boolean;
@@ -16,18 +18,20 @@ type Quote = {
   months: number;
   code: string;
   price: number;
+  starts: number;
   until: number;
 };
 
 @Component({
   selector: 'point-subscription',
-  imports: [FormsModule],
+  imports: [FormsModule, PushPreferences],
   templateUrl: './subscription.html',
   styleUrl: './subscription.css',
 })
 export class Subscription {
   pos = input.required<RegisterSync>();
-  changed = output<string>();
+  preferred = input('');
+  changed = output<Membership>();
   state = signal<Membership | null>(null);
   busy = signal(false);
   error = signal('');
@@ -42,7 +46,8 @@ export class Subscription {
     void this.run(async () => {
       const result: Membership = await this.pos().call('subscription');
       this.state.set(result);
-      if (result.plan !== 'Esencial') this.selected = result.plan;
+      if (this.preferred() === 'Plus') this.selected = 'Plus';
+      else if (result.plan !== 'Esencial') this.selected = result.plan;
     });
   }
   reset() {
@@ -94,7 +99,7 @@ export class Subscription {
             requestId: this.requestId,
           })
         : await this.pos().call('subscription/cancel', {});
-      this.changed.emit(result.plan);
+      this.changed.emit(result);
     });
   }
 }

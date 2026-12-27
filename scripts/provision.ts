@@ -34,10 +34,12 @@ try {
     });
   const result = await request('register', input);
   if (!result.ok) throw Error('Alta rechazada por el servicio (' + result.status + ').');
-  const { session } = await result.json();
+  const { session, scope } = await result.json();
   const closed = await request('logout', '{}', session);
   if (!closed.ok) throw Error('Cuenta creada. Revisa el cierre de la sesión inicial.');
   console.log('Negocio y propietario creados. Sesión inicial cerrada.');
+  if (Bun.argv.includes('--print-admin-id'))
+    console.log(`POINT_SUPER_ADMIN=${scope.tenant}/${scope.user}`);
 } finally {
   api.kill();
   await api.exited;

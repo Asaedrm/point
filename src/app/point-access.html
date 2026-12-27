@@ -63,11 +63,11 @@
         }
         @case ('recuperar') {
           <div class="caption">Recupera el acceso</div>
-          <p>Necesitarás el correo y el celular que verificaste en Cobrario.</p>
+          <p>Necesitarás acceso al correo que verificaste en Cobrario.</p>
         }
         @case ('vincular') {
           <div class="caption">Protege tu cuenta</div>
-          <p>Agrega un correo y un celular para recuperar tu contraseña si la olvidas.</p>
+          <p>Verifica tu correo para poder recuperar tu contraseña.</p>
         }
         @default {
           <div class="caption">Punto de venta</div>
@@ -93,8 +93,12 @@
           </p>
         } @else if (challenge) {
           <p>
-            Ingresa los códigos que solicitaste para {{ email }} y el celular terminado en
-            {{ contact.phone.slice(-4) }}. Vencen en 10 minutos.
+            @if (config?.emailOnly) {
+              Ingresa el código que enviamos a {{ email }}. Vence en 10 minutos.
+            } @else {
+              Ingresa los códigos que solicitaste para {{ email }} y el celular terminado en
+              {{ contact.phone?.slice(-4) }}. Vencen en 10 minutos.
+            }
           </p>
           @if (local) {
             <p class="test-note">
@@ -108,7 +112,9 @@
                 {{
                   stage === 0
                     ? 'Elige un identificador para tu negocio y da de alta la primera sucursal.'
-                    : 'Usaremos ambos medios de contacto para verificar tu identidad.'
+                    : config?.emailOnly
+                      ? 'Enviaremos un código de verificación a tu correo.'
+                      : 'Usaremos ambos medios de contacto para verificar tu identidad.'
                 }}
               </p>
             }
@@ -117,8 +123,8 @@
             }
             @case ('vincular') {
               <p>
-                Si tu cuenta aún no tiene datos verificados, agrega tu correo y celular. Necesitarás tu
-                contraseña actual.
+                Si tu cuenta aún no tiene datos verificados, agrega tu correo. Necesitarás tu contraseña
+                actual.
               </p>
             }
           }
@@ -150,7 +156,7 @@
                 />
               </label>
             } @else if (challenge) {
-              <div class="pair">
+              <div [class.pair]="!config?.emailOnly">
                 <label
                   >Código del correo
                   <input
@@ -164,23 +170,25 @@
                     [(ngModel)]="emailCode"
                   />
                 </label>
-                <label
-                  >Código del SMS
-                  <input
-                    name="smsCode"
-                    inputmode="numeric"
-                    autocomplete="one-time-code"
-                    maxlength="6"
-                    required
-                    pattern="[0-9]{6}"
-                    placeholder="6 dígitos"
-                    [(ngModel)]="smsCode"
-                  />
-                </label>
+                @if (!config?.emailOnly) {
+                  <label
+                    >Código del SMS
+                    <input
+                      name="smsCode"
+                      inputmode="numeric"
+                      autocomplete="one-time-code"
+                      maxlength="6"
+                      required
+                      pattern="[0-9]{6}"
+                      placeholder="6 dígitos"
+                      [(ngModel)]="smsCode"
+                    />
+                  </label>
+                }
               </div>
               @if (canResend) {
                 <button class="link resend" type="button" (click)="sendCodes()">
-                  Solicitar nuevos códigos
+                  {{ config?.emailOnly ? 'Solicitar otro código' : 'Solicitar nuevos códigos' }}
                 </button>
               } @else {
                 <small class="resend">Podrás pedir nuevos códigos después de un minuto.</small>
@@ -211,6 +219,30 @@
                 </label>
               }
               @if (page === 'registro' && stage === 0) {
+                @if (config?.emailOnly) {
+                  <label
+                    >Nombre del negocio<input
+                      name="businessName"
+                      required
+                      maxlength="100"
+                      autocomplete="organization"
+                      placeholder="La Veracruzana"
+                      [(ngModel)]="businessName"
+                  /></label>
+                  <label
+                    >Dirección de la sucursal<input
+                      name="address"
+                      autocomplete="street-address"
+                      required
+                      maxlength="240"
+                      placeholder="Calle, número, colonia y ciudad"
+                      [(ngModel)]="address"
+                    />
+                    <small
+                      >Es privada. En Configuración puedes agregar la ubicación si lo deseas.</small
+                    ></label
+                  >
+                }
                 <label
                   >Nombre de la sucursal
                   <input
@@ -259,19 +291,21 @@
                       [(ngModel)]="email"
                     />
                   </label>
-                  <label
-                    >Celular de México
-                    <input
-                      name="phone"
-                      type="tel"
-                      autocomplete="tel"
-                      inputmode="tel"
-                      placeholder="10 dígitos"
-                      required
-                      maxlength="25"
-                      [(ngModel)]="phone"
-                    />
-                  </label>
+                  @if (!config?.emailOnly) {
+                    <label
+                      >Celular de México
+                      <input
+                        name="phone"
+                        type="tel"
+                        autocomplete="tel"
+                        inputmode="tel"
+                        placeholder="10 dígitos"
+                        required
+                        maxlength="25"
+                        [(ngModel)]="phone"
+                      />
+                    </label>
+                  }
                 }
               }
             }
@@ -316,6 +350,19 @@
                 </button>
               }
             }
+            @if (page === 'login' && twoFactor) {
+              <label
+                >Código del autenticador<input
+                  name="otp"
+                  required
+                  autocomplete="one-time-code"
+                  inputmode="numeric"
+                  maxlength="6"
+                  pattern="[0-9]{6}"
+                  [(ngModel)]="otp"
+              /></label>
+              <button type="button" class="link" (click)="previous()">Volver al acceso</button>
+            }
             @if (error || pos.loginError) {
               <p role="alert" class="error">{{ error || pos.loginError }}</p>
             }
@@ -354,8 +401,8 @@
         <p role="status">Comprobando disponibilidad…</p>
       } @else {
         <p role="status">
-          La verificación por correo y SMS no está disponible en este momento. Inténtalo de nuevo o
-          contacta al administrador de tu negocio.
+          La verificación del correo no está disponible en este momento. Inténtalo de nuevo o contacta al
+          administrador de tu negocio.
         </p>
         <button class="btn" type="button" (click)="configure()">Volver a intentar</button>
       }
@@ -368,7 +415,7 @@
         </div>
         @if (config?.verification) {
           <button class="link" [disabled]="busy" type="button" (click)="navigate('vincular')">
-            Verificar mi correo y celular
+            {{ config?.emailOnly ? 'Verificar mi correo' : 'Verificar mi correo y celular' }}
           </button>
         }
       } @else if (page !== 'login') {

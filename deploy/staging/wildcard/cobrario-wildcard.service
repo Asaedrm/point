@@ -1,0 +1,21 @@
+[Unit]
+Description=Renovar certificado para tiendas de Cobrario
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/data/coolify/proxy/dynamic/cobrario-wildcard.yaml
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cobrario-wildcard/wildcard.py renew
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+# Root must traverse and write Coolify's 9999:0 directory with mode 0700.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/cobrario-wildcard /data/coolify/proxy/dynamic
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

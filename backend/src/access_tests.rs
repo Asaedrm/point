@@ -83,6 +83,16 @@ impl Client {
         self.session = result["session"].as_str().unwrap().to_owned();
         result["scope"]["branch"].as_str().unwrap().to_owned()
     }
+    async fn plus(&self) -> Value {
+        self.pos(
+            "subscription/activate",
+            json!({
+                "plan":"Plus","code":"","months":1,"due":14900,"requestId":uuid::Uuid::new_v4()
+            }),
+            200,
+        )
+        .await
+    }
 }
 
 #[tokio::test]
@@ -313,6 +323,7 @@ async fn migration_keeps_legacy_orders_and_uses_versioned_settings() {
         .await;
     assert_eq!(order["status"], "Nuevo");
     pos.register("prueba").await;
+    pos.plus().await;
     let update = json!({"pickup":"Módulo B","open":true,"hidden":[],"version":0});
     pos.pos("settings", update.clone(), 200).await;
     pos.pos("settings", update, 409).await;
@@ -324,6 +335,7 @@ async fn settings_retries_are_scoped_and_never_reapply_or_expose_the_key() {
     let dir = tempfile::tempdir().unwrap();
     let mut pos = Client::new(&dir.path().join("settings.sqlite"));
     pos.register("ajustes").await;
+    pos.plus().await;
     let update = json!({"requestId":"settings-001","version":0,"open":true,
         "pickup":"Mostrador","hidden":[12],"receiptNote":"Gracias"});
     let mut invalid = update.clone();
@@ -371,6 +383,7 @@ async fn orders_require_atomic_checkout_and_concurrent_tills_share_inventory() {
     let dir = tempfile::tempdir().unwrap();
     let mut pos = Client::new(&dir.path().join("order.sqlite"));
     pos.register("caja").await;
+    pos.plus().await;
     let product=pos.pos("products",json!({"requestId":"new-product","name":"Café","code":"12345","category":"Bebidas","stock":2,"price":3500,"cost":800}),200).await;
     let id = &product["id"];
     pos.pos(
@@ -591,6 +604,7 @@ async fn live_versions_follow_commits_and_enforce_scope() {
     let dir = tempfile::tempdir().unwrap();
     let mut ana = Client::new(&dir.path().join("live.sqlite"));
     let branch = ana.register("centro").await;
+    ana.plus().await;
     let mut other = ana.with_session("");
     let foreign = other.register("otra").await;
     let watches = json!([
@@ -702,4 +716,268 @@ async fn wallet_reset_revokes_passkeys_and_preserves_account() {
         )
         .await;
     assert_eq!(result["profile"]["code"], buyer["profile"]["code"]);
+}
+
+#[tokio::test]
+async fn storefront_domains_holds_and_scanned_pickups_are_branch_scoped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pos = Client::new(&dir.path().join("shops.sqlite"));
+    pos.register("veracruzana").await;
+    pos.plus().await;
+    let first=pos.pos("products",json!({"requestId":"create001","name":"Café","code":"0123456789012","category":"Bebidas","stock":2,"price":3500,"cost":800}),200).await;
+    let second=pos.pos("products",json!({"requestId":"create002","name":"Té","code":"TE","category":"Bebidas","stock":1,"price":2500,"cost":500}),200).await;
+    let hidden=pos.pos("products",json!({"requestId":"create003","name":"Interno","code":"OTRO","category":"Bebidas","stock":4,"price":2500,"cost":500}),200).await;
+    pos.pos(
+        "settings",
+        json!({"pickup":"Sucursal centro","open":true,"hidden":[hidden["id"]],"version":0}),
+        200,
+    )
+    .await;
+    let store = pos.pos("publish", json!({}), 200).await;
+    assert_eq!(store["slug"], "centro");
+    assert_eq!(pos.pos("publish", json!({}), 200).await, store);
+    assert_eq!(
+        pos.call("/v1/store-domain", json!({"slug":"centro"}), 200)
+            .await["code"],
+        store["code"]
+    );
+    pos.call("/v1/store-domain", json!({"slug":"centro.example"}), 400)
+        .await;
+    let mut alt = pos.with_session("");
+    alt.register("nuevo").await;
+    alt.plus().await;
+    let other = alt.pos("publish", json!({}), 200).await;
+    assert!(other["slug"].as_str().unwrap().starts_with("centro-"));
+    assert_ne!(other["code"], store["code"]);
+    assert_eq!(
+        pos.call("/v1/store", store.clone(), 200).await["products"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let lines =
+        json!([{"id":first["id"],"qty":2,"price":3500},{"id":second["id"],"qty":1,"price":2500}]);
+    let draft =
+        json!({"code":store["code"],"id":"a".repeat(32),"lines":lines,"channel":"Tienda en línea"});
+    let mut retry = draft.clone();
+    retry["id"] = json!("b".repeat(32));
+    let (a, b) = tokio::join!(
+        pos.call("/v1/place", draft.clone(), 200),
+        pos.call("/v1/place", retry.clone(), 200)
+    );
+    assert_ne!(a["changed"], b["changed"]);
+    let accepted = if a["changed"] == true { retry } else { draft };
+    let id = accepted["id"].clone();
+    assert_eq!(pos.call("/v1/place", accepted.clone(), 200).await["id"], id);
+    assert_eq!(
+        pos.call("/v1/store", store.clone(), 200).await["products"],
+        json!([])
+    );
+    alt.pos(
+        "order-status",
+        json!({"id":id,"status":"En preparación"}),
+        409,
+    )
+    .await;
+    for status in ["En preparación", "Listo"] {
+        pos.pos("order-status", json!({"id":id,"status":status}), 200)
+            .await;
+    }
+    pos.pos(
+        "tills",
+        json!({"requestId":"till0001","box":"Caja","action":"open","amount":0}),
+        200,
+    )
+    .await;
+    let mut sale = json!({"box":"Caja","requestId":"pickup001","lines":lines,"payments":{"Efectivo":9500},"received":9500});
+    pos.pos("sales", sale.clone(), 409).await; // Cannot sell a confirmed pickup to another shopper.
+    sale["orderId"] = id;
+    pos.pos("sales", sale.clone(), 409).await;
+    for bad in [
+        json!([{"code":"123456789012","qty":2}]),
+        json!([{"code":"123456789012","qty":1},{"code":"TE","qty":1}]),
+        json!([{"code":"0123456789012","qty":2},{"code":"123456789012","qty":1}]),
+        json!([{"code":"OTRO","qty":2},{"code":"TE","qty":1}]),
+    ] {
+        sale["pickupScans"] = bad;
+        pos.pos("sales", sale.clone(), 409).await;
+    }
+    assert_eq!(
+        pos.call("/v1/track", accepted.clone(), 200).await["status"],
+        "Listo"
+    );
+    sale["pickupScans"] = json!([{"code":"TE","qty":1},{"code":"123456789012","qty":2}]);
+    sale["received"] = json!(2);
+    pos.pos("sales", sale.clone(), 400).await;
+    assert_eq!(
+        pos.pos("snapshot", Value::Null, 200).await["branch"]["products"][0]["pickupHeld"],
+        2
+    );
+    sale["received"] = json!(9500);
+    let sold = pos.pos("sales", sale.clone(), 200).await;
+    assert_eq!(pos.pos("sales", sale, 200).await, sold);
+    let tracked = pos.call("/v1/track", accepted, 200).await;
+    assert_eq!(tracked["status"], "Entregado");
+    assert!(!tracked.to_string().contains("123456789012"));
+    let snapshot = pos.pos("snapshot", Value::Null, 200).await;
+    assert_eq!(snapshot["branch"]["products"][0]["pickupHeld"], 0);
+    assert_eq!(snapshot["branch"]["products"][0]["stock"], 0);
+    assert_eq!(snapshot["branch"]["sales"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn pending_pickup_expires_but_confirmed_reservations_survive_upgrades_until_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pickup.sqlite");
+    let mut pos = Client::new(&path);
+    pos.register("papeleria").await;
+    pos.plus().await;
+    let pencil = pos
+        .pos(
+            "products",
+            json!({
+                "requestId":"pencils01", "name":"Lápiz", "code":"P2H",
+                "category":"Papelería", "stock":1, "price":1300, "cost":500
+            }),
+            200,
+        )
+        .await;
+    pos.pos(
+        "settings",
+        json!({"pickup":"Tienda", "open":true, "hidden":[], "version":0}),
+        200,
+    )
+    .await;
+    let store = pos.pos("publish", json!({}), 200).await;
+    let id = "f".repeat(32);
+    let order = json!({"code":store["code"], "id":id, "channel":"Tienda en línea",
+                       "lines":[{"id":pencil["id"],"qty":1,"price":1300}]});
+    pos.call("/v1/place", order.clone(), 200).await;
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE pickup_holds SET expires=1 WHERE expires IS NOT NULL",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        pos.call("/v1/store", store.clone(), 200).await["products"][0]["stock"],
+        1
+    );
+    pos.pos(
+        "order-status",
+        json!({"id":id,"status":"En preparación"}),
+        200,
+    )
+    .await;
+    pos.pos(
+        "stock",
+        json!({"id":pencil["id"], "requestId":"remove01", "action":"out",
+                             "qty":1, "reason":"Retiro"}),
+        409,
+    )
+    .await;
+    // Simulate an installation that already had accepted orders before holds.
+    assert_eq!(
+        db.execute("DELETE FROM pickup_holds WHERE expires IS NULL", [])
+            .unwrap(),
+        1
+    );
+    let reopened = Client::new(&path).with_session(&pos.session);
+    assert_eq!(
+        reopened.call("/v1/store", store.clone(), 200).await["products"],
+        json!([])
+    );
+    for _ in 0..2 {
+        reopened
+            .pos("order-status", json!({"id":id,"status":"Cancelado"}), 200)
+            .await;
+    }
+    let after = Client::new(&path);
+    assert_eq!(
+        after.call("/v1/store", store, 200).await["products"][0]["stock"],
+        1
+    );
+    assert_eq!(
+        after.call("/v1/track", order, 200).await["status"],
+        "Cancelado"
+    );
+}
+
+#[tokio::test]
+async fn store_selection_preserves_existing_publications_and_requires_opt_in_for_new_products() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("selection.sqlite");
+    let mut pos = Client::new(&path);
+    pos.register("fruteria").await;
+    pos.plus().await;
+    let product = |code: &str, qty: i64| {
+        json!({"requestId":format!("item-{code}"),"name":code,
+        "code":code,"category":"Fruta","stock":qty,"price":2300,"cost":1200})
+    };
+    let apple = pos.pos("products", product("Manzana", 2), 200).await;
+    let peach = pos.pos("products", product("Durazno", 0), 200).await;
+    let pear = pos.pos("products", product("Pera", 3), 200).await;
+    let settings = json!({"pickup":"Mostrador","open":true,"hidden":[pear["id"]],"version":0});
+    pos.pos("settings", settings.clone(), 200).await;
+    let shop = pos.pos("publish", json!({}), 200).await;
+    // Simulate the old schema where the only saved list contained exclusions.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE branch_settings SET settings=json_remove(settings,'$.visible')",
+            [],
+        )
+        .unwrap();
+    let reopened = Client::new(&path).with_session(&pos.session);
+    let plum = reopened.pos("products", product("Ciruela", 5), 200).await;
+    let saved = reopened.pos("settings", Value::Null, 200).await;
+    assert_eq!(saved["visible"], json!([apple["id"], peach["id"]]));
+    reopened.pos("stock", json!({"id":peach["id"],"requestId":"restock01","action":"in","qty":2,"reason":"Reposición"}),200).await;
+    let mut legacy = settings.clone();
+    legacy["version"] = json!(1);
+    legacy["receiptNote"] = json!("Gracias");
+    reopened.pos("settings", legacy, 200).await;
+    assert_eq!(reopened.pos("publish", json!({}), 200).await, shop);
+    let public = reopened.call("/v1/store", shop.clone(), 200).await;
+    assert_eq!(public["products"].as_array().unwrap().len(), 2);
+    assert_eq!(public["products"][0]["id"], apple["id"]);
+    assert_eq!(public["products"][1]["id"], peach["id"]);
+    let mut other = reopened.with_session("");
+    other.register("otro").await;
+    let foreign = other.pos("products", product("Papaya", 3), 200).await;
+    let mut next = settings;
+    next["version"] = json!(2);
+    for invalid in [
+        json!([foreign["id"]]),
+        json!([plum["id"], plum["id"]]),
+        json!([pear["id"]]),
+    ] {
+        next["visible"] = invalid;
+        reopened.pos("settings", next.clone(), 409).await;
+    }
+    next["visible"] = json!([plum["id"]]);
+    reopened.pos("settings", next, 200).await;
+    let selected = reopened.call("/v1/store", shop, 200).await;
+    assert_eq!(selected["products"].as_array().unwrap().len(), 1);
+    assert_eq!(selected["products"][0]["id"], plum["id"]);
+}
+
+#[tokio::test]
+async fn settings_without_plus_allow_receipt_note_but_cannot_start_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut owner = Client::new(&dir.path().join("non-plus.sqlite"));
+    owner.register("prueba").await;
+    let mut settings =
+        json!({"pickup":"Caja","open":false,"hidden":[],"version":0,"receiptNote":"Gracias"});
+    owner.pos("settings", settings.clone(), 200).await;
+    settings["version"] = json!(1);
+    settings["open"] = json!(true);
+    owner.pos("settings", settings.clone(), 403).await;
+    owner.pos("publish", json!({}), 403).await;
+    owner.plus().await;
+    owner.pos("settings", settings, 200).await;
 }

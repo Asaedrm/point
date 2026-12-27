@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { adminOrigin, pointOrigin, walletOrigin } from './origins';
+import { storefrontSlug } from '../../scripts/store-domain';
 
 const roots = new Map<string, Map<string, string>>();
+// Compress static text once per deploy. API responses and user data are never cached here.
+const compressed = new Map<string, Uint8Array>();
+const pointHost = new URL(pointOrigin).hostname;
 for (const [app, origin] of [
   ['point', pointOrigin],
   ['wallet', walletOrigin],
@@ -18,6 +22,11 @@ for (const [app, origin] of [
   )
     throw Error('Compilación de staging incompleta para ' + app);
   roots.set(new URL(origin).hostname, files);
+  for (const path of files.values()) {
+    if (/\.(html|js|css|svg|webmanifest)$/.test(path) && Bun.file(path).size >= 1024) {
+      compressed.set(path, Bun.gzipSync(await Bun.file(path).arrayBuffer()));
+    }
+  }
 }
 
 // Only the public Astro build is indexable. Hash its inline module for CSP.
@@ -55,7 +64,8 @@ Bun.serve({
   fetch(req) {
     if (!['GET', 'HEAD'].includes(req.method)) return new Response(null, { status: 405 });
     const { pathname } = new URL(req.url);
-    const host = req.headers.get('host')?.toLowerCase().split(':')[0] ?? '';
+    const host = req.headers.get('host')?.toLowerCase().replace(/:443$/, '') ?? '';
+    if (!/^[a-z0-9.-]{1,253}$/.test(host)) return new Response(null, { status: 400, headers });
     if (host === 'www.cobrario.com' || (host === 'cobrario.com' && pathname === '/index.html')) {
       return Response.redirect(
         'https://cobrario.com' + (pathname === '/index.html' ? '/' : pathname) + new URL(req.url).search,
@@ -87,8 +97,27 @@ Bun.serve({
     const destination = previous.get(host);
     if (destination && (pathname === '/' || pathname === '/index.html'))
       return Response.redirect(destination + '/' + new URL(req.url).search, 302);
-    const file = roots.get(host)?.get(pathname === '/' ? '/index.html' : pathname);
+    const target = storefrontSlug('https://' + host) ? new URL(walletOrigin).hostname : host;
+    const file = roots.get(target)?.get(pathname === '/' ? '/index.html' : pathname);
     if (!file) return new Response(null, { status: 404, headers });
-    return new Response(Bun.file(file), { headers });
+    const asset = Bun.file(file);
+    const gzip = compressed.has(file) && /(?:^|,)\s*gzip\s*(?:,|$)/i.test(req.headers.get('accept-encoding') ?? '');
+    return new Response(gzip ? compressed.get(file) : asset, {
+      headers: {
+        ...headers,
+        'Content-Type': asset.type,
+        Vary: 'Accept-Encoding',
+        ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
+        ...(/\/chunk-[A-Z0-9]{8}\.js$/.test(file)
+          ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : {}),
+        ...(host === pointHost ? {
+          'Permissions-Policy': 'camera=(self), microphone=(), geolocation=(self)',
+          'Content-Security-Policy': headers['Content-Security-Policy'].replace(
+            'wss://api.cobrario.com;',
+            'wss://api.cobrario.com https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com;',
+          ),
+        } : {}),
+      },
+    });
   },
 });

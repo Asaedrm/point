@@ -953,7 +953,8 @@ fn forecast(conn: &Connection, s: &Scope, horizon: i64) -> Result<Value> {
            WHERE d.tenant=?1 AND d.branch=?2 AND d.kind='purchases' AND d.status='Pendiente' GROUP BY product
          ), base AS (
            SELECT p.id,p.name,p.cost,coalesce(s.units,0) AS sold,coalesce(o.units,0) AS pending,
-             p.stock - coalesce((SELECT sum(qty) FROM pos_lots WHERE tenant=?1 AND branch=?2 AND product=p.id AND expiry<?5),0) AS stock
+             max(0,p.stock - coalesce((SELECT sum(qty) FROM pos_lots WHERE tenant=?1 AND branch=?2 AND product=p.id AND expiry<?5),0)
+             -coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)) AS stock
            FROM pos_products p LEFT JOIN sold s ON s.product=p.id LEFT JOIN pending o ON o.product=p.id
            WHERE p.tenant=?1 AND p.branch=?2 AND p.archived=0
          )
@@ -1001,7 +1002,8 @@ fn overview(conn: &Connection, s: &Scope, today: &str) -> Result<Value> {
           (SELECT count(*) FROM op_documents WHERE tenant=?1 AND branch=b.id AND kind='layaways' AND status='Activo'
              AND json_extract(body,'$.due')<=?6),
           (SELECT count(*) FROM pos_products p WHERE p.tenant=?1 AND p.branch=b.id AND archived=0 AND
-            stock-coalesce((SELECT sum(qty) FROM pos_lots WHERE tenant=?1 AND branch=b.id AND product=p.id AND expiry<?6),0)<=p.min)
+            stock-coalesce((SELECT sum(qty) FROM pos_lots WHERE tenant=?1 AND branch=b.id AND product=p.id AND expiry<?6),0)
+            -coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)<=p.min)
         FROM branches b LEFT JOIN totals t ON t.branch=b.id
         WHERE b.tenant=?1 ORDER BY coalesce(t.day,0) DESC,b.id")?;
     let mut rows = stmt.query(params![s.tenant, start, week, month, end, today, soon])?;
@@ -1133,9 +1135,9 @@ fn inventory_insights(
     let since = midnight(conn, today, 1 - days)?;
     let mut stmt=conn.prepare_cached(
         "WITH stock AS (
-            SELECT p.id,p.name,p.price,p.cost,p.min,p.stock-coalesce(
+            SELECT p.id,p.name,p.price,p.cost,p.min,max(0,p.stock-coalesce(
               (SELECT sum(l.qty) FROM pos_lots l WHERE l.tenant=?1 AND l.branch=?2 AND l.product=p.id AND l.expiry<?3),0
-            ) AS available
+            )-coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)) AS available
             FROM pos_products p WHERE p.tenant=?1 AND p.branch=?2 AND p.archived=0
               AND (?4 IS NULL OR p.id=?4)
         )

@@ -18,5 +18,5 @@ done
 grep -Fq 'https://cobrario.com/' marketing/dist/index.html
 test -s marketing/dist/portada.png
 if find marketing/dist \( -type l -o -name '*.map' -o -name '.*' \) -print | grep -q .; then exit 1; fi
-tar -czf - marketing/dist deploy/staging/Dockerfile.web deploy/staging/web.ts deploy/staging/origins.ts \
+tar -czf - marketing/dist deploy/staging/Dockerfile.web deploy/staging/web.ts deploy/staging/origins.ts scripts/store-domain.ts \
   dist/staging/point/browser dist/staging/wallet/browser dist/staging/admin/browser

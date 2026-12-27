@@ -12,7 +12,10 @@ import {
   inject,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { isTauri } from '@tauri-apps/api/core';
+import { PhoneReader, type ScanResult } from './phone-reader';
 import { Icon } from './icon';
+import { ShopStudio } from './shop-studio';
 import { type Product, type Sale, type Line, type initial, amount, money, normalized } from './model';
 import { allowed, operator, logEvent, available, priced, savings, offer } from './phase3';
 import { type Ledger, ledger } from './operations-model';
@@ -23,8 +26,10 @@ import {
   type CustomerOrder,
   type Stage,
   type Recommendation,
+  PickupCounter,
   catalog,
   createOrder,
+  excludedProducts,
   finished,
   forecast,
   importOrders,
@@ -50,13 +55,17 @@ type Modal =
 
 @Component({
   selector: 'point-growth',
-  imports: [CommonModule, FormsModule, Icon],
+  imports: [CommonModule, FormsModule, Icon, PhoneReader, ShopStudio],
   templateUrl: './growth.html',
   styleUrl: './growth.css',
 })
 export class Growth {
   readonly release = release;
   @Input() pos?: RegisterSync;
+  @Input() subscriptionRevision = 0;
+  catalogRevision = 0;
+  @Output() upgrade = new EventEmitter<void>();
+  readonly remoteId = remoteId;
   @Input({ required: true }) state!: ReturnType<typeof initial>;
   @Input({ required: true }) history!: Sale[];
   @Input({ required: true }) page!: string;
@@ -84,6 +93,10 @@ export class Growth {
   status = '';
   channel = '';
   selected!: CustomerOrder;
+  counter?: PickupCounter;
+  readonly desktop = isTauri();
+  scanFeedback = '';
+  scanError = '';
   draft: Line[] = [];
   productId = 0;
   category = '';
@@ -95,6 +108,7 @@ export class Growth {
   configQuery = '';
   qr = '';
   url = '';
+  reservedDomain = '';
   busy = false;
   private active = -1;
   private view = '';
@@ -219,6 +233,7 @@ export class Growth {
     });
   }
   dismiss() {
+    this.counter = undefined;
     this.popup?.nativeElement.close();
     if (this.notice === 'Copiado') this.notice = '';
     if (this.modal === 'Mensaje de WhatsApp') this.draft = [];
@@ -279,8 +294,39 @@ export class Growth {
   }
   preview(o: CustomerOrder) {
     this.selected = o;
+    this.counter =
+      o.channel === 'Tienda en línea' && o.status === 'Listo' ? new PickupCounter(o) : undefined;
+    this.scanFeedback = this.scanError = '';
     this.notice = '';
     this.show('Pedido');
+  }
+  scanPickup = (raw: string): ScanResult => {
+    this.scanFeedback = this.scanError = '';
+    try {
+      if (
+        this.modal !== 'Pedido' ||
+        !this.counter ||
+        !this.current() ||
+        !this.orders.includes(this.selected)
+      )
+        throw Error('Vuelve a abrir el pedido para verificarlo.');
+      const { name, qty } = this.counter.scan(this.b, raw);
+      this.scanFeedback = this.counter.complete
+        ? 'Pedido verificado. Ya puedes cobrar.'
+        : name + ' · ' + qty + ' verificadas';
+      return { ok: true, message: this.scanFeedback, counted: true, quantity: qty };
+    } catch (e) {
+      this.scanError = (e as Error).message;
+      return { ok: false, message: this.scanError };
+    } finally {
+      this.cd.markForCheck();
+    }
+  };
+  verifyField(input: HTMLInputElement) {
+    const raw = input.value;
+    input.value = '';
+    this.scanPickup(raw);
+    input.focus();
   }
   message() {
     this.draft = [];
@@ -333,7 +379,7 @@ export class Growth {
     let receipt: Sale | undefined;
     const o = this.selected;
     const ok = this.save('Pedido ' + stage.toLowerCase(), () => {
-      receipt = move(this.b, this.till, o, stage);
+      receipt = move(this.b, this.till, o, stage, this.counter);
       return (
         this.code(o) +
         ' · ' +
@@ -366,7 +412,7 @@ export class Growth {
   configure() {
     this.open = this.store.open;
     this.pickup = this.store.pickup;
-    this.hidden = new Set(this.store.hidden);
+    this.hidden = excludedProducts(this.b);
     this.configQuery = '';
     this.show('Editar catálogo');
   }
@@ -376,11 +422,13 @@ export class Growth {
   }
   apply() {
     const ok = this.save('Catálogo actualizado', () => {
-      if (this.open && this.products.every((p) => this.hidden.has(p.id)))
-        throw Error('Elige al menos un producto o pausa la tienda.');
+      const visible = this.products.filter((p) => !this.hidden.has(p.id)).map((p) => p.id);
+      if (this.open && !visible.length) throw Error('Elige al menos un producto o pausa la tienda.');
+      if (visible.length > 500) throw Error('Elige hasta 500 productos para la tienda.');
       this.b.storefront = {
         ...this.store,
-        hidden: [...this.hidden],
+        hidden: this.hidden.size <= 500 ? [...this.hidden] : [],
+        visible,
         open: this.open,
         pickup: this.pickup.trim().slice(0, 200),
       };
@@ -391,11 +439,12 @@ export class Growth {
     if (ok) {
       this.dismiss();
       this.draft = [];
-      if (this.store.published) void this.publish(false);
+      if (this.pos) this.catalogRevision++;
+      else if (this.store.published) void this.publish(false);
     }
   }
   async publish(share = true) {
-    if (this.busy || !this.authorized || this.page !== 'tienda') return;
+    if (this.pos || this.busy || !this.authorized || this.page !== 'tienda') return;
     const v = this.version;
     this.notice = this.error = '';
     this.busy = true;
@@ -406,13 +455,7 @@ export class Growth {
         this.error = 'La tienda admite hasta 500 productos publicados.';
         return;
       }
-      if (this.pos) {
-        await this.pos.sync();
-        if (this.pos.queue.length) throw Error();
-      }
-      const { url } = this.pos
-        ? await this.pos.call('publish', {}, remoteId(this.b))
-        : await publishShop(this.active, payload);
+      const { url, domain } = await publishShop(this.active, payload);
       if (v !== this.version) return;
       if (
         !this.save('Tienda sincronizada', () => {
@@ -422,6 +465,7 @@ export class Growth {
       )
         return;
       this.url = url;
+      this.reservedDomain = domain && new URL(url).hostname !== domain ? domain : '';
       if (share) {
         const qr = await (await import('qrcode')).default.toDataURL(url, { width: 500, margin: 3 });
         if (v !== this.version || this.modal) return;

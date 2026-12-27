@@ -26,7 +26,7 @@ import {
   type Payments,
 } from './payments';
 export { methods, paymentsOf, netPayments } from './payments';
-export type Product = (typeof catalog)[number] & { archived?: boolean };
+export type Product = (typeof catalog)[number] & { archived?: boolean; pickupHeld?: number };
 export type Line = Pick<Product, 'id' | 'price' | 'name'> & {
   qty: number;
   cost?: number;

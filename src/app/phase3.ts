@@ -210,6 +210,7 @@ export const savings = (cart: Line[]) =>
 export function available(b: Branch, p: Product, today = dateKey()) {
   return (
     p.stock -
+    (p.pickupHeld ?? 0) -
     (b.lots ?? []).reduce((v, l) => v + (l.productId === p.id && l.expiry < today ? l.qty : 0), 0)
   );
 }

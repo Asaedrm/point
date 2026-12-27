@@ -135,7 +135,10 @@ class BranchDiff {
   }
 
   private orders() {
-    const delivered = new Map<number, string>();
+    const delivered = new Map<
+      number,
+      { orderId: string; pickupScans?: { code: string; qty: number }[] }
+    >();
     const previous = byId(this.old.customerOrders);
     for (const order of this.current.customerOrders ?? []) {
       const before = previous.get(order.id);
@@ -157,7 +160,10 @@ class BranchDiff {
       if (before.status === order.status) continue;
       if (order.status === 'Entregado') {
         if (!order.ticket || !this.sales.has(order.ticket)) throw Error('Falta la venta del pedido.');
-        delivered.set(order.ticket, id);
+        delivered.set(order.ticket, {
+          orderId: id,
+          ...(order.pickupScans ? { pickupScans: order.pickupScans } : {}),
+        });
       } else this.send('order-status', { id, status: order.status });
     }
     return delivered;
@@ -170,7 +176,7 @@ class BranchDiff {
       const before = previous.get(sale.id);
       if (!before) {
         if (sale.exchangeOf || sale.layawayId) continue;
-        const orderId = delivered.get(sale.id);
+        const delivery = delivered.get(sale.id);
         this.send(
           'sales',
           {
@@ -181,7 +187,7 @@ class BranchDiff {
             received: sale.received,
             ...(sale.paymentRef ? { paymentRef: sale.paymentRef } : {}),
             ...wallet(sale),
-            ...(orderId ? { orderId } : {}),
+            ...delivery,
           },
           sale.id,
         );
@@ -369,19 +375,28 @@ class BranchDiff {
     const old: Store | undefined = this.old.storefront,
       now: Store | undefined = this.current.storefront;
     if (!now) return;
-    const { open, pickup, hidden } = now,
+    const { open, pickup, hidden, visible } = now,
       receiptNote = now.receiptNote ?? old?.receiptNote ?? '';
     if (
       old &&
       open === old.open &&
       pickup === old.pickup &&
       receiptNote === (old.receiptNote ?? '') &&
+      visible?.length === old.visible?.length &&
+      (!visible || visible.every((id, i) => id === old.visible?.[i])) &&
       hidden.length === old.hidden.length &&
       hidden.every((id, i) => id === old.hidden[i])
     )
       return;
     const version = old?.version ?? 0;
-    this.send('settings', { version, open, pickup, hidden: [...hidden], receiptNote });
+    this.send('settings', {
+      version,
+      open,
+      pickup,
+      hidden: [...hidden],
+      ...(visible && { visible: [...visible] }),
+      receiptNote,
+    });
     this.updates.push(() => {
       now.version = version + 1;
     });

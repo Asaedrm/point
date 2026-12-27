@@ -1,0 +1,276 @@
+:host {
+  display: block;
+  overflow-wrap: anywhere;
+}
+p,
+time,
+small {
+  color: var(--secondary);
+}
+p {
+  margin-top: 5px;
+}
+time {
+  font-size: 13px;
+}
+.row,
+.between,
+.controls {
+  flex-wrap: wrap;
+}
+.switch {
+  display: flex;
+  padding: 3px;
+  background: var(--line);
+  border-radius: 12px;
+}
+.switch button {
+  padding: 8px 14px;
+  min-height: 42px;
+  color: var(--secondary);
+  border-radius: 9px;
+}
+.switch [aria-pressed='true'] {
+  color: var(--blue);
+  background: var(--surface);
+}
+.desk {
+  display: grid;
+  grid-template-columns: minmax(285px, 34%) minmax(0, 1fr);
+  margin-top: 22px;
+  min-height: 460px;
+  overflow: hidden;
+}
+aside {
+  background: var(--subtle);
+  border-right: 1px solid var(--border);
+  min-width: 0;
+  max-height: 78vh;
+  overflow-y: auto;
+}
+section {
+  padding: clamp(16px, 3vw, 34px);
+  min-width: 0;
+}
+section > .between {
+  margin-block: 6px 12px;
+}
+.controls,
+.reason,
+.item,
+.empty,
+.shop,
+aside > .link {
+  padding: 14px 18px;
+}
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.controls input,
+.controls select {
+  flex: 1 1 140px;
+}
+label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+  min-width: 0;
+}
+input,
+select,
+textarea {
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  color: inherit;
+  min-width: 0;
+  background: var(--surface);
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  min-height: 44px;
+  padding: 9px 10px;
+}
+textarea {
+  resize: vertical;
+}
+textarea.private {
+  background: var(--warning-bg);
+  border-color: var(--warning);
+}
+.link,
+.btn {
+  min-height: 44px;
+  height: auto;
+}
+.link:disabled {
+  opacity: 0.65;
+}
+.item,
+.shop {
+  display: grid;
+  gap: 7px;
+  text-align: left;
+  width: 100%;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  justify-content: stretch;
+}
+.item > .between > span {
+  color: var(--secondary);
+  font-size: 13px;
+}
+.item.selected {
+  box-shadow: inset 4px 0 0 var(--action);
+  background: var(--pale);
+}
+.item:hover:not(.selected) {
+  background: var(--hover);
+}
+strong {
+  font-size: 16px;
+  line-height: 1.3;
+}
+.urgent,
+[role='alert'] {
+  color: var(--red);
+}
+.urgent {
+  font-size: 12px;
+}
+.error {
+  margin-top: 16px;
+}
+h2 {
+  font-size: 22px;
+  margin-top: 8px;
+}
+fieldset {
+  padding: 0;
+  min-width: 0;
+  border: 0;
+  display: grid;
+  gap: 14px;
+  margin: 18px 0 0;
+}
+fieldset p {
+  font-size: 13px;
+  margin-top: -3px;
+}
+fieldset .btn {
+  justify-self: start;
+}
+.guide {
+  margin: 15% auto;
+  max-width: 380px;
+  text-align: center;
+}
+.guide p {
+  font-size: 15px;
+  line-height: 1.6;
+  margin-top: 10px;
+}
+.thread {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+}
+li {
+  border-top: 1px solid var(--line);
+  padding: 16px 10px 16px 18px;
+  position: relative;
+}
+li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 22px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+li.agent::before {
+  background: var(--blue);
+}
+li.note {
+  background: var(--warning-bg);
+  padding-left: 26px;
+}
+li.note::before {
+  background: var(--warning);
+  left: 10px;
+}
+li p {
+  white-space: pre-wrap;
+  color: var(--ink);
+  font-size: 15px;
+}
+li small {
+  display: block;
+  margin-top: 8px;
+}
+.summary,
+.notice {
+  border-radius: 8px;
+  background: var(--pale);
+  padding: 10px 14px;
+  margin: 12px 0;
+}
+.notice {
+  color: var(--warning);
+  background: var(--warning-bg);
+}
+article {
+  margin-block: 18px;
+  border-bottom: 1px solid var(--border);
+}
+dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  color: var(--secondary);
+}
+dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 650;
+  color: var(--ink);
+}
+.event {
+  padding-block: 6px;
+  border-bottom: 1px solid var(--line);
+}
+@media (max-width: 735px) {
+  .desk {
+    display: block;
+    min-height: 0;
+  }
+  .desk.detail aside,
+  .desk:not(.detail) section {
+    display: none;
+  }
+  aside {
+    max-height: none;
+    border: 0;
+  }
+  fieldset .btn {
+    width: 100%;
+  }
+  h1 {
+    font-size: 24px;
+  }
+}
+@media (min-width: 736px) {
+  .desk {
+    background: linear-gradient(to right, var(--subtle) max(285px, 34%), var(--surface) max(285px, 34%));
+  }
+  aside {
+    align-self: start;
+    position: sticky;
+    top: 0;
+  }
+}

@@ -1,6 +1,7 @@
 use crate::{
     catalog::{Item, Store, valid_id, valid_merchant},
     db::Database,
+    shops::TrafficKind,
 };
 use axum::{
     Json,
@@ -125,6 +126,8 @@ pub async fn publish(
 #[derive(Deserialize)]
 pub struct Shop {
     code: String,
+    #[serde(rename = "profileVersion")]
+    profile_version: Option<i64>,
 }
 
 const FIND_ORDER: &str = "SELECT body FROM orders WHERE code = ? AND id = ?";
@@ -133,8 +136,16 @@ pub async fn store(State(db): State<Database>, Json(shop): Json<Shop>) -> Result
     if !valid_id(&shop.code) {
         return Err(Error::Invalid);
     }
-    db.read
-        .run(move |conn| Ok(document(crate::commerce::catalog(conn, &shop.code)?)))
+    db.storefront
+        .run(move |conn| {
+            db.traffic.count(conn, &shop.code, TrafficKind::Read)?;
+            Ok(document(crate::commerce::catalog_view(
+                conn,
+                &shop.code,
+                true,
+                shop.profile_version,
+            )?))
+        })
         .await
 }
 
@@ -151,8 +162,9 @@ pub async fn track(
     if !valid_id(&order.code) || !valid_id(&order.id) {
         return Err(Error::Invalid);
     }
-    db.read
+    db.storefront
         .run(move |conn| {
+            db.traffic.count(conn, &order.code, TrafficKind::Track)?;
             let body = conn
                 .prepare_cached(FIND_ORDER)?
                 .query_row([order.code, order.id], |row| row.get(0))
@@ -183,6 +195,7 @@ pub async fn place(
     let fingerprint: [u8; 32] = Sha256::digest(serde_json::to_vec(&draft)?).into();
     db.write
         .run(move |tx| {
+            db.traffic.count(tx,&draft.code,TrafficKind::Order)?;
             // Replays must work even after a price change or store closure.
             let previous = tx
                 .prepare_cached("SELECT body, fingerprint FROM orders WHERE code = ? AND id = ?")?
@@ -201,6 +214,10 @@ pub async fn place(
                 return Ok(document(None));
             };
             let store: Store = serde_json::from_str(&catalog)?;
+            if !store.open && matches!(serde_json::from_str::<Value>(&catalog)?["status"].as_str(),
+                Some("grace"|"expired"|"suspended"|"unpublished")) {
+                return Err(Error::Forbidden);
+            }
             let Some(lines) = store.quote(&draft.channel, &draft.lines) else {
                 return Ok(Json(json!({ "changed": true })).into_response());
             };
@@ -212,6 +229,9 @@ pub async fn place(
                 "id": draft.id, "at": at, "channel": draft.channel, "lines": lines, "status": "Nuevo"
             }).to_string();
             insert_order(tx,&draft.code,&body,fingerprint)?;
+            if draft.channel == "Tienda en línea" {
+                crate::shops::hold(tx, &draft.code, &draft.id, false)?;
+            }
             Ok(document(Some(body)))
         })
         .await

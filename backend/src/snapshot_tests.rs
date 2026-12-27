@@ -42,6 +42,8 @@ impl Fixture {
             INSERT INTO branch_settings VALUES('a','1',2,'{"version":2,"open":true,"pickup":"Tienda","hidden":[]}');
             INSERT INTO stores VALUES('test',x'01','{}');
             INSERT INTO branch_publications VALUES('test','a','1');
+            INSERT INTO shop_domains VALUES('test','tiendacentro');
+            INSERT INTO shop_profiles(code,published) VALUES('test',1);
             INSERT INTO orders(code,body,fingerprint) VALUES('test','{"id":"public-order","lines":[{"id":1,"qty":2,"price":100}],"status":"Nuevo","at":123,"channel":"WhatsApp"}',x'00');
             "#)?;
             Ok(())

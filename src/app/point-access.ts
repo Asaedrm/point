@@ -42,6 +42,10 @@ export class PointAccess {
   page: Page = 'login';
   stage = 0;
   tenant = '';
+  businessName = '';
+  address = '';
+  otp = '';
+  twoFactor = false;
   branchName = '';
   login = '';
   owner = '';
@@ -87,7 +91,7 @@ export class PointAccess {
       if (this.legacy || this.challenge) return 'Crear y entrar';
       if (this.stage === 0) return 'Continuar';
     }
-    if (!this.challenge) return 'Enviar códigos';
+    if (!this.challenge) return this.config?.emailOnly ? 'Enviar código' : 'Enviar códigos';
     return this.page === 'recuperar' ? 'Guardar contraseña' : 'Verificar mis datos';
   }
   get account() {
@@ -133,7 +137,7 @@ export class PointAccess {
     this.pending = false;
     this.error = this.notice = this.pos.loginError = '';
     this.clearSecrets();
-    this.branchName = this.owner = this.email = this.phone = '';
+    this.businessName = this.address = this.branchName = this.owner = this.email = this.phone = '';
     if (this.page === 'registro' || next === 'registro') this.tenant = this.login = '';
     this.page = next;
     this.stage = 0;
@@ -145,6 +149,8 @@ export class PointAccess {
   }
   private clearSecrets() {
     clearTimeout(this.resendTimer);
+    this.twoFactor = false;
+    this.otp = '';
     this.canResend = false;
     this.social = undefined;
     this.showPassword = this.local = false;
@@ -199,7 +205,11 @@ export class PointAccess {
   }
 
   get contact() {
-    return { ...this.account, email: this.email.trim(), phone: '+' + phoneKey(this.phone) };
+    return {
+      ...this.account,
+      email: this.email.trim(),
+      phone: this.config?.emailOnly ? undefined : '+' + phoneKey(this.phone),
+    };
   }
   async sendCodes() {
     if (!this.config?.verification || this.page === 'login' || (this.challenge && !this.canResend))
@@ -207,7 +217,7 @@ export class PointAccess {
     await this.run(async (current) => {
       if (!this.validAccount()) return;
       const contact = this.contact;
-      if (!/^\+52\d{10}$/.test(contact.phone)) {
+      if (!this.config?.emailOnly && !/^\+52\d{10}$/.test(contact.phone ?? '')) {
         this.error = 'Escribe un número de celular de México de 10 dígitos.';
         return;
       }
@@ -236,7 +246,11 @@ export class PointAccess {
     this.error = this.notice = this.pos.loginError = '';
     const register = this.page === 'registro';
     if (register && this.stage === 0) {
-      if (!validKey.test(this.account.tenant) || !this.branchName.trim()) {
+      if (
+        !validKey.test(this.account.tenant) ||
+        !this.branchName.trim() ||
+        (this.config?.emailOnly && (!this.businessName.trim() || !this.address.trim()))
+      ) {
         this.error = 'Revisa el identificador del negocio y el nombre de la sucursal.';
         return;
       }
@@ -263,8 +277,13 @@ export class PointAccess {
       return;
     }
     if (this.page !== 'login' && !this.legacy && !this.challenge) return this.sendCodes();
-    if (this.challenge && (!validCode.test(this.emailCode) || !validCode.test(this.smsCode))) {
-      this.error = 'Escribe los dos códigos de 6 dígitos.';
+    if (
+      this.challenge &&
+      (!validCode.test(this.emailCode) || (!this.config?.emailOnly && !validCode.test(this.smsCode)))
+    ) {
+      this.error = this.config?.emailOnly
+        ? 'Escribe el código del correo.'
+        : 'Escribe los dos códigos de 6 dígitos.';
       return;
     }
     if (
@@ -277,17 +296,38 @@ export class PointAccess {
     const password = this.password;
     this.password = '';
     this.showPassword = false;
-    if (this.page === 'login') return this.pos.login({ ...this.account, password }, false);
+    if (this.page === 'login') {
+      const result = await this.pos.login(
+        { ...this.account, password, ...(this.twoFactor ? { otp: this.otp } : {}) },
+        false,
+      );
+      this.otp = '';
+      if (result === 'otp') {
+        this.password = password;
+        this.twoFactor = true;
+        this.cd.markForCheck();
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLInputElement>('point-access [name=otp]')?.focus(),
+        );
+      }
+      return;
+    }
 
     const proof = {
       ...this.contact,
       password,
       challenge: this.challenge,
       emailCode: this.emailCode,
-      smsCode: this.smsCode,
+      smsCode: this.config?.emailOnly ? undefined : this.smsCode,
     };
     if (register) {
-      const owner = { name: this.owner.trim(), branchName: this.branchName.trim() };
+      const owner = {
+        ...(this.config?.emailOnly
+          ? { business: { businessName: this.businessName.trim(), address: this.address.trim() } }
+          : {}),
+        name: this.owner.trim(),
+        branchName: this.branchName.trim(),
+      };
       const credentials = this.legacy ? { ...this.account, password } : proof;
       return this.pos.login({ ...credentials, ...owner }, true);
     }
@@ -300,7 +340,9 @@ export class PointAccess {
       this.notice =
         action === 'reset'
           ? 'Contraseña actualizada. Inicia sesión con tu nueva contraseña.'
-          : 'Correo y celular verificados. Ya puedes iniciar sesión.';
+          : this.config?.emailOnly
+            ? 'Correo verificado. Ya puedes iniciar sesión.'
+            : 'Correo y celular verificados. Ya puedes iniciar sesión.';
       this.cd.markForCheck();
     });
   }

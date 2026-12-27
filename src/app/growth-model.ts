@@ -12,6 +12,7 @@ import {
 import { available, priced, dateKey } from './phase3';
 import { type Ledger, order } from './operations-model';
 import type { Storefront, RemoteOrder } from '../../wallet/src/market';
+import { byBarcode } from './stocktake-model';
 
 export type Channel = 'WhatsApp' | 'Tienda en línea';
 export const states = ['Nuevo', 'En preparación', 'Listo', 'Entregado', 'Cancelado'] as const;
@@ -25,18 +26,62 @@ export type CustomerOrder = {
   lines: Line[];
   total: number;
   ticket?: number;
+  pickupScans?: PickupScan[];
 };
+export type PickupScan = { code: string; qty: number };
+export class PickupCounter {
+  private readonly counts = new Map<number, PickupScan>();
+  constructor(readonly order: CustomerOrder) {}
+  count(id: number) {
+    return this.counts.get(id)?.qty ?? 0;
+  }
+  get complete() {
+    return this.order.lines.every((l) => this.count(l.id) === l.qty);
+  }
+  scan(b: Branch, raw: string) {
+    const p = byBarcode(b.products, raw);
+    const line = p && this.order.lines.find((l) => l.id === p.id);
+    if (!p || !line) throw Error('Este producto no pertenece al pedido.');
+    if (this.count(p.id) >= line.qty)
+      throw Error('Ya verificaste todas las unidades de ' + p.name + '.');
+    const qty = this.count(p.id) + 1;
+    this.counts.set(p.id, { code: raw.trim(), qty });
+    return { name: p.name, qty };
+  }
+  finish(b: Branch, order: CustomerOrder) {
+    if (order !== this.order || !this.complete) throw Error('Escanea todas las unidades del pedido.');
+    for (const [id, { code }] of this.counts) {
+      if (byBarcode(b.products, code)?.id !== id) throw Error('Cambió el código. Vuelve a verificar.');
+    }
+    return [...this.counts.values()];
+  }
+}
 export type GrowthFields = {
   customerOrders?: CustomerOrder[];
-  storefront?: { hidden: number[]; open: boolean; pickup: string; published?: boolean };
+  storefront?: {
+    hidden: number[];
+    visible?: number[];
+    open: boolean;
+    pickup: string;
+    published?: boolean;
+  };
 };
 
 export const finished = (o: CustomerOrder) => o.status === 'Entregado' || o.status === 'Cancelado';
 export function settings(b: Branch): NonNullable<GrowthFields['storefront']> {
   return b.storefront ?? { hidden: [], open: true, pickup: 'Recoge en mostrador y paga en efectivo.' };
 }
+export function excludedProducts(b: Branch) {
+  const { hidden, visible } = settings(b);
+  const excluded = new Set(hidden);
+  if (visible) {
+    const selected = new Set(visible);
+    for (const p of b.products) if (!selected.has(p.id)) excluded.add(p.id);
+  }
+  return excluded;
+}
 export function catalog(b: Branch) {
-  const hidden = new Set(settings(b).hidden);
+  const hidden = excludedProducts(b);
   return b.products.filter((p) => !p.archived && !hidden.has(p.id) && available(b, p) > 0);
 }
 
@@ -64,13 +109,13 @@ export function publicCatalog(b: Branch): Storefront {
   };
 }
 
-function quote(b: Branch, lines: Line[]) {
+function quote(b: Branch, lines: Line[], ownHold = false) {
   if (!lines.length || new Set(lines.map((l) => l.id)).size !== lines.length)
     throw Error('Agrega al menos un producto y revisa las cantidades.');
   return lines.map((l) => {
     const p = b.products.find((p) => p.id === l.id && !p.archived);
     if (!p) throw Error(l.name + ' ya no está disponible.');
-    const stock = available(b, p);
+    const stock = available(b, p) + (ownHold ? Math.min(l.qty, p.pickupHeld ?? 0) : 0);
     if (!Number.isSafeInteger(l.qty) || l.qty < 1 || l.qty > stock)
       throw Error(p.name + ' · ' + stock + ' de ' + l.qty + ' unidades disponibles.');
     return priced(b, p, l.qty);
@@ -98,8 +143,7 @@ export function createOrder(b: Branch, channel: Channel, lines: Line[]) {
   return record;
 }
 
-// Incoming orders are requests, not stock reservations. Preserve the original
-// quoted prices, even if the merchant changed the catalog in the meantime.
+// The register reserves units once staff accepts a request for preparation.
 export function importOrders(b: Branch, remote: RemoteOrder[]) {
   const list = b.customerOrders ?? [];
   const ids = new Set(list.map((o) => o.externalId));
@@ -146,9 +190,18 @@ function assertActive(b: Branch, o: CustomerOrder) {
   if (!b.customerOrders?.includes(o) || finished(o) || o.ticket)
     throw Error('El pedido ya se cerró o pertenece a otra sucursal.');
 }
+function held(o: CustomerOrder) {
+  return o.channel === 'Tienda en línea' && (o.status === 'En preparación' || o.status === 'Listo');
+}
+function adjustHeld(b: Branch, o: CustomerOrder, direction: number) {
+  for (const l of o.lines) {
+    const p = b.products.find((p) => p.id === l.id);
+    if (p) p.pickupHeld = Math.max(0, (p.pickupHeld ?? 0) + direction * l.qty);
+  }
+}
 export function reviewOrder(b: Branch, o: CustomerOrder) {
   try {
-    const lines = quote(b, o.lines);
+    const lines = quote(b, o.lines, held(o));
     return { lines, changed: lines.some((l, i) => l.price !== o.lines[i].price), error: '' };
   } catch (e) {
     return { lines: [], changed: false, error: (e as Error).message };
@@ -156,12 +209,19 @@ export function reviewOrder(b: Branch, o: CustomerOrder) {
 }
 export function reprice(b: Branch, o: CustomerOrder) {
   assertActive(b, o);
-  o.lines = quote(b, o.lines);
+  o.lines = quote(b, o.lines, held(o));
   o.total = amount(o.lines);
 }
-export function move(b: Branch, till: Till, o: CustomerOrder, next: Stage): Sale | undefined {
+export function move(
+  b: Branch,
+  till: Till,
+  o: CustomerOrder,
+  next: Stage,
+  counter?: PickupCounter,
+): Sale | undefined {
   assertActive(b, o);
   if (next === 'Cancelado') {
+    if (held(o)) adjustHeld(b, o, -1);
     o.status = next;
     return;
   }
@@ -171,8 +231,20 @@ export function move(b: Branch, till: Till, o: CustomerOrder, next: Stage): Sale
   if (error || changed || amount(lines) !== o.total)
     throw Error(error || 'Revisa el nuevo precio antes de continuar.');
   let sale: Sale | undefined;
+  if (next === 'En preparación' && o.channel === 'Tienda en línea') adjustHeld(b, o, 1);
   if (next === 'Entregado') {
-    sale = checkout(b, till, lines, 'Efectivo', o.total);
+    if (held(o)) {
+      if (!counter) throw Error('Verifica los productos antes de entregar.');
+      const scans = counter.finish(b, o);
+      adjustHeld(b, o, -1);
+      try {
+        sale = checkout(b, till, lines, 'Efectivo', o.total);
+      } catch (error) {
+        adjustHeld(b, o, 1);
+        throw error;
+      }
+      o.pickupScans = scans;
+    } else sale = checkout(b, till, lines, 'Efectivo', o.total);
     o.ticket = sale.id;
   }
   o.status = next;

@@ -1,7 +1,10 @@
 import type { Storefront, RemoteOrder } from '../../wallet/src/market';
 import { request, merchantId } from './wallet-bridge';
 export const publishShop = (index: number, store: Storefront) =>
-  request<{ url: string; code: string }>('publish', { merchant: merchantId(index), store });
+  request<{ url: string; code: string; domain?: string }>('publish', {
+    merchant: merchantId(index),
+    store,
+  });
 export async function fetchOrders(index: number) {
   return (await request<{ orders: RemoteOrder[] }>('orders', { merchant: merchantId(index) })).orders;
 }

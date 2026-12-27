@@ -42,7 +42,7 @@ try {
         const { pathname } = new URL(req.url);
         if (name === 'wallet') {
           if (pathname === '/api/pos/live') return live.upgrade(req, server);
-          if (pathname.startsWith('/api/pos/') || pathname.startsWith('/mock/')) return bridge(req);
+          if (pathname.startsWith('/api/pos/') || pathname.startsWith('/mock/')) return bridge(req, server.requestIP(req)?.address);
         }
         const path = pathname === '/' ? '/index.html' : pathname;
         if (!['GET', 'HEAD'].includes(req.method) || !files.has(path))
@@ -53,9 +53,11 @@ try {
             'X-Content-Type-Options': 'nosniff',
             'X-Frame-Options': 'DENY',
             'Referrer-Policy': 'no-referrer',
-            'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+            'Permissions-Policy': name==='point' ? 'camera=(self), microphone=(), geolocation=(self)' : 'camera=(self), microphone=(), geolocation=()',
             'Content-Security-Policy':
-              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; connect-src 'self' https://api.cobrario.com wss://api.cobrario.com; object-src 'none'; form-action 'self'",
+              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; connect-src 'self' https://api.cobrario.com wss://api.cobrario.com" +
+              (name === 'point' ? ' https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com' : '') +
+              "; object-src 'none'; form-action 'self'",
           },
         });
       },

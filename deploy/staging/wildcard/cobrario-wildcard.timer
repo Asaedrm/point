@@ -1,0 +1,10 @@
+[Unit]
+Description=Comprobar certificados de tiendas dos veces al día
+
+[Timer]
+OnCalendar=*-*-* 03,15:00:00 UTC
+RandomizedDelaySec=45min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

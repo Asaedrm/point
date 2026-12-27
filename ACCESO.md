@@ -1,67 +1,86 @@
-# Acceso a Cobrario y Cobrario Wallet
+# Acceso a Cobrario, Admin y Wallet
 
-La caja y la cartera tienen cuentas separadas. Un mismo correo y celular pueden servir para ambos productos. El registro de negocio crea la primera sucursal y su propietario. El propietario crea las cuentas de empleados en **Equipo y permisos**. El registro de Wallet crea una cuenta de comprador.
+Caja y el panel del propietario comparten la cuenta del negocio. Wallet mantiene una identidad distinta para el comprador. El operador de Cobrario usa una cuenta exclusiva con permisos de plataforma. Para ensayar los cuatro perfiles sin publicar nada, consulta el [candidato local con dos comercios](admin/SOPORTE.md#candidato-local).
 
-## Probar en este equipo
+## Registro del negocio
 
-Desde la raíz del proyecto usa una base temporal y datos ficticios.
+El flujo público de distribución usa correo por Brevo. Se habilita cuando el servidor tiene configurado el envío. Sin esa configuración el alta pública y la recuperación quedan desactivadas. Las cuentas existentes conservan el acceso.
+
+1. En Caja elige **Crear un negocio**. Indica el identificador que usará el equipo para entrar, el nombre del negocio, la dirección privada y el nombre de la primera sucursal.
+2. Introduce el nombre del propietario, el usuario y un correo al que tengas acceso. Pulsa **Enviar código**. Para el negocio basta el correo.
+3. Escribe los seis dígitos del correo y una contraseña de al menos 15 caracteres. El servidor verifica el código antes de crear la cuenta y la sucursal. Para volver a entrar usa identificador de negocio, usuario y contraseña.
+4. Desde **Equipo y permisos** el propietario gestiona las cuentas del personal. Para una cuenta sin contacto verificado, **Verificar mi correo** pide la contraseña vigente y un código enviado al correo.
+5. El propietario puede revisar los datos de cada sucursal en **Configuración** o **Más → Datos del negocio** en Flutter. La ubicación aproximada es opcional y se solicita al pulsar el botón correspondiente. Se puede guardar solo la dirección, revisar las coordenadas antes de guardar o quitarlas y volver a guardar. La [tienda pública](deploy/staging/SHOPS.md) muestra las indicaciones de recogida configuradas por separado.
+
+Cada código vale diez minutos, admite cinco intentos y sirve una sola vez para la operación, producto, cuenta y contacto indicados. El reenvío exige esperar un minuto y sustituye el código anterior. Se admiten hasta cinco solicitudes por hora por contacto y por cuenta. Reiniciar el puente invalida las solicitudes en curso.
+
+## Verificación en dos pasos
+
+En Caja abre **Configuración → Verificación en dos pasos**. En Flutter entra en **Más → Verificación en dos pasos**. En Admin selecciona **Seguridad**. Esta opción añade un segundo factor TOTP a la cuenta del personal, incluido el propietario y el operador de plataforma.
+
+1. Introduce la contraseña actual y pulsa **Configurar autenticador**. Escanea el QR con una aplicación de autenticación o introduce la clave manual. Mantén ambos en privado.
+2. Confirma la configuración antes de tres minutos con los seis dígitos del autenticador. El código cambia cada 30 segundos. Se cierran las sesiones y se revocan los accesos rápidos de esa cuenta.
+3. Vuelve a entrar con la contraseña y un código nuevo. Si acabas de activar el segundo factor, espera al siguiente código. Un intervalo ya consumido no se admite de nuevo.
+4. Para desactivar el segundo factor se requieren la contraseña y un código válido. La aplicación vuelve a cerrar las sesiones.
+
+Con TOTP activo, el acceso social y la renovación por dispositivo se bloquean para esa cuenta. Recuperar la contraseña por correo conserva el segundo factor. **Antes del piloto hay que definir y ensayar la recuperación por pérdida del autenticador.** El panel de soporte permite investigar incidencias y carece de permisos para quitar el segundo factor.
+
+## Recuperación y Wallet
+
+- Para recuperar el acceso en Caja indica negocio, usuario y correo verificado, solicita el código y elige una contraseña nueva. Se revocan las sesiones y los dispositivos recordados. Antes de migrar cuentas antiguas verificadas con correo y celular, prueba su recuperación en una copia. El formato de contacto usado por el flujo de solo correo es distinto.
+- En Wallet se usa un celular de México de diez dígitos y un PIN de seis. El alta verificada, la vinculación y la recuperación usan correo por Brevo y SMS por Twilio. La recuperación del PIN cierra las sesiones y elimina las llaves de acceso. El perfil de staging remoto bloquea Twilio. Para probar el comprador se puede usar la cuenta ficticia provisionada en el candidato.
+- En un navegador compatible abre **Cuenta → Llaves de acceso** dentro de los diez minutos posteriores al ingreso. Crea una llave, cierra sesión y prueba **Usar llave de acceso**. Para retirarlas entra de nuevo y elige **Eliminar todas las llaves**. La verificación del dispositivo se realiza mediante WebAuthn en localhost o HTTPS.
+- Si el servidor ofrece Google o Apple, primero vincula el correo a la cuenta. Entra con ese mismo correo y devuelve a Cobrario el código de ocho dígitos en dos minutos. El primer ingreso vincula el identificador del proveedor. Las pruebas con proveedores simulados dejan pendiente la validación de ambos servicios reales.
+
+## Probar sin enviar mensajes
+
+Desde la raíz, con las dependencias de [Arranque](README.md#arranque), abre una base temporal con el formulario de correo de Caja. La clave aleatoria dura solo esta ejecución. Usa este comando exclusivamente con una base nueva que puedas descartar.
 
 ```sh
 umask 077
-POINT_API_DB="$(mktemp -d)/point.sqlite" bun run start:identity
+POINT_API_DB="$(mktemp -d)/point.sqlite" POINT_EMAIL_ONLY=1 \
+  POINT_TOTP_KEY="$(openssl rand -hex 32)" bun --no-env-file run start:identity
 ```
 
-| Pantalla local | Cobrario | Cobrario Wallet |
+| Pantalla local | Caja | Wallet |
 | --- | --- | --- |
-| Inicio de sesión | [Negocio, usuario y contraseña](http://localhost:4301/#login) | [Celular y PIN](http://localhost:4303/#login) |
-| Registro | [Crear un negocio](http://localhost:4301/#registro) | [Crear una Wallet](http://localhost:4303/#registro) |
+| Inicio | [Negocio y usuario](http://localhost:4301/#login) | [Celular y PIN](http://localhost:4303/#login) |
+| Alta | [Crear un negocio](http://localhost:4301/#registro) | [Crear una Wallet](http://localhost:4303/#registro) |
 | Recuperación | [Cambiar contraseña](http://localhost:4301/#recuperar) | [Cambiar PIN](http://localhost:4303/#recuperar) |
-| Verificar cuenta anterior | [Vincular correo y celular](http://localhost:4301/#vincular) | [Cuenta](http://localhost:4303/#cuenta) → Verificar datos con la sesión abierta |
+| Cuenta anterior | [Verificar correo](http://localhost:4301/#vincular) | [Cuenta](http://localhost:4303/#cuenta) → Verificar datos |
 
-1. Regístrate con un celular de México de diez dígitos y un correo de prueba. En Cobrario elige primero el identificador del negocio y el nombre de la primera sucursal. La contraseña requiere 15 caracteres como mínimo. En Wallet usa un PIN de seis dígitos distinto al reservado para la cuenta de muestra.
-2. En modo local los códigos se escriben en `.tools/identity-codes.jsonl`, con permisos privados y fuera de Git. Consulta la última línea correspondiente a tu prueba. `smsCode` va en el campo del celular y `emailCode` en el de correo. No se envían mensajes en este modo.
-3. Cada solicitud vence a los diez minutos, admite cinco intentos y solo sirve para el producto, usuario, contactos y operación que la originaron. El reenvío requiere esperar un minuto. Hay un límite de cinco solicitudes por hora y contacto. Cambiar el PIN o la contraseña desde recuperación cierra todas las sesiones de esa cuenta. La recuperación de Wallet también revoca las llaves de acceso.
-4. Para probar la [app de caja](mobile/README.md), abre otra terminal y ejecuta `bun run mobile:rust`. En Android por USB usa antes `adb reverse tcp:4303 tcp:4303`. Para escritorio, usa `POINT_IDENTITY_LOCAL=1 bun run desktop:rust` en lugar de iniciar otro servidor en esos puertos.
+En esta modalidad los códigos de prueba se escriben en `.tools/identity-codes.jsonl`, un archivo privado excluido de Git. Usa el campo `emailCode` de la solicitud correspondiente. En Wallet también se usa `smsCode`. Mantén el archivo fuera de capturas y registros. En otra terminal, `bun run mobile:rust` conecta Flutter. Para Android por USB ejecuta antes `adb reverse tcp:4303 tcp:4303`. Para Tauri usa `POINT_IDENTITY_LOCAL=1` y las mismas variables de prueba con `bun run desktop:rust` en lugar de ocupar los puertos dos veces.
 
-`bun run start` y `bun run start:rust` mantienen los flujos de demostración anteriores. No uses sus bases para clientes reales. Si reinicias el puente, pide códigos nuevos. El modo de prueba local está bloqueado en `serve:release`.
+Sin `POINT_EMAIL_ONLY=1`, `start:identity` conserva la prueba local anterior con dos códigos también para Caja. `start:rust` sin verificación habilita altas directas de desarrollo. Los flujos de distribución bloquean estas alternativas locales.
 
-## Biometría
+## Biometría móvil
 
-- **Samsung por USB**. La compilación de prueba usa `POINT_POS_URL=http://127.0.0.1:4303`. En este equipo ejecuta `bun run mobile:usb` desde la raíz con un solo Android autorizado y el puerto 4303 libre. Conserva el cable conectado. El comando abre únicamente la API de caja y el WebSocket en la interfaz local. Usa `.tools/phone-test/point.sqlite` para datos ficticios, con registro local sin códigos. Mantiene desactivados los proveedores externos. Si desconectas el cable, detén el comando con Ctrl+C y vuelve a iniciarlo tras reconectar. Con el proceso aún activo también puedes restablecer el enlace mediante `adb -d reverse tcp:4303 tcp:4303`.
-- **Prueba manual**. Abre Cobrario e ingresa con la cuenta temporal guardada en `.tools/phone-test/acceso.txt` si existe, o registra tu propio negocio ficticio. En un equipo personal deja activado **Usar huella o rostro**. Acepta el diálogo del sistema, ve al inicio del teléfono y vuelve a Cobrario. Pulsa **Entrar**, cancela la verificación y comprueba que la caja siga bloqueada. Después desbloquea y verifica el acceso. Al terminar, pulsa **Cerrar sesión** para retirar el acceso local.
-- **Wallet**. En un navegador compatible abre **Cuenta → Llaves de acceso** en los diez minutos posteriores al ingreso. Elige **Crear llave de acceso**, acepta la verificación del sistema, sal y usa **Usar llave de acceso**. Para revocarlas vuelve a iniciar sesión y elige **Eliminar todas las llaves**. En local abre `localhost`. En distribución se requiere HTTPS en el origen de Wallet.
-- **App de caja**. Al ingresar con contraseña activa **Usar huella o rostro**. iOS usa Face ID o Touch ID y Android 11 o superior exige biometría fuerte. Al volver, pulsa **Entrar**. Cada sesión del personal dura hasta 12 horas. Con el servidor actualizado, la biometría permite obtener otra sesión durante 30 días desde el alta del dispositivo. Cerrar sesión elimina ese acceso.
-- La llave de Wallet es una credencial WebAuthn. El sistema elige la verificación disponible, que puede incluir el PIN del dispositivo. Cobrario guarda la clave pública y verifica cada respuesta. La huella y el rostro quedan bajo control del sistema. Consulta la [guía de llaves de acceso](https://simplewebauthn.dev/docs/advanced/passkeys).
+La sesión del personal dura hasta 12 horas. Si el usuario entra con contraseña y puede registrar el dispositivo, **Usar huella o rostro** permite solicitar otra sesión durante un máximo de 30 días. Se admiten ocho dispositivos por cuenta. El acceso se revoca al confirmar el cierre de sesión, cambiar o recuperar la contraseña o actualizar la cuenta. El operador de plataforma tiene sesiones de una hora y carece de renovación por dispositivo.
 
-## Configuración del servidor antes de habilitar usuarios reales
+Para probar Android por USB con datos ficticios, conecta un solo teléfono autorizado, deja libre el puerto 4303 y ejecuta `bun run mobile:usb`. El ejercicio usa una base separada y registro local sin códigos. En la app pulsa **Entrar**, cancela la biometría, verifica que la caja siga bloqueada y prueba de nuevo. Cierra sesión al terminar. Repite en hardware Android e iOS con sensores físicos, bloqueo, cambio de cuenta y pérdida de red. Consulta la [guía móvil](mobile/README.md).
 
-Las variables se enumeran en [.env.example](.env.example). Cárgalas desde un gestor de secretos al proceso Bun de distribución. Mantén las claves fuera de los archivos web, Flutter, Tauri y Git. Ejecuta `bun run check:identity` para detectar faltantes y validar el formato local. El chequeo no envía correos ni SMS y no autentica cuentas externas.
+## Configuración privada
 
-| Servicio | Variables en el servidor | Validación de apertura |
-| --- | --- | --- |
-| [Twilio Messaging](https://www.twilio.com/docs/messaging/api/message-resource) | `POINT_TWILIO_SID`, `POINT_TWILIO_KEY_SID`, `POINT_TWILIO_KEY_SECRET`, `POINT_TWILIO_FROM` | Remitente habilitado en formato internacional. Confirmar recepción en México y alertas de gasto. |
-| [Resend](https://resend.com/docs/api-reference/emails/send-email) | `POINT_RESEND_KEY`, `POINT_MAIL_FROM` | Dominio y remitente verificados. Confirmar entrega, reenvío y caducidad. |
-| [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) | `POINT_GOOGLE_ID`, `POINT_GOOGLE_SECRET` | Cliente web con retorno exacto a `https://api.cobrario.com/mock/identity/google`. Se admite Gmail o un dominio de Workspace acreditado por Google. |
-| [Iniciar sesión con Apple](https://developer.apple.com/documentation/signinwithapple/configuring-your-environment-for-sign-in-with-apple) | `POINT_APPLE_ID`, `POINT_APPLE_TEAM`, `POINT_APPLE_KEY_ID`, `POINT_APPLE_PRIVATE_KEY_FILE` | Services ID web, equipo, identificador y ruta absoluta a la clave privada PKCS#8. Permitir el retorno por POST a `https://api.cobrario.com/mock/identity/apple`. |
+Carga las variables de [.env.example](.env.example) en el servidor desde el gestor de secretos del entorno. Usa permisos 0700 para directorios privados y 0600 para credenciales. Nunca incluyas claves privadas, códigos o QR de autenticación en los clientes, las imágenes, los logs o Git.
 
-### Preparación de las cuentas
+| Función | Variables y requisitos |
+| --- | --- |
+| Correo de Caja y Wallet | `POINT_BREVO_USER`, `POINT_BREVO_PASSWORD` y `POINT_MAIL_FROM`. El adaptador usa SMTP de Brevo con STARTTLS obligatorio en el puerto 587. El remitente debe ser una dirección simple autorizada. |
+| Destinatarios de prueba | `POINT_MAIL_ALLOWLIST` contiene buzones autorizados separados por comas. El lanzador de staging la exige si se configura Brevo. En distribución, una lista presente y vacía rechaza todos los destinatarios. |
+| Autenticador | `POINT_TOTP_KEY` contiene 32 bytes aleatorios representados por 64 dígitos hexadecimales en minúscula. Mantén una clave estable por entorno y respáldala de forma independiente de SQLite. Sustituirla sin migración impide leer los secretos cifrados. |
+| Operador | `POINT_SUPER_ADMIN` identifica negocio y usuario interno. Sigue el [procedimiento de alta privada](admin/SOPORTE.md#permiso-de-plataforma-y-descuentos) y activa TOTP en la cuenta dedicada. |
+| SMS de Wallet | `POINT_TWILIO_SID`, `POINT_TWILIO_KEY_SID`, `POINT_TWILIO_KEY_SECRET` y `POINT_TWILIO_FROM`. Usar un remitente de prueba autorizado. |
+| Google opcional | `POINT_GOOGLE_ID` y `POINT_GOOGLE_SECRET`. Retorno web a `https://api.cobrario.com/mock/identity/google`. |
+| Apple opcional | `POINT_APPLE_ID`, `POINT_APPLE_TEAM` y `POINT_APPLE_KEY_ID`, junto con `POINT_APPLE_PRIVATE_KEY_FILE` o `POINT_APPLE_PRIVATE_KEY`. Retorno por POST a `https://api.cobrario.com/mock/identity/apple`. |
+| Avisos del propietario | La [configuración de Firebase](NOTIFICACIONES.md) se gestiona por separado del correo y del segundo factor. |
 
-El perfil de trabajo privado es `.tools/production/identity.env`. Usa permisos 0700 para la carpeta y 0600 para el perfil y la clave de Apple. Este perfil está fuera de Git y del contexto Docker. Solo se carga de forma explícita con `bun run check:identity:local`. El comando señala los proveedores pendientes sin enviar datos ni crear la base. En el servidor final ajusta las rutas a ese equipo e inyecta los secretos únicamente en el servicio de identidad. Guarda los secretos en el gestor del entorno y evita compartirlos en chat, capturas o comandos.
+`bun run check:identity` comprueba la ruta absoluta de la base, el formato de Brevo y de la clave TOTP y la ausencia de variables incompatibles con distribución. Para incluir SMS o ambos proveedores sociales usa `bun scripts/check-identity.ts --wallet --social`. Son comprobaciones locales de configuración. Las pruebas de entrega se hacen por separado y solo a destinatarios autorizados.
 
-1. **Correo**. Crea la [cuenta de Resend](https://resend.com/signup) y agrega `avisos.cobrario.com` en [Domains](https://resend.com/domains). El dominio principal usa servidores con el [patrón de IONOS](https://www.ionos.com/help/domains/general-information-about-dns-settings/default-dns-settings-for-11-ionos-domains/). Cuando se autoricen los cambios de DNS, carga solo los registros para SPF y DKIM generados por [Resend](https://resend.com/docs/add-a-domain). Conserva los MX del dominio principal. Verifica el estado del subdominio y genera una [clave de solo envío](https://resend.com/docs/dashboard/api-keys/permissions) limitada a ese subdominio. El remitente es `Cobrario <seguridad@avisos.cobrario.com>`.
-2. **SMS**. Completa el alta de [Twilio](https://www.twilio.com/docs/usage/trials) con tu correo y celular. Usa Programmable Messaging. Selecciona un remitente numérico compatible con [México](https://www.twilio.com/en-us/guidelines/mx/sms) y revisa los [permisos geográficos](https://help.twilio.com/articles/223181108). Autoriza el coste antes de contratar un número o activar envíos. Usa una [API Key dedicada](https://www.twilio.com/docs/usage/requests-to-twilio). El SID de cuenta empieza por AC y el de la clave por SK. El servidor admite `POINT_TWILIO_TOKEN` por compatibilidad solo si ambos campos de la clave están vacíos. Antes del lanzamiento prueba un SMS personalizado en una cuenta habilitada para ese uso.
-3. **Google**. Usa un proyecto de Google Cloud para producción, con [marca](https://console.cloud.google.com/auth/branding), audiencia externa, correo de soporte y permisos `openid email`. Registra `cobrario.com` como dominio autorizado y crea un [cliente web](https://console.cloud.google.com/auth/clients) para el puente de identidad. Copia el [retorno exacto](https://developers.google.com/identity/protocols/oauth2/web-server) de la tabla. La [verificación de marca](https://developers.google.com/identity/verification/authentication-verification) requiere preparar el sitio público, la política de privacidad y la acreditación del dominio. Mantén pendiente la publicación hasta que estén aprobados.
-4. **Apple**. Antes de contratar la [membresía](https://developer.apple.com/programs/enroll/), considera que el [acceso web](https://developer.apple.com/documentation/signinwithapple/configuring-your-environment-for-sign-in-with-apple) requiere una app en App Store con Sign in with Apple. Cuando esté disponible, vincula el Services ID al App ID primario, registra ambos dominios y el retorno de la tabla. Configura el relay de correo para quienes oculten su dirección. Protege el archivo original como `.tools/production/apple.p8`. Si el gestor inyecta la clave directamente usa `POINT_APPLE_PRIVATE_KEY` y deja vacía la ruta. Configurar ambos campos deshabilita Apple.
+## Evidencia y pruebas siguientes
 
-Ambos productos usan el mismo puente de identidad de Wallet. El registro público y la recuperación requieren que estén configurados los dos servicios de entrega. Con uno ausente, las cuentas existentes conservan el acceso por contraseña o PIN. Las opciones de Google y Apple solo aparecen para proveedores configurados. El alta privada para el primer propietario continúa disponible en [Producción](PRODUCCION.md).
+Se confirmó la recepción de correo por Brevo en un buzón controlado. Hay que repetir el alta y la recuperación en staging remoto con su propia configuración. El candidato local puede habilitar Brevo siguiendo la [guía de operación](admin/SOPORTE.md#candidato-local).
 
-**Acceso con Google o Apple**. Primero registra la cuenta de Cobrario o Wallet y verifica sus dos contactos. Para una cuenta antigua, verifica los datos usando también tu contraseña o PIN actual. En el acceso escribe tu negocio y usuario o tu celular de Wallet y elige el proveedor. En su navegador usa el mismo correo verificado. Si Apple oculta tu correo, la dirección de retransmisión tiene que coincidir con la registrada. Vuelve a la pantalla de Cobrario e introduce el código de ocho dígitos dentro de dos minutos. El primer ingreso asocia el identificador del proveedor. Una cuenta externa distinta con el mismo correo no puede sustituirlo.
-
-**Operación**. Configura los orígenes de [Producción](PRODUCCION.md), TLS y límites de solicitudes por IP en el proxy. Evita registrar cuerpos, cookies, URL completas de retorno y códigos. Los desafíos son temporales y se guardan en memoria en un único proceso. Para operar con varias instancias se requiere almacenamiento compartido con caducidad, consumo atómico y límites globales. La base contiene teléfonos, correos, claves públicas e identificadores externos. Restringe el acceso y protege los respaldos.
-
-## Comprobación sin publicar
-
-- `bun test tests`, `bun run test:backend` y `bun run test:release` comprueban caducidad, límites, aislamiento, sesiones y registro. La última prueba intercepta el tráfico de proveedores y firma respuestas sintéticas de Google y Apple con claves temporales.
-- `bun run build:release` seguido de `bun run test:access:ui` verifica la interfaz de caja con respuestas simuladas. Sobre el servidor temporal de `start:identity`, ejecuta `bun run test:access:pos` y `bun run test:access:wallet`. Requieren Chrome, crean cuentas ficticias y respetan el minuto de espera entre códigos. La segunda prueba utiliza un autenticador virtual.
-- En `mobile`, `flutter test --no-pub --dart-define=POINT_IDENTITY_E2E=true test/identity_live_test.dart` comprueba Flutter contra el mismo servidor. Para las pruebas anteriores de sincronización y ventas usa `start:rust` sin verificación.
-- Antes de abrir el registro al público, confirma la entrega a destinatarios autorizados, el ingreso con los dos proveedores reales, el rechazo de una cuenta equivocada y la biometría en dispositivos físicos. Comprueba también que las sesiones previas se cierran después de recuperar el acceso.
+- `bun test tests`, `bun run test:backend` y `bun run test:release` cubren límites, caducidad, verificación, aislamiento y revocación. La última prueba simula el correo, los SMS y las respuestas de Google y Apple.
+- Con el ejecutable Rust de distribución y los [artefactos de staging](PRODUCCION.md#pruebas-locales), `bun --no-env-file tests/candidate-access.ts` usa Chrome, SMTP simulado y una base desechable para probar el alta por correo, ubicación y TOTP en Caja y Admin.
+- `bun run test:access:pos` y `bun run test:access:wallet` usan el servidor `start:identity` con el flujo anterior de dos códigos. Las pruebas de Flutter se describen en la [guía móvil](mobile/README.md).
+- Antes de abrir el registro valida recuperación de cuentas anteriores, pérdida del autenticador, biometría física y entrega externa de cada proveedor que vayas a habilitar.

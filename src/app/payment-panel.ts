@@ -18,6 +18,7 @@ export class PaymentPanel {
   @Output() cancelPayment = new EventEmitter<void>();
   @Output() respond = new EventEmitter<boolean>();
   money = money;
+  when = (time:number)=>new Date(time).toLocaleString('es-MX',{dateStyle:'medium',timeStyle:'short'});
   get methods() {
     return this.card === 'demo'
       ? methods

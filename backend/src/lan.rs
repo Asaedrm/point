@@ -116,7 +116,8 @@ fn open(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     let mut items = Vec::new();
     let mut bytes = 0;
     let mut stmt=c.prepare_cached("SELECT p.id,p.name,p.code,p.category,p.price,
-        p.stock-COALESCE((SELECT sum(l.qty) FROM pos_lots l WHERE l.tenant=p.tenant AND l.branch=p.branch AND l.product=p.id AND l.expiry<?3),0),
+        max(0,p.stock-COALESCE((SELECT sum(l.qty) FROM pos_lots l WHERE l.tenant=p.tenant AND l.branch=p.branch AND l.product=p.id AND l.expiry<?3),0)
+        -coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)),
         (SELECT json_group_array(json_object('min',m.min,'price',max(1,(p.price*(100-m.percent)+50)/100)))
         FROM pos_promotions m WHERE m.tenant=p.tenant AND m.branch=p.branch AND m.product=p.id AND active=1 AND start<=?3 AND end>=?3)
         FROM pos_products p WHERE p.tenant=?1 AND p.branch=?2 AND archived=0 ORDER BY p.name,p.id")?;

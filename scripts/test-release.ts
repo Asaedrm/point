@@ -1,4 +1,5 @@
 // Exercise the production policy with a disposable DB and real loopback sockets.
+import nodemailer from 'nodemailer';
 import { SignJWT, generateKeyPair, exportJWK, exportPKCS8 } from 'jose';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,7 +23,7 @@ const port = Number(env.POINT_API_PORT);
 // Never send to a provider, even on a machine with credentials configured.
 // Simulate the documented provider responses while exercising real application HTTP.
 for (const name of Object.keys(process.env))
-  if (/^POINT_(TWILIO|RESEND|MAIL|GOOGLE|APPLE)_/.test(name)) delete process.env[name];
+  if (/^POINT_(TWILIO|BREVO|RESEND|MAIL|GOOGLE|APPLE)_/.test(name)) delete process.env[name];
 let bridge = rustBridge(port, env.POINT_API_TOKEN, true);
 const loopback = globalThis.fetch;
 let smsCode = '',
@@ -52,13 +53,18 @@ globalThis.fetch = Object.assign(async (input: any, init?: RequestInit) => {
     const text = (init!.body as URLSearchParams).get('Body')!;
     assert.ok(text.length <= 70 && text.includes('No lo compartas.'));
     smsCode = text.match(/\b\d{6}\b/)![0];
-  } else if (url.hostname === 'api.resend.com') {
-    assert.equal(new Headers(init!.headers).get('Authorization'), 'Bearer re_fake');
-    assert.equal(JSON.parse(String(init!.body)).from, 'Cobrario <point@example.test>');
-    emailCode = JSON.parse(String(init!.body)).text.match(/\b\d{6}\b/)[0];
   } else throw Error('Conexión externa bloqueada en la prueba.');
   return Response.json({}, { status: 201 });
 }, loopback);
+nodemailer.createTransport = ((options: any) => ({
+  async sendMail(data: any) {
+    assert.equal(options.host, 'smtp-relay.brevo.com');
+    assert.equal(options.requireTLS, true);
+    assert.equal(options.tls.rejectUnauthorized, true);
+    assert.equal(data.from.address, 'point@example.test');
+    emailCode = data.text.match(/\b\d{6}\b/)[0];
+  },
+})) as any;
 const live = liveBridge(port, env.POINT_API_TOKEN, true);
 const server = Bun.serve({
   hostname: '127.0.0.1',
@@ -168,8 +174,9 @@ try {
     POINT_TWILIO_KEY_SID: 'SK' + 'b'.repeat(32),
     POINT_TWILIO_KEY_SECRET: 'fake',
     POINT_TWILIO_FROM: '+12025550123',
-    POINT_RESEND_KEY: 're_fake',
-    POINT_MAIL_FROM: 'Cobrario <point@example.test>',
+    POINT_BREVO_USER: 'test@smtp-brevo.com',
+    POINT_BREVO_PASSWORD: 'fake'.repeat(8),
+    POINT_MAIL_FROM: 'point@example.test',
   });
   bridge = rustBridge(port, env.POINT_API_TOKEN, true);
   const proof = async (app: 'pos' | 'wallet', data: object, purpose: string) => {
@@ -181,7 +188,12 @@ try {
       purpose,
     });
     assert.ok(
-      result.challenge && smsCode && emailCode && !result.local && !result.smsCode && !result.emailCode,
+      result.challenge &&
+        (app === 'wallet' ? smsCode : !smsCode) &&
+        emailCode &&
+        !result.local &&
+        !result.smsCode &&
+        !result.emailCode,
     );
     return { challenge: result.challenge, smsCode, emailCode };
   };
@@ -191,7 +203,7 @@ try {
     branchName: 'Centro',
     name: 'Punto',
     email: 'owner@example.test',
-    phone: '5553456789',
+    business: { businessName: 'Abarrotes Aurora', address: 'Avenida Prueba 101, Centro' },
   };
   await send(pos('register'), pointOrigin, owner, binding, 400);
   const ownerProof = await proof('pos', owner, 'signup');
@@ -199,6 +211,19 @@ try {
   const signed = await send(pos('register'), pointOrigin, { ...owner, ...ownerProof }, binding);
   assert.ok(signed.cookie && !signed.data.session && signed.data.scope.tenant === owner.tenant);
   await send(pos('register'), pointOrigin, { ...owner, ...ownerProof }, binding, 401);
+  const profileHeaders = { ...binding, Cookie: signed.cookie };
+  const profile = await send(pos('business'), pointOrigin, undefined, profileHeaders);
+  assert.equal(profile.data.businessName, owner.business.businessName);
+  assert.equal(profile.data.latitude, null);
+  const location = { ...owner.business, version: 1, latitude: 19.1, longitude: -99.2 };
+  await send(pos('business'), pointOrigin, location, profileHeaders, 400);
+  await send(pos('business'), pointOrigin, { ...location, consent: true }, profileHeaders);
+  await send(pos('business'), pointOrigin, { ...location, consent: true }, profileHeaders, 409);
+  await send(pos('business'), pointOrigin, { ...owner.business, version: 2 }, profileHeaders);
+  assert.equal(
+    (await send(pos('business'), pointOrigin, undefined, profileHeaders)).data.latitude,
+    null,
+  );
   const codes = await proof('wallet', account, 'signup');
   const buyer = await send('/mock/login', walletOrigin, { ...account, ...codes });
   assert.equal(buyer.data.profile.verified, true);

@@ -63,6 +63,20 @@ void main() {
     );
   });
 
+  test('El catálogo conserva la selección y espera autorización para productos nuevos', () {
+    db.configureStore('Mercado', 'Mostrador', true, {2});
+    final fresh = <String, dynamic>{
+      ...db.find(1),
+      'id': 99999,
+      'name': 'Nuevo',
+    };
+    db.products.add(fresh);
+    expect(db.excludedProducts, containsAll([2, 99999]));
+    expect(db.catalogForOrder(shopChannel), isNot(contains(fresh)));
+    db.configureStore('Mercado', 'Mostrador', true, {2});
+    expect(db.catalogForOrder(shopChannel), contains(fresh));
+  });
+
   test('Publicar comparte solo las fichas visibles e importar no duplica ni guarda datos del comprador', () async {
     db.configureStore('Mercado', 'Mostrador 1', true, {2});
     db.createPromotion(db.find(1), 10, 2, today(), afterDays(1));
@@ -100,6 +114,34 @@ void main() {
     copy.state['branch'] = 1;
     expect(copy.pickups, isEmpty);
   });
+
+  test(
+    'Escáner verifica composición, reserva y liberación de un pedido en línea',
+    () {
+      final order = db.placePickup(shopChannel, {1: 2, 2: 1});
+      final p = db.find(1), counter = PickupCounter(order);
+      db.changePickup(order, 'En preparación');
+      expect(db.available(p), p['stock'] - 2);
+      db.changePickup(order, 'Listo');
+      expect(() => db.changePickup(order, 'Entregado'), throwsStateError);
+      expect(() => counter.scan(db, db.find(3)['code']), throwsStateError);
+      counter.scan(db, p['code']);
+      expect(
+        () => db.changePickup(order, 'Entregado', counter: counter),
+        throwsStateError,
+      );
+      counter.scan(db, p['code']);
+      expect(() => counter.scan(db, p['code']), throwsStateError);
+      counter.scan(db, db.find(2)['code']);
+      expect(counter.complete, isTrue);
+      db.changePickup(order, 'Entregado', counter: counter);
+      expect(p['pickupHeld'], 0);
+      final another = db.placePickup(shopChannel, {1: 1});
+      db.changePickup(another, 'En preparación');
+      db.changePickup(another, cancelled);
+      expect(p['pickupHeld'], 0);
+    },
+  );
 
   test('Pedido revalida existencias y precio, cobra una vez sin afectar carrito ni Wallet', () {
     db.add(db.find(3));
@@ -234,6 +276,17 @@ void main() {
       'Cobrar y entregar',
     ]) {
       await tap(t, find.text(pickupCode(order)));
+      if (action == 'Cobrar y entregar') {
+        final field = find.byKey(const ValueKey('pickup-code'));
+        await t.ensureVisible(field);
+        await t.enterText(field, db.find(1)['code']);
+        await t.testTextInput.receiveAction(TextInputAction.done);
+        await t.pumpAndSettle();
+        expect(
+          find.text('Pedido verificado. Ya puedes cobrar.'),
+          findsOneWidget,
+        );
+      }
       await tap(t, find.text(action));
     }
     expect(order['status'], 'Entregado');

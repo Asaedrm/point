@@ -434,6 +434,18 @@ async fn terminal_approval_is_scoped_consumed_and_retryable() {
         })
         .await
         .unwrap();
+    // An old approval is not evidence of a recent authorization.
+    call(&owner, "/sales", draft.clone(), 409).await;
+    db.write
+        .run(|c| {
+            c.execute(
+                "UPDATE mp_test_orders SET at=? WHERE id='ORD1234567890'",
+                [now_ms()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     call(&client(&db, "a", "cashier"), "/sales", draft.clone(), 409).await;
     let receipt = ok(&owner, "/sales", draft.clone()).await;
     assert_eq!(ok(&owner, "/sales", draft.clone()).await, receipt);

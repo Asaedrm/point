@@ -66,10 +66,11 @@
             "tsConfig": "admin/tsconfig.json",
             "outputPath": "dist/admin",
             "assets": [
-              { "glob": "{point.svg,icons.svg,lucide-license.txt}", "input": "public" },
+              { "glob": "{point.svg,icons.svg,lucide-license.txt,caja-192.png,caja-512.png}", "input": "public" },
               { "glob": "**/*", "input": "admin/public" }
             ],
-            "styles": ["admin/src/styles.css"]
+            "styles": ["admin/src/styles.css"],
+            "allowedCommonJsDependencies": ["qrcode", "dijkstrajs"]
           },
           "configurations": {
             "development": { "optimization": false, "sourceMap": true }
@@ -89,7 +90,7 @@
         "build": {
           "builder": "@angular/build:application",
           "options": {
-            "browser": "wallet/src/main.ts",
+            "browser": "wallet/src/bootstrap.ts",
             "index": "wallet/src/index.html",
             "tsConfig": "wallet/tsconfig.json",
             "outputPath": "dist/wallet",

@@ -115,6 +115,31 @@
   display: grid;
   gap: 16px;
 }
+.pickup-meter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pickup-meter progress {
+  flex: 1;
+  min-width: 0;
+  height: 8px;
+  accent-color: var(--green);
+}
+.verify {
+  display: grid;
+  gap: 10px;
+}
+.verify input {
+  min-width: 0;
+  flex: 1;
+}
+.verify .notice,
+.verify .error {
+  margin: 0;
+}
 .basket {
   position: sticky;
   top: 14px;

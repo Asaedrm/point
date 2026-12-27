@@ -159,6 +159,11 @@ try {
     }
     await page.locator('.matrix summary').click();
     assert((await page.locator('.matrix tbody tr').count()) >= 13);
+    const store = page.locator('.matrix tbody tr').filter({hasText: 'Tienda personalizada'});
+    assert.deepEqual(await store.locator('td').evaluateAll((cells) =>
+      cells.map(cell => cell.lastChild.textContent.trim())), ['—', '—', 'Solo Plus']);
+    assert.equal(await page.locator('.plan.plus strong').innerText().then(text => text.startsWith('$149')), true);
+    assert(await page.locator('.store-example').isVisible());
     assert(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       'tabla ' + width,

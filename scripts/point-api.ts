@@ -19,6 +19,8 @@ export async function startApi({
       PATH: process.env.PATH,
       ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
       ...(process.env.POINT_RELEASE === '1' ? { POINT_RELEASE: '1' } : {}),
+      ...(process.env.POINT_SUPER_ADMIN ? { POINT_SUPER_ADMIN: process.env.POINT_SUPER_ADMIN } : {}),
+      ...(process.env.POINT_TOTP_KEY ? { POINT_TOTP_KEY: process.env.POINT_TOTP_KEY } : {}),
       ...(process.env.POINT_MP_TENANT ? { POINT_MP_TENANT: process.env.POINT_MP_TENANT } : {}),
       ...(demo || trialAdmin
         ? { POINT_TRIALS: '1', POINT_COUPON_ADMIN: trialAdmin ?? process.env.POINT_COUPON_ADMIN ?? '' }

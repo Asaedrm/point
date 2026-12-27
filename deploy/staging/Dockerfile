@@ -9,10 +9,10 @@ COPY package.json bun.lock ./
 RUN bun install --production --frozen-lockfile --ignore-scripts
 COPY scripts/ ./scripts/
 COPY deploy/staging/origins.ts ./src/wallet-origins.ts
-RUN bun build scripts/serve-staging.ts scripts/provision.ts scripts/provision-staging-wallet.ts --target=bun --outdir=/bundle
+RUN bun build scripts/serve-staging.ts scripts/seed-candidate.ts scripts/provision.ts scripts/provision-staging-wallet.ts --target=bun --outdir=/bundle
 
 FROM debian:bookworm-slim
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tzdata && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tzdata ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=gateway /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=gateway /bundle/ ./scripts/

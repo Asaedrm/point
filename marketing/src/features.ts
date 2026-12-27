@@ -237,18 +237,33 @@ export const groups = [
     name: 'Tienda, pedidos y Wallet',
     items: [
       feature(
-        'Publicar la tienda',
-        'Elige los productos visibles, indica dónde recoger y comparte el enlace o QR del catálogo. Puedes poner la tienda en pausa. Publicar requiere conexión.',
-        { keywords: 'tienda en línea online' },
+        'Tienda personalizada',
+        'En Tienda en línea elige Personalizar tienda. Cada sucursal puede tener su propia dirección web, logotipo, portada, colores y horarios. Publica solo la ubicación y el contacto que quieras compartir.',
+        { tier: 2, keywords: 'tienda en línea online subdominio marca dirección web' },
       ),
       feature(
-        'Comprar y seguir un pedido',
-        'Abre el enlace de la tienda, arma el pedido sin iniciar sesión y conserva el folio para consultar su avance. La solicitud por sí sola no reserva mercancía.',
-        { place: 'wallet', keywords: 'compra online en línea' },
+        'Publicar el catálogo y recibir pedidos',
+        'Selecciona los productos, abre la tienda y comparte el enlace en redes o imprime el QR. El catálogo usa el inventario de la sucursal. Puedes pausar las ventas en línea cuando lo necesites.',
+        { tier: 2, keywords: 'tienda en línea online catálogo pedidos QR' },
+      ),
+      feature(
+        'Visitas y pedidos de la tienda',
+        'Consulta qué productos interesan más a tus clientes, cuántas visitas se convierten en pedidos y cuánto vendes en línea. Compara periodos y sucursales.',
+        { tier: 2, keywords: 'estadísticas conversión tienda en línea métricas' },
+      ),
+      feature(
+        'Comprar en la tienda de una sucursal',
+        'Abre el enlace de una tienda Plus y prepara tu pedido sin crear una cuenta. La web aparta las unidades durante 15 minutos. Espera la confirmación del negocio antes de ir a recoger.',
+        { place: 'wallet', tier: 2, keywords: 'compra online en línea' },
+      ),
+      feature(
+        'Seguir un pedido anterior',
+        'Vuelve al enlace desde el navegador donde hiciste tu pedido para consultar su avance. Puedes seguirlo aunque el negocio cambie de plan.',
+        { place: 'wallet', keywords: 'historial seguimiento folio' },
       ),
       feature(
         'Preparar, cobrar y entregar',
-        'En Pedidos revisa las nuevas solicitudes. Cambia su estado mientras las preparas y márcalas como listas para recoger. Confirma el precio y la disponibilidad antes de cobrar en efectivo al recoger.',
+        'En Pedidos prepara las solicitudes recibidas y márcalas como listas para recoger. Escanea cada unidad, verifica el folio y cobra en efectivo al entregar. Los pedidos anteriores siguen disponibles en cualquier plan.',
         { keywords: 'recogida pedidos' },
       ),
       feature(

@@ -1,6 +1,28 @@
 // Compare the HTTPS sites with the local release. No credentials required.
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { adminOrigin, pointOrigin, walletOrigin } from './origins';
+
+const pilot = process.argv.includes('--pilot');
+assert.ok(
+  process.argv.slice(2).every((arg) => arg === '--pilot'),
+  'Solo se admite --pilot.',
+);
+assert.ok(process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0', 'Se requiere validación TLS.');
+assert.equal(adminOrigin, 'https://admin.cobrario.com');
+assert.equal(pointOrigin, 'https://caja.cobrario.com');
+assert.equal(walletOrigin, 'https://wallet.cobrario.com');
+function artifacts(dir: string, prefix = ''): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    assert.ok(
+      !entry.isSymbolicLink() && !entry.name.startsWith('.'),
+      'Revisa los archivos de distribución.',
+    );
+    const name = prefix + entry.name;
+    return entry.isDirectory() ? artifacts(dir + '/' + entry.name, name + '/') : [name];
+  });
+}
 
 for (const [app, origin] of [
   ['point', pointOrigin],
@@ -8,8 +30,21 @@ for (const [app, origin] of [
   ['admin', adminOrigin],
 ]) {
   const root = 'dist/staging/' + app + '/browser/';
-  const paths = Array.from(new Bun.Glob('**/*').scanSync({ cwd: root, onlyFiles: true }));
+  const paths = artifacts(root);
   assert.ok(paths.includes('index.html') && paths.includes('main.js'));
+  if (pilot) {
+    assert.ok(paths.includes('manifest.webmanifest') && paths.includes('sw.js'));
+    assert.equal(paths.includes('firebase-messaging-sw.js'), app === 'point');
+    assert.ok(!paths.some((path) => path.endsWith('.map')));
+    assert.ok((await readFile(root + 'index.html', 'utf8')).includes('<title>Staging · '));
+    if (app === 'admin') {
+      const manifest = JSON.parse(await readFile(root + 'manifest.webmanifest', 'utf8'));
+      assert.ok(
+        manifest.display === 'standalone' && manifest.start_url === '/' && manifest.scope === '/',
+      );
+      assert.equal(manifest.name, 'Cobrario Admin Staging');
+    }
+  }
   const files = [...paths, ''];
   // Keep concurrency low on the shared VPS.
   await Promise.all(
@@ -22,12 +57,44 @@ for (const [app, origin] of [
         assert.equal(response.status, 200, url);
         assert.match(response.headers.get('x-robots-tag') ?? '', /noindex/);
         const policy = response.headers.get('content-security-policy') ?? '';
+        const extra =
+          app === 'point' && (pilot || policy.includes('firebaseinstallations.googleapis.com'))
+            ? ' https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com'
+            : '';
         assert.ok(
-          policy.includes("connect-src 'self' https://api.cobrario.com wss://api.cobrario.com;"),
+          policy.includes(
+            "connect-src 'self' https://api.cobrario.com wss://api.cobrario.com" + extra + ';',
+          ),
         );
+        if (pilot) {
+          const permissions = response.headers.get('permissions-policy') ?? '';
+          assert.ok(
+            permissions.includes(app === 'point' ? 'geolocation=(self)' : 'geolocation=()'),
+            url,
+          );
+          assert.ok(permissions.includes('microphone=()'), url);
+          assert.ok(policy.includes("frame-ancestors 'none'"), url);
+          for (const host of ['firebaseinstallations.googleapis.com', 'fcmregistrations.googleapis.com'])
+            assert.equal(policy.includes(host), app === 'point', url);
+          assert.equal(response.headers.get('x-content-type-options'), 'nosniff', url);
+          assert.equal(response.headers.get('x-frame-options'), 'DENY', url);
+          const cache = response.headers.get('cache-control') ?? '';
+          assert.equal(cache.includes('immutable'), /^chunk-[A-Z0-9]{8}\.js$/.test(path), url);
+          if (
+            [
+              '',
+              'index.html',
+              'main.js',
+              'sw.js',
+              'firebase-messaging-sw.js',
+              'manifest.webmanifest',
+            ].includes(path)
+          )
+            assert.match(cache, /no-cache/i, url);
+        }
         if (path.endsWith('.js')) assert.match(response.headers.get('content-type') ?? '', /javascript/);
-        const local = await Bun.file(root + (path || 'index.html')).arrayBuffer();
-        assert.ok(Buffer.from(local).equals(Buffer.from(await response.arrayBuffer())), url);
+        const local = await readFile(root + (path || 'index.html'));
+        assert.ok(local.equals(Buffer.from(await response.arrayBuffer())), url);
       }
     }),
   );
@@ -40,7 +107,7 @@ for (const [app, origin] of [
 }
 
 const site = 'https://cobrario.com';
-const assets = Array.from(new Bun.Glob('**/*').scanSync({ cwd: 'marketing/dist', onlyFiles: true }));
+const assets = artifacts('marketing/dist');
 assert.ok(
   assets.includes('robots.txt') && assets.includes('sitemap.xml') && assets.includes('index.html'),
 );
@@ -50,7 +117,7 @@ for (const file of assets) {
   assert.equal(res.status, 200, url);
   assert.doesNotMatch(res.headers.get('x-robots-tag') ?? '', /noindex/i);
   const bytes = Buffer.from(await res.arrayBuffer());
-  assert.ok(bytes.equals(Buffer.from(await Bun.file('marketing/dist/' + file).arrayBuffer())), url);
+  assert.ok(bytes.equals(await readFile('marketing/dist/' + file)), url);
   if (file === 'index.html') {
     const html = bytes.toString();
     assert.ok(html.includes('rel="canonical" href="' + site + '/"'));

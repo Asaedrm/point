@@ -6,8 +6,12 @@ use crate::{
     market::Error,
     sales,
 };
-use axum::{Extension, Json, extract::State};
-use rusqlite::{Connection, params};
+use axum::{
+    Extension, Json,
+    extract::State,
+    routing::{MethodRouter, post},
+};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -29,12 +33,33 @@ fn basket(lines: &Value) -> Result<Vec<u8>, Error> {
     Ok(Sha256::digest(serde_json::to_vec(&items)?).to_vec())
 }
 
+// In the staging image the verified sandbox seller is limited to the seeded
+// business. Normal release never starts with the trial flag or this tenant.
+pub fn pilot(s: &Scope) -> bool {
+    pilot_tenant(
+        &s.tenant,
+        std::env::var("POINT_TRIALS").as_deref() == Ok("1"),
+    ) && std::env::var("POINT_MP_TENANT").as_deref() == Ok(&s.tenant)
+}
+
+fn pilot_tenant(tenant: &str, trials: bool) -> bool {
+    trials && tenant == "la-veracruzana"
+}
+
+fn valid_order(order: &str) -> bool {
+    order.starts_with("ORD")
+        && (13..=51).contains(&order.len())
+        && order
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
 pub async fn approve(
     State(db): State<Database>,
     Extension(s): Extension<Scope>,
     Json(data): Json<Approval>,
 ) -> Result<Json<Value>, Error> {
-    if !crate::wallet::demo_enabled()
+    if !(crate::wallet::demo_enabled() || pilot(&s))
         || !data.order.starts_with("ORD")
         || !data.order.bytes().all(|c| c.is_ascii_alphanumeric())
         || data.order.len() > 56
@@ -50,6 +75,8 @@ pub async fn approve(
             AND actor=excluded.actor AND amount=excluded.amount AND basket=excluded.basket",
             params![data.order,s.tenant,s.branch,s.user,data.amount,digest,now_ms()])?;
         if changed!=1 {return Err(Error::Conflict);}
+        c.execute("UPDATE mp_attempts SET state='approved',updated=? WHERE provider_id=? AND tenant=? AND branch=? AND actor=? AND state='pending'",
+            params![now_ms(),data.order,s.tenant,s.branch,s.user])?;
         Ok(Json(json!({"order":data.order,"state":"approved"})))
     }).await
 }
@@ -67,9 +94,321 @@ pub fn settle(c: &Connection, s: &Scope, sale: &Value, total: i64) -> Result<(),
         return Ok(());
     };
     if sale["payments"]["Tarjeta"]!=total || c.execute(
-        "UPDATE mp_test_orders SET used=1 WHERE id=? AND tenant=? AND branch=? AND actor=? AND amount=? AND basket=? AND used=0",
-        params![order,s.tenant,s.branch,s.user,total,basket(&sale["lines"])?])?!=1 {
+        "UPDATE mp_test_orders SET used=1 WHERE id=? AND tenant=? AND branch=? AND actor=? AND amount=? AND basket=? AND used=0 AND at>?",
+        params![order,s.tenant,s.branch,s.user,total,basket(&sale["lines"])?,now_ms()-300_000])?!=1 {
         return Err(Error::Conflict);
     }
+    c.execute("UPDATE mp_attempts SET state='settled',updated=? WHERE provider_id=? AND tenant=? AND branch=? AND actor=? AND state='approved'",
+        params![now_ms(),order,s.tenant,s.branch,s.user])?;
     Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attempt {
+    attempt: String,
+    amount: i64,
+    lines: Value,
+    order: Option<String>,
+    state: Option<String>,
+}
+
+// Reserve before contacting Point. A reloaded app may supply a new UUID. A
+// matching basket resumes the old operation, even after a lost POST response.
+// Unknown outcomes never expire automatically into a second charge.
+pub async fn attempt(
+    State(db): State<Database>,
+    Extension(s): Extension<Scope>,
+    Json(v): Json<Attempt>,
+) -> Result<Json<Value>, Error> {
+    if !(crate::wallet::demo_enabled() || pilot(&s)) {
+        return Err(Error::Forbidden);
+    }
+    if !crate::catalog::valid_id(&v.attempt)
+        || v.amount <= 0
+        || v.order.as_ref().is_some_and(|o| !valid_order(o))
+    {
+        return Err(Error::Invalid);
+    }
+    let digest = basket(&v.lines)?;
+    db.write.metric(move|c| {
+        let now=now_ms();
+        if let Some(state)=v.state {
+            let order=v.order.ok_or(Error::Invalid)?;
+            if state!="pending" && state!="rejected" {return Err(Error::Invalid);}
+            if c.execute("UPDATE mp_attempts SET provider_id=?1,updated=?2,state=?3
+                WHERE tenant=?4 AND branch=?5 AND actor=?6 AND attempt=?7 AND basket=?8 AND amount=?9
+                AND state='pending' AND (provider_id IS NULL OR provider_id=?1)",
+                params![order,now,state,s.tenant,s.branch,s.user,v.attempt,digest,v.amount])?!=1 {
+                return Err(Error::Conflict);
+            }
+            return Ok(Json(json!({"ok":true})));
+        }
+        let open=c.prepare_cached("SELECT attempt,provider_id,basket,amount,created FROM mp_attempts
+            WHERE tenant=? AND branch=? AND actor=? AND state IN ('pending','approved')")?
+            .query_row(params![s.tenant,s.branch,s.user], |r|Ok((
+                r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?
+            ))).optional()?;
+        if let Some((id,order,basket,amount,created))=open {
+            if digest!=basket || v.amount!=amount ||
+               (v.order.is_some() && v.order!=order) ||
+               (order.is_none() && now-created>300_000) {return Err(Error::Conflict);}
+            return Ok(Json(json!({"attempt":id,"order":order})));
+        }
+        if v.order.is_some() || sales::quote(c,&s,&v.lines)?["total"]!=v.amount {return Err(Error::Conflict);}
+        let items:Vec<_>=v.lines.as_array().ok_or(Error::Invalid)?.iter().map(|line|
+             json!({"id":line["id"],"qty":line["qty"],"price":line["price"]})).collect();
+        if c.execute("INSERT OR IGNORE INTO mp_attempts(tenant,branch,actor,attempt,amount,basket,lines,created,updated,state)
+            VALUES(?,?,?,?,?,?,?,?,?,'pending')",
+            params![s.tenant,s.branch,s.user,v.attempt,v.amount,digest,serde_json::to_string(&items)?,now,now])?!=1 {
+            return Err(Error::Conflict);
+        }
+        Ok(Json(json!({"attempt":v.attempt})))
+    }).await
+}
+
+pub async fn pending(
+    State(db): State<Database>,
+    Extension(s): Extension<Scope>,
+) -> Result<Json<Value>, Error> {
+    if !(crate::wallet::demo_enabled() || pilot(&s)) {
+        return Err(Error::Forbidden);
+    }
+    db.read
+        .run(move |c| {
+            let result = c
+                .prepare_cached(
+                    "SELECT json_object('attempt',attempt,'order',provider_id,'created',created,
+            'amount',amount,'lines',json(lines),'state',state) FROM mp_attempts
+            WHERE tenant=? AND branch=? AND actor=? AND state IN ('pending','approved')",
+                )?
+                .query_row(params![s.tenant, s.branch, s.user], |r| {
+                    r.get::<_, String>(0)
+                })
+                .optional()?;
+            Ok(Json(serde_json::from_str(
+                result.as_deref().unwrap_or("null"),
+            )?))
+        })
+        .await
+}
+
+// Only the private gateway may submit a signed Point notification. The first
+// call is read-only. The second records an independently queried provider
+// state, leaving the operator to revalidate through the regular POS flow.
+#[derive(Clone)]
+struct EventAccess(Option<String>);
+
+impl EventAccess {
+    fn new(tenant: Option<String>, demo: bool, trials: bool, release: bool) -> Self {
+        Self(
+            tenant.filter(|id| {
+                !id.trim().is_empty() && ((demo && !release) || pilot_tenant(id, trials))
+            }),
+        )
+    }
+}
+
+pub fn events() -> MethodRouter<Database> {
+    let access = EventAccess::new(
+        std::env::var("POINT_MP_TENANT").ok(),
+        crate::wallet::demo_enabled(),
+        std::env::var("POINT_TRIALS").as_deref() == Ok("1"),
+        std::env::var("POINT_RELEASE").as_deref() == Ok("1"),
+    );
+    post(event).layer(Extension(access))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Event {
+    order: String,
+    event: String,
+    state: Option<String>,
+}
+
+async fn event(
+    State(db): State<Database>,
+    Extension(EventAccess(tenant)): Extension<EventAccess>,
+    Json(data): Json<Event>,
+) -> Result<Json<Value>, Error> {
+    let tenant = tenant.ok_or(Error::Forbidden)?;
+    if !valid_order(&data.order)
+        || !(1..=100).contains(&data.event.len())
+        || !data
+            .event
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err(Error::Invalid);
+    }
+    if let Some(state) = data.state {
+        if !matches!(state.as_str(), "pending" | "approved" | "rejected") {
+            return Err(Error::Invalid);
+        }
+        return db
+            .write
+            .metric(move |c| {
+                c.prepare_cached(
+                    "INSERT INTO mp_point_events(provider_id,event_id,tenant,at,state,local_state)
+                 SELECT provider_id,?1,tenant,?2,?3,state FROM mp_attempts
+                 WHERE tenant=?4 AND provider_id=?5
+                 ON CONFLICT(provider_id,event_id) DO NOTHING",
+                )?
+                .execute(params![
+                    data.event,
+                    now_ms(),
+                    state,
+                    tenant,
+                    data.order
+                ])?;
+                Ok(Json(json!({"ok":true})))
+            })
+            .await;
+    }
+    db.read.run(move|c|{
+        let draft=c.prepare_cached(
+            "SELECT json_object(
+                'scope',json_object('tenant',a.tenant,'branch',a.branch,'user',a.actor),
+                'draft',json_object('attempt',a.attempt,'amount',a.amount,'order',a.provider_id,'lines',json(a.lines)))
+             FROM mp_attempts a WHERE a.tenant=?1 AND a.provider_id=?2
+               AND NOT EXISTS(SELECT 1 FROM mp_point_events e WHERE e.provider_id=a.provider_id AND e.event_id=?3)"
+        )?.query_row(params![tenant,data.order,data.event],|r|r.get::<_,String>(0)).optional()?;
+        Ok(Json(serde_json::from_str(draft.as_deref().unwrap_or("null"))?))
+    }).await
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+    use axum::{
+        Router,
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+
+    const ROUTE: &str = "/v1/point/event";
+    const ORDER: &str = "ORD1234567890A";
+    const SETTLED: &str = "ORD1234567890B";
+    const OTHER: &str = "ORD1234567890C";
+
+    fn router(db: &Database, access: EventAccess) -> Router {
+        Router::new()
+            .route(ROUTE, post(event).layer(Extension(access)))
+            .with_state(db.clone())
+    }
+    async fn call(app: &Router, v: Value, expected: u16) -> Value {
+        let req = Request::post(ROUTE)
+            .header("Content-Type", "application/json")
+            .body(Body::from(v.to_string()))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), expected, "{v}");
+        let body = to_bytes(res.into_body(), 8192).await.unwrap();
+        serde_json::from_slice(&body).unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn point_events_require_gateway_and_restrict_sandbox_tenant() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("event.sqlite")).unwrap();
+        let valid = json!({"order":ORDER,"event":"request-1"});
+        let private = crate::app(db.clone(), "private");
+        call(&private, valid.clone(), 401).await;
+        let req = Request::post(ROUTE)
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer private")
+            .header("Origin", "https://example.com")
+            .body(Body::from(valid.to_string()))
+            .unwrap();
+        assert_eq!(private.oneshot(req).await.unwrap().status(), 401);
+        for access in [
+            EventAccess::new(None, true, true, false),
+            EventAccess::new(Some("shop".into()), false, true, false),
+            EventAccess::new(Some("shop".into()), true, false, true),
+            EventAccess::new(Some("la-veracruzana".into()), false, false, true),
+        ] {
+            call(&router(&db, access), valid.clone(), 403).await;
+        }
+        let pilot = router(
+            &db,
+            EventAccess::new(Some("la-veracruzana".into()), false, true, true),
+        );
+        assert!(call(&pilot, valid, 200).await.is_null());
+        for invalid in [
+            json!({"order":"ORD","event":"ok"}),
+            json!({"order":"ORD1234567890a","event":"ok"}),
+            json!({"order":ORDER,"event":""}),
+            json!({"order":ORDER,"event":"a/b"}),
+            json!({"order":ORDER,"event":"ñ"}),
+            json!({"order":ORDER,"event":"a".repeat(101)}),
+            json!({"order":ORDER,"event":"ok","state":"settled"}),
+        ] {
+            call(&pilot, invalid, 400).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn point_reconciliation_is_idempotent_scoped_and_never_approves_or_mutates_sales() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("event.sqlite")).unwrap();
+        let gateway = router(&db, EventAccess::new(Some("a".into()), true, false, false));
+        db.write.run(|c|{
+            for (order,tenant,state,attempt) in [(ORDER,"a","pending","a"),(SETTLED,"a","settled","b"),(OTHER,"b","pending","a")]{
+                c.execute("INSERT INTO mp_attempts(tenant,branch,actor,attempt,amount,basket,lines,provider_id,created,updated,state)
+                 VALUES(?,'north','clerk',?,2500,x'00',?, ?,100,100,?)",
+                    params![tenant,attempt.repeat(32),
+                     json!([{"id":4,"qty":2,"price":1250}]).to_string(),order,state])?;
+            }
+            Ok(())
+        }).await.unwrap();
+        let cursor = *db.changes.borrow();
+        let first = json!({"order":ORDER,"event":"batch-99"});
+        let draft = json!({"scope":{"tenant":"a","branch":"north","user":"clerk"},
+            "draft":{"attempt":"a".repeat(32),"amount":2500,"order":ORDER,
+                "lines":[{"id":4,"qty":2,"price":1250}]}});
+        assert_eq!(call(&gateway, first.clone(), 200).await, draft);
+        assert_eq!(call(&gateway, first.clone(), 200).await, draft);
+        for order in [OTHER, "ORD0000000000Z"] {
+            assert!(
+                call(&gateway, json!({"order":order,"event":"batch-99"}), 200)
+                    .await
+                    .is_null()
+            );
+            call(
+                &gateway,
+                json!({"order":order,"event":"batch-99","state":"rejected"}),
+                200,
+            )
+            .await;
+        }
+        let recorded = json!({"order":ORDER,"event":"batch-99","state":"approved"});
+        let (a, b) = tokio::join!(
+            call(&gateway, recorded.clone(), 200),
+            call(&gateway, recorded, 200)
+        );
+        assert_eq!(a, json!({"ok":true}));
+        assert_eq!(a, b);
+        assert!(call(&gateway, first, 200).await.is_null());
+        for state in ["pending", "rejected", "approved"] {
+            call(
+                &gateway,
+                json!({"order":SETTLED,"event":state,"state":state}),
+                200,
+            )
+            .await;
+        }
+        assert_eq!(*db.changes.borrow(), cursor);
+        db.read.run(|c|{
+            let summary=c.query_row("SELECT count(*),sum(anomaly),min(at) FROM mp_point_events",[],
+                |r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?)))?;
+            assert_eq!((summary.0,summary.1),(4,2));
+            assert!(summary.2>100);
+            assert!(!c.prepare("SELECT 1 FROM mp_point_events WHERE tenant<>'a'")?.exists([])?);
+            assert!(!c.prepare("SELECT 1 FROM mp_test_orders UNION ALL SELECT 1 FROM pos_sales")?.exists([])?);
+            assert!(!c.prepare("SELECT 1 FROM mp_attempts WHERE updated<>100 OR state NOT IN ('settled','pending')")?.exists([])?);
+            Ok(())
+        }).await.unwrap();
+    }
 }

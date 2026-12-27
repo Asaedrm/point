@@ -1,22 +1,31 @@
 <div class="shop">
   <div class="shop-head">
-    <a href="/"><img src="/icon-192.png" alt="" />Cobrario</a>
+    <a [href]="home"><img src="/icon-192.png" alt="" />Cobrario</a>
     <point-theme />
     @if (previous && !ticket) {
     <button (click)="track()" [disabled]="busy">Mi pedido <wi name="right" /></button>
     } @else {
-    <span>Catálogo de prueba</span>
+    <span>{{ release ? 'Recoge en tienda' : 'Catálogo de prueba' }}</span>
     }
   </div>
   @if (error) {
   <p class="warning" role="alert">
     {{ error }} <button (click)="ticket ? track() : load()">Reintentar</button>
   </p>
-  } @if (store; as shop) { @if (ticket; as t) {
+  }
+  @if (recent.length > 1) {
+  <details class="history">
+    <summary>Pedidos recientes en este dispositivo</summary>
+    @for (id of recent; track id) {
+      <button [disabled]="busy || id === ticket?.id" (click)="showOrder(id)">Pedido {{ orderCode(id) }}</button>
+    }
+  </details>
+  }
+  @if (ticket; as t) {
   <section class="receipt" aria-live="polite">
     <wi name="basket" />
     <h1>Pedido {{ orderCode(t.id) }}</h1>
-    <p>{{ shop.name }} · {{ t.channel }}</p>
+    <p>@if (store?.name) { {{ store?.name }} · }{{ t.channel }}</p>
     @if (t.status === 'Cancelado') {
     <p class="warning">Pedido cancelado por la tienda</p>
     } @else {
@@ -36,7 +45,7 @@
       pedido' }}
     </h2>
     @if (t.status !== 'Entregado') {
-    <p>Presenta el folio en caja. {{ shop.pickup }}</p>
+    <p>Presenta el folio en caja. {{ store?.pickup }}</p>
     } } @for (l of t.lines; track l.id) {
     <div class="sum"><span>{{ l.qty }} × {{ l.name }}</span><b>{{ money(l.qty * l.price) }}</b></div>
     }
@@ -46,13 +55,40 @@
       <wi name="sync" />Actualizar estado
     </button>
     }
+    @if (store?.open) {
     <button class="back" [disabled]="busy" (click)="ticket = undefined; load()">
       Volver al catálogo
     </button>
+    } @else if (store) {
+    <p>La tienda pausó los pedidos nuevos. Tu seguimiento sigue disponible aquí.</p>
+    <button class="back" [disabled]="busy" (click)="load(true)">Actualizar tienda</button>
+    }
   </section>
-  } @else {
-  <h1>{{ shop.name }}</h1>
-  <p>{{ shop.pickup }}</p>
+  } @else if (store; as shop) {
+  <header class="identity">
+    @if (shop.profile?.cover) {
+    <img class="cover" [src]="shop.profile?.cover" alt="" decoding="async" fetchpriority="high" />
+    }
+    <div class="intro">
+      @if (shop.profile?.logo) {
+      <img class="logo" [src]="shop.profile?.logo" alt="" width="84" height="84" />
+      }
+      <div>
+        <h1>{{ shop.name || 'Tienda en línea' }}</h1>
+        @if (shop.profile?.description) { <p>{{ shop.profile?.description }}</p> }
+        @if (shop.pickup) { <p>{{ shop.pickup }}</p> }
+      </div>
+    </div>
+    @if (shop.profile; as info) {
+    @if (info.hours || info.location || info.contact) {
+    <dl>
+      @if (info.hours) { <div><dt>Horario</dt><dd>{{ info.hours }}</dd></div> }
+      @if (info.location) { <div><dt>Dónde recoger</dt><dd>{{ info.location }}</dd></div> }
+      @if (info.contact) { <div><dt>Contacto</dt><dd>{{ info.contact }}</dd></div> }
+    </dl>
+    }
+    }
+  </header>
   @if (shop.open) {
   <div class="pick">
     <label
@@ -78,21 +114,24 @@
     </div>
   </div>
   <section class="shelves" aria-label="Catálogo">
-    @for (p of items; track p.id) {
+    @for (p of items.slice(0, limit); track p.id) {
     <article>
-      <div class="image">
+      <button class="show-item" [attr.aria-label]="'Ver detalles de ' + p.name" (click)="viewProduct(p)" [disabled]="!!changed">
+      <span class="image">
         @if (p.image) {
-        <img [src]="'/products/' + p.image" alt="" />
+        <img [src]="'/products/' + p.image" loading="lazy" decoding="async" alt="" />
         } @else {
         <wi name="shop" />
         }
-      </div>
+      </span>
       @if (promo(p); as off) {
       <small class="offer"
         >−{{ off.percent }}%{{ off.min > 1 ? ' desde ' + off.min + ' uds.' : '' }}</small
       >
       }
       <b>{{ p.name }}</b>
+      </button>
+      <small>{{ p.stock }} {{ p.stock === 1 ? 'disponible' : 'disponibles' }}</small>
       <strong>{{ money(price(p, qty[p.id] || 1)) }}</strong>
       @if (qty[p.id]) {
       <div class="qty">
@@ -121,19 +160,48 @@
     <p>{{ query || category ? 'No hay coincidencias.' : 'Aún no hay productos disponibles.' }}</p>
     }
   </section>
+  @if (items.length > limit) {
+  <button class="back" (click)="limit = limit + 32">Ver más productos</button>
+  }
   @if (count) {
   <div class="foot">
+    @if (changed) {
+    <button class="primary wide" (click)="acceptChanges()">Revisar cambios de precio o disponibilidad</button>
+    } @else {
     <button class="primary wide" (click)="error = ''; basket.showModal()">
       <wi name="basket" />Ver pedido ({{ count }}) <b>{{ money(total) }}</b>
     </button>
+    }
   </div>
   } } @else {
-  <h2>La tienda pausó los pedidos</h2>
-  <button (click)="load()">Actualizar catálogo</button>
-  } } } @else if (busy) {
+  <section class="receipt" role="status">
+    <wi name="shop" />
+    <h2>La tienda pausó los pedidos</h2>
+    <p>Si ya tienes un pedido, abre el mismo enlace en el dispositivo y navegador que usaste al comprar para consultar tu folio.</p>
+    <button class="back" (click)="load()" [disabled]="busy">Actualizar catálogo</button>
+  </section>
+  } } @else if (busy) {
   <p role="status">Abriendo tienda…</p>
   }
 </div>
+<dialog #detail aria-labelledby="item-name" (close)="selected = undefined">
+  @if (selected; as p) {
+    <div class="order">
+      <div class="sum">
+        <h2 id="item-name">{{ p.name }}</h2>
+        <button (click)="detail.close()" aria-label="Cerrar"><wi name="close" /></button>
+      </div>
+      @if (p.image) { <div class="image"><img [src]="'/products/' + p.image" alt="" /></div> }
+      <p>{{ p.category }} · {{ p.stock }} {{ p.stock === 1 ? 'disponible' : 'disponibles' }}</p>
+      @for (offer of p.offers; track $index) {
+        @if (p.stock >= offer.min) { <p class="saved">{{ offer.percent }}% de descuento desde {{ offer.min }} unidades</p> }
+      }
+      <button class="primary wide" [disabled]="busy || (qty[p.id] || 0) >= p.stock" (click)="adjust(p, 1); detail.close()">
+        {{ p.stock ? 'Agregar una unidad · ' + money(price(p, (qty[p.id] || 0) + 1)) : 'Agotado' }}
+      </button>
+    </div>
+  }
+</dialog>
 <dialog #basket aria-label="Revisar pedido" (cancel)="busy && $event.preventDefault()">
   <div class="order">
     <div class="sum">
@@ -163,13 +231,19 @@
     <p class="message">{{ message }}</p>
     <small>Simulación local. No se enviarán mensajes externos.</small>
     } }
-    <p>Recoge y paga en caja. El precio y la disponibilidad se confirman en mostrador.</p>
+    <p>Paga en efectivo al recoger. Espera a que la tienda marque tu pedido como listo antes de ir.</p>
+    <p>{{ store?.pickup }}</p>
     @if (error) {
     <p class="warning" role="alert">{{ error }}</p>
     }
+    @if (changed) {
+    <p class="warning" role="alert">Cambió el precio o la disponibilidad de tu pedido.</p>
+    <button class="primary wide" (click)="acceptChanges()">Revisar cambios</button>
+    } @else {
     <button class="primary wide" [disabled]="busy" (click)="place()">
       {{ busy ? 'Enviando…' : channel === 'WhatsApp' ? 'Simular envío por WhatsApp' : 'Enviar pedido' }}
     </button>
+    }
     <button class="back" (click)="basket.close()" [disabled]="busy">Seguir comprando</button>
   </div>
 </dialog>

@@ -83,9 +83,10 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
 
   final tenant = TextEditingController(),
       login = TextEditingController(),
+      otp = TextEditingController(),
       password = TextEditingController();
   final form = GlobalKey<FormState>();
-  bool busy = false;
+  bool busy = false, twoFactor = false;
   PosApi? session;
   RecordMap? profile;
   Store? db;
@@ -96,7 +97,7 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     expiration?.cancel();
-    for (final field in [tenant, login, password]) {
+    for (final field in [tenant, login, password, otp]) {
       field.dispose();
     }
     super.dispose();
@@ -158,12 +159,19 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
       'tenant': tenant.text.trim(),
       'login': login.text.trim(),
       'password': password.text,
+      if (twoFactor) 'otp': otp.text,
     };
     PosApi? authenticated;
     try {
       authenticated = await base.login(payload, remember: protect);
+    } on PosFailure catch (e) {
+      if (e.status != 428) rethrow;
+      twoFactor = true;
+      return;
     } finally {
-      if (mounted) {
+      if (mounted) otp.clear();
+      if (mounted && (!twoFactor || authenticated != null)) {
+        twoFactor = false;
         // Let the system password manager see the accepted values before clearing.
         TextInput.finishAutofillContext(shouldSave: authenticated != null);
         password.clear();
@@ -177,6 +185,8 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
     TextInput.finishAutofillContext(shouldSave: false);
     FocusScope.of(context).unfocus();
     password.clear();
+    otp.clear();
+    twoFactor = false;
     setState(() => error = notice = null);
     final result = await Navigator.of(context).push<_AccessResult>(
       MaterialPageRoute(
@@ -204,6 +214,8 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
         if (mode == _AccessMode.reset) await vault.clear();
         notice = mode == _AccessMode.reset
             ? 'Contraseña actualizada. Entra con tu nueva contraseña.'
+            : options?.emailOnly == true
+            ? 'Correo verificado. Ya puedes entrar.'
             : 'Correo y celular verificados. Ya puedes entrar.';
       });
     }
@@ -324,7 +336,11 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
     profile = fresh;
   }
 
-  Future<void> leave(bool signOut, {bool timeout = false}) async {
+  Future<void> leave(
+    bool signOut, {
+    bool timeout = false,
+    bool revoked = false,
+  }) async {
     if (!signOut) {
       final old = db;
       if (busy || old == null || !old.isOwner) return;
@@ -372,7 +388,8 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
     }
     removeLock();
     final current = session;
-    final retainAccess = timeout && current?.canRenew == true && vault.enabled;
+    final retainAccess =
+        !revoked && timeout && current?.canRenew == true && vault.enabled;
     final old = db;
     setState(() {
       db = null;
@@ -393,7 +410,7 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
         error = 'No se pudo borrar la sesión protegida del dispositivo.';
       }
       await old?.pos?.stop();
-      if (!timeout) await current?.request('logout', {});
+      if (!timeout && !revoked) await current?.request('logout', {});
     } catch (_) {
       error = 'Sesión local cerrada. No se confirmó el cierre en el servidor.';
     }
@@ -420,6 +437,7 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
           key: ObjectKey(db),
           links: widget.links,
           leave: leave,
+          onRevoked: () => leave(true, revoked: true),
           onExpired: expire,
         ),
       );
@@ -510,8 +528,27 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
                   _Input.password,
                   password,
                   busy,
-                  onDone: () => run(authenticate),
+                  onDone: twoFactor ? null : () => run(authenticate),
                 ),
+                if (twoFactor) ...[
+                  _AccessInput(
+                    _Input.otp,
+                    otp,
+                    busy,
+                    onDone: () => run(authenticate),
+                  ),
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => setState(() {
+                            password.clear();
+                            otp.clear();
+                            twoFactor = false;
+                            error = null;
+                          }),
+                    child: const Text('Volver al acceso'),
+                  ),
+                ],
                 if (config?.verification == true)
                   Align(
                     alignment: Alignment.centerRight,
@@ -581,7 +618,11 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
           if (config.verification)
             TextButton(
               onPressed: busy ? null : () => openAccess(_AccessMode.link),
-              child: const Text('Verificar correo y celular'),
+              child: Text(
+                config.emailOnly
+                    ? 'Verificar correo'
+                    : 'Verificar correo y celular',
+              ),
             ),
           if (!config.canRegister && !base.isStaging)
             const _AccessMessage(

@@ -1,0 +1,378 @@
+<div class="between">
+  <div>
+    <h1>{{ global() ? 'Centro de soporte' : 'Ayuda para mi negocio' }}</h1>
+    <p>
+      {{
+        global()
+          ? 'Atiende incidentes por sucursal o revisa la actividad de un negocio.'
+          : 'Consulta tus solicitudes y las respuestas de Cobrario.'
+      }}
+    </p>
+  </div>
+  @if (global()) {
+    <div class="switch">
+      <button [disabled]="busy()" [attr.aria-pressed]="mode === 'cases'" (click)="select('cases')">
+        Casos
+      </button>
+      <button
+        [disabled]="busy()"
+        [attr.aria-pressed]="mode === 'businesses'"
+        (click)="select('businesses')"
+      >
+        Negocios
+      </button>
+    </div>
+  } @else {
+    <button class="btn primary" [disabled]="busy() || composing" (click)="compose()">Abrir caso</button>
+  }
+</div>
+
+@if (error()) {
+  <p class="error" role="alert">{{ error() }}</p>
+}
+<div class="desk panel" [class.detail]="active() || composing || inspection()" [attr.aria-busy]="busy()">
+  <aside>
+    @if (mode === 'cases') {
+      @if (business) {
+        <button class="link" (click)="select('cases')" [disabled]="busy()">
+          Quitar filtro de {{ business }}
+        </button>
+      }
+      <div class="controls">
+        <select
+          aria-label="Filtrar por estado"
+          [(ngModel)]="filter"
+          [disabled]="busy()"
+          (ngModelChange)="load()"
+        >
+          <option value="">Todos los casos</option>
+          <option value="open">Por atender</option>
+          <option value="waiting">En espera del negocio</option>
+          <option value="resolved">Resueltos</option>
+        </select>
+        <button class="link" [disabled]="busy()" (click)="load()">Actualizar lista</button>
+      </div>
+      @for (t of tickets(); track t.id) {
+        <button
+          class="item"
+          [class.selected]="t.id === active()?.id"
+          [disabled]="busy()"
+          (click)="open(t)"
+        >
+          <span class="between"
+            ><span>{{ global() ? t.tenant : t.branch }}</span
+            ><time>{{ stamp(t.updated) }}</time></span
+          >
+          <strong>{{ t.subject }}</strong>
+          <span class="row">
+            <span
+              class="status"
+              [class.warn]="t.state === 'open'"
+              [class.flat]="t.state === 'waiting'"
+              >{{ states[t.state] }}</span
+            >
+            @if (t.priority === 'blocked' && t.state !== 'resolved') {
+              <b class="urgent">Operación detenida</b>
+            }
+            @if (t.id === active()?.id && t.version !== active()?.version) {
+              <b>Nueva respuesta</b>
+            }
+          </span>
+        </button>
+      } @empty {
+        @if (!busy()) {
+          <p class="empty">No hay casos con este filtro.</p>
+        }
+      }
+      @if (offset || more) {
+        <div class="controls">
+          <button class="link" [disabled]="!offset || busy()" (click)="load(offset - 25)">
+            Anteriores
+          </button>
+          <button class="link" [disabled]="!more || busy()" (click)="load(offset + 25)">
+            Siguientes
+          </button>
+        </div>
+      }
+    } @else {
+      <form (ngSubmit)="find()" class="controls">
+        <input
+          name="business"
+          type="search"
+          placeholder="Identificador del negocio"
+          aria-label="Identificador del negocio"
+          [(ngModel)]="search"
+          [disabled]="busy()"
+          maxlength="64"
+        />
+        <button class="link" [disabled]="busy()">Buscar</button>
+      </form>
+      <label class="reason"
+        >Motivo del diagnóstico
+        <select [(ngModel)]="reason" [disabled]="busy()">
+          <option value="">Elige un motivo</option>
+          <option value="contact">Solicitud del cliente</option>
+          <option value="incident">Incidente en curso</option>
+          <option value="review">Revisión preventiva</option>
+        </select>
+      </label>
+      @for (b of directory(); track b.tenant) {
+        <div class="shop">
+          <div class="between">
+            <strong>{{ b.tenant }}</strong
+            ><span>{{ b.pending }} sin resolver</span>
+          </div>
+          <p>
+            {{ b.branches }} {{ b.branches === 1 ? 'sucursal' : 'sucursales' }} ·
+            {{ b.last ? stamp(b.last) : 'Sin actividad' }}
+          </p>
+          <div class="row">
+            <button class="link" [disabled]="busy() || !reason" (click)="inspect(b.tenant)">
+              Diagnóstico
+            </button>
+            <button class="link" [disabled]="busy()" (click)="select('cases', b.tenant)">
+              Ver casos
+            </button>
+          </div>
+        </div>
+      } @empty {
+        @if (!busy()) {
+          <p class="empty">No hay negocios que coincidan con tu búsqueda.</p>
+        }
+      }
+      @if (nextDirectory) {
+        <button class="btn" [disabled]="busy()" (click)="find(directory().at(-1)!.tenant)">
+          Más negocios
+        </button>
+      }
+    }
+  </aside>
+  <section>
+    @if (inspection(); as d) {
+      <button class="link" (click)="inspection.set(null)" [disabled]="busy()">
+        {{ active() ? 'Volver al caso' : 'Volver a negocios' }}
+      </button>
+      <h2>{{ d.tenant }}</h2>
+      <p>Diagnóstico de solo lectura · {{ stamp(d.at) }} · Consulta registrada</p>
+      <div class="summary">
+        <b>{{ d.plan }}</b
+        >{{ d.until ? ' hasta ' + stamp(d.until) : '' }} · {{ d.staff }}
+        {{ d.staff === 1 ? 'cuenta activa' : 'cuentas activas' }}
+      </div>
+      @if (d.blocked) {
+        <p class="notice">
+          {{ d.blocked }} con límite de acceso. Espera un minuto antes de volver a intentar.
+        </p>
+      }
+      @for (b of d.branches; track b.id) {
+        <article>
+          <div class="between">
+            <h3>{{ b.name }}</h3>
+            <span class="status" [class.flat]="!b.published">{{
+              b.published ? 'Tienda publicada' : 'Sin publicar'
+            }}</span>
+          </div>
+          <dl>
+            <dt>Última venta</dt>
+            <dd>{{ b.lastSale ? stamp(b.lastSale) : 'Sin ventas' }}</dd>
+            <dt>Cajas abiertas</dt>
+            <dd>{{ b.tills }}</dd>
+            <dt>Productos activos</dt>
+            <dd>{{ b.items }}</dd>
+            <dt>En mínimo o por debajo</dt>
+            <dd>{{ b.low }}</dd>
+            <dt>Pedidos en curso</dt>
+            <dd>{{ b.orders }}</dd>
+            <dt>Devoluciones por autorizar</dt>
+            <dd>{{ b.returns }}</dd>
+            <dt>Aprobaciones de prueba sin venta</dt>
+            <dd>{{ b.payments }}</dd>
+          </dl>
+          @if (b.lan) {
+            <p class="notice">
+              Caja local abierta desde {{ stamp(b.lan) }}. Sincroniza el equipo anfitrión antes de
+              modificar existencias.
+            </p>
+          }
+          @if (b.payments) {
+            <p class="notice">
+              Revisa el estado del pago antes de pedir al cliente que repita el cobro.
+            </p>
+          }
+        </article>
+      }
+      @if (d.more) {
+        <button class="link" [disabled]="busy()" (click)="inspect(d.tenant, d.branches.at(-1)!.id)">
+          Más sucursales
+        </button>
+      }
+      <h3>Actividad reciente</h3>
+      @for (e of d.events; track $index) {
+        <p class="between event">
+          {{ eventName(e.action) }}<time>{{ stamp(e.at) }}</time>
+        </p>
+      }
+    } @else if (composing) {
+      <button class="link" [disabled]="busy()" (click)="clear()">Cancelar</button>
+      <h2>Nuevo caso</h2>
+      <form ngNativeValidate (ngSubmit)="create()">
+        <fieldset [disabled]="busy()">
+          <label
+            >Sucursal<select name="branch" [(ngModel)]="draft.branch" required>
+              @for (b of branches(); track b.id) {
+                <option [value]="b.id">{{ b.name }}</option>
+              }
+            </select></label
+          >
+          <label
+            >Tema<select name="category" [(ngModel)]="draft.category">
+              @for (topic of topics; track topic[0]) {
+                <option [value]="topic[0]">{{ topic[1] }}</option>
+              }
+            </select></label
+          >
+          <label
+            >Impacto<select name="priority" [(ngModel)]="draft.priority">
+              <option value="normal">Puedo seguir trabajando</option>
+              <option value="blocked">Operación detenida</option>
+            </select></label
+          >
+          <label
+            >Asunto<input
+              required
+              minlength="4"
+              maxlength="100"
+              name="subject"
+              [(ngModel)]="draft.subject"
+          /></label>
+          <label
+            >¿Qué ocurrió?<textarea
+              rows="5"
+              required
+              minlength="8"
+              maxlength="1600"
+              name="message"
+              [(ngModel)]="draft.message"
+              placeholder="Indica cuándo ocurrió, en qué dispositivo y el mensaje de error."
+            ></textarea>
+          </label>
+          <p>
+            Evita contraseñas, códigos de verificación, datos personales o bancarios. Soporte puede
+            consultar indicadores de la sucursal.
+          </p>
+          <button class="btn primary">Enviar caso</button>
+        </fieldset>
+      </form>
+    } @else if (active(); as item) {
+      <div class="between">
+        <button class="link" [disabled]="busy()" (click)="clear()">Volver a la lista</button>
+        <button class="link" [disabled]="busy()" (click)="open(item)">Actualizar conversación</button>
+      </div>
+      <h2>{{ item.subject }}</h2>
+      <p>
+        {{ item.tenant }} · {{ item.branch }} · {{ categories[item.category] }} ·
+        {{ stamp(item.created) }}
+      </p>
+      <div class="between">
+        <span
+          class="status"
+          [class.warn]="item.state === 'open'"
+          [class.flat]="item.state === 'waiting'"
+          >{{ states[item.state] }}</span
+        >
+        @if (global()) {
+          <button class="link" [disabled]="busy()" (click)="inspect(item.tenant)">
+            Diagnóstico del negocio
+          </button>
+        }
+      </div>
+      @if (older) {
+        <button [disabled]="busy()" class="link" (click)="previous(item)">
+          Cargar mensajes anteriores
+        </button>
+      }
+      <ol class="thread">
+        @for (m of messages(); track m.seq) {
+          <li [class.note]="m.sender === 'internal'" [class.agent]="m.sender === 'support'">
+            <div class="between">
+              <b>{{
+                m.sender === 'support'
+                  ? 'Soporte Cobrario'
+                  : m.sender === 'internal'
+                    ? 'Nota interna'
+                    : item.tenant
+              }}</b
+              ><time>{{ stamp(m.at) }}</time>
+            </div>
+            <p>{{ m.message }}</p>
+            @if (m.sender === 'support') {
+              <small>{{ states[m.state] }}</small>
+            }
+          </li>
+        }
+      </ol>
+      <form ngNativeValidate (ngSubmit)="reply(item)">
+        <fieldset [disabled]="busy()">
+          @if (global()) {
+            <label
+              >Visibilidad<select name="visibility" [(ngModel)]="internal">
+                <option [ngValue]="false">Respuesta al negocio</option>
+                <option [ngValue]="true">Nota interna de soporte</option>
+              </select></label
+            >
+            @if (!internal) {
+              <label
+                >Estado al responder<select name="state" [(ngModel)]="outcome">
+                  <option value="waiting">En espera del negocio</option>
+                  <option value="open">Por atender</option>
+                  <option value="resolved">Resuelto</option>
+                </select></label
+              >
+            }
+          }
+          <label
+            >{{ internal ? 'Nota privada' : 'Tu respuesta' }}
+            <textarea
+              [class.private]="internal"
+              required
+              minlength="2"
+              maxlength="1600"
+              rows="3"
+              name="reply"
+              [(ngModel)]="answer"
+            ></textarea>
+          </label>
+          <p>
+            {{
+              internal ? 'Solo visible para soporte.' : 'El negocio y soporte verán este mensaje.'
+            }}
+            Evita datos personales, contraseñas, códigos y datos bancarios.
+          </p>
+          <button class="btn primary">
+            {{
+              internal
+                ? 'Guardar nota interna'
+                : !global() && item.state === 'resolved'
+                  ? 'Reabrir y responder'
+                  : 'Enviar respuesta'
+            }}
+          </button>
+        </fieldset>
+      </form>
+    } @else {
+      <div class="guide">
+        <img src="point.svg" width="42" height="42" alt="" />
+        <h2>{{ mode === 'businesses' ? 'Diagnóstico por sucursal' : 'Conversaciones de soporte' }}</h2>
+        <p>
+          {{
+            mode === 'businesses'
+              ? 'Selecciona el motivo y abre el diagnóstico de un negocio. Cada consulta queda registrada.'
+              : global()
+                ? 'Selecciona un caso para revisar los síntomas, consultar la sucursal y responder al negocio.'
+                : 'Abre un caso con el detalle del problema. Encontrarás las respuestas de soporte en esta sección.'
+          }}
+        </p>
+      </div>
+    }
+  </section>
+</div>

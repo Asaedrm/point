@@ -1,18 +1,29 @@
 # Cobrario
 
-[Web pública](https://cobrario.com/) · [Caja](https://caja.cobrario.com/) · [Wallet](https://wallet.cobrario.com/) · [Admin](https://admin.cobrario.com/) · [API](https://api.cobrario.com/readyz)
+[Informe de Tienda personalizada](INFORME-PLUS-STAGING.md) · [Plan de salida a producción](ROAD-TO-PRODUCTION.md) · [Estado y pruebas pendientes](PRODUCCION.md) · [Despliegue de staging](deploy/staging/README.md)
 
-Las aplicaciones usan datos de prueba. Consulta la [guía de despliegue](deploy/staging/README.md). La web de presentación está en [marketing](marketing/) y se compila con Astro.
+Punto de venta en español para comercios con varias cajas y sucursales. El [backend Rust](backend/README.md) comparte caja, inventario, compras, reportes, tienda y Wallet mediante SQLite. En el modo conectado la web, Tauri y Flutter conservan una copia local y una cola de cambios para operar sin red durante la sesión. Los importes se guardan en centavos de MXN.
 
-Consulta el [diagnóstico y plan de producción](PRODUCCION.md) para la compilación cerrada, la biometría, los WebSockets y Mercado Pago Point en pruebas.
+**Esta revisión está en pruebas.** Usa comercios ficticios y pagos simulados. Los destinos configurados son [portada](https://cobrario.com/), [Caja](https://caja.cobrario.com/), [Wallet](https://wallet.cobrario.com/), [Admin](https://admin.cobrario.com/) y [estado de la API](https://api.cobrario.com/readyz). Comprueba el entorno y la versión instalada antes de usar estos enlaces. La [portada](marketing/) se compila con Astro.
 
-Punto de venta en español para probar el trabajo de una tienda con varias cajas y sucursales. El [backend local en Rust](backend/README.md) incluye una API de personal, caja, inventario, compras, reportes, tienda y Wallet sobre SQLite. En el modo Rust, la web, Tauri y Flutter trabajan con la misma caja e inventario. Cada cliente conserva una copia local y una cola de cambios para operar sin red durante la sesión. Consulta el [plan y las pruebas de cobertura](backend/PLAN.md). Usa datos ficticios. Los importes están en centavos de MXN.
+## Probar el candidato local
+
+Sigue la [preparación del candidato](admin/SOPORTE.md#candidato-local) para crear o reutilizar los datos de **La Veracruzana** y **Papel y Tinta**. Hay cuentas separadas de operador, propietarios y comprador. Los datos de acceso se guardan en archivos privados fuera de Git. Si el candidato ya existe y tienes los artefactos compilados, inicia `bun --no-env-file scripts/serve-candidate.ts`.
+
+1. Abre [Caja](http://127.0.0.1:4601/) con la propietaria de La Veracruzana, que tiene Plus. Revisa su sucursal y las existencias. En **Tienda en línea** comprueba qué artículos se han publicado.
+2. En otro navegador abre el enlace de la tienda y prepara un pedido. Comprueba que el enlace de Papel y Tinta muestra la pausa de Esencial. También puedes usar [Wallet](http://127.0.0.1:4603/) con la cuenta de comprador para probar la entrega de tickets.
+3. En **Pedidos** acepta y prepara el pedido. Al recoger, comprueba el folio y escanea cada unidad antes de cobrar en efectivo. Verifica que exista un ticket y que el stock se haya descontado una sola vez.
+4. Abre [Admin](http://127.0.0.1:4604/) con el propietario para crear una solicitud de soporte y, en otro perfil, con el operador para responderla. Comprueba que el comercio solo vea la conversación pública de su caso.
+
+El [estado del candidato](http://127.0.0.1:4602/readyz) debe indicar `local-staging`. El servidor local usa enlaces de tienda de Wallet. Los [subdominios públicos](deploy/staging/wildcard/README.md) requieren una configuración distinta en el servidor remoto.
 
 ## Inventario inteligente y suscripciones
 
 Consulta el [plan de evolución](EVOLUCION.md) para los niveles Esencial, Pro y Plus, las pruebas del VPS, la proyección de los 200 GB y las condiciones del piloto. En **Inventario** puedes combinar categoría, existencias y ventas netas. En Pro y Plus selecciona un día y una hora en las gráficas. Los filtros se reflejan en el CSV.
 
-En staging el propietario administra su plan desde **Configuración → Planes y suscripción** en Caja o **Más → Suscripción** en Flutter. El [panel de propietario](https://admin.cobrario.com/) muestra la comparación de sucursales de Plus y permite gestionar cupones a la cuenta autorizada de la plataforma. Las activaciones se simulan sin cargos. Consulta la [guía de pruebas](deploy/staging/README.md#probar-suscripciones).
+Con las suscripciones de prueba habilitadas, el propietario administra su plan desde **Configuración → Planes y suscripción** en Caja o **Más → Suscripción** en Flutter. Admin muestra la comparación de sucursales de Plus y permite gestionar cupones a la cuenta autorizada de plataforma. Las activaciones se simulan sin cargos. Consulta la [guía de pruebas](deploy/staging/README.md#probar-suscripciones).
+
+En **Avisos del negocio** el propietario puede activar las [notificaciones de Firebase](NOTIFICACIONES.md) en las plataformas configuradas. Esencial incluye 300 envíos de pedidos por mes, Pro amplía a 3 000 y agrega stock bajo, y Plus llega a 12 000 con cortes y devoluciones. El cupo se comparte por negocio y cada envío a un dispositivo cuenta una vez. El permiso termina para esa sesión al salir o al vencer. En Tauri se indica cómo activarlas desde el navegador.
 
 En web y escritorio el formulario de producto permite dejar **Sin categoría**, aceptar una sugerencia o reutilizar una categoría del negocio. Selecciona **Inventario → Asignar categoría** para clasificar varios artículos. El celular conserva las categorías existentes y permite dar de alta productos sin clasificarlos. Pro y Plus habilitan **Informe PDF** con métricas y demanda. El PDF de Android se centra en las unidades del inventario filtrado.
 
@@ -20,7 +31,15 @@ Para vender desde una Mac y un Android sin internet en Plus, abre **Caja local �
 
 ## Acceso y registro
 
-Consulta la [guía de acceso de Cobrario y Wallet](ACCESO.md) para probar las cuatro páginas de inicio de sesión y registro, recuperación, verificación por correo y celular, Google, Apple y llaves de acceso. Ejecuta `bun run start:identity` para usar códigos locales con datos de prueba. Las variables de distribución se comprueban con `bun run check:identity`.
+El alta pública de negocios pide nombre, sucursal, dirección privada y correo. Brevo envía un código de seis dígitos. El propietario puede añadir ubicación aproximada con permiso o usar solo la dirección. El personal activa la verificación opcional en dos pasos con una aplicación autenticadora en **Configuración** y el operador lo hace en **Admin → Seguridad**.
+
+Wallet conserva su cuenta de comprador con celular y PIN. Su verificación utiliza correo y SMS cuando están habilitados ambos proveedores. La [guía de acceso](ACCESO.md) explica cómo reproducir el registro de Caja por correo con códigos locales, configurar TOTP y probar recuperación, biometría y llaves de acceso. `bun run check:identity` comprueba la configuración sin contactar a los proveedores.
+
+## Tienda conectada y recogida
+
+**Solo Plus vigente habilita la tienda, el catálogo público y los pedidos nuevos en línea.** La suscripción cubre todas las sucursales del negocio. Cada una puede personalizar colores, logotipo, portada, horarios y datos públicos, y tiene su propio catálogo, QR, estadísticas e indicaciones de recogida. Al vencer Plus se conservan el diseño, los pedidos anteriores, los nombres reservados y el inventario. El sistema reserva un alias como `laveracruzana.cobrario.com` y mantiene el enlace de Wallet mientras se verifica su DNS, certificado y proxy. Los cambios confirmados llegan por WebSocket. Un pedido nuevo aparta stock en la web durante 15 minutos. Al aceptar el pedido la reserva también se aplica a las cajas conectadas. El inventario físico baja al cobrar. Consulta el [flujo de publicación y escaneo](deploy/staging/SHOPS.md).
+
+La terminal virtual de Mercado Pago Point México se usa en pruebas autorizadas. La distribución normal opera en efectivo. Consulta los [resultados del entorno de pruebas y los requisitos antes de cobrar con tarjeta](PRODUCCION.md#mercado-pago-en-méxico).
 
 ## Tema claro y oscuro
 
@@ -36,6 +55,8 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 | --- | --- |
 | `bun run start` | [Caja web](http://localhost:4200) y [Cobrario Wallet](http://localhost:4203) con datos compartidos de demostración |
 | `bun run start:rust` | [Caja](http://localhost:4301) y [Wallet](http://localhost:4303) con acceso de personal, caja, inventario, pedidos y Wallet en Rust. Requiere Cargo y un compilador de C |
+| `POINT_EMAIL_ONLY=1 bun run start:identity` | Alta por correo con código local para Caja. Usa una base temporal y la [configuración de prueba](ACCESO.md#probar-sin-enviar-mensajes) para incluir TOTP |
+| `bun scripts/release.ts --staging` | Genera los tres clientes en `dist/staging` sin publicarlos. Las [pruebas del candidato](PRODUCCION.md#pruebas-locales) requieren también el servidor Rust compilado |
 | `bun run backend` | API privada independiente en el puerto 4300. Configura [la credencial de servicio](backend/README.md#api-independiente) |
 | `bun run desktop:rust` | Tauri en desarrollo con la misma caja y el servidor Rust. Arráncalo en lugar de `start:rust` si usas escritorio y web juntos |
 | `bun run mobile:rust` | Flutter con el servidor anterior. En Android por USB ejecuta primero `adb reverse tcp:4303 tcp:4303`. [Guía móvil](mobile/README.md#caja-e-inventario-con-rust) |
@@ -64,16 +85,18 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 
 ## Cobrario Admin
 
-Con `bun run start:rust`, abre el [panel de propietario](http://localhost:4304) y usa la cuenta de tu negocio. Las ventas y los indicadores se actualizan por WebSocket. El portal de 4204 que se describe a continuación es una demostración independiente.
+Con `bun run start:rust`, abre el [panel de propietario](http://localhost:4304) y usa la cuenta de tu negocio. Las ventas y los indicadores se actualizan por WebSocket. La compilación conectada de staging tiene una app web instalable desde un navegador compatible. El operador autorizado mediante `POINT_SUPER_ADMIN` puede consultar diagnósticos auditados, administrar cupones de prueba y responder casos. El propietario conserva el acceso a su negocio. Consulta la [guía de soporte y administración](admin/SOPORTE.md).
 
-Ejecuta `bun run admin` y abre [Cobrario Admin](http://localhost:4204). Pulsa **Entrar al panel** con la cuenta precargada `admin@point.mx` y la contraseña `Point2026`. El acceso es una simulación en el navegador. El portal usa datos propios de demostración y funciona con la caja, Wallet y la API apagadas.
+### Demostración independiente de Admin
+
+Ejecuta `bun run admin` y abre [el portal de demostración](http://localhost:4204). Pulsa **Entrar al panel** con la cuenta precargada. El acceso es una simulación en el navegador. El portal usa datos propios de demostración y funciona con la caja, Wallet y la API apagadas.
 
 - En **Resumen** elige un comercio y un periodo de 7, 30 o 90 días para compararlo con el intervalo anterior. **Exportar** descarga el desglose diario en CSV. En las listas exporta todas las filas filtradas.
 - **Crecimiento** muestra la adopción de Wallet y pedidos. **Suscripciones** calcula el ingreso mensual recurrente con las cuotas de los comercios activos. Los importes están en MXN.
 - En **Comercios** abre una ficha para ver sus sucursales y cajas. Prueba a suspender y reactivar el comercio y revisa **Auditoría**. La operación conserva las ventas anteriores. **Inventario** muestra las existencias actuales.
 - La sesión y los cambios simulados se conservan en la pestaña al recargar. **Mantener sesión iniciada** recuerda el acceso en ese navegador hasta cerrar sesión. Las suspensiones, revisiones de alertas y acciones del administrador siguen limitadas a la pestaña.
 
-Las pruebas de cálculo se ejecutan con `bun test tests/admin-data.test.ts`. Para usar este portal con datos reales harían falta autenticación y autorización de superadministrador en el servidor.
+Las pruebas de cálculo de esta demostración se ejecutan con `bun test tests/admin-data.test.ts`. Para probar la autorización del servidor usa la [verificación del panel conectado](admin/SOPORTE.md#verificación-reproducible).
 
 ## Primera venta con Rust
 
@@ -88,6 +111,8 @@ La caja web y Tauri mantienen el acceso a **Punto de venta** al recorrer el men�
 ### Caja en pantallas grandes y tablets
 
 En web y escritorio, desde 600 × 500 píxeles de ventana, la caja muestra el catálogo y el ticket lado a lado. Puedes recorrer ambas listas por separado. El buscador, el total, las unidades y **Cobrar** permanecen a la vista. Al escanear un producto repetido se muestra la línea que cambió. En ventanas más pequeñas, **Ver ticket** abre el detalle. En [Flutter para tablets](mobile/README.md#tablets) puedes alternar entre cámara y catálogo manteniendo abierto el ticket.
+
+En catálogos grandes, la caja web muestra 36 productos por bloque. La búsqueda y el escáner consultan todas las páginas. Las [mediciones de Caja](RENDIMIENTO-CAJA.md) comparan carga e interacción en tres tamaños de pantalla con CPU limitada y detallan las pruebas físicas pendientes.
 
 ### Probar una venta
 
@@ -107,13 +132,15 @@ Usa un perfil de propietario o encargado. Los accesos están en **Inventario** y
 
 Usa el perfil de propietario para ver todas las opciones. En la web y el escritorio pulsa **Buscar módulo** o usa ⌘ K o Ctrl K. En el teléfono abre **Más**. El cobro exprés sigue disponible sin identificar al cliente.
 
-### Probar un pedido desde otro teléfono
+### Probar un pedido desde otro teléfono en la demo
 
-1. Ejecuta `bun run start` en la Mac. Conecta el equipo del comprador a la misma red privada. Para usar Android como caja, deja activo el [enlace USB](mobile/README.md#point-wallet).
+Este recorrido usa la demostración aislada. Para validar reservas, actualización por sucursal y escaneo al entregar usa la [tienda conectada](deploy/staging/SHOPS.md).
+
+1. Ejecuta `bun run start` en la Mac. Conecta el equipo del comprador a la misma red privada. Para usar Android como caja, deja activo el [enlace USB](mobile/README.md#cobrario-wallet).
 2. Abre **Tienda en línea → Compartir tienda** en la caja. Escanea el QR con el teléfono del comprador. El catálogo muestra los productos que elegiste publicar. Vuelve a compartirlo para actualizar precios y existencias.
 3. Agrega artículos sin iniciar sesión. Abre **Ver pedido** y elige **Tienda en línea** o **WhatsApp**. El segundo canal muestra el mensaje de prueba. El envío se simula dentro de Cobrario. Conserva el folio para la recogida.
 4. En la caja de origen, abre **Pedidos → Traer pedidos**. Inicia la preparación y marca el pedido como listo. El comprador puede consultar el avance en **Actualizar estado**. Si se interrumpe la conexión, pulsa **Traer pedidos** para reenviar los cambios.
-5. Verifica el precio y la disponibilidad antes de cobrar en efectivo al recoger. Crear el pedido no reserva unidades. El cobro descuenta el inventario y genera el ticket.
+5. Verifica el precio y la disponibilidad antes de cobrar en efectivo al recoger. En esta demostración el pedido se crea sin reservar unidades. El cobro descuenta el inventario y genera el ticket.
 
 ### Probar puntos y garantías con una sola venta
 
@@ -168,7 +195,7 @@ En devoluciones mixtas, la demo aplica primero el saldo en efectivo y después t
 
 ## Cobrario Wallet
 
-1. Inicia `bun run start`. Abre [Cobrario Wallet](http://localhost:4203/) para explorar la cuenta pública de Valeria Torres, **55 1234 5678**, con PIN de ejemplo **123456**. Para probar tu propia cuenta, entra en [Crear mi Wallet](http://localhost:4203/#registro) con un celular ficticio, elige otro PIN de seis dígitos y escribe tu nombre. Solo se pide el nombre en el primer registro.
+1. Inicia `bun run start`. Abre [Cobrario Wallet](http://localhost:4203/) para explorar la cuenta pública de Valeria Torres, **55 1234 5678**, y pulsa **Usar PIN de ejemplo**. Para probar tu propia cuenta, entra en [Crear mi Wallet](http://localhost:4203/#registro) con un celular ficticio, elige otro PIN de seis dígitos y escribe tu nombre. Solo se pide el nombre en el primer registro.
 2. En [Punto de venta](http://localhost:4200/#vender), agrega un producto y escanea el QR personal con un lector 2D. También puedes abrir **Cobrario Wallet** para buscar por celular, activar la cámara o subir una captura. En Tauri puedes leer el QR desde el celular tras pulsar **Vincular con PC**. Al cobrar, **Asignar por celular** busca el número en Wallet. El PIN se introduce únicamente en el dispositivo del comprador.
 3. La caja indica **Wallet vinculada**. Confirma el pago. En Wallet aparecerá el ticket en unos segundos. Pulsa el ticket para obtener el PDF a tu nombre o presentar el QR de cambios y devoluciones en la caja de origen. Los tickets ilustrativos de Valeria solo sirven para explorar.
 4. Repite la compra en **Sucursal Norte** con el mismo número. Wallet reúne ambas compras. La caja recibe una referencia de entrega diferente por vinculación. Las devoluciones y los cambios conservan la ruta de entrega de la venta original. Si falla el envío, la caja guarda una copia pendiente y reintenta sin duplicar el ticket.
@@ -249,7 +276,7 @@ El código solo contiene una referencia aleatoria que Cobrario compara con el hi
 4. Descarga el PDF y escanea su QR de devoluciones. Devuelve una unidad, verifica que el saldo sea $20.00 y vuelve a escanear. Solo quedará una unidad para devolver. Al confirmar, el stock debe volver al valor inicial.
 5. En inventario, sube el stock de leche de 4 a 15. La alerta desaparece al superar su mínimo de 10. En web y escritorio también puedes transferir existencias a otra sucursal y registrar un cierre de caja.
 
-## Alcance
+## Alcance de la demostración sin Rust
 
 - El resumen usa la fecha local. La semana empieza el lunes. Los productos destacados se ordenan por unidades vendidas. Se excluyen las ventas devueltas. La web compara días, semanas y meses hasta el día equivalente del periodo anterior.
 - La web y el escritorio incluyen entradas, salidas, conteo físico, traspasos, archivo y recuperación de productos, entrega a Wallet, altas de cajas y sucursales, arqueo, historial, tickets virtuales y exportación CSV de inventario y ventas. El registro de movimientos se inicia con los cambios del usuario. El stock inicial ya incorpora el historial de muestra.

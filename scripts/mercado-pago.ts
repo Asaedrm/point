@@ -44,6 +44,7 @@ export function sandbox(token: string, transport: Transport = fetch) {
   async function call(path: string, body?: object, key?: string) {
     const res = await transport(provider + path, {
       method: body ? 'POST' : 'GET',
+      cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(4500),
       headers: {
@@ -112,6 +113,10 @@ export function sandbox(token: string, transport: Transport = fetch) {
       cents(payment.paid_amount ?? payment.amount) === draft.amount &&
       cents(order.total_paid_amount ?? payment.amount) === draft.amount &&
       (!order.currency || order.currency === 'MXN');
+    // Unrecognized or inconsistent responses require reconciliation. Never
+    // clear a pending attempt to allow a new charge on an ambiguous result.
+    if (!approved && !['failed', 'canceled', 'expired', 'refunded'].includes(order.status))
+      return { order: draft.order, state: 'pending' };
     return { order: draft.order, state: approved ? 'approved' : 'rejected' };
   };
 }

@@ -4,6 +4,14 @@
   border-top: 1px solid var(--border);
   margin-top: 32px;
 }
+:host(.standalone) {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+:host(.standalone) h2 {
+  font-size: clamp(23px, 4vw, 28px);
+}
 p {
   color: var(--secondary);
   margin-top: 6px;
@@ -108,5 +116,52 @@ strong {
   .between {
     flex-wrap: wrap;
     gap: 12px;
+  }
+}
+.price,
+.tools,
+.actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tools {
+  margin: 20px 0;
+  align-items: center;
+}
+.tools label {
+  flex: 1 1 190px;
+}
+.price {
+  background: var(--pale);
+  padding: 12px;
+  border-radius: 10px;
+  margin-bottom: 12px;
+  color: var(--ink);
+}
+.actions {
+  gap: 6px;
+}
+progress {
+  display: block;
+  width: min(120px, 100%);
+  height: 8px;
+  accent-color: var(--action);
+  margin-top: 6px;
+}
+@media (max-width: 940px) {
+  .coupon {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+  .actions {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 700px) {
+  .coupon {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .actions button {
+    padding-inline: 9px;
   }
 }

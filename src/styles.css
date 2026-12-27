@@ -2048,6 +2048,11 @@ nav a.sell-link.selected {
   position: relative;
   min-width: 0;
 }
+.catalog-more {
+  grid-column: 1 / -1;
+  min-height: 48px;
+  white-space: normal;
+}
 .sale-product .item {
   width: 100%;
   height: 100%;
@@ -2351,6 +2356,9 @@ header .short-branch {
   }
 }
 @media (pointer: coarse) {
+  .pos .search input {
+    font-size: 16px;
+  }
   .cart .stepper button,
   .cart .bare {
     height: 44px;

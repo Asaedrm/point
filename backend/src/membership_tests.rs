@@ -98,15 +98,15 @@ async fn last_coupon_is_atomic_across_stores_and_retries() {
         200,
     )
     .await;
-    assert_eq!(
-        call(winner, "/subscription/cancel", json!({}), 200).await["plan"],
-        "Esencial"
-    );
+    let cancelled = call(winner, "/subscription/cancel", json!({}), 200).await;
+    assert_eq!(cancelled["plan"], "Plus");
+    assert_eq!(cancelled["nextPlan"], "Esencial");
+    assert_eq!(cancelled["until"], first["until"]);
     call(
         winner,
         "/branch-comparison?days=30&offsetMinutes=-360",
         Value::Null,
-        403,
+        200,
     )
     .await;
 }

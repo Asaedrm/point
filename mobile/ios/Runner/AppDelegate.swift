@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import LocalAuthentication
 import Security
+import CoreLocation
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -15,6 +16,9 @@ import Security
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PointBiometrics") {
+      let location = BranchLocation()
+      FlutterMethodChannel(name: "point/branch-location", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler(location.handle)
       FlutterMethodChannel(name: "point/sign-in", binaryMessenger: registrar.messenger())
         .setMethodCallHandler { call, result in
           guard call.method == "open" else { result(FlutterMethodNotImplemented); return }
@@ -28,6 +32,77 @@ import Security
       FlutterMethodChannel(name: "point/biometrics", binaryMessenger: registrar.messenger())
         .setMethodCallHandler(PointBiometrics.handle)
     }
+  }
+}
+
+private final class BranchLocation: NSObject, CLLocationManagerDelegate {
+  private var manager: CLLocationManager?
+  private var reply: FlutterResult?
+  private var timer: Timer?
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "cancel" {
+      finish(nil, reason: "cancelled")
+      result(nil)
+      return
+    }
+    guard call.method == "current" else { result(FlutterMethodNotImplemented); return }
+    guard reply == nil else { result(FlutterError(code: "busy", message: nil, details: nil)); return }
+    reply = result
+    let source = CLLocationManager()
+    manager = source
+    source.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    source.delegate = self
+    // The initial delegate callback also handles existing permissions.
+  }
+
+  private func authorize(_ source: CLLocationManager, _ status: CLAuthorizationStatus) {
+    guard source === manager else { return }
+    switch status {
+    case .notDetermined:
+      source.requestWhenInUseAuthorization()
+    case .authorizedAlways, .authorizedWhenInUse:
+      guard timer == nil else { return }
+      timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
+        self?.finish(nil)
+      }
+      source.requestLocation()
+    default:
+      finish(nil, reason: "denied")
+    }
+  }
+
+  @available(iOS 14.0, *)
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    authorize(manager, manager.authorizationStatus)
+  }
+
+  func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
+    if #available(iOS 14.0, *) { return }
+    authorize(manager, status)
+  }
+
+  func locationManager(_ source: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    guard source === manager else { return }
+    guard let fix = locations.last, fix.horizontalAccuracy >= 0,
+          abs(fix.timestamp.timeIntervalSinceNow) < 60 else { finish(nil); return }
+    finish([fix.coordinate.latitude, fix.coordinate.longitude])
+  }
+
+  func locationManager(_ source: CLLocationManager, didFailWithError error: Error) {
+    if source === manager { finish(nil) }
+  }
+
+  private func finish(_ coordinates: [Double]?, reason: String = "unavailable") {
+    guard let result = reply else { return }
+    reply = nil
+    timer?.invalidate()
+    timer = nil
+    manager?.delegate = nil
+    manager?.stopUpdatingLocation()
+    manager = nil
+    if let value = coordinates { result(value) }
+    else { result(FlutterError(code: reason, message: nil, details: nil)) }
   }
 }
 

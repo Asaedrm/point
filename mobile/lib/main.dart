@@ -31,6 +31,7 @@ import 'stocktake_views.dart';
 import 'labels_views.dart';
 import 'desktop_reader.dart';
 import 'reader_link.dart';
+import 'push.dart';
 
 part 'pos_views.dart';
 part 'access_pages.dart';
@@ -83,6 +84,7 @@ class Home extends StatefulWidget {
   final Store store;
   final Stream<String>? links;
   final Future<void> Function(bool)? leave;
+  final Future<void> Function()? onRevoked;
   final VoidCallback? onExpired;
   final LanOpener open;
   const Home(
@@ -90,6 +92,7 @@ class Home extends StatefulWidget {
     super.key,
     this.links,
     this.leave,
+    this.onRevoked,
     this.onExpired,
     this.open = LanLink.connect,
   });
@@ -104,6 +107,7 @@ class _HomeState extends State<Home> {
   final query = TextEditingController();
   final focus = FocusNode();
   StreamSubscription<String>? invitations;
+  StreamSubscription<String>? pushAlerts;
   Timer? walletTimer;
   Timer? _deferred;
   PosLive? _live;
@@ -141,6 +145,11 @@ class _HomeState extends State<Home> {
     }
     invitations = widget.links?.listen(invite);
     if (db.pos != null) {
+      if (db.isOwner) {
+        pushAlerts = MobilePush.foreground.listen((text) {
+          if (mounted && !db.pos!.locked) message(text);
+        });
+      }
       db.pos!.addListener(sessionChanged);
       _live = db.pos!.api.listenForChanges(_refreshLive, () {
         if (!mounted) return;
@@ -219,6 +228,7 @@ class _HomeState extends State<Home> {
     detachPC();
     _deferred?.cancel();
     invitations?.cancel();
+    pushAlerts?.cancel();
     query.dispose();
     focus.dispose();
     super.dispose();
@@ -928,6 +938,7 @@ class _HomeState extends State<Home> {
                 4 => BusinessMenu(
                   db,
                   save: update,
+                  onRevoked: widget.onRevoked,
                   onSell: () => go(1),
                   localSettings: till.local ? location : null,
                 ),

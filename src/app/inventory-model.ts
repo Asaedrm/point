@@ -45,7 +45,7 @@ export function inventoryCatalog(shop: Branch, today = new Date()) {
     .filter((p) => !p.archived)
     .map((product) => ({
       product,
-      available: product.stock - (expired.get(product.id) ?? 0),
+      available: Math.max(0, product.stock - (product.pickupHeld ?? 0) - (expired.get(product.id) ?? 0)),
       search: normalized(product.name + ' ' + product.code + ' ' + product.category),
     }));
 }

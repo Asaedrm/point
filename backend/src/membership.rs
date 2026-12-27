@@ -23,19 +23,19 @@ pub fn routes() -> Router<Database> {
         .route("/subscription/activate", post(activate))
         .route("/subscription/cancel", post(cancel))
         .route("/coupons", get(coupons))
+        .route("/coupons/history", post(history))
         .route("/coupons/save", post(save))
 }
 
-fn sandbox() -> bool {
+pub(crate) fn sandbox() -> bool {
     cfg!(test) || std::env::var("POINT_TRIALS").as_deref() == Ok("1")
 }
 
 fn admin(s: &Scope) -> bool {
-    let allowed = if cfg!(test) {
-        "platform/admin".into()
-    } else {
-        std::env::var("POINT_COUPON_ADMIN").unwrap_or_default()
-    };
+    if std::env::var_os("POINT_SUPER_ADMIN").is_some() || cfg!(test) {
+        return sandbox() && crate::support::platform(s);
+    }
+    let allowed = std::env::var("POINT_COUPON_ADMIN").unwrap_or_default();
     sandbox() && s.role == "owner" && allowed == format!("{}/{}", s.tenant, s.user)
 }
 
@@ -48,17 +48,38 @@ fn owner(s: &Scope) -> Result<(), Error> {
 }
 
 pub fn current(c: &Connection, s: &Scope, now: i64) -> Result<(String, Option<i64>), Error> {
+    tenant_plan(c, &s.tenant, now)
+}
+
+pub(crate) fn tenant_plan(
+    c: &Connection,
+    tenant: &str,
+    now: i64,
+) -> Result<(String, Option<i64>), Error> {
     if sandbox()
         && let Some(row) = c
             .prepare_cached(
-                "SELECT plan,until_ms FROM trial_subscriptions WHERE tenant=? AND until_ms>?",
+                "SELECT plan,until_ms FROM trial_subscriptions WHERE tenant=?1 AND until_ms>?2
+                 UNION ALL SELECT q.plan,q.until_ms FROM trial_schedule q
+                 JOIN trial_subscriptions p ON p.tenant=q.tenant
+                 WHERE q.tenant=?1 AND p.until_ms<=?2 AND q.until_ms>?2 LIMIT 1",
             )?
-            .query_row(params![s.tenant, now], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(params![tenant, now], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?
     {
         return Ok(row);
     }
     Ok(("Esencial".into(), None))
+}
+
+pub(crate) fn plus_until(c: &Connection, tenant: &str) -> Result<Option<i64>, Error> {
+    if !sandbox() {
+        return Ok(None);
+    }
+    Ok(c.prepare_cached(
+        "SELECT coalesce((SELECT until_ms FROM trial_subscriptions WHERE tenant=?1 AND plan='Plus'),
+         (SELECT max(until_ms) FROM trial_activations WHERE tenant=?1 AND plan='Plus'))",
+    )?.query_row([tenant], |r| r.get(0))?)
 }
 
 pub fn days(plan: &str) -> i64 {
@@ -77,11 +98,22 @@ fn price(plan: &str) -> Result<i64, Error> {
 }
 
 fn status(c: &Connection, s: &Scope) -> Output {
-    let (plan, until) = current(c, s, now_ms())?;
+    let now = now_ms();
+    let (plan, until) = current(c, s, now)?;
+    let next: Option<String> = if until.is_some() {
+        c.prepare_cached(
+            "SELECT q.plan FROM trial_schedule q JOIN trial_subscriptions p USING(tenant)
+             WHERE q.tenant=? AND p.until_ms>?",
+        )?
+        .query_row(params![s.tenant, now], |r| r.get(0))
+        .optional()?
+    } else {
+        None
+    };
     let plans = ["Esencial", "Pro", "Plus"]
         .map(|name| json!({"name":name,"price":price(name).unwrap_or(0),"days":days(name)}));
     Ok(Json(
-        json!({"plan":plan,"until":until,"sandbox":sandbox(),"plans":plans,"couponAdmin":admin(s)}),
+        json!({"plan":plan,"until":until,"cancelAtEnd":next.as_deref()==Some("Esencial"),"nextPlan":next,"sandbox":sandbox(),"plans":plans,"couponAdmin":admin(s),"superAdmin":crate::support::platform(s)}),
     ))
 }
 
@@ -148,13 +180,28 @@ fn offer(c: &Connection, s: &Scope, plan: &str, code: &str, now: i64) -> Result<
             _ => return Err(Error::Internal),
         }
     }
+    let (active, expiry) = current(c, s, now)?;
+    let mut start = if plan == active || active == "Plus" {
+        expiry.unwrap_or(now)
+    } else {
+        now
+    };
+    if active == "Plus" && plan == "Pro" {
+        start = c
+            .prepare_cached("SELECT until_ms FROM trial_schedule WHERE tenant=? AND plan='Pro'")?
+            .query_row([&s.tenant], |r| r.get(0))
+            .optional()?
+            .unwrap_or(start);
+    }
     // Clamp e.g. Jan 31 + one month to the last day in February, UTC.
     let until: i64 = c.query_row(
         "SELECT unixepoch(?1/1000,'unixepoch','+'||?2||' months','floor')*1000+?1%1000",
-        params![now, months],
+        params![start, months],
         |r| r.get(0),
     )?;
-    Ok(json!({"plan":plan,"price":price,"due":due,"months":months,"until":until,"code":code}))
+    Ok(
+        json!({"plan":plan,"price":price,"due":due,"months":months,"starts":start,"until":until,"code":code}),
+    )
 }
 
 async fn quote(
@@ -191,8 +238,21 @@ async fn activate(
         let until=result["until"].as_i64().ok_or(Error::Internal)?;
         c.execute("INSERT INTO trial_activations VALUES(?,?,?,?,nullif(?,''),?,?,?,?)",
             params![s.tenant,request,s.user,v.plan,code,v.due,v.months,now,until])?;
-        c.execute("INSERT INTO trial_subscriptions VALUES(?,?,?) ON CONFLICT(tenant) DO UPDATE SET plan=excluded.plan,until_ms=excluded.until_ms",
-            params![s.tenant,v.plan,until])?;
+        let (active,expiry)=current(c,&s,now)?;
+        if active=="Plus" && v.plan=="Pro" {
+            c.execute("INSERT INTO trial_schedule VALUES(?,'Pro',?) ON CONFLICT(tenant)
+                DO UPDATE SET plan='Pro',until_ms=excluded.until_ms", params![s.tenant,until])?;
+        } else {
+            if active=="Plus" {
+                c.execute("UPDATE trial_schedule SET until_ms=until_ms+? WHERE tenant=? AND plan='Pro'",
+                    params![until-expiry.unwrap_or(now),s.tenant])?;
+                c.execute("DELETE FROM trial_schedule WHERE tenant=? AND plan='Esencial'", [&s.tenant])?;
+            } else {
+                c.execute("DELETE FROM trial_schedule WHERE tenant=?", [&s.tenant])?;
+            }
+            c.execute("INSERT INTO trial_subscriptions VALUES(?,?,?) ON CONFLICT(tenant) DO UPDATE SET plan=excluded.plan,until_ms=excluded.until_ms",
+                params![s.tenant,v.plan,until])?;
+        }
         s.audit(c,"subscription.activate",&v.plan)?;
         status(c,&s)
     }).await
@@ -202,12 +262,28 @@ async fn cancel(State(db): State<Database>, Extension(s): Extension<Scope>) -> O
     owner(&s)?;
     db.write
         .run(move |c| {
-            if c.execute(
-                "DELETE FROM trial_subscriptions WHERE tenant=?",
-                [&s.tenant],
-            )? > 0
-            {
-                s.audit(c, "subscription.cancel", "Esencial")?;
+            let now = now_ms();
+            let (plan, until) = current(c, &s, now)?;
+            if let Some(until) = until {
+                // Materialize Pro after a completed downgrade. Never shorten
+                // a period already paid for, including a queued one.
+                if plan == "Pro" {
+                    c.execute(
+                        "UPDATE trial_subscriptions SET plan='Pro',until_ms=? WHERE tenant=?",
+                        params![until, s.tenant],
+                    )?;
+                    c.execute(
+                        "DELETE FROM trial_schedule WHERE tenant=? AND plan='Pro'",
+                        [&s.tenant],
+                    )?;
+                }
+                if c.execute(
+                    "INSERT OR IGNORE INTO trial_schedule VALUES(?,'Esencial',NULL)",
+                    [&s.tenant],
+                )? > 0
+                {
+                    s.audit(c, "subscription.cancel", "Esencial")?;
+                }
             }
             status(c, &s)
         })
@@ -286,6 +362,49 @@ async fn coupons(State(db): State<Database>, Extension(s): Extension<Scope>) -> 
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(Json(json!({"coupons":rows})))
     }).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Campaign {
+    code: String,
+    #[serde(default)]
+    offset: i64,
+}
+
+async fn history(
+    State(db): State<Database>,
+    Extension(s): Extension<Scope>,
+    Json(v): Json<Campaign>,
+) -> Output {
+    if !admin(&s) || !crate::support::platform(&s) {
+        return Err(Error::Forbidden);
+    }
+    let code = normalize(&v.code)?;
+    if !(0..=1_000_000).contains(&v.offset) {
+        return Err(Error::Invalid);
+    }
+    db.write
+        .run(move |c| {
+            let mut rows = c
+                .prepare_cached(
+                    "SELECT tenant,plan,at,due,months,until_ms FROM trial_activations WHERE code=?
+             ORDER BY at DESC,tenant LIMIT 21 OFFSET ?",
+                )?
+                .query_map(params![code, v.offset], |r| {
+                    Ok(json!({
+                        "tenant":r.get::<_,String>(0)?, "plan":r.get::<_,String>(1)?,
+                        "at":r.get::<_,i64>(2)?, "due":r.get::<_,i64>(3)?,
+                        "months":r.get::<_,i64>(4)?, "until":r.get::<_,i64>(5)?
+                    }))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let more = rows.len() > 20;
+            rows.truncate(20);
+            s.audit(c, "coupon.history", &code)?;
+            Ok(Json(json!({"rows":rows,"more":more})))
+        })
+        .await
 }
 
 #[cfg(test)]

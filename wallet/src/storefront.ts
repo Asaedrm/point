@@ -1,6 +1,8 @@
 import { watchChanges } from '../../src/live';
+import { storefrontSlug } from '../../scripts/store-domain';
 import { buyerApi, connectedWallet, release } from '../../src/connection';
 import { setPageTitle } from '../../src/build-profile';
+import { walletOrigin } from '../../src/wallet-origins';
 import { ThemeButton } from '../../src/theme-button';
 import { Component, inject, ChangeDetectorRef, ViewChild, ElementRef } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -9,6 +11,8 @@ import {
   type Storefront,
   type RemoteOrder,
   type Listing,
+  publicStore,
+  brandText,
   offerPrice,
   orderTotal,
   orderCode,
@@ -21,21 +25,81 @@ import { money, normalized, installationId } from '../../src/app/model';
   templateUrl: './storefront.html',
   styleUrl: './storefront.css',
   imports: [ThemeButton, FormsModule, WalletIcon],
+  host: {
+    '[style.--brand]': 'store?.profile?.color',
+    '[style.--on-brand]': 'brandText(store?.profile?.color)',
+  },
 })
 export class StorefrontPage {
   readonly release = release;
+  readonly brandText = brandText;
+  readonly home = release ? walletOrigin + '/' : '/';
   @ViewChild('basket') basket!: ElementRef<HTMLDialogElement>;
-  code = location.hash.slice('#tienda/'.length);
-  key = 'point.order.' + this.code;
+  @ViewChild('detail') detail!: ElementRef<HTMLDialogElement>;
+  selected?: Listing;
+  readonly slug = storefrontSlug(location.origin);
+  code = this.slug ? '' : location.hash.slice('#tienda/'.length);
+  get key() {
+    return 'point.order.' + this.code;
+  }
   store?: Storefront;
   channel: RemoteOrder['channel'] = 'Tienda en línea';
   ticket?: RemoteOrder;
-  previous = localStorage.getItem(this.key);
+  previous: string | null = null;
+  recent: string[] = [];
+  private historyLoaded = false;
+  private readonly counted = new Set<number>();
+  private redirect = false;
+  private readOrders() {
+    if (this.historyLoaded) return;
+    this.historyLoaded = true;
+    try {
+      const last = localStorage.getItem(this.key);
+      const recent = (localStorage.getItem(this.key + '.recent') ?? '').split(',');
+      this.recent = [...new Set([last ?? '', ...recent])]
+        .filter((id) => /^[a-f0-9]{32}$/.test(id))
+        .slice(0, 10);
+      this.previous = this.recent[0] ?? null;
+    } catch {
+      /* Storage is optional. */
+    }
+  }
+  async showOrder(id: string) {
+    if (this.busy || !this.recent.includes(id)) return;
+    this.previous = id;
+    this.ticket = undefined;
+    this.subscribe();
+    await this.track();
+  }
+  private record(productId = 0) {
+    if (!connectedWallet || !this.store?.open || this.counted.has(productId)) return;
+    this.counted.add(productId);
+    // A failed metric must never block checkout or trigger a retry storm.
+    void this.api('store-event', productId ? { productId } : {}).catch(() => {});
+  }
+  viewProduct(item: Listing) {
+    if (!this.store?.open || this.changed) return;
+    this.selected = item;
+    this.detail.nativeElement.showModal();
+    this.record(item.id);
+  }
+  private pause(data?: Storefront) {
+    this.changed = this.selected = undefined;
+    this.filtered = undefined;
+    this.store = data;
+    this.qty = {};
+    this.query = this.category = '';
+    this.detail?.nativeElement.close();
+    this.basket?.nativeElement.close();
+    setPageTitle('Tienda · Cobrario');
+  }
   requestId = installationId();
   qty: Record<number, number> = {};
   error = '';
   query = '';
   category = '';
+  limit = 32;
+  changed?: Storefront;
   busy = false;
   money = money;
   orderCode = orderCode;
@@ -44,15 +108,25 @@ export class StorefrontPage {
   cd = inject(ChangeDetectorRef);
   stages = stages.slice(0, 4);
   interval = 0;
+  private filtered?: { store?: Storefront; query: string; category: string; rows: Listing[] };
   get items() {
+    const cache = this.filtered;
+    if (
+      cache &&
+      cache.store === this.store &&
+      cache.query === this.query &&
+      cache.category === this.category
+    )
+      return cache.rows;
     const q = normalized(this.query);
-    return (
+    const rows =
       this.store?.products.filter(
         (p) =>
           (!this.category || p.category === this.category) &&
           normalized(p.name + ' ' + p.category).includes(q),
-      ) ?? []
-    );
+      ) ?? [];
+    this.filtered = { store: this.store, query: this.query, category: this.category, rows };
+    return rows;
   }
   get categories() {
     return [...new Set(this.store?.products.map((p) => p.category))];
@@ -94,14 +168,29 @@ export class StorefrontPage {
     return p.offers?.filter((o) => o.min <= p.stock).sort((a, b) => b.percent - a.percent)[0];
   }
   adjust(p: Listing, delta: number) {
-    if (this.busy) return;
+    if (this.busy || this.changed || !this.store?.open) return;
     this.qty[p.id] = Math.max(0, Math.min(p.stock, (this.qty[p.id] ?? 0) + delta));
     this.requestId = installationId();
     if (!this.count) this.basket.nativeElement.close();
   }
+  acceptChanges() {
+    if (!this.changed) return;
+    const updated: Record<number, number> = {};
+    for (const p of this.changed.products) {
+      if (this.qty[p.id]) updated[p.id] = Math.min(this.qty[p.id], p.stock);
+    }
+    this.store = this.changed;
+    this.qty = updated;
+    this.changed = undefined;
+    this.requestId = installationId();
+    this.category = this.query = '';
+    this.basket.nativeElement.close();
+    this.error = 'Actualizamos las cantidades y precios. Revisa tu pedido antes de enviarlo.';
+  }
   async api(path: string, body: object = {}) {
     const response = await fetch(buyerApi + path, {
       method: 'POST',
+      credentials: 'omit',
       redirect: 'error',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
@@ -110,6 +199,23 @@ export class StorefrontPage {
     });
     if (!response.ok) throw Error();
     return response.json();
+  }
+  private async fetchStore() {
+    const cached = this.changed ?? this.store;
+    const version = cached?.open && cached.profile ? cached.profileVersion : undefined;
+    const data: Storefront | null = await this.api('store', { profileVersion: version });
+    if (!data) return undefined;
+    if (
+      data.status === 'active' &&
+      data.open &&
+      !data.profile &&
+      version !== undefined &&
+      data.profileVersion === version
+    ) {
+      data.profile = cached?.profile;
+      return data;
+    }
+    return publicStore(data);
   }
   private stop?: () => void;
   private deferred = 0;
@@ -124,21 +230,18 @@ export class StorefrontPage {
   }
   private updateStore() {
     clearTimeout(this.deferred);
-    if (this.busy || this.count) {
-      if (!this.busy && this.ticket) void this.track(true);
-      // Do not change a basket the customer has already priced.
+    if (this.busy) {
       this.deferred = window.setTimeout(() => this.updateStore(), 2500);
       return;
     }
-    void this.load(true);
+    void this.load(!!this.ticket);
   }
   ngOnInit() {
-    this.subscribe();
     void this.load(true);
     this.interval = window.setInterval(
       () => {
-        if (connectedWallet && !document.hidden && !this.count) {
-          void this.load(true);
+        if (connectedWallet && !document.hidden) {
+          void this.load(!!this.ticket);
           return;
         }
         if (!document.hidden && this.ticket && !['Entregado', 'Cancelado'].includes(this.ticket.status))
@@ -157,14 +260,59 @@ export class StorefrontPage {
     this.busy = true;
     this.error = '';
     try {
-      const data = await this.api('store');
-      if (!data) {
+      if (this.slug && !this.code) {
+        const result = await this.api('store-domain');
+        this.code = result?.code ?? '';
+        this.redirect = result?.redirect === true;
+      }
+      if (!/^[a-f0-9]{32}$/.test(this.code)) {
         this.error = 'No encontramos esta tienda. Solicita un enlace actualizado.';
         return;
       }
+      this.readOrders();
+      if (this.redirect && !this.previous) {
+        location.replace(walletOrigin + '/#tienda/' + this.code);
+        return;
+      }
+      if (!this.stop) this.subscribe();
+      // The order token stays on its original origin. Tracking is available
+      // even when the catalogue no longer exists or the shop was suspended.
+      if (restore && this.previous) {
+        const order = await this.api('track', { id: this.previous }).catch(() => undefined);
+        if (order) this.ticket = order;
+        else this.error = 'No pudimos actualizar el estado. Conserva tu folio y reintenta.';
+      }
+      const data = await this.fetchStore();
+      if (!data) {
+        this.pause();
+        this.error = 'No encontramos esta tienda. Solicita un enlace actualizado.';
+        return;
+      }
+      if (!data.open) {
+        this.pause(data);
+        if (this.slug && data.status === 'expired' && !this.previous)
+          location.replace(walletOrigin + '/#tienda/' + this.code);
+        return;
+      }
+      const latest = new Map<number, Listing>(data.products.map((p: Listing) => [p.id, p]));
+      if (this.selected) {
+        this.selected = latest.get(this.selected.id);
+        if (!this.selected) this.detail.nativeElement.close();
+      }
+      if (
+        this.lines.some((line) => {
+          const product = latest.get(line.id);
+          return !product || product.stock < line.qty || offerPrice(product, line.qty) !== line.price;
+        })
+      ) {
+        this.changed = data;
+        this.detail.nativeElement.close();
+        return;
+      }
+      this.changed = undefined;
       this.store = data;
       setPageTitle(data.name + ' · Cobrario');
-      if (restore && this.previous) this.ticket = await this.api('track', { id: this.previous });
+      if (!this.ticket) this.record();
     } catch {
       this.error = 'Sin conexión. Comprueba tu conexión y vuelve a intentarlo.';
     } finally {
@@ -191,7 +339,7 @@ export class StorefrontPage {
     }
   }
   async place() {
-    if (this.busy || !this.count || !this.store?.open) return;
+    if (this.busy || this.changed || !this.count || !this.store?.open) return;
     this.busy = true;
     this.error = '';
     try {
@@ -199,27 +347,35 @@ export class StorefrontPage {
         id: this.requestId,
         channel: this.channel,
         lines: this.lines,
-      });
-      if (!result || result.changed) {
-        this.basket.nativeElement.close();
-        this.store = await this.api('store');
-        this.qty = {};
-        this.error = 'Cambió la disponibilidad o el precio. Revisa el catálogo antes de volver a pedir.';
+      }).catch(() => this.api('track', { id: this.requestId }));
+      if (!result) throw Error();
+      if (result.changed) {
+        const shop = await this.fetchStore();
+        if (!shop) throw Error();
+        if (shop.open) this.changed = shop;
+        else this.pause(shop);
       } else {
         this.ticket = result;
         this.previous = result.id;
+        this.recent = [result.id, ...this.recent.filter((id) => id !== result.id)].slice(0, 10);
         this.subscribe();
         this.qty = {};
         this.requestId = installationId();
         this.basket.nativeElement.close();
         try {
           localStorage.setItem(this.key, result.id);
+          localStorage.setItem(this.key + '.recent', this.recent.join(','));
         } catch {
           this.error = 'Guarda tu folio antes de cerrar.';
         }
       }
       window.scrollTo(0, 0);
     } catch {
+      const fresh = await this.fetchStore().catch(() => undefined);
+      if (fresh && !fresh.open) {
+        this.pause(fresh);
+        return;
+      }
       this.error = 'No se pudo confirmar el pedido. Reintenta para comprobar si llegó.';
     } finally {
       this.busy = false;

@@ -4,8 +4,16 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 
 (async () => {
-  const { credentials, other } = JSON.parse(readFileSync(0, 'utf8'));
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const { credentials, other, api, point, panel } = JSON.parse(readFileSync(0, 'utf8'));
+  for (const origin of [point, panel, api]) assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
+  const browser = await chromium.launch({
+    channel: 'chrome',
+    headless: true,
+    args: [
+      '--disable-background-networking',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+    ],
+  });
   const errors = [];
   const button = (page, name) => page.getByRole('button', { name, exact: true });
   const capture = async (page, name) => {
@@ -34,11 +42,10 @@ const { readFileSync } = require('node:fs');
     page.on('pageerror', (e) => errors.push(e.message));
     await page.route('**/*', (route) => {
       const u = new URL(route.request().url());
-      if (u.hostname === 'localhost' && ['4301', '4303', '4304'].includes(u.port))
-        return route.continue();
+      if ([api, point, panel].includes(u.origin)) return route.continue();
       return route.abort();
     });
-    await page.goto(isAdmin ? 'http://localhost:4304/' : 'http://localhost:4301/');
+    await page.goto(isAdmin ? panel : point);
     for (const [name, value] of Object.entries(account))
       await page
         .locator('[name="' + name + '"]')
@@ -52,22 +59,22 @@ const { readFileSync } = require('node:fs');
     const regular = await signIn(true, other);
     assert.equal(await regular.locator('point-coupons').count(), 0);
     assert.equal(
-      await regular.evaluate(async () => {
-        const response = await fetch('http://localhost:4303/api/pos/coupons', {
+      await regular.evaluate(async (api) => {
+        const response = await fetch(api + '/api/pos/coupons', {
           credentials: 'include',
           headers: { 'X-Point-Binding': sessionStorage.getItem('point.owner.binding') },
         });
         return response.status;
-      }),
+      }, api),
       403,
     );
     await regular.close();
     const admin = await signIn(true);
-    const pos = await signIn(false);
+    let pos = await signIn(false);
     const identifier = 'BIENVENIDA';
     const coupon = admin.locator('.coupon').filter({ hasText: identifier });
     const editor = admin.locator('point-coupons');
-    const dialog = pos.locator('point-subscription');
+    let dialog = pos.locator('point-subscription');
     const field = (name) => editor.locator('[name="' + name + '"]');
     await admin
       .locator('.metrics article')
@@ -112,7 +119,7 @@ const { readFileSync } = require('node:fs');
     // Simulate losing the response after the API commits the last available slot.
     // Chrome must retry the same operation without consuming another coupon.
     const requests = [];
-    const activation = 'http://localhost:4303/api/pos/subscription/activate';
+    const activation = api + '/api/pos/subscription/activate';
     await pos.route(activation, async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
       requests.push(route.request().postDataJSON().requestId);
@@ -162,12 +169,20 @@ const { readFileSync } = require('node:fs');
     await button(pos, 'Confirmar cambio a Esencial').click();
     await dialog.waitFor({ state: 'detached' });
     await button(admin, 'Actualizar').click();
-    await admin.locator('.comparison').waitFor({ state: 'detached' });
+    await admin.locator('.comparison').waitFor();
+    await button(pos, 'Planes y suscripción').click();
+    await dialog.getByText(/Al terminar este periodo pasarás a Esencial/).waitFor();
+    await button(pos, 'Cerrar').click();
     await pos.locator('nav a[href="#inventario"]').click();
     await pos.getByText(/2 unidades netas vendidas/).waitFor();
-    await button(pos, 'Ver planes').waitFor();
-    assert.equal(await pos.locator('.breakdown').count(), 0);
-    console.log('OK cupón, vigencia, permiso, canje único, comparación Plus y regreso a Esencial.');
+    await pos.getByRole('heading', { name: 'Ventas por día' }).waitFor();
+    await pos.getByLabel('Periodo de ventas').selectOption({ label: 'Últimos 365 días' });
+    console.log('OK cupón, vigencia, permiso, canje único, comparación Plus y baja al vencimiento.');
+    // The first business retains Plus. Test immediate Pro on the second, free business.
+    await pos.close();
+    pos = await signIn(false, other);
+    dialog = pos.locator('point-subscription');
+    const proAdmin = await signIn(true, other);
     for (const [kind, code, benefit, total] of [
       ['percent', 'PROMO25', '25', '$59.25'],
       ['amount', 'AHORRO', '10.25', '$68.75'],
@@ -213,10 +228,20 @@ const { readFileSync } = require('node:fs');
       await row.getByText(total + ' simulados').waitFor();
       await pos.locator('nav a[href="#inventario"]').click();
       await pos.getByLabel('Periodo de ventas').selectOption({ label: 'Últimos 90 días' });
-      await pos.getByText(/2 unidades netas vendidas/).waitFor();
+      await pos.getByRole('heading', { name: 'Ventas por día' }).waitFor();
       assert.equal(await pos.getByLabel('Periodo de ventas').locator('option').count(), 3);
-      assert.equal(await admin.locator('.comparison').count(), 0);
+      await button(proAdmin, 'Actualizar').click();
+      assert.equal(await proAdmin.locator('.comparison').count(), 0);
+      assert.equal(await admin.locator('.comparison').count(), 1);
     }
+    await pos.locator('nav a[href="#tienda"]').click();
+    const shop = pos.locator('point-shop-studio');
+    await shop.getByText(/Con Pro puedes atender/).waitFor();
+    assert.equal(await button(shop, 'Publicar tienda').count(), 0);
+    assert.equal(await button(shop, 'Estadísticas').count(), 0);
+    await button(shop, 'Ver plan Plus').click();
+    await button(dialog, 'Revisar suscripción a Plus').waitFor();
+    await button(pos, 'Cerrar').click();
     assert.deepEqual(errors, []);
     console.log('OK descuento porcentual, pausa entre cotización y canje, monto fijo y vigencia Pro.');
   } finally {

@@ -618,15 +618,6 @@ class Wallet {
     }
   }
 }
-const isStore = () => location.hash.startsWith('#tienda/');
-const storeMode = isStore();
-if (storeMode) {
-  void import('./storefront')
-    .then(({ StorefrontPage }) => bootstrapApplication(StorefrontPage))
-    .catch(console.error);
-} else bootstrapApplication(Wallet).catch(console.error);
-window.addEventListener('hashchange', () => {
-  if (storeMode || isStore()) location.reload();
-});
+void bootstrapApplication(Wallet).catch(console.error);
 if ('serviceWorker' in navigator && window.isSecureContext)
   navigator.serviceWorker.register('/sw.js').catch(() => {});

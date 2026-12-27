@@ -6,12 +6,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:printing/printing.dart';
 
 import 'business.dart';
+import 'account_settings.dart';
 import 'subscription.dart';
+import 'shop_views.dart';
+import 'shop_media.dart';
 import 'quotes.dart';
 import 'quotes_views.dart';
 import 'stocktake_views.dart';
 import 'labels_views.dart';
 import 'growth.dart';
+import 'scan_view.dart';
 import 'benefits_views.dart';
 import 'ticket.dart';
 import 'team.dart';
@@ -82,12 +86,14 @@ class BusinessMenu extends StatelessWidget {
   final VoidCallback save;
   final VoidCallback? onSell;
   final VoidCallback? localSettings;
+  final Future<void> Function()? onRevoked;
   const BusinessMenu(
     this.db, {
     super.key,
     required this.save,
     this.onSell,
     this.localSettings,
+    this.onRevoked,
   });
   @override
   Widget build(BuildContext context) {
@@ -182,6 +188,13 @@ class BusinessMenu extends StatelessWidget {
               first: [
                 if (db.isOwner)
                   section('Dirección', [
+                    if (db.pos != null)
+                      entry(
+                        Icons.location_on_outlined,
+                        'Datos del negocio',
+                        'Dirección y ubicación de esta sucursal',
+                        BusinessProfilePage(db.pos!.api, db.shop['name']),
+                      ),
                     entry(
                       Icons.store_mall_directory_outlined,
                       'Modo propietario',
@@ -231,10 +244,12 @@ class BusinessMenu extends StatelessWidget {
                     entry(
                       Icons.storefront_outlined,
                       shopChannel,
-                      db.storefront['open']
+                      db.pos != null
+                          ? 'Tienda personalizada · Plus'
+                          : db.storefront['open']
                           ? 'Catálogo y enlace de compra'
                           : 'Tienda en pausa',
-                      _StoreSettings(db, save),
+                      StoreSettings(db, save),
                     ),
                 ]),
                 if (db.canManage)
@@ -254,6 +269,22 @@ class BusinessMenu extends StatelessWidget {
                   ]),
               ],
               second: [
+                if (db.pos != null && onRevoked != null)
+                  section('Mi cuenta', [
+                    entry(
+                      Icons.phonelink_lock,
+                      'Verificación en dos pasos',
+                      'Configurar mi aplicación de autenticación',
+                      TwoFactorPage(
+                        db.pos!.api,
+                        onRevoked: onRevoked!,
+                        canLeave: () =>
+                            db.cart.isEmpty &&
+                            db.pos!.pending == 0 &&
+                            db.pendingRedemption == null,
+                      ),
+                    ),
+                  ]),
                 section('Operación', [
                   entry(
                     Icons.request_quote_outlined,

@@ -9,8 +9,8 @@ const plans = [
     features: ['Todo lo de Esencial', 'Hasta 90 días de ventas por producto, día y hora', 'Informes en PDF de inventario y ventas'],
   },
   {
-    name: 'Plus', price: '$149', purpose: 'Para coordinar sucursales',
-    features: ['Todo lo de Pro, con hasta 365 días de análisis', 'Comparativa de sucursales en Admin', 'Caja compartida por Wi-Fi entre Mac y Android en pruebas'],
+    name: 'Plus', price: '$149', purpose: 'Para vender también en línea',
+    features: ['Tienda personalizada por sucursal con enlace y QR', 'Catálogo con existencias y pedidos para recoger', 'Todo lo de Pro, hasta 365 días de análisis y comparación de sucursales'],
   },
 ];
 // Same 30-day sample as the Días y horas screenshot.
@@ -20,6 +20,10 @@ const units = [
 const settings = 'https://caja.cobrario.com/#ajustes';
 const common = 'Incluido';
 const rows = [
+  ['Tienda personalizada, catálogo público y pedidos nuevos', '—', '—', 'Solo Plus'],
+  ['Dirección web, logotipo y portada por sucursal', '—', '—', common],
+  ['Visitas, pedidos y conversión de la tienda', '—', '—', common],
+  ['Historial y seguimiento de pedidos anteriores', common, common, common],
   ['Productos más y menos vendidos', '7 y 30 días', 'Hasta 90 días', 'Hasta 365 días'],
   ['Ventas por día de la semana y hora local', '—', common, common],
   ['Ventas y devoluciones de la sucursal en PDF desde la computadora', '—', common, common],
@@ -31,7 +35,7 @@ const rows = [
   ['Categorías sugeridas, conteos, lotes y compras', common, common, common],
   ['Cotizaciones, apartados, cambios y devoluciones', common, common, common],
   ['Tickets en PDF y exportaciones CSV desde la computadora', common, common, common],
-  ['Tienda, pedidos, Wallet, puntos y garantías', common, common, common],
+  ['Wallet, puntos y garantías', common, common, common],
   ['Equipo, permisos, auditoría y panel de propietario', common, common, common],
 ];
 ---
@@ -41,7 +45,7 @@ const rows = [
     <p>Una suscripción cubre todas tus sucursales. Los precios son de prueba y <strong>no hay cargos reales ni renovación automática</strong>.</p>
     <div class="plans">
       {plans.map(({name, price, purpose, features}) =>
-        <div class:list={['plan', {pro: name === 'Pro'}]}>
+        <div class:list={['plan', {plus: name === 'Plus'}]}>
           <h3>{name}</h3>
           <p>{purpose}</p>
           <strong>{price}{price !== 'Gratis' && <small> MXN al mes</small>}</strong>
@@ -50,9 +54,25 @@ const rows = [
           </ul>
           {name === 'Esencial'
             ? <a class="secondary" href="#demo">Probar una venta</a>
-            : <button class={name === 'Pro' ? 'cta' : 'secondary'} type="button" aria-haspopup="dialog" aria-controls={'ejemplo-' + name} hidden>Explorar {name}</button>}
+            : <button class={name === 'Plus' ? 'cta' : 'secondary'} type="button" aria-haspopup="dialog" aria-controls={'ejemplo-' + name} hidden>Explorar {name}</button>}
         </div>)}
     </div>
+    <section class="store-example" aria-labelledby="personalizada">
+      <div>
+        <span class="exclusive">Solo con Plus</span>
+        <h3 id="personalizada">Tienda personalizada</h3>
+        <p>Dale a cada sucursal su propia dirección web. Comparte el enlace en redes sociales e imprime el QR en bolsas, tarjetas y publicidad.</p>
+        <p>Tu cliente elige entre las existencias de esa sucursal. Tú recibes el pedido en Caja, preparas los productos y cobras cuando pase a recogerlos.</p>
+      </div>
+      <figure aria-label="Ejemplo de una tienda de abarrotes">
+        <figcaption>laveracruzana.cobrario.com</figcaption>
+        <img src="/tienda-abarrotes-640.webp" width="640" height="640" alt="" loading="lazy" decoding="async"/>
+        <div class="identity">
+          <span aria-hidden="true">V</span>
+          <div><b>La Veracruzana</b><small>Centro · De 9 a 18 h</small></div>
+        </div>
+      </figure>
+    </section>
     <div id="suscripcion">
       <p><strong>¿Ya tienes cuenta de propietario?</strong> En Configuración, abre <b>Planes y suscripción</b> para probar Pro o Plus.</p>
       <a href={settings}>Abrir Configuración de Caja</a>
@@ -65,7 +85,7 @@ const rows = [
             <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
           </button>
         </div>
-        <h3 id={'titulo-' + name}>{name === 'Pro' ? '¿Qué día vendes más?' : '¿Qué sucursal vendió más?'}</h3>
+        <h3 id={'titulo-' + name}>{name === 'Pro' ? '¿Qué día vendes más?' : 'Tu tienda, a un escaneo de distancia'}</h3>
         {name === 'Pro'
           ? <>
             <div class="sample">
@@ -78,17 +98,18 @@ const rows = [
             <a class="zoom" href="/capturas/tendencias.webp" target="_blank" rel="noopener">Ver la captura de Inventario</a>
           </>
           : <>
+            <p>Elige una dirección web para cada sucursal. Añade tu logotipo, portada, colores, horario y datos públicos de recogida. Comparte el QR donde te encuentren tus clientes.</p>
             <div class="sample">
-              <small>Ejemplo de ventas netas en MXN por semana</small>
+              <small>Ejemplo de una semana de pedidos en línea</small>
               <table>
-                <thead><tr><th>Sucursal</th><th>Anterior</th><th>Actual</th></tr></thead>
+                <thead><tr><th>Sucursal</th><th>Visitas</th><th>Pedidos</th></tr></thead>
                 <tbody>
-                  <tr><th>Centro</th><td>$8,400</td><td>$9,300</td></tr>
-                  <tr><th>Norte</th><td>$8,000</td><td>$7,600</td></tr>
+                  <tr><th>Centro</th><td>300</td><td>24</td></tr>
+                  <tr><th>Norte</th><td>200</td><td>10</td></tr>
                 </tbody>
               </table>
             </div>
-            <p>Centro vendió $900 más que la semana anterior y Norte vendió $400 menos. Compara las sucursales en Admin y revisa sus existencias antes de decidir un traspaso.</p>
+            <p>En Centro se recibieron 8 pedidos por cada 100 visitas. En Norte fueron 5. Revisa también los artículos más consultados y las ventas completadas.</p>
           </>}
         <div class="try">
           <p>Con tu cuenta de propietario del piloto, abre <b>Planes y suscripción</b>, elige {name} y revisa la vigencia. Solo se activa si confirmas la prueba en Caja. No hay cargos reales.</p>
@@ -120,7 +141,7 @@ const rows = [
     <details>
       <summary>¿Cómo aplico un cupón o cambio de plan?</summary>
       <p>Como propietario, abre Planes y suscripción en Configuración de Caja o Suscripción en Más de la app móvil. Elige Pro o Plus y escribe tu cupón si tienes uno. Verás el total y la vigencia antes de confirmar. Cada negocio puede canjear un código una vez, mientras esté vigente y disponible.</p>
-      <p>Los descuentos en pesos o porcentaje se aplican al primer mes. Un cupón de prueba puede cubrir de 1 a 12 meses. Al confirmar, el periodo elegido sustituye al anterior. Al vencer la prueba vuelves a Esencial y conservas tus ventas e inventario.</p>
+      <p>Los descuentos en pesos o porcentaje se aplican al primer mes. Un cupón de prueba puede cubrir de 1 a 12 meses. Si cancelas o pasas de Plus a Pro, conservas Plus hasta el final del periodo contratado. Después se pausan el catálogo y los pedidos nuevos. Puedes seguir atendiendo los pedidos anteriores y conservas tus ventas e inventario.</p>
     </details>
   </div>
 </section>
@@ -155,10 +176,33 @@ const rows = [
     display: flex;
     flex-direction: column;
   }
-  .pro {
+  .plus {
     border-color: var(--blue);
     box-shadow: inset 0 0 0 1px var(--blue);
   }
+  .store-example {
+    display:grid;
+    grid-template-columns: minmax(0,1.2fr) minmax(0,1fr);
+    gap: clamp(20px,5vw,68px);
+    align-items:center;
+    margin-top:24px;
+    padding:clamp(22px,3.5vw,54px);
+    background:#122e55;
+    color:white;
+    border-radius:22px;
+  }
+  .exclusive { display:inline-block; color:#b7d6ff; font-weight:700; margin-bottom:10px; }
+  .store-example h3 { font-size:clamp(29px,3.2vw,45px); line-height:1.08; }
+  .store-example p { margin-top:14px; color:#f1f6ff; font-size:clamp(16px,1.4vw,19px); }
+  figure { margin:0; background:white; color:var(--ink); border-radius:16px; overflow:hidden; }
+  figcaption { font-size:clamp(13px,1.45vw,16px); text-align:center; padding:12px 4px; overflow-wrap:anywhere; }
+  figure img { display:block; width:100%; height:clamp(118px,13vw,198px); object-fit:cover; object-position:center 25%; }
+  .identity { display:flex; align-items:center; padding:16px; gap:12px; }
+  .identity b { font: 670 clamp(17px,2vw,24px)/1.1 Bricolage,sans-serif; color:#195546; }
+  .identity small { display:block; margin-top:4px; }
+  .identity span { flex:none; display:grid; place-items:center; width:42px; height:42px; font:700 26px Bricolage,sans-serif; border-radius:50%; background:#195546; color:#fee9ad; }
+  @media(max-width:720px){ .store-example { grid-template-columns:minmax(0,1fr); } }
+  @media(max-width:375px){ .identity { padding:12px 8px; gap:7px; } }
   .plan p { font-size: 17px; margin-top: 8px; }
   .plan strong {
     font: 690 clamp(40px,3.8vw,54px)/1.1 Bricolage, sans-serif;

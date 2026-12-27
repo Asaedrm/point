@@ -3,6 +3,7 @@
 // bun run ng build point --output-path dist/evolution/point
 // bun run ng build admin --browser=admin/src/production.ts --output-path dist/evolution/admin
 // bun tests/subscription-e2e.ts
+// bun --no-env-file tests/subscription-e2e.ts --studio [--shop-check]
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,7 @@ import { join } from 'node:path';
 import { liveBridge } from '../scripts/live';
 import { startApi } from '../scripts/point-api';
 import { rustBridge } from '../scripts/rust-bridge';
+import { rustPointOrigins, rustAdminOrigins, rustWalletOrigins } from '../src/wallet-origins';
 
 const key = () => crypto.randomUUID().replaceAll('-', '');
 for (const name of Object.keys(process.env)) if (name.startsWith('POINT_')) delete process.env[name];
@@ -18,20 +20,34 @@ const database = join(dir, 'merchant.sqlite');
 const stop: (() => void)[] = [];
 let server: Awaited<ReturnType<typeof startApi>> | undefined;
 const credentials = { tenant: 'tienda-ejemplo', login: 'owner', password: key() };
+const studio = Bun.argv.includes('--studio');
 
-function staticApp(app: 'point' | 'admin', port: number) {
-  const dir = 'dist/evolution/' + app + '/browser/';
+function staticApp(app: 'point' | 'admin', gatewayPort: number) {
+  const dir =
+    (Bun.argv.includes('--shop-check') ? 'dist/shop-check/' : 'dist/evolution/') + app + '/browser/';
   const files = new Set(Array.from(new Bun.Glob('**/*').scanSync({ cwd: dir, onlyFiles: true })));
   assert(files.has('index.html'), 'Falta compilar ' + app);
   const local = Bun.serve({
     hostname: '127.0.0.1',
-    port,
-    fetch(req) {
+    port: 0,
+    async fetch(req, server) {
       const file = new URL(req.url).pathname.slice(1) || 'index.html';
-      return files.has(file) ? new Response(Bun.file(dir + file)) : new Response(null, { status: 404 });
+      if (!files.has(file)) return new Response(null, { status: 404 });
+      const bytes = Bun.file(dir + file);
+      if (file.endsWith('.js'))
+        return new Response(
+          (await bytes.text())
+            .replaceAll(':4303', ':' + gatewayPort)
+            .replaceAll(app === 'point' ? ':4301' : ':4304', ':' + server.port),
+          {
+            headers: { 'Content-Type': 'application/javascript' },
+          },
+        );
+      return new Response(bytes);
     },
   });
   stop.push(() => local.stop(true));
+  return local.url.origin;
 }
 
 try {
@@ -51,50 +67,69 @@ try {
     assert.equal(res.status, 200, action);
     return res.json();
   }
-  const owner = await seed('register', { ...credentials, name: 'Ana', branchName: 'Centro' });
+  const owner = await seed('register', {
+    ...credentials,
+    name: 'Ana',
+    branchName: 'Centro',
+    ...(studio ? { business: { businessName: 'Pan de Centro', address: 'Dirección privada 1' } } : {}),
+  });
   session = owner.session;
   await seed('branches', { name: 'Norte' });
-  const product = await seed('products', {
-    requestId: key(),
-    name: 'Pan de prueba',
-    category: 'Pan',
-    price: 2400,
-    cost: 700,
-    stock: 4,
-    code: '10000',
-  });
-  await seed('tills', { requestId: key(), box: 'Caja 01', action: 'open', amount: 0 });
-  await seed('sales', {
-    requestId: key(),
-    box: 'Caja 01',
-    lines: [{ id: product.id, price: 2400, qty: 2 }],
-    payments: { Efectivo: 4800 },
-    received: 4800,
-  });
-  await seed('logout', {});
-  session = '';
+  const inventory = async () => {
+    const product = await seed('products', {
+      requestId: key(),
+      name: 'Pan de prueba',
+      category: 'Pan',
+      price: 2400,
+      cost: 700,
+      stock: 4,
+      code: '10000',
+    });
+    await seed('tills', { requestId: key(), box: 'Caja 01', action: 'open', amount: 0 });
+    await seed('sales', {
+      requestId: key(),
+      box: 'Caja 01',
+      lines: [{ id: product.id, price: 2400, qty: 2 }],
+      payments: { Efectivo: 4800 },
+      received: 4800,
+    });
+    await seed('logout', {});
+    session = '';
+    return product;
+  };
+  const product = await inventory();
   const other = { tenant: 'otro-negocio', login: 'owner', password: key() };
-  await seed('register', { ...other, name: 'Bruno', branchName: 'Mercado' });
+  const second = await seed('register', { ...other, name: 'Bruno', branchName: 'Mercado' });
+  if (!studio) {
+    session = second.session;
+    await inventory();
+  }
   server.api.kill();
   await server.api.exited;
   const trialAdmin = credentials.tenant + '/' + owner.scope.user;
+  if (studio) process.env.POINT_SUPER_ADMIN = other.tenant + '/' + second.scope.user;
   server = await startApi({ database, demo: true, trialAdmin });
   const port = Number(server.env.POINT_API_PORT);
-  const bridge = rustBridge(port, server.env.POINT_API_TOKEN);
+  let bridge: ReturnType<typeof rustBridge>;
   const live = liveBridge(port, server.env.POINT_API_TOKEN);
   const gateway = Bun.serve({
     hostname: '127.0.0.1',
-    port: 4303,
+    port: 0,
     websocket: live.websocket,
     fetch(req, s) {
       return new URL(req.url).pathname === '/api/pos/live' ? live.upgrade(req, s) : bridge(req);
     },
   });
   stop.push(() => gateway.stop(true));
-  staticApp('point', 4301);
-  staticApp('admin', 4304);
-  const test = Bun.spawn(['node', 'tests/subscription-ui.cjs'], {
-    stdin: new Blob([JSON.stringify({ credentials, other })]),
+  const api = gateway.url.origin;
+  const point = staticApp('point', gateway.port!);
+  const panel = staticApp('admin', gateway.port!);
+  rustPointOrigins.push(point);
+  rustAdminOrigins.push(panel);
+  rustWalletOrigins.unshift(api);
+  bridge = rustBridge(port, server.env.POINT_API_TOKEN);
+  const test = Bun.spawn(['node', studio ? 'tests/shop-studio-ui.cjs' : 'tests/subscription-ui.cjs'], {
+    stdin: new Blob([JSON.stringify({ credentials, other, productId: product.id, api, point, panel })]),
     stdout: 'inherit',
     stderr: 'inherit',
   });

@@ -23,6 +23,7 @@ class _AuthServer extends PosApi {
       'https://accounts.google.com/o/oauth2/v2/auth?client_id=fake';
   final calls = <RecordMap>[];
   bool rejectLogin = false;
+  bool requireOtp = false;
   bool remembered = false;
   int? renewFailure;
   _AuthServer? restored;
@@ -81,6 +82,10 @@ class _AuthServer extends PosApi {
   }) async {
     remembered = remember;
     calls.add({'register': register, ...data});
+    if (requireOtp) {
+      if (data['otp'] == null) throw const PosFailure(428);
+      if (data['otp'] != '000321') throw const PosFailure(401);
+    }
     if (rejectLogin) throw const PosFailure(401);
     return this;
   }
@@ -377,6 +382,79 @@ void main() {
   const email = 'owner@example.org',
       phone = '55 1234 5678',
       pw = 'Clave de pruebas 12345';
+  testWidgets('Registro con correo y domicilio no pide teléfono ni ubicación', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final api = _AuthServer(url: PosApi.stagingOrigin)
+      ..config = {'verification': true, 'emailOnly': true};
+    await _show(t, api);
+    await _tap(t, 'Registrar un negocio');
+    await _fill(t, ['local-shop', 'La Veracruzana', '', 'Centro']);
+    await _tap(t, 'Continuar');
+    expect(find.text('Campo obligatorio'), findsOneWidget);
+    expect(api.calls, isEmpty);
+    await _fill(t, [
+      'local-shop',
+      'La Veracruzana',
+      'Av. Prueba 123',
+      'Centro',
+    ]);
+    await _tap(t, 'Continuar');
+    await _fill(t, ['Mar', 'owner', email]);
+    await _tap(t, 'Enviar código');
+    expect(api.calls.single, {
+      'action': 'send',
+      'purpose': 'signup',
+      'tenant': 'local-shop',
+      'login': 'owner',
+      'email': email,
+    });
+    await _fill(t, ['004321', pw, pw]);
+    await _tap(t, 'Crear cuenta');
+    expect(api.calls.last, {
+      'register': true,
+      'tenant': 'local-shop',
+      'login': 'owner',
+      'branchName': 'Centro',
+      'business': {
+        'businessName': 'La Veracruzana',
+        'address': 'Av. Prueba 123',
+      },
+      'name': 'Mar',
+      'email': email,
+      'password': pw,
+      'challenge': 'pending',
+      'emailCode': '004321',
+    });
+    expect(find.text('Elige una sucursal'), findsOneWidget);
+  });
+  testWidgets('Un reto TOTP exige seis dígitos y borra los intentos fallidos', (
+    t,
+  ) async {
+    final api = _AuthServer()..requireOtp = true;
+    await _show(t, api);
+    await _fill(t, ['local-shop', 'owner', pw]);
+    await _tap(t, 'Entrar');
+    expect(api.calls.single.containsKey('otp'), isFalse);
+    expect(find.text('Código del autenticador'), findsOneWidget);
+    final otp = find.byType(TextFormField).last;
+    await t.enterText(otp, '0001');
+    await _tap(t, 'Entrar');
+    expect(find.text('Escribe los 6 dígitos'), findsOneWidget);
+    expect(api.calls, hasLength(1));
+    await t.enterText(otp, '000111');
+    await _tap(t, 'Entrar');
+    expect(api.calls.last['otp'], '000111');
+    expect(t.widget<TextFormField>(otp).controller!.text, isEmpty);
+    expect(find.text('Elige una sucursal'), findsNothing);
+    await t.enterText(otp, '000321');
+    await _tap(t, 'Entrar');
+    expect(api.calls.last['otp'], '000321');
+    expect(find.text('Elige una sucursal'), findsOneWidget);
+  });
   testWidgets('Staging pide su propia sesión y precarga el negocio', (t) async {
     final api = _AuthServer(url: PosApi.stagingOrigin)..config = {};
     await _show(t, api, saved: true);

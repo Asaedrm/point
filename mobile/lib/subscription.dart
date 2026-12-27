@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'store.dart';
+import 'push.dart';
 import 'team.dart';
 import 'theme.dart';
 
@@ -70,7 +71,9 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                "Plan ${result['plan']} activo. Sin cargos reales.",
+                result['nextPlan'] == null
+                    ? "Plan ${result['plan']} activo. Sin cargos reales."
+                    : "Conservas ${result['plan']} hasta el fin del periodo. Después sigue ${result['nextPlan']}.",
               ),
             ),
           );
@@ -99,7 +102,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
         scrollable: true,
         title: const Text('¿Volver a Esencial?'),
         content: const Text(
-          'Todas las sucursales perderán de inmediato el periodo restante y las métricas avanzadas. Tus ventas se conservan.',
+          'Conservas el periodo actual en todas las sucursales. Al vencer Plus se pausan el catálogo público y los pedidos nuevos. Conservas el inventario, el diseño y los pedidos anteriores.',
         ),
         actions: [
           TextButton(
@@ -132,6 +135,8 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
           children: [
             if ((offer['code'] ?? '') != '') Text("Cupón · ${offer['code']}"),
             Text("Precio mensual · ${money(offer['price'])} MXN"),
+            if (offer['starts'] is int)
+              Text("Inicio · ${date(offer['starts'])}"),
             Text(
               '$months ${months == 1 ? 'mes' : 'meses'} · Hasta ${date(offer['until'])}',
             ),
@@ -141,8 +146,10 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
               style: bold(18, context.accent),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Sin cargos ni renovación automática. El periodo empieza al confirmar y sustituye al actual en todas tus sucursales.',
+            Text(
+              account?['plan'] == 'Plus' && offer['plan'] == 'Pro'
+                  ? 'Pro empieza al terminar Plus. Entonces se pausan el catálogo y los pedidos nuevos. Conservas el seguimiento de los anteriores.'
+                  : 'Simulación sin cargos ni renovación automática para todas tus sucursales.',
             ),
           ],
         ),
@@ -183,10 +190,9 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     final chosen = name == selected;
     final allow = account!['sandbox'] == true;
     final feature = switch (name) {
-      'Pro' =>
-        'Descubre qué se vende por día y hora. Comparte las métricas en PDF.',
-      'Plus' => 'Incluye Pro, comparación de sucursales en Admin y caja en red local con la app de escritorio.',
-      _ => 'Escaneo, ventas sin red durante tu sesión, lector de PC y productos más y menos vendidos.',
+      'Pro' => '3,000 avisos mensuales de pedidos y stock bajo. Ventas por día y hora e informes PDF.',
+      'Plus' => 'Tienda personalizada exclusiva con dirección propia por sucursal, catálogo público, QR, pedidos en línea y estadísticas. Comparte tu enlace en redes o imprime el QR en bolsas y tarjetas. Incluye Pro, 12,000 avisos mensuales con cortes y devoluciones, comparación de sucursales y caja en red local.',
+      _ => '300 avisos mensuales de pedidos. Escaneo, ventas sin red durante tu sesión, lector de PC y productos más y menos vendidos.',
     };
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -261,9 +267,9 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                             selected = name;
                             invalidate();
                           }),
-                    child: Text(current ? 'Reiniciar periodo' : 'Elegir $name'),
+                    child: Text(current ? 'Ampliar periodo' : 'Elegir $name'),
                   ),
-              ] else if (allow && !current)
+              ] else if (allow && !current && account!['cancelAtEnd'] != true)
                 TextButton(
                   onPressed: busy || quote != null ? null : cancel,
                   child: const Text('Volver a Esencial'),
@@ -292,11 +298,20 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                   Text("Plan ${data['plan']}", style: bold(24)),
                   if (data['until'] != null)
                     Text("Vigente hasta ${date(data['until'])}"),
+                  if (data['nextPlan'] != null)
+                    Text(
+                      "Al terminar el periodo pasarás a ${data['nextPlan']}.",
+                      style: bold(14, context.accent),
+                    ),
                   const SizedBox(height: 8),
                   Text(
                     data['sandbox'] == true
                         ? 'Simulación sin cargos ni renovación automática. Precios en MXN por negocio.'
                         : 'Precios en MXN por negocio. La activación está deshabilitada en este servidor.',
+                    style: context.note,
+                  ),
+                  Text(
+                    'Todos los planes conservan el historial y seguimiento de pedidos anteriores.',
                     style: context.note,
                   ),
                   const SizedBox(height: 16),
@@ -311,6 +326,11 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                 ],
                 if (data != null)
                   for (final p in rows(data['plans'])) plan(p),
+                if (data != null && widget.db.pos != null)
+                  PushPreferences(
+                    widget.db.pos!.api,
+                    key: ValueKey(data['plan']),
+                  ),
               ],
             ),
           ),

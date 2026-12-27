@@ -1,9 +1,11 @@
-import { AuthError, verification, type App, type Data } from './identity-codes';
+import { AuthError, twilioConfig, verification, type App, type Data } from './identity-codes';
 import { passkeys } from './identity-keys';
 import { socialLogins } from './identity-social';
 
 export function identityGateway(port: number, token: string, release: boolean) {
-  const codes = verification(release);
+  const emailOnly = release || process.env.POINT_EMAIL_ONLY === '1';
+  const codes = verification(release, undefined, Date.now, emailOnly);
+  const walletEnabled = codes.enabled && (!release || !!twilioConfig(process.env));
   const social = socialLogins(release);
   async function internal(action: string, body: Data) {
     const result = await fetch('http://127.0.0.1:' + port + '/v1/identity/' + action, {
@@ -24,8 +26,11 @@ export function identityGateway(port: number, token: string, release: boolean) {
     async action(app: App, data: Data, origin: string, cookies: string) {
       switch (data.action) {
         case 'config':
-          return this.config;
+          return app === 'pos'
+            ? { ...this.config, emailOnly }
+            : { ...this.config, verification: walletEnabled };
         case 'send':
+          if (app === 'wallet' && !walletEnabled) throw new AuthError(503);
           return codes.send(app, data);
         case 'link':
         case 'reset': {
@@ -50,6 +55,8 @@ export function identityGateway(port: number, token: string, release: boolean) {
       if (register || (app === 'wallet' && data.challenge !== undefined)) {
         if (legacy) return;
         if (!codes.enabled) throw new AuthError(503);
+        if (app === 'pos' && emailOnly && (!data.business || typeof data.business !== 'object'))
+          throw new AuthError(400);
         const proof = codes.verify(app, data, 'signup');
         const details =
           app === 'wallet'
@@ -59,6 +66,7 @@ export function identityGateway(port: number, token: string, release: boolean) {
                 app: undefined,
                 name: data.name,
                 branchName: data.branchName,
+                business: data.business,
                 password: data.password,
               };
         return internal('signup', { app, contact: proof.contact, data: details });

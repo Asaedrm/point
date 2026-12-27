@@ -1,1 +1,1 @@
-{ "extends": "../tsconfig.json", "files": ["src/main.ts"] }
+{ "extends": "../tsconfig.json", "files": ["src/bootstrap.ts"] }

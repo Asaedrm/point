@@ -162,7 +162,7 @@ pub(crate) fn lookup(
     Ok(scope)
 }
 
-fn session_key(headers: &HeaderMap) -> Result<[u8; 32], Error> {
+pub(crate) fn session_key(headers: &HeaderMap) -> Result<[u8; 32], Error> {
     let value = headers
         .get("x-point-session")
         .and_then(|v| v.to_str().ok())
@@ -212,7 +212,12 @@ pub(crate) fn issue(conn: &Connection, scope: Scope) -> Output {
 
 fn issue_session(conn: &Connection, scope: Scope, device: Option<[u8; 32]>) -> Output {
     let now = now_ms();
-    let expires = now + SESSION_LIFETIME;
+    let expires = now
+        + if crate::support::platform(&scope) {
+            60 * 60 * 1000
+        } else {
+            SESSION_LIFETIME
+        };
     let token = random_token()?;
     let key = digest(&token);
     conn.execute("DELETE FROM staff_sessions WHERE expires<=?", [now])?;
@@ -301,6 +306,9 @@ async fn device_session(
                 })
                 .optional()?
                 .ok_or(Error::Unauthorized)?;
+            if crate::support::platform(&scope) || crate::security::enabled(conn, &scope)? {
+                return Err(Error::Unauthorized);
+            }
             conn.execute(
                 "DELETE FROM staff_sessions WHERE digest=(
                     SELECT session_digest FROM staff_devices WHERE digest=?
@@ -358,6 +366,7 @@ pub(crate) struct Registration {
     password: String,
     name: String,
     branch_name: String,
+    business: Option<crate::business::Profile>,
 }
 async fn register(State(db): State<Database>, Json(input): Json<Registration>) -> Output {
     create(db, input, None).await
@@ -381,6 +390,7 @@ pub(crate) async fn create(
         conn.execute("INSERT INTO branches(tenant,id,name) VALUES(?,?,?)",params![scope.tenant,scope.branch,branch])?;
         conn.execute("INSERT INTO staff(tenant,id,branch,name,login,hash,role) VALUES(?,?,?,?,?,?,'owner')",
             params![scope.tenant,scope.user,scope.branch,employee,login,hash])?;
+        if let Some(profile) = input.business { profile.save(conn,&scope)?; }
         if let Some(contact) = contact {
             contact.bind(conn, &format!("pos/{}",scope.tenant), &scope.user)?;
         }
@@ -392,6 +402,7 @@ pub(crate) async fn create(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Credentials {
+    otp: Option<String>,
     tenant: String,
     login: String,
     password: String,
@@ -431,17 +442,39 @@ async fn login(
         return Err(Error::Unauthorized);
     }
     let tenant = account_key(&input.tenant)?;
-    db.write.run(move |conn| {
-        let (branch,role) = conn.prepare_cached(
-            "UPDATE staff SET attempts=0 WHERE tenant=? AND id=? AND hash=? AND active=1 RETURNING branch,role"
-        )?.query_row(params![tenant,user,hash],|r| Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or(Error::Unauthorized)?;
-        let scope = Scope { tenant, branch, user, role };
-        if remember {
-            remember_device(conn, scope)
-        } else {
-            issue(conn, scope)
-        }
-    }).await
+    db.write
+        .run(move |conn| {
+            let (branch, role) = conn
+                .prepare_cached(
+                    "SELECT branch,role FROM staff WHERE tenant=? AND id=? AND hash=? AND active=1",
+                )?
+                .query_row(params![tenant, user, hash], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?
+                .ok_or(Error::Unauthorized)?;
+            let scope = Scope {
+                tenant,
+                branch,
+                user,
+                role,
+            };
+            let protected = crate::security::enabled(conn, &scope)?;
+            if protected {
+                let Some(otp) = input.otp else {
+                    return Ok(Json(json!({"twoFactorRequired":true})));
+                };
+                crate::security::consume(conn, &scope, &otp, false)?;
+            }
+            conn.execute(
+                "UPDATE staff SET attempts=0 WHERE tenant=? AND id=?",
+                [&scope.tenant, &scope.user],
+            )?;
+            if remember && !protected && !crate::support::platform(&scope) {
+                remember_device(conn, scope)
+            } else {
+                issue(conn, scope)
+            }
+        })
+        .await
 }
 
 async fn logout(
@@ -472,6 +505,7 @@ async fn change_password(
     Extension(scope): Extension<Scope>,
     Json(input): Json<ChangePassword>,
 ) -> Output {
+    crate::security::reserve(&db, &scope).await?;
     validate_password(&input.password)?;
     if input.old_password.len() > 256 || input.old_password == input.password {
         return Err(Error::Invalid);
@@ -512,7 +546,8 @@ async fn profile(State(db): State<Database>, Extension(scope): Extension<Scope>)
         })))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let display:String=c.query_row("SELECT name FROM staff WHERE tenant=? AND id=?", [&scope.tenant,&scope.user],|r|r.get(0))?;
         let verified=c.prepare_cached("SELECT 1 FROM verified_contacts WHERE realm=? AND principal=?")?.exists([format!("pos/{}",scope.tenant),scope.user.clone()])?;
-        Ok(Json(json!({"scope":scope,"name":display,"branches":branches,"verified":verified})))
+        let factor=crate::security::enabled(c,&scope)?;
+        Ok(Json(json!({"twoFactor":factor,"twoFactorAvailable":crate::security::available(),"scope":scope,"name":display,"branches":branches,"verified":verified})))
     }).await
 }
 
@@ -582,6 +617,10 @@ async fn save_staff(
     s.require_owner()?;
     if !matches!(data.role.as_str(), "owner" | "manager" | "cashier")
         || data.id.as_ref() == Some(&s.user)
+        || data
+            .id
+            .as_ref()
+            .is_some_and(|id| crate::support::reserved(&s.tenant, id))
     {
         return Err(Error::Forbidden);
     }
@@ -682,6 +721,8 @@ struct Settings {
     pickup: String,
     open: bool,
     hidden: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visible: Option<Vec<i64>>,
     #[serde(default)]
     receipt_note: String,
 }
@@ -756,6 +797,8 @@ async fn save_settings(
             if current != data.version {
                 return Err(Error::Conflict);
             }
+            crate::shops::check_settings(c, &s, data.open)?;
+            data.visible = crate::shops::selection(c, &s, data.visible, &data.hidden, data.open)?;
             data.version += 1;
             let settings = serde_json::to_value(&data)?;
             let result = settings.to_string();
@@ -786,6 +829,13 @@ async fn save_settings(
 pub fn routes(db: Database, modules: Router<Database>) -> Router<Database> {
     let private = modules
         .route("/me", get(profile))
+        .route("/two-factor", post(crate::security::change))
+        .route(
+            "/business",
+            get(crate::business::read).post(crate::business::update),
+        )
+        .route("/terminal/pending", get(crate::terminal::pending))
+        .route("/internal-terminal", post(crate::terminal::attempt))
         .route("/internal-approval", post(crate::terminal::approve))
         .route("/branches", get(profile).post(branch))
         .route("/staff", get(staff).post(save_staff))

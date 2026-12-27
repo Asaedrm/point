@@ -1,6 +1,13 @@
 package com.point.point
 
 import android.annotation.TargetApi
+import android.Manifest
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import android.content.Intent
 import android.net.Uri
 import android.hardware.biometrics.BiometricManager
@@ -24,9 +31,31 @@ class MainActivity : FlutterActivity() {
     private val alias = "point.pos.biometric.v1"
     private val storage by lazy { getSharedPreferences(alias, MODE_PRIVATE) }
     private var pending: CancellationSignal? = null
+    private val locationHandler = Handler(Looper.getMainLooper())
+    private var locationReply: MethodChannel.Result? = null
+    private var locationRequest: CancellationSignal? = null
+    private val locationTimeout = Runnable { finishLocation(null, "unavailable") }
+    private val locationPermissionId = 6408
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "point/branch-location")
+            .setMethodCallHandler { call, result ->
+                when {
+                    call.method == "cancel" -> {
+                        finishLocation(null, "cancelled")
+                        result.success(null)
+                    }
+                    call.method != "current" -> result.notImplemented()
+                    locationReply != null -> result.error("busy", null, null)
+                    else -> {
+                        locationReply = result
+                        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                            PackageManager.PERMISSION_GRANTED) readLocation()
+                        else requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), locationPermissionId)
+                    }
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "point/sign-in")
             .setMethodCallHandler { call, result ->
                 if (call.method != "open") {
@@ -69,7 +98,52 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         pending?.cancel()
+        finishLocation(null, "cancelled")
         super.onDestroy()
+    }
+
+    override fun onStop() {
+        if (locationRequest != null) finishLocation(null, "cancelled")
+        super.onStop()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == locationPermissionId && locationReply != null) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) readLocation()
+            else finishLocation(null, "denied")
+        }
+    }
+
+    private fun finishLocation(value: List<Double>?, reason: String) {
+        val reply = locationReply ?: return
+        locationReply = null
+        locationHandler.removeCallbacks(locationTimeout)
+        locationRequest?.cancel()
+        locationRequest = null
+        if (value == null) reply.error(reason, null, null) else reply.success(value)
+    }
+
+    // One foreground fix, approximate permission only. No tracking service.
+    private fun readLocation() {
+        try {
+            val manager = getSystemService(LocationManager::class.java)
+            if (!manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                finishLocation(null, "unavailable")
+                return
+            }
+            val signal = CancellationSignal()
+            locationRequest = signal
+            locationHandler.postDelayed(locationTimeout, 20000)
+            LocationManagerCompat.getCurrentLocation(manager, LocationManager.NETWORK_PROVIDER,
+                signal, ContextCompat.getMainExecutor(this)) { location ->
+                if (locationRequest === signal) {
+                    finishLocation(location?.let { listOf(it.latitude, it.longitude) }, "unavailable")
+                }
+            }
+        } catch (_: Exception) {
+            finishLocation(null, "unavailable")
+        }
     }
 
     private fun keys() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

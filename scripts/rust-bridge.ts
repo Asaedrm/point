@@ -1,20 +1,24 @@
+import { budgets, cleanImage, resolveShop, sourceIP } from './shop-gateway';
 import { AuthError } from './identity-codes';
 import { identityGateway } from './identity';
 import { randomBytes } from 'node:crypto';
 import { walletSession, walletCookie } from './wallet-session';
 import { readFileSync, lstatSync } from 'node:fs';
 import { sandbox } from './mercado-pago';
+import { pushWorker } from './fcm';
+import { storefrontLinks, storefrontSlug } from './store-domain';
 import {
+  stagingImage,
   rustPointOrigins,
   rustAdminOrigins,
   rustWalletOrigins,
   releasePointOrigins,
-  walletOrigin,
   releaseAdminOrigins,
   releaseWalletOrigins,
 } from '../src/wallet-origins';
 
-const buyer = new Set(['identity', 'login', 'logout', 'read', 'demo', 'store', 'place', 'track']);
+const storefront = new Set(['store-domain', 'store', 'store-event', 'place', 'track']);
+const buyer = new Set(['identity', 'login', 'logout', 'read', 'demo', ...storefront]);
 const register = new Set([
   'info',
   'resolve',
@@ -27,27 +31,37 @@ const register = new Set([
 ]);
 
 // Local, server-side adapter. Never forward caller-supplied authorization or arbitrary URLs.
-export function rustBridge(port: number, token: string, release = false) {
-  const publicUrl = (release ? walletOrigin : rustWalletOrigins[0]) + '/';
+export function rustBridge(
+  port: number,
+  token: string,
+  release = false,
+  shutdown?: AbortSignal,
+  pilotSeller?: string,
+) {
   const customers = release ? releaseWalletOrigins : rustWalletOrigins;
+  const publicUrl = customers[0] + '/';
   const employees = release ? releasePointOrigins : rustPointOrigins;
   const owners = release ? releaseAdminOrigins : rustAdminOrigins;
   if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^[a-f0-9]{64}$/i.test(token))
     throw Error('Falta la conexión privada a Cobrario API.');
   const accounts = identityGateway(port, token, release);
+  const push = pushWorker(port, token, shutdown);
   const tenant = process.env.POINT_MP_TENANT;
   let terminal: ReturnType<typeof sandbox> | undefined;
+  const pilot = stagingImage && release && tenant === 'la-veracruzana' && !!pilotSeller;
+  if (pilot && pilotSeller) terminal = sandbox(pilotSeller);
   if (!release && tenant) {
     const path = '.tools/mp-seller-token';
     if (!lstatSync(path).isFile() || (lstatSync(path).mode & 0o077) !== 0)
       throw Error('Protege la credencial de prueba con permisos 0600.');
     terminal = sandbox(readFileSync(path, 'utf8').trim());
   }
-  let start = Date.now();
-  let attempts = 0,
-    writes = 0,
-    logins = 0;
-  return async (req: Request) => {
+  const publicBudget = budgets(),
+    privateBudget = budgets();
+  const resolve = resolveShop(port, token);
+  let images = 0;
+  return async (req: Request, peer?: string) => {
+    const addr = sourceIP(req, peer);
     const { pathname, search } = new URL(req.url);
     if (pathname === '/mock/identity/apple') return accounts.callback(req, 'apple');
     if (pathname === '/mock/identity/google') return accounts.callback(req, 'google');
@@ -57,19 +71,33 @@ export function rustBridge(port: number, token: string, release = false) {
       return new Response(null, { status: 404 });
     if (
       pos &&
-      (action === 'internal-approval' ||
+      (action.startsWith('internal-') ||
         (release &&
           ((action === 'register' && !accounts.config.verification) ||
-            action === 'terminal' ||
+            (['terminal', 'terminal/pending'].includes(action) && !pilot) ||
             action === 'invoices')))
     )
       return new Response(null, { status: 404 });
     const origin = req.headers.get('Origin');
+    const slug = release && !pos && storefront.has(action) ? storefrontSlug(origin) : undefined;
+    if (!pos && action === 'store-domain' && !slug) return new Response(null, { status: 403 });
     if (release && !pos && (action === 'demo' || (register.has(action) && action !== 'info')))
       return new Response(null, { status: 404 });
     const admin = !!origin && owners.includes(origin);
     const allowed = !pos && buyer.has(action) ? customers : pos && admin ? owners : employees;
-    const campaigns = ['coupons', 'coupons/save'];
+    const campaigns = [
+      'shops/list',
+      'shops/manage',
+      'coupons',
+      'coupons/save',
+      'coupons/history',
+      'support/cases',
+      'support/create',
+      'support/thread',
+      'support/reply',
+      'support/businesses',
+      'support/inspect',
+    ];
     if (!admin && pos && campaigns.includes(action)) return new Response(null, { status: 403 });
     if (
       admin &&
@@ -79,6 +107,7 @@ export function rustBridge(port: number, token: string, release = false) {
           'logout',
           'me',
           'overview',
+          'two-factor',
           'subscription',
           'branch-comparison',
           ...campaigns,
@@ -94,12 +123,19 @@ export function rustBridge(port: number, token: string, release = false) {
       (pos || (register.has(action) && req.method === 'POST')) &&
       req.headers.get('X-Point-Client') === 'flutter';
     if (pos && action === 'device-session' && !mobile) return new Response(null, { status: 403 });
-    if (!mobile && !(native && (pos || action === 'info')) && (!origin || !allowed.includes(origin)))
+    if (
+      !slug &&
+      !mobile &&
+      !(native && (pos || action === 'info')) &&
+      (!origin || !allowed.includes(origin))
+    )
       return new Response(null, { status: 403 });
     const headers = {
       ...(origin ? { 'Access-Control-Allow-Origin': origin } : {}),
-      'Access-Control-Allow-Headers': 'Content-Type, X-Point-Session, X-Point-Branch, X-Point-Binding',
-      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Headers': slug
+        ? 'Content-Type'
+        : 'Content-Type, X-Point-Session, X-Point-Branch, X-Point-Binding',
+      ...(slug ? {} : { 'Access-Control-Allow-Credentials': 'true' }),
       'Access-Control-Allow-Methods': pos ? 'GET, POST, OPTIONS' : 'POST, OPTIONS',
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
@@ -108,19 +144,31 @@ export function rustBridge(port: number, token: string, release = false) {
     const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
     if (req.method !== 'POST' && !(pos && req.method === 'GET')) return json(null, 405);
-    if (Date.now() - start >= 60000) {
-      start = Date.now();
-      attempts = writes = logins = 0;
+    const publicShop = !pos && storefront.has(action);
+    const limited = () => json({ error: 'rate_limited' }, 429);
+    if (publicShop) {
+      if (
+        !publicBudget('ip:' + addr, 360) ||
+        !publicBudget('global', 18000) ||
+        (slug && !publicBudget('host:' + slug, 1500)) ||
+        (action === 'place' && !publicBudget('new:' + addr, 24)) ||
+        (action === 'store-event' && !publicBudget('event:' + addr, 80))
+      )
+        return limited();
+    } else {
+      if (!privateBudget('ip:' + addr, 3600)) return limited();
+      if (
+        ['login', 'device-session', 'register', 'password', 'two-factor', 'identity'].includes(action) &&
+        (!privateBudget('login:' + addr, 30) || !privateBudget('logins', 600))
+      )
+        return limited();
+      if (
+        !pos &&
+        !['info', 'demo', 'read', 'balance', 'orders'].includes(action) &&
+        !privateBudget('write:' + addr, 180)
+      )
+        return limited();
     }
-    if (++attempts > 3600) return json({ error: 'rate_limited' }, 429);
-    if (['login', 'device-session', 'register', 'password'].includes(action) && ++logins > 30)
-      return json({ error: 'rate_limited' }, 429);
-    if (
-      !pos &&
-      !['info', 'demo', 'store', 'read', 'track', 'balance', 'orders'].includes(action) &&
-      ++writes > 180
-    )
-      return json({ error: 'rate_limited' }, 429);
     if (!pos && action === 'info') return json({ url: publicUrl });
     const binding = req.headers.get('X-Point-Binding');
     if (action !== 'identity' && (admin || (release && pos && !native && !mobile)) && !binding)
@@ -166,10 +214,23 @@ export function rustBridge(port: number, token: string, release = false) {
         if (!me.ok) return json(null, me.status);
         const { scope } = await me.json();
         if (scope.tenant !== tenant) return json(null, 403);
-        const draft = await req.json();
-        const quote = await request('quote', { lines: draft.lines });
-        if (!quote.ok || (await quote.json()).total !== draft.amount) return json(null, 409);
+        const data = await req.json().catch(() => null);
+        if (!data || typeof data.attempt !== 'string' || !Array.isArray(data.lines))
+          return json(null, 400);
+        const input = {
+          attempt: data.attempt,
+          amount: data.amount,
+          lines: data.lines,
+          order: data.order,
+        };
+        const reserved = await request('internal-terminal', input);
+        if (!reserved.ok) return json(null, reserved.status);
+        const draft = { ...input, ...(await reserved.json()) };
         const status = await terminal(scope, draft);
+        if (!draft.order || status.state === 'rejected') {
+          const saved = await request('internal-terminal', { ...draft, ...status });
+          if (!saved.ok) return json(null, saved.status);
+        }
         if (status.state !== 'approved') return json(status);
         const approval = await request('internal-approval', {
           order: status.order,
@@ -180,6 +241,15 @@ export function rustBridge(port: number, token: string, release = false) {
       }
       let loginResponse: Response | undefined;
       let authBody: string | undefined;
+      if (pos && action === 'push/enable') {
+        if (req.method !== 'POST') return json(null, 405);
+        const data = await req.json().catch(() => null);
+        const platform = data?.platform;
+        if (mobile ? platform !== 'android' && platform !== 'ios' : native || platform !== 'web')
+          return json(null, 400);
+        if (!push?.[platform as 'web' | 'android' | 'ios']) return json(null, 503);
+        authBody = JSON.stringify(data);
+      }
       if (['login', 'register', 'identity'].includes(action)) {
         if (req.method !== 'POST') return json(null, 405);
         const data = await req.json().catch(() => null);
@@ -206,7 +276,54 @@ export function rustBridge(port: number, token: string, release = false) {
       }
       let handle: string | undefined;
       let body: ArrayBuffer | string | undefined;
-      if (release && !pos && (action === 'read' || action === 'logout')) {
+      if (slug && action === 'store-domain') {
+        body = JSON.stringify({ slug });
+      } else if (publicShop) {
+        const data = await req.json().catch(() => null);
+        if (typeof data?.code !== 'string' || !/^[a-f0-9]{32}$/.test(data.code)) return json(null, 400);
+        if (slug && (await resolve(slug)) !== data.code) return json(null, 403);
+        if (
+          !publicBudget('shop:' + data.code, 1200) ||
+          (action === 'place' && !publicBudget('orders:' + data.code, 120)) ||
+          (action === 'store-event' && !publicBudget('stats:' + data.code, 400))
+        )
+          return limited();
+        body = JSON.stringify(data);
+      } else if (pos && action === 'shop/save') {
+        if (req.method !== 'POST') return json(null, 405);
+        const data = await req.json().catch(() => null);
+        if (!data?.profile || typeof data.profile !== 'object' || Array.isArray(data.profile))
+          return json(null, 400);
+        if (data.profile.logo || data.profile.cover) {
+          const read = async (route: string) =>
+            fetch('http://127.0.0.1:' + port + '/v1/pos/' + route, {
+              headers: internal,
+              signal: AbortSignal.timeout(3000),
+              redirect: 'error',
+            });
+          const me = await read('me');
+          if (!me.ok) return json(null, me.status);
+          const { scope } = await me.json();
+          if (scope?.role !== 'owner') return json(null, 403);
+          if (!privateBudget('media:' + scope.tenant, 15) || images >= 2) return limited();
+          const existing = await read('shop');
+          if (!existing.ok) return json(null, existing.status);
+          const current = await existing.json();
+          if (current.plan !== 'Plus') return json(null, 403);
+          if (current.version !== data.version) return json(null, 409);
+          if (images >= 2) return limited();
+          images++;
+          try {
+            for (const key of ['logo', 'cover'] as const)
+              data.profile[key] = await cleanImage(data.profile[key], key, current.profile?.[key]);
+          } catch {
+            return json({ error: 'image' }, 400);
+          } finally {
+            images--;
+          }
+        }
+        body = JSON.stringify(data);
+      } else if (release && !pos && (action === 'read' || action === 'logout')) {
         const data = await req.json().catch(() => null);
         const secret = walletSession(req.headers.get('Cookie') ?? '', data?.session);
         if (!secret) return json(null, 401);
@@ -241,25 +358,59 @@ export function rustBridge(port: number, token: string, release = false) {
           { headers: { ...headers, 'Set-Cookie': walletCookie(alias, data.session) } },
         );
       }
+      if (response.ok && pos && action === 'push') {
+        const clients = mobile
+          ? { android: push?.android, ios: push?.ios }
+          : { web: native ? undefined : push?.web };
+        return json({ ...(await response.json()), clients });
+      }
       if (response.ok && pos && action === 'me') {
         const profile = await response.json();
         return json({
           ...profile,
-          card: release
-            ? 'disabled'
-            : profile.scope.tenant === tenant
-              ? terminal
-                ? 'sandbox'
-                : 'disabled'
-              : 'demo',
+          card:
+            pilot && profile.scope.tenant === tenant
+              ? 'sandbox'
+              : release
+                ? 'disabled'
+                : profile.scope.tenant === tenant
+                  ? terminal
+                    ? 'sandbox'
+                    : 'disabled'
+                  : 'demo',
         });
       }
-      if (response.ok && action === 'publish') {
-        const { code } = await response.json();
-        return json({ code, url: publicUrl + '#tienda/' + code });
+      if (response.ok && ['publish', 'shop', 'shop/save'].includes(action)) {
+        const record = await response.json();
+        const { code, slug } = record;
+        if (
+          action !== 'publish' &&
+          (!code || record.plan !== 'Plus' || !['active', 'unpublished'].includes(record.status))
+        )
+          return json(record);
+        const links = storefrontLinks(
+          publicUrl,
+          code,
+          slug,
+          release &&
+            (process.env.POINT_STOREFRONT_DNS === '1' ||
+              !!(
+                slug &&
+                stagingImage &&
+                process.env.POINT_STOREFRONT_ALIASES?.split(',').includes(slug)
+              )),
+        );
+        return json({ ...record, ...links });
       }
-      if (response.ok && binding && ['login', 'register', 'logout', 'password'].includes(action)) {
+      if (
+        response.ok &&
+        binding &&
+        ['login', 'register', 'logout', 'password', 'two-factor'].includes(action)
+      ) {
         const { session, ...data } = await response.json();
+        // Enrollment returns a secret and URI. Only a confirmed change revokes the session.
+        if (action === 'two-factor' && data.ok !== true) return json(data);
+        if (data.twoFactorRequired === true) return json({ twoFactorRequired: true });
         return Response.json(data, {
           headers: {
             ...headers,

@@ -1,0 +1,70 @@
+<div class="top">
+  <h2>{{ shop() }}</h2>
+  <label
+    >Periodo
+    <select [value]="period" [disabled]="busy()" (change)="load(+$any($event.target).value)">
+      @for (days of [7, 30, 90]; track days) {
+        <option [value]="days">Últimos {{ days }} días</option>
+      }
+    </select>
+  </label>
+</div>
+@if (busy()) {
+  <p role="status">Consultando estadísticas…</p>
+} @else if (error()) {
+  <p role="alert">No se pudieron consultar las estadísticas. Verifica tu plan y la conexión.</p>
+  <button type="button" class="btn" (click)="load(period)">Reintentar</button>
+} @else if (stats(); as data) {
+  <section class="numbers panel">
+    @for (m of metrics; track m.key) {
+      <div>
+        <b>{{ m.label }}</b><strong>{{ value(data.current, m.key) }}</strong>
+        <small>Antes {{ value(data.previous, m.key) }}</small>
+      </div>
+    }
+  </section>
+  <p>
+    Comparamos los últimos {{ period }} días con los {{ period }} anteriores. La conversión es el número
+    de pedidos recibidos por cada 100 visitas. Sin visitas se muestra un guion.
+  </p>
+  <div class="breakdowns">
+    <section class="panel">
+      <h2>Productos más consultados</h2>
+      <small>Vistas de producto en {{ shop() }}</small>
+      @for (p of data.products; track p.id) {
+        <div class="product">
+          <div>
+            {{ p.name }}<b>{{ digits.format(p.views) }}</b>
+          </div>
+          <div class="bar" aria-hidden="true">
+            <span [style.width.%]="(100 * p.views) / maximum"></span>
+          </div>
+        </div>
+      } @empty {
+        <p>Aquí verás qué productos interesan a quienes visitan tu tienda.</p>
+      }
+    </section>
+    @if (data.branches.length > 1) {
+      <section class="panel">
+        <h2>Comparar sucursales</h2>
+        <select
+          aria-label="Indicador por sucursal"
+          [value]="metric"
+          (change)="choose($any($event.target).value)"
+        >
+          @for (m of metrics; track m.key) {
+            <option [value]="m.key">{{ m.label }}</option>
+          }
+        </select>
+        @for (b of data.branches; track b.id) {
+          <div class="pair">
+            <span>{{ b.name }}</span>
+            <div>
+              <b>{{ value(b.current, metric) }}</b><small>Antes {{ value(b.previous, metric) }}</small>
+            </div>
+          </div>
+        }
+      </section>
+    }
+  </div>
+}

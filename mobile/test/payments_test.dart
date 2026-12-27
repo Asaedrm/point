@@ -6,11 +6,31 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:point/main.dart';
 import 'package:point/payments.dart';
+import 'package:point/point_sheet.dart';
+import 'package:point/sheets.dart';
 import 'package:point/store.dart';
 import 'package:point/ticket.dart';
+import 'package:point/till.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'point_test.dart' show MockWallet, TestCamera;
+import 'pos_test.dart' show Server, profile;
+
+class _Terminal extends Server {
+  static const order = 'ORD123456789ABCD';
+  final requests = <RecordMap>[];
+  String state = 'pending';
+  String reference = order;
+  RecordMap pending = {};
+  @override
+  Future<RecordMap> request(String path, [RecordMap? data]) async {
+    if (path == 'terminal/pending') return pending;
+    if (path != 'terminal') return super.request(path, data);
+    requests.add(data!);
+    if (state == 'offline') throw const PosFailure(503);
+    return {'state': state, 'order': reference};
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -184,6 +204,144 @@ void main() {
     await t.tap(button);
     await t.pumpAndSettle();
   }
+
+  Future<_Terminal> startTerminal(WidgetTester t, {int? recoveredQty}) async {
+    final api = _Terminal();
+    db = await PosSync.open(db.prefs, api, {...profile(), 'card': 'sandbox'});
+    db.toggleTill(0);
+    db.editProduct(null, {
+      'name': 'Pan',
+      'category': 'Básicos',
+      'price': 1000,
+      'stock': 5,
+      'cost': 300,
+      'min': 1,
+      'code': '8000',
+    });
+    db.add(db.products.single);
+    if (recoveredQty != null) {
+      api.pending = {
+        'order': _Terminal.order,
+        'state': 'approved',
+        'amount': 1000 * recoveredQty,
+        'lines': [
+          <String, dynamic>{
+            'id': db.products.single['id'],
+            'price': 1000,
+            'qty': recoveredQty,
+          },
+        ],
+        'attempt': 'a' * 32,
+        'created': 1800000000000,
+      };
+    }
+    t.view.physicalSize = const Size(320, 568);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showPointSheet<RecordMap>(
+                context,
+                builder: (_) => Payment(Till(db, null)),
+              ),
+              child: const Text('Cobrar'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tap(t, 'Cobrar');
+    if (recoveredQty != null) return api;
+    await tap(t, 'Tarjeta');
+    await t.tap(find.text('Enviar a terminal'));
+    await t.pump();
+    return api;
+  }
+
+  void expectSingleOrder(_Terminal api) {
+    final first = api.requests.first;
+    expect(first, isNot(contains('order')));
+    expect(first['attempt'], matches(RegExp(r'^[a-f0-9]{32}$')));
+    for (final poll in api.requests.skip(1)) {
+      expect(poll, {...first, 'order': _Terminal.order});
+    }
+    final sales = api.writes.where((w) => w['path'] == 'sales');
+    expect(sales.single['data']['paymentRef'], 'MP-${_Terminal.order}');
+    expect(db.history.single['paymentRef'], 'MP-${_Terminal.order}');
+    expect(db.cart, isEmpty);
+  }
+
+  testWidgets('Retoma la orden aprobada sin iniciar otro cobro', (t) async {
+    final api = await startTerminal(t, recoveredQty: 1);
+    expect(find.textContaining('El cobro fue aprobado'), findsOneWidget);
+    expect(api.requests, isEmpty);
+    api.state = 'approved';
+    await tap(t, 'Consultar estado');
+    expect(api.requests.single['attempt'], 'a' * 32);
+    expect(api.requests.single['order'], _Terminal.order);
+    expect(db.history.single['paymentRef'], 'MP-${_Terminal.order}');
+  });
+
+  testWidgets('Un pendiente con otro carrito bloquea el cobro', (t) async {
+    final api = await startTerminal(t, recoveredQty: 2);
+    expect(find.textContaining('Vuelve a armar'), findsOneWidget);
+    expect(find.textContaining('2 × Pan'), findsOneWidget);
+    expect(find.text('Enviar a terminal'), findsNothing);
+    expect(find.text('Confirmar cobro'), findsNothing);
+    expect(api.requests, isEmpty);
+  });
+
+  testWidgets('Mercado Pago acredita después de 48 s sin crear otra orden', (
+    t,
+  ) async {
+    final api = await startTerminal(t);
+    expect(find.text('Orden ${_Terminal.order}'), findsOneWidget);
+    expect(find.textContaining('más de un minuto'), findsOneWidget);
+    expect(find.text('Efectivo'), findsNothing);
+    await t.tap(find.text('Consultando estado…'));
+    await t.pump(const Duration(milliseconds: 1599));
+    expect(api.requests, hasLength(1));
+    await t.pump(const Duration(milliseconds: 1));
+    expect(api.requests, hasLength(2));
+    await t.pump(const Duration(milliseconds: 46780));
+    expect(api.requests, hasLength(31));
+    expect(db.history, isEmpty);
+    expect(db.cart, isNotEmpty);
+    api.state = 'approved';
+    await t.pump(const Duration(milliseconds: 1220));
+    await t.pumpAndSettle();
+    expect(api.requests, hasLength(32));
+    await db.pos!.stop();
+    expectSingleOrder(api);
+  });
+
+  testWidgets('Tras 50 consultas se conserva la orden incluso sin conexión', (
+    t,
+  ) async {
+    final api = await startTerminal(t);
+    await t.pump(const Duration(milliseconds: 78400));
+    await t.pumpAndSettle();
+    expect(api.requests, hasLength(50));
+    expect(find.textContaining('Orden pendiente'), findsOneWidget);
+    expect(find.text('Enviar a terminal'), findsNothing);
+    expect(db.history, isEmpty);
+    api.state = 'offline';
+    await tap(t, 'Consultar estado');
+    expect(find.textContaining('Revisa la conexión'), findsOneWidget);
+    api.state = 'approved';
+    api.reference = 'ORD123456789ABCE';
+    await tap(t, 'Consultar estado');
+    expect(find.textContaining('La referencia no coincide'), findsOneWidget);
+    expect(db.history, isEmpty);
+    api.reference = _Terminal.order;
+    await tap(t, 'Consultar estado');
+    await db.pos!.stop();
+    expectSingleOrder(api);
+  });
 
   testWidgets('Venta pausada desde el mostrador y recuperación con revisión', (
     t,

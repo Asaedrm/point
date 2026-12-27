@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "Cobrario Admin",
+  "short_name": "Admin",
+  "lang": "es-MX",
+  "description": "Supervisa sucursales, gestiona solicitudes de soporte y protege tu cuenta.",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "background_color": "#f6f8fc",
+  "theme_color": "#2859eb",
+  "icons": [
+    { "src": "/caja-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/caja-512.png", "type": "image/png", "sizes": "512x512" },
+    { "src": "/caja-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
+}

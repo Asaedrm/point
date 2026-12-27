@@ -29,3 +29,21 @@ CREATE TABLE IF NOT EXISTS wallet_passkeys (
     created INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS wallet_passkey_owner ON wallet_passkeys(account);
+
+CREATE TABLE IF NOT EXISTS staff_totp (
+    tenant TEXT NOT NULL, user_id TEXT NOT NULL, encrypted BLOB NOT NULL,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), created INTEGER NOT NULL, last_step INTEGER NOT NULL,
+    PRIMARY KEY(tenant,user_id),
+    FOREIGN KEY(tenant,user_id) REFERENCES staff(tenant,id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS security_attempts (
+    tenant TEXT NOT NULL, user_id TEXT NOT NULL, started INTEGER NOT NULL, attempts INTEGER NOT NULL,
+    PRIMARY KEY (tenant,user_id), FOREIGN KEY(tenant,user_id) REFERENCES staff(tenant,id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS business_profiles (
+    tenant TEXT NOT NULL, branch TEXT NOT NULL, business_name TEXT NOT NULL, address TEXT NOT NULL,
+    latitude REAL, longitude REAL, consent_at INTEGER, version INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (tenant,branch), FOREIGN KEY(tenant,branch) REFERENCES branches(tenant,id),
+    CHECK ((latitude IS NULL AND longitude IS NULL AND consent_at IS NULL) OR
+    (latitude IS NOT NULL AND longitude IS NOT NULL AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180 AND consent_at IS NOT NULL))
+) STRICT;

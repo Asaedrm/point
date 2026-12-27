@@ -4,6 +4,13 @@ CREATE TABLE IF NOT EXISTS trial_subscriptions (
     tenant TEXT PRIMARY KEY, plan TEXT NOT NULL CHECK(plan IN ('Pro','Plus')),
     until_ms INTEGER NOT NULL
 ) STRICT;
+-- Preserve the paid row and its expiry. A downgrade takes effect on the
+-- half-open boundary of that term, without a cron job or an operator.
+CREATE TABLE IF NOT EXISTS trial_schedule (
+    tenant TEXT PRIMARY KEY REFERENCES trial_subscriptions(tenant) ON DELETE CASCADE,
+    plan TEXT NOT NULL CHECK(plan IN ('Pro','Esencial')),
+    until_ms INTEGER
+) STRICT;
 CREATE TABLE IF NOT EXISTS trial_coupons (
     code TEXT PRIMARY KEY, plan TEXT NOT NULL CHECK(plan IN ('Pro','Plus','*')),
     kind TEXT NOT NULL CHECK(kind IN ('percent','months','amount')),
@@ -20,6 +27,8 @@ CREATE TABLE IF NOT EXISTS trial_activations (
     at INTEGER NOT NULL, until_ms INTEGER NOT NULL,
     PRIMARY KEY(tenant,request_id), UNIQUE(code,tenant)
 ) STRICT;
+CREATE INDEX IF NOT EXISTS trial_plus_expiry ON trial_activations(tenant,until_ms DESC)
+    WHERE plan='Plus';
 
 -- One compact aggregate per branch, 15-minute UTC interval and product.
 -- Both the initial projection and the update trigger use the same definition

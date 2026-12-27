@@ -327,6 +327,8 @@ async function bench() {
       session,
     );
   }
+  const offer = await api('pos/subscription/quote', {plan:'Plus',code:''},session);
+  await api('pos/subscription/activate',{plan:'Plus',code:'',months:offer.months,due:offer.due,requestId:installationId()},session);
   await api('pos/settings', { version: 0, open: true, pickup: 'Caja', hidden: [] }, session);
   const live = await api('pos/publish', {}, session);
   const readLive = async () =>

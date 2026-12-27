@@ -1,77 +1,194 @@
 <main>
   <header class="between">
-    <div class="brand"><img src="point.svg" alt="" />Cobrario <span>Admin</span></div>
-    <div class="row"><point-theme />@if(data){<button (click)="leave()">Salir</button>}</div>
-  </header>
-  @if(data; as d){
-    <section class="between">
-      <div><h1>Mis sucursales</h1><p>Ventas netas en MXN · Actualizado a las {{updated}}</p></div>
-      <button class="refresh" (click)="refresh()" [disabled]="busy">Actualizar</button>
-    </section>
-    @if(error){<p role="alert">{{error}}</p>}
-    <div class="metrics">
-      <article>Ventas de hoy<strong>{{money(d.total)}}</strong></article>
-      <article>Esta semana<strong>{{money(d.week)}}</strong></article>
-      <article>Este mes<strong>{{money(d.month)}}</strong></article>
-      <article>Tickets de hoy<strong>{{number(d.count)}}</strong></article>
-      <article>Cajas abiertas<strong>{{number(d.open)}}</strong></article>
+    <div class="brand">
+      <img src="point.svg" alt="" />Cobrario
+      <span>{{ membership?.superAdmin ? 'Superadmin' : 'Admin' }}</span>
     </div>
-    @if(membership?.plan === 'Plus'){
-      <section class="comparison">
-        <div class="between">
-          <h2>Ventas por sucursal</h2>
-          <select aria-label="Periodo de comparación" [(ngModel)]="period" [disabled]="busy" (ngModelChange)="refresh()">
-            @for(n of [7,30,90,365];track n){<option [ngValue]="n">Últimos {{n}} días</option>}
-          </select>
-        </div>
-        <p>Ventas netas hasta ahora, incluido hoy, frente a los {{period}} días anteriores completos.</p>
-        @for(b of comparison;track b.id){
-          <div class="result">
-            <div><b>{{b.name}}</b><p>{{number(b.tickets)}} {{b.tickets === 1 ? 'ticket' : 'tickets'}}</p></div>
-            <div><b>{{money(b.total)}}</b><p>Antes {{money(b.previous)}}</p></div>
-            <b [class.loss]="b.total < b.previous">{{b.total>b.previous?'+':''}}{{money(b.total-b.previous)}}</b>
-          </div>
-        }
-      </section>
-    }
-    @if(membership?.couponAdmin){<point-coupons [request]="api" />}
-    <section class="stores">
-      @for(b of d.branches; track b.id){
-        <article>
-          <h2>{{b.name}}</h2>
-          <strong>{{money(b.total)}}</strong>
-          <p>{{number(b.count)}} {{b.count === 1 ? 'ticket' : 'tickets'}} hoy · {{number(b.open)}} cajas abiertas</p>
-          <dl>
-            <dt>Stock bajo</dt><dd>{{number(b.low)}}</dd>
-            <dt>Lotes vencidos</dt><dd>{{number(b.expired)}}</dd>
-            <dt>Por vencer en 7 días</dt><dd>{{number(b.expiring)}}</dd>
-            <dt>Compras pendientes</dt><dd>{{number(b.pending)}}</dd>
-            <dt>Apartados con plazo cumplido</dt><dd>{{number(b.due)}}</dd>
-          </dl>
-        </article>
+    <div class="row">
+      <point-theme />
+      @if (data) {
+      <button (click)="leave()">Salir</button>
       }
-    </section>
-  } @else {
-    <form (ngSubmit)="refresh(true)" ngNativeValidate [attr.aria-busy]="busy">
-      <h1>Acceso de propietario</h1>
-      <p>Consulta las ventas y el inventario de tu negocio.</p>
-      <label>Identificador del negocio
-        <input required name="tenant" [(ngModel)]="tenant" autocomplete="organization"
-          placeholder="mi-tienda" autocapitalize="none" spellcheck="false" />
-      </label>
-      <label>Usuario
-        <input required name="login" [(ngModel)]="login" autocomplete="username"
-          autocapitalize="none" spellcheck="false" />
-      </label>
-      <label for="owner-password">Contraseña</label>
-      <div class="password">
-        <input required id="owner-password" name="password" [type]="reveal ? 'text' : 'password'"
-          [(ngModel)]="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" />
-        <button type="button" class="reveal" aria-controls="owner-password"
-          [disabled]="busy" (click)="reveal = !reveal">{{reveal ? 'Ocultar' : 'Mostrar'}}</button>
+    </div>
+  </header>
+  @if (data; as d) {
+  <nav aria-label="Secciones">
+    @if (!membership?.superAdmin) {
+    <button [attr.aria-pressed]="page === 'stores'" (click)="page = 'stores'">Sucursales</button>
+    }
+    <button [attr.aria-pressed]="page === 'support'" (click)="page = 'support'">Soporte</button>
+    @if (membership?.superAdmin) {
+    <button [attr.aria-pressed]="page === 'shops'" (click)="page = 'shops'">Tiendas en línea</button>
+    } @if (membership?.superAdmin && membership?.couponAdmin) {
+    <button [attr.aria-pressed]="page === 'coupons'" (click)="page = 'coupons'">Cupones</button>
+    }
+    <button [attr.aria-pressed]="page === 'security'" (click)="page = 'security'">Seguridad</button>
+  </nav>
+  @if (error) {
+  <p role="alert">{{ error }}</p>
+  } @if (page === 'support') { @defer (on immediate) {
+  <point-support [request]="api" [global]="!!membership?.superAdmin" [branches]="d.branches" />
+  } @loading {
+  <p>Cargando soporte…</p>
+  } } @else if (page === 'shops' && membership?.superAdmin) { @defer (on immediate) {
+  <point-shop-directory [request]="api" />
+  } @loading {
+  <p role="status">Consultando tiendas…</p>
+  } @error {
+  <p role="alert">No se pudo abrir el directorio. Revisa la conexión y vuelve a entrar.</p>
+  } } @else if (page === 'security') { @defer (on immediate) {
+  <point-security
+    [request]="api"
+    (changed)="leave('Seguridad actualizada. Inicia sesión de nuevo.', 'revoked')"
+  />
+  } @loading {
+  <p>Cargando seguridad…</p>
+  } } @else if (page === 'coupons' && membership?.superAdmin && membership?.couponAdmin) {
+  <point-coupons class="standalone" [request]="api" [global]="true" />
+  } @else if (!membership?.superAdmin) {
+  <section class="between">
+    <div>
+      <h1>Mis sucursales</h1>
+      <p>Ventas netas en MXN · Actualizado a las {{ updated }}</p>
+    </div>
+    <button class="refresh" (click)="refresh()" [disabled]="busy">Actualizar</button>
+  </section>
+  <div class="metrics">
+    <article>Ventas de hoy<strong>{{ money(d.total) }}</strong></article>
+    <article>Esta semana<strong>{{ money(d.week) }}</strong></article>
+    <article>Este mes<strong>{{ money(d.month) }}</strong></article>
+    <article>Tickets de hoy<strong>{{ number(d.count) }}</strong></article>
+    <article>Cajas abiertas<strong>{{ number(d.open) }}</strong></article>
+  </div>
+  @if (membership?.plan === 'Plus') {
+  <section class="comparison">
+    <div class="between">
+      <h2>Ventas por sucursal</h2>
+      <select
+        aria-label="Periodo de comparación"
+        [(ngModel)]="period"
+        [disabled]="busy"
+        (ngModelChange)="refresh()"
+      >
+        @for (n of [7, 30, 90, 365]; track n) {
+        <option [ngValue]="n">Últimos {{ n }} días</option>
+        }
+      </select>
+    </div>
+    <p>Ventas netas hasta ahora, incluido hoy, frente a los {{ period }} días anteriores completos.</p>
+    @for (b of comparison; track b.id) {
+    <div class="result">
+      <div>
+        <b>{{ b.name }}</b>
+        <p>{{ number(b.tickets) }} {{ b.tickets === 1 ? 'ticket' : 'tickets' }}</p>
       </div>
-      @if(error){<p role="alert">{{error}}</p>}
-      <button type="submit" [disabled]="busy">{{busy?'Conectando…':'Entrar al panel'}}</button>
-    </form>
+      <div>
+        <b>{{ money(b.total) }}</b>
+        <p>Antes {{ money(b.previous) }}</p>
+      </div>
+      <b [class.loss]="b.total < b.previous"
+        >{{ b.total > b.previous ? '+' : '' }}{{ money(b.total - b.previous) }}</b
+      >
+    </div>
+    }
+  </section>
+  } @if (membership?.couponAdmin) {
+  <point-coupons [request]="api" />
+  }
+  <section class="stores">
+    @for (b of d.branches; track b.id) {
+    <article>
+      <h2>{{ b.name }}</h2>
+      <strong>{{ money(b.total) }}</strong>
+      <p>
+        {{ number(b.count) }} {{ b.count === 1 ? 'ticket' : 'tickets' }} hoy · {{ number(b.open) }} cajas
+        abiertas
+      </p>
+      <dl>
+        <dt>Stock bajo</dt>
+        <dd>{{ number(b.low) }}</dd>
+        <dt>Lotes vencidos</dt>
+        <dd>{{ number(b.expired) }}</dd>
+        <dt>Por vencer en 7 días</dt>
+        <dd>{{ number(b.expiring) }}</dd>
+        <dt>Compras pendientes</dt>
+        <dd>{{ number(b.pending) }}</dd>
+        <dt>Apartados con plazo cumplido</dt>
+        <dd>{{ number(b.due) }}</dd>
+      </dl>
+    </article>
+    }
+  </section>
+  } } @else {
+  <form (ngSubmit)="refresh(true)" ngNativeValidate [attr.aria-busy]="busy">
+    @if (challenge) {
+    <h1>Verificación en dos pasos</h1>
+    <p>Escribe el código de tu aplicación de autenticación.</p>
+    <label
+      >Código de 6 dígitos
+      <input
+        name="otp"
+        required
+        pattern="[0-9]{6}"
+        maxlength="6"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        [(ngModel)]="otp"
+      />
+    </label>
+    <button type="button" [disabled]="busy" class="link" (click)="leave()">Volver al acceso</button>
+    } @else {
+    <h1>Acceso de propietario</h1>
+    <p>Consulta las ventas y el inventario de tu negocio.</p>
+    <label
+      >Identificador del negocio
+      <input
+        required
+        name="tenant"
+        [(ngModel)]="tenant"
+        autocomplete="organization"
+        placeholder="mi-tienda"
+        autocapitalize="none"
+        spellcheck="false"
+      />
+    </label>
+    <label
+      >Usuario
+      <input
+        required
+        name="login"
+        [(ngModel)]="login"
+        autocomplete="username"
+        autocapitalize="none"
+        spellcheck="false"
+      />
+    </label>
+    <label for="owner-password">Contraseña</label>
+    <div class="password">
+      <input
+        required
+        id="owner-password"
+        name="password"
+        [type]="reveal ? 'text' : 'password'"
+        [(ngModel)]="password"
+        autocomplete="current-password"
+        autocapitalize="none"
+        spellcheck="false"
+      />
+      <button
+        type="button"
+        class="reveal"
+        aria-controls="owner-password"
+        [disabled]="busy"
+        (click)="reveal = !reveal"
+      >
+        {{ reveal ? 'Ocultar' : 'Mostrar' }}
+      </button>
+    </div>
+    } @if (error) {
+    <p role="alert">{{ error }}</p>
+    }
+    <button type="submit" [disabled]="busy">{{ busy ? 'Conectando…' : 'Entrar al panel' }}</button>
+  </form>
   }
 </main>

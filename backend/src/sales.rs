@@ -199,7 +199,7 @@ fn check(changed: usize) -> Result<()> {
         Err(Error::Conflict)
     }
 }
-fn barcode(code: &str) -> &str {
+pub(crate) fn barcode(code: &str) -> &str {
     if code.len() == 13 && code.starts_with('0') && code.bytes().all(|c| c.is_ascii_digit()) {
         &code[1..]
     } else {
@@ -240,6 +240,9 @@ fn movement(
     check(c.prepare_cached(
         "UPDATE pos_products SET stock=stock+?1,version=version+1 WHERE tenant=?2 AND branch=?3 AND id=?4 AND stock+?1 BETWEEN 0 AND 999999"
     )?.execute(params![delta,s.tenant,s.branch,p])?)?;
+    if delta < 0 {
+        crate::shops::check_stock(c, p, 0)?;
+    }
     c.prepare_cached("INSERT INTO pos_movements(tenant,branch,product,at,qty,stock,reason,actor,cost,lot)
         SELECT tenant,branch,id,?1,?2,stock,?3,?4,coalesce((SELECT cost FROM pos_lots WHERE id=?5 AND tenant=?6 AND branch=?7),cost),?5
         FROM pos_products WHERE tenant=?6 AND branch=?7 AND id=?8")?.execute(
@@ -306,6 +309,12 @@ fn product_write(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         return Err(Error::Conflict);
     }
     let p = if let Some(old) = existing {
+        if archived
+            && c.prepare_cached("SELECT 1 FROM pickup_holds WHERE product=? AND expires IS NULL")?
+                .exists([prior])?
+        {
+            return Err(Error::Conflict);
+        }
         if v.get("stock").is_some() && v["stock"] != old["stock"] {
             return Err(Error::Invalid);
         }
@@ -421,6 +430,7 @@ fn lot(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         .execute(params![code, expiry, qty, s.tenant, s.branch, p])?,
     )?;
     let lot_id = c.last_insert_rowid();
+    crate::shops::check_stock(c, p, 0)?;
     c.execute(
         "UPDATE pos_products SET version=version+1 WHERE tenant=? AND branch=? AND id=?",
         params![s.tenant, s.branch, p],
@@ -615,7 +625,11 @@ fn registers(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
 }
 
 fn quote_request(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
-    quote(c, s, &v["lines"])
+    let result = quote(c, s, &v["lines"])?;
+    for line in lines(&result["lines"])? {
+        crate::shops::check_stock(c, id(&line["id"])?, quantity(&line["qty"])?)?;
+    }
+    Ok(result)
 }
 pub fn quote(c: &Connection, s: &Scope, input: &Value) -> Result<Value> {
     let mut result = cart(c, s, input, None)?;
@@ -928,11 +942,21 @@ pub fn finish_layaway(
 fn checkout(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     let name = text(&v["box"], 100)?;
     let token = wallet_token(v)?;
+    // Release only this order's units before allocating stock. The encompassing
+    // savepoint restores the hold and order on any checkout failure.
+    if let Some(order) = v.get("orderId") {
+        crate::auth::fulfill_order(c, s, text(order, 32)?, &v["lines"], &v["pickupScans"])?;
+    }
     let draft = cart(c, s, &v["lines"], Some((&day(c)?, "Venta")))?;
     let total = id(&draft["total"])?;
     let received = id(&v["received"])?;
     valid_payments(&v["payments"], total, received)?;
-    if std::env::var("POINT_RELEASE").as_deref() == Ok("1") && v["payments"]["Efectivo"] != total {
+    if std::env::var("POINT_RELEASE").as_deref() == Ok("1")
+        && v["payments"]["Efectivo"] != total
+        && !(crate::terminal::pilot(s)
+            && v["payments"]["Tarjeta"] == total
+            && v.get("orderId").is_none())
+    {
         return Err(Error::Forbidden);
     }
     crate::terminal::settle(c, s, v, total)?;
@@ -940,7 +964,6 @@ fn checkout(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         json!({"box":name,"lines":draft["lines"],"payments":v["payments"],"received":received});
     if let Some(order) = v.get("orderId") {
         let key = text(order, 32)?;
-        crate::auth::fulfill_order(c, s, key, &draft["lines"])?;
         data["orderId"] = json!(key);
     }
     if let Some(reference) = v.get("paymentRef") {
@@ -1210,17 +1233,19 @@ fn catalog(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     }
     let start = id(&products[0]["id"])?;
     let end = id(&products.last().ok_or(Error::Internal)?["id"])?;
-    let mut available=c.prepare_cached("SELECT coalesce(sum(qty),0) FROM pos_lots WHERE tenant=? AND branch=? AND product=? AND expiry<?")?;
+    let mut available=c.prepare_cached(
+        "SELECT coalesce(sum(qty),0)+coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=?3 AND expires IS NULL),0)
+         FROM pos_lots WHERE tenant=?1 AND branch=?2 AND product=?3 AND expiry<?4")?;
     let today = day(c)?;
     for product in &mut products {
         if product["archived"] == true && s.role == "cashier" {
             return Err(Error::NotFound);
         }
-        let expired: i64 = available.query_row(
+        let unavailable: i64 = available.query_row(
             params![s.tenant, s.branch, id(&product["id"])?, today],
             |r| r.get(0),
         )?;
-        product["available"] = json!(number(&product["stock"], 0, QTY)? - expired);
+        product["available"] = json!((number(&product["stock"], 0, QTY)? - unavailable).max(0));
     }
     let lots = if s.role == "cashier" {
         vec![]
@@ -1276,7 +1301,8 @@ fn summary(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         .prepare_cached(
             "SELECT coalesce(sum(p.stock),0),count(*) FILTER(WHERE p.stock-coalesce(
                (SELECT sum(l.qty) FROM pos_lots l
-                WHERE l.tenant=p.tenant AND l.branch=p.branch AND l.product=p.id AND l.expiry<date('now','localtime')),0)<=p.min)
+                WHERE l.tenant=p.tenant AND l.branch=p.branch AND l.product=p.id AND l.expiry<date('now','localtime')),0)
+                -coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)<=p.min)
              FROM pos_products p WHERE p.tenant=? AND p.branch=? AND p.archived=0",
         )?
         .query_row(params![s.tenant, s.branch], |r| Ok((r.get(0)?, r.get(1)?)))?;

@@ -68,7 +68,7 @@ async fn balance(
         .await
 }
 
-fn project(c: &Connection, tenant: &str, branch: &str) -> Result<String, Error> {
+pub(crate) fn project(c: &Connection, tenant: &str, branch: &str) -> Result<String, Error> {
     let (name, settings): (String, String) = c
         .prepare_cached(
             "SELECT b.name,coalesce(s.settings,'{}') FROM branches b LEFT JOIN branch_settings s
@@ -76,20 +76,25 @@ fn project(c: &Connection, tenant: &str, branch: &str) -> Result<String, Error> 
         )?
         .query_row([tenant, branch], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let config: Value = serde_json::from_str(&settings)?;
-    let open = config["open"] == true;
+    // A local network host can still have unsynchronized sales. Pause the
+    // public catalog for that branch until the host reconciles its shift.
+    let open = config["open"] == true && !crate::sales::lan::active(c, tenant, branch)?;
     let mut products = vec![];
     if open {
         let mut stmt=c.prepare_cached(
             "SELECT p.id,p.name,p.category,p.image,p.price,
                 p.stock-coalesce((SELECT sum(qty) FROM pos_lots l WHERE l.tenant=p.tenant
-                AND l.branch=p.branch AND l.product=p.id AND expiry<date('now','localtime')),0) AS available,
+                AND l.branch=p.branch AND l.product=p.id AND expiry<date('now','localtime')),0)
+                -coalesce((SELECT sum(qty) FROM pickup_holds h WHERE h.product=p.id
+                  AND (h.expires IS NULL OR h.expires>?4)),0) AS available,
                 (SELECT json_group_array(json_object('min',min,'percent',percent))
                 FROM pos_promotions m WHERE m.tenant=p.tenant AND m.branch=p.branch AND m.product=p.id
                 AND active=1 AND date('now','localtime') BETWEEN start AND end)
-             FROM pos_products p WHERE p.tenant=? AND p.branch=? AND p.archived=0
-                AND p.id NOT IN (SELECT value FROM json_each(?,'$.hidden')) AND available>0
+             FROM pos_products p WHERE p.tenant=?1 AND p.branch=?2 AND p.archived=0
+                AND (json_type(?3,'$.visible') IS NULL OR p.id IN (SELECT value FROM json_each(?3,'$.visible')))
+                AND p.id NOT IN (SELECT value FROM json_each(?3,'$.hidden')) AND available>0
              ORDER BY p.id LIMIT 501")?;
-        let mut rows = stmt.query(params![tenant, branch, settings])?;
+        let mut rows = stmt.query(params![tenant, branch, settings, crate::auth::now_ms()])?;
         while let Some(row) = rows.next()? {
             let unsigned = |index: usize| {
                 u64::try_from(row.get::<_, i64>(index)?).map_err(|_| Error::Internal)
@@ -123,6 +128,15 @@ fn project(c: &Connection, tenant: &str, branch: &str) -> Result<String, Error> 
 }
 
 pub fn catalog(c: &Connection, code: &str) -> Result<Option<String>, Error> {
+    catalog_view(c, code, false, None)
+}
+
+pub fn catalog_view(
+    c: &Connection,
+    code: &str,
+    full: bool,
+    profile_version: Option<i64>,
+) -> Result<Option<String>, Error> {
     // Keep this statement open while projecting. All nested reads then share
     // its SQLite snapshot, including when the caller has no explicit transaction.
     let mut lookup = c.prepare_cached(
@@ -134,8 +148,19 @@ pub fn catalog(c: &Connection, code: &str) -> Result<Option<String>, Error> {
         return Ok(None);
     };
     match row.get::<_, Option<String>>(0)? {
-        Some(tenant) => Ok(Some(project(c, &tenant, &row.get::<_, String>(1)?)?)),
-        None => Ok(Some(row.get(2)?)),
+        Some(_) => Ok(Some(crate::shops::public_store(
+            c,
+            code,
+            full,
+            profile_version,
+        )?)),
+        None if cfg!(test)
+            || (crate::wallet::demo_enabled()
+                && std::env::var("POINT_RELEASE").as_deref() != Ok("1")) =>
+        {
+            Ok(Some(row.get(2)?))
+        }
+        None => Ok(None),
     }
 }
 
@@ -143,10 +168,12 @@ async fn publish(State(db): State<Database>, Extension(s): Extension<Scope>) -> 
     s.require_management()?;
     db.write
         .run(move |c| {
+            crate::shops::require_plus(c, &s)?;
             let catalog = project(c, &s.tenant, &s.branch)?;
             let code = bind_store(c, &s, catalog)?;
+            let slug = crate::shops::assign(c, &s, &code)?;
             s.audit(c, "store.publish", &code)?;
-            Ok(Json(json!({"code":code})))
+            Ok(Json(json!({"code":code,"slug":slug})))
         })
         .await
 }
@@ -186,17 +213,21 @@ async fn update(
         return Err(Error::Invalid);
     }
     db.write.run(move |c| {
-        let changed:Option<String>=c.query_row(
+        let changed:Option<(String,String)>=c.query_row(
             "UPDATE orders SET body=json_set(body,'$.status',?1) WHERE id=?2
              AND code=(SELECT code FROM branch_publications WHERE tenant=?3 AND branch=?4)
              AND ((status='Nuevo' AND ?1='En preparación') OR (status='En preparación' AND ?1='Listo')
-                OR (status NOT IN ('Cancelado','Entregado') AND ?1='Cancelado')) RETURNING body",
-            params![change.status,change.id,s.tenant,s.branch], |r| r.get(0)).optional()?;
-        if let Some(body) = changed {
+                OR (status NOT IN ('Cancelado','Entregado') AND ?1='Cancelado')) RETURNING code,body",
+            params![change.status,change.id,s.tenant,s.branch], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
+        if let Some((code,body)) = changed {
             // A rejected quote rolls back this transition inside the same savepoint.
             if change.status != "Cancelado" {
                 let order: Value = serde_json::from_str(&body)?;
                 crate::sales::quote(c, &s, &order["lines"])?;
+                if order["channel"] == "Tienda en línea" {
+                    crate::sales::lan::guard(c, &s.tenant, &s.branch)?;
+                    crate::shops::hold(c, &code, &change.id, true)?;
+                }
             }
             s.audit(c,"order.status",&change.id)?;
         } else if !c.prepare_cached("SELECT 1 FROM orders WHERE id=? AND status=? AND code=(SELECT code FROM branch_publications WHERE tenant=? AND branch=?)")?
@@ -212,6 +243,7 @@ pub(crate) fn fulfill_order(
     s: &Scope,
     id: &str,
     lines: &Value,
+    scans: &Value,
 ) -> Result<(), Error> {
     if !valid_id(id) {
         return Err(Error::Invalid);
@@ -238,6 +270,10 @@ pub(crate) fn fulfill_order(
     {
         return Err(Error::Conflict);
     }
+    if order["channel"] == "Tienda en línea" {
+        crate::shops::verify(c, s, expected, scans)?;
+        s.audit(c, "order.scanned", id)?;
+    }
     c.execute(
         "UPDATE orders SET body=json_set(body,'$.status','Entregado') WHERE code=? AND id=?",
         params![code, id],
@@ -245,7 +281,7 @@ pub(crate) fn fulfill_order(
     s.audit(c, "order.delivered", id)
 }
 
-fn bind_store(c: &Connection, s: &Scope, catalog: String) -> Result<String, Error> {
+pub(crate) fn bind_store(c: &Connection, s: &Scope, catalog: String) -> Result<String, Error> {
     let merchant = market::merchant_key(&s.merchant(c)?)?;
     let code: String = c
         .prepare_cached(
@@ -322,6 +358,7 @@ async fn manual_order(
             if original!=fingerprint {return Err(Error::Conflict);}
             return Ok(Json(serde_json::from_str(&body)?));
         }
+        if channel=="Tienda en línea" {crate::shops::require_plus(c,&s)?;}
         let lines=public_lines(c,&s,&data.lines)?;
         let order=json!({"id":data.id,"at":crate::auth::now_ms(),"channel":channel,"lines":lines,"status":"Nuevo"});
         market::insert_order(c,&code,&order.to_string(),fingerprint)?;

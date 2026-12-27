@@ -33,17 +33,19 @@ pub struct Contact {
 }
 impl Contact {
     pub fn bind(&self, c: &Connection, realm: &str, user: &str) -> Result<(), Error> {
+        let mail_only = realm.starts_with("pos/") && self.phone.is_empty();
         if self.email.len() > 254
             || !self.email.contains('@')
-            || !self.phone.starts_with("52")
-            || self.phone.len() != 12
-            || !self.phone.bytes().all(|b| b.is_ascii_digit())
+            || (!mail_only
+                && (!self.phone.starts_with("52")
+                    || self.phone.len() != 12
+                    || !self.phone.bytes().all(|b| b.is_ascii_digit())))
         {
             return Err(Error::Invalid);
         }
         let inserted = c.execute(
             "INSERT OR IGNORE INTO verified_contacts(realm,principal,email,phone,verified_at) VALUES(?,?,?,?,?)",
-            params![realm, user, self.email, self.phone, now_ms()],
+            params![realm, user, self.email, if mail_only {format!("email-only/{user}")} else {self.phone.clone()}, now_ms()],
         )?;
         if inserted != 1 {
             return Err(Error::Conflict);
@@ -181,7 +183,7 @@ async fn contacts(
             if let Some(hash) = new_hash {
                 if !c
                     .prepare_cached("SELECT 1 FROM verified_contacts WHERE realm=? AND principal=? AND email=? AND phone=?")?
-                    .exists(params![realm, user, contact.email, contact.phone])?
+                    .exists(params![realm, user, contact.email, if contact.phone.is_empty() && realm.starts_with("pos/"){format!("email-only/{user}")} else {contact.phone.clone()}])?
                 {
                     return Err(Error::Unauthorized);
                 }
@@ -236,7 +238,10 @@ async fn social(State(db): State<Database>, Json(input): Json<Social>) -> Result
             }
             match account {
                 Principal::Buyer(id) => wallet::issue(c, id, false),
-                Principal::Staff(s) => Ok(auth::issue(c, s)?.into_response()),
+                Principal::Staff(s) => {
+                    if crate::security::enabled(c,&s)? {return Err(Error::Forbidden);}
+                    Ok(auth::issue(c, s)?.into_response())
+                },
             }
         })
         .await

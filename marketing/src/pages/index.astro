@@ -11,12 +11,13 @@ import '../site.css';
 const title = 'Punto de venta para tiendas de abarrotes | Cobrario';
 const description = 'Prueba Cobrario sin registro. Simula una venta en efectivo, revisa cómo cambia el inventario y compara los planes para tu tienda de abarrotes en México.';
 const questions = [
-  ['¿Puedo probar Cobrario sin cuenta?', 'Sí. La demo de esta página te deja ajustar un pedido, registrar una venta de ejemplo y devolver productos. El registro de negocios sigue cerrado. Para entrar a Caja, Admin o Wallet necesitas una cuenta del piloto y debes usar datos ficticios.'],
+  ['¿Puedo probar Cobrario sin cuenta?', 'Sí. La demo de esta página te deja ajustar un pedido, registrar una venta de ejemplo y devolver productos. El acceso a Caja, Admin y Wallet está limitado al piloto. Si tienes una invitación, verifica tu correo y usa datos ficticios.'],
   ['¿Dónde descargo la app para escanear productos?', 'La app móvil con lector de códigos y la aplicación de escritorio se distribuyen solo para pruebas internas. Todavía no tienen una descarga pública. Con una cuenta del piloto puedes usar Caja web desde el navegador y buscar los productos por nombre o código.'],
-  ['¿Puedo cobrar con tarjeta o emitir facturas?', 'En el piloto solo puedes simular ventas en efectivo. Las opciones de tarjeta, SPEI y pago mixto que aparecen en algunas capturas están desactivadas. El ticket en PDF es un comprobante de venta. Cobrario no emite facturas fiscales timbradas.'],
+  ['¿Puedo cobrar con tarjeta o emitir facturas?', 'El piloto utiliza ventas de prueba y una terminal virtual en cuentas autorizadas. Los pedidos en línea se pagan en efectivo al recoger. El ticket en PDF es un comprobante de venta. Cobrario no emite facturas fiscales timbradas.'],
   ['¿Qué pasa si se va internet?', 'Primero inicia sesión con internet y comprueba que Caja esté al día. Mientras la sesión siga vigente, puedes registrar ventas en efectivo en ese equipo. Cuando vuelva la conexión, revisa los pendientes y resuelve las diferencias de inventario antes de cambiar de dispositivo.'],
   ['¿Cómo hago una devolución?', 'Busca el ticket en Historial o escanea el QR de cambios y devoluciones. Elige las piezas y confirma el importe. Si eres cajero, pide autorización al propietario. El inventario recupera las piezas y la caja registra el efectivo devuelto.'],
-  ['¿Puedo recibir pedidos en línea?', 'Sí. Comparte el enlace de tu catálogo para recibir pedidos desde Wallet. Confirma las existencias y el precio antes de cobrar en efectivo al entregar. El pedido por sí solo no aparta las piezas.'],
+  ['¿Puedo recibir pedidos en línea?', 'Sí, con Plus. Cada sucursal tiene su propia tienda, dirección web y catálogo. Una solicitud nueva aparta las piezas en la web durante 15 minutos. Al aceptarla, también se reservan en Caja. Escanea los productos y cobra al entregar.'],
+  ['¿Qué pasa con los pedidos si dejo Plus?', 'La tienda acepta pedidos nuevos hasta que termine la vigencia de Plus. Después puedes seguir preparando y entregando los anteriores. El historial y la configuración se conservan.'],
   ['¿Cómo se guarda un ticket en Wallet?', 'Antes de cobrar, vincula al cliente en Caja con su QR personal o su celular. Al completar la venta podrá consultar el ticket en Cobrario Wallet. También puedes vender sin identificar al comprador.'],
 ];
 const schema = {

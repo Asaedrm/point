@@ -13,11 +13,12 @@ enum _AccessMode {
 }
 
 class _IdentityOptions {
-  final bool verification, legacy;
+  final bool verification, legacy, emailOnly;
   final List<_AccessMode> providers;
 
   _IdentityOptions.from(RecordMap data, Uri origin)
-    : verification = data['verification'] == true,
+    : emailOnly = data['emailOnly'] == true,
+      verification = data['verification'] == true,
       legacy =
           !kReleaseMode && origin.scheme == 'http' && data['legacy'] == true,
       providers = [
@@ -198,6 +199,9 @@ class _QuickAccess extends StatelessWidget {
 enum _Input {
   tenant('Identificador del negocio', Icons.storefront_outlined),
   branch('Sucursal', Icons.place_outlined),
+  business('Nombre del negocio', Icons.business_outlined),
+  address('Dirección de la sucursal', Icons.location_on_outlined),
+  otp('Código del autenticador', Icons.security),
   name('Tu nombre', Icons.badge_outlined),
   login('Usuario', Icons.person_outline),
   password('Contraseña', Icons.lock_outline),
@@ -216,7 +220,7 @@ enum _Input {
   bool get secret => this == password || this == newPassword || this == confirm;
   int get digits => this == socialCode
       ? 8
-      : this == emailCode || this == smsCode
+      : this == emailCode || this == smsCode || this == otp
       ? 6
       : 0;
   String? get hint => switch (this) {
@@ -226,7 +230,9 @@ enum _Input {
     _Input.email => AutofillHints.email,
     _Input.phone => AutofillHints.telephoneNumber,
     _Input.name => AutofillHints.name,
-    _Input.smsCode => AutofillHints.oneTimeCode,
+    _Input.smsCode ||
+    _Input.otp ||
+    _Input.emailCode => AutofillHints.oneTimeCode,
     _ => null,
   };
   TextInputType get keyboard => switch (this) {
@@ -264,6 +270,9 @@ enum _Input {
         return 'Mínimo 15 caracteres';
       }
       if (utf8.encode(raw).length > 256) return 'Contraseña demasiado larga';
+    } else if (this == address || this == business) {
+      final limit = this == address ? 240 : 100;
+      if (value.length > limit) return 'Máximo $limit caracteres';
     } else if (value.length > 80) {
       return 'Máximo 80 caracteres';
     }
@@ -399,6 +408,7 @@ class _AccessPageState extends State<_AccessPage> {
   _AccessMode get mode => widget.mode;
   bool get signup => mode == _AccessMode.signup;
   bool get linking => mode == _AccessMode.link;
+  bool get mailOnly => widget.options.emailOnly;
   bool get verifiedFlow => !mode.social && widget.options.verification;
   bool busy = false, local = false;
   String? error, challenge, request;
@@ -432,13 +442,13 @@ class _AccessPageState extends State<_AccessPage> {
   };
   RecordMap get contact => {
     'email': value(_Input.email).toLowerCase(),
-    'phone': '+${phoneKey(value(_Input.phone))}',
+    if (!mailOnly) 'phone': '+${phoneKey(value(_Input.phone))}',
   };
   RecordMap get proof => {
     ...contact,
     'challenge': challenge,
     'emailCode': value(_Input.emailCode),
-    'smsCode': value(_Input.smsCode),
+    if (!mailOnly) 'smsCode': value(_Input.smsCode),
   };
 
   void back() {
@@ -529,6 +539,11 @@ class _AccessPageState extends State<_AccessPage> {
         ...data,
         'name': value(_Input.name),
         'branchName': value(_Input.branch),
+        if (mailOnly)
+          'business': {
+            'businessName': value(_Input.business),
+            'address': value(_Input.address),
+          },
       }, register: true);
     }
     final reply = await widget.api.request('identity', {
@@ -598,7 +613,7 @@ class _AccessPageState extends State<_AccessPage> {
     if (finalStep && !linking) {
       return signup ? 'Protege tu cuenta' : 'Nueva contraseña';
     }
-    return mode.label;
+    return linking && mailOnly ? "Verificar correo" : mode.label;
   }
 
   String get subtitle {
@@ -611,6 +626,9 @@ class _AccessPageState extends State<_AccessPage> {
       if (!verifiedFlow) {
         return 'Crea una contraseña para administrar tu negocio.';
       }
+      if (mailOnly) {
+        return 'Ingresa el código de seis dígitos que enviamos a tu correo. Vence en 10 minutos.';
+      }
       return linking
           ? 'Escribe los códigos de tu correo y celular y confirma tu contraseña actual.'
           : 'Introduce los códigos del correo y del SMS y elige una contraseña. Los códigos caducan en 10 minutos.';
@@ -619,9 +637,17 @@ class _AccessPageState extends State<_AccessPage> {
       if (step == 1) {
         return 'Elige un identificador para entrar a Cobrario y nombra tu primera sucursal.';
       }
+      if (mailOnly) {
+        return 'Verificaremos tu correo para que puedas recuperar el acceso.';
+      }
       return verifiedFlow
           ? 'Verificaremos tu correo y tu celular para que puedas recuperar el acceso.'
           : 'Elige cómo quieres entrar a Cobrario.';
+    }
+    if (mailOnly) {
+      return linking
+          ? 'Vincula un correo a tu cuenta.'
+          : 'Escribe el correo que verificaste al registrarte.';
     }
     return linking
         ? 'Vincula tus datos a tu cuenta para recuperar el acceso y entrar con tu correo verificado.'
@@ -631,7 +657,9 @@ class _AccessPageState extends State<_AccessPage> {
   String get action {
     if (mode.social) return finalStep ? 'Entrar' : 'Abrir ${mode.label}';
     if (!finalStep) {
-      return verifiedFlow && step == steps - 1 ? 'Enviar códigos' : 'Continuar';
+      return verifiedFlow && step == steps - 1
+          ? (mailOnly ? 'Enviar código' : 'Enviar códigos')
+          : 'Continuar';
     }
     if (signup) return 'Crear cuenta';
     return linking ? 'Verificar datos' : 'Guardar contraseña';
@@ -675,18 +703,26 @@ class _AccessPageState extends State<_AccessPage> {
                           ? 'Por ejemplo, mercado-centro. Tu equipo también usará este identificador.'
                           : null,
                     ),
-                  if (signup && step == 1)
-                    input(_Input.branch, done: true)
-                  else ...[
+                  if (signup && step == 1) ...[
+                    if (mailOnly) ...[
+                      input(_Input.business),
+                      input(
+                        _Input.address,
+                        help: 'Solo la verá el propietario. Puedes añadir la ubicación después.',
+                      ),
+                    ],
+                    input(_Input.branch, done: true),
+                  ] else ...[
                     if (signup) input(_Input.name),
                     input(_Input.login, done: !verifiedFlow),
                     if (verifiedFlow) ...[
-                      input(_Input.email),
-                      input(
-                        _Input.phone,
-                        help: '10 dígitos con o sin +52',
-                        done: true,
-                      ),
+                      input(_Input.email, done: mailOnly),
+                      if (!mailOnly)
+                        input(
+                          _Input.phone,
+                          help: '10 dígitos con o sin +52',
+                          done: true,
+                        ),
                     ],
                   ],
                 ] else ...[
@@ -697,7 +733,7 @@ class _AccessPageState extends State<_AccessPage> {
                         'Prueba local. Consulta los códigos en .tools/identity-codes.jsonl.',
                       ),
                     input(_Input.emailCode),
-                    input(_Input.smsCode),
+                    if (!mailOnly) input(_Input.smsCode),
                     TextButton(
                       onPressed: busy || secondsLeft > 0
                           ? null
@@ -705,6 +741,8 @@ class _AccessPageState extends State<_AccessPage> {
                       child: Text(
                         secondsLeft > 0
                             ? 'Reenviar en ${secondsLeft}s'
+                            : mailOnly
+                            ? 'Reenviar código'
                             : 'Reenviar códigos',
                       ),
                     ),

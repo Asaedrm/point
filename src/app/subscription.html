@@ -6,13 +6,25 @@
     }
     . Las ventas, el lector local y la caja sin red durante la sesión se mantienen en todos los planes.
   </p>
+  @if (s.nextPlan && s.until) {
+    <p role="status">
+      Al terminar este periodo pasarás a {{ s.nextPlan }}.
+      @if (s.plan === 'Plus') {
+        La tienda dejará de recibir pedidos nuevos. Podrás atender los que ya tengas.
+      }
+    </p>
+  }
   @if (s.sandbox) {
     <div class="sandbox">Prueba sin cargos ni renovación automática</div>
   }
   @if (cancel) {
     <p>
-      Volverás a Esencial ahora y perderás el acceso a las métricas avanzadas. Se conservarán tus ventas
-      y tu inventario.
+      Conservarás {{ s.plan }} hasta el {{ date(s.until!) }}. Después pasarás a Esencial.
+      @if (s.plan === 'Plus') {
+        El catálogo público y los pedidos nuevos se pausarán al vencer Plus. Tu dirección y diseño
+        quedarán guardados.
+      }
+      Se mantendrán tus ventas, inventario y el seguimiento de pedidos existentes.
     </p>
     <button class="primary destructive" type="button" [disabled]="busy()" (click)="confirm()">
       Confirmar cambio a Esencial
@@ -35,9 +47,19 @@
       </div>
     </div>
     <p>
-      Se activará para todo el negocio hasta el {{ date(q.until) }}.
-      @if (s.until) {
-        Reemplazará el periodo vigente desde hoy.
+      @if (s.until && q.starts >= s.until) {
+        @if (s.plan === q.plan) {
+          Extenderás {{ q.plan }} en todas las sucursales hasta el {{ date(q.until) }}.
+        } @else {
+          Mantendrás {{ s.plan }} hasta el {{ date(q.starts) }}. Luego tendrás {{ q.plan }} hasta el
+          {{ date(q.until) }}. La tienda dejará de recibir pedidos nuevos al vencer Plus. Conservarás los
+          pedidos existentes y el diseño.
+        }
+      } @else {
+        Se activará para todo el negocio desde hoy hasta el {{ date(q.until) }}.
+        @if (s.until) {
+          Reemplazará el periodo vigente.
+        }
       }
       Al finalizar volverás a Esencial.
     </p>
@@ -52,7 +74,7 @@
       @for (p of s.plans; track p.name) {
         <button
           type="button"
-          [disabled]="busy() || !s.sandbox || p.name === 'Esencial'"
+          [disabled]="busy() || !s.sandbox || p.name === 'Esencial' || s.nextPlan === 'Pro'"
           [attr.aria-pressed]="p.name === selected"
           (click)="selected = p.name; reset()"
         >
@@ -61,10 +83,10 @@
             <small
               >{{
                 p.name === 'Esencial'
-                  ? 'Ranking por unidades'
+                  ? '300 avisos al mes · Ranking por unidades'
                   : p.name === 'Pro'
-                    ? 'Ventas por día y hora e informe PDF'
-                    : 'Informe PDF, día, hora y comparación de sucursales'
+                    ? '3,000 avisos con stock bajo · Ventas por día y hora e informe PDF'
+                    : 'Tienda personalizada · 12,000 avisos con cortes y devoluciones · PDF y comparación de sucursales'
               }}
               · {{ p.days }} días</small
             >
@@ -74,7 +96,19 @@
       }
     </div>
     <small>Precios mensuales por negocio en MXN.</small>
-    @if (s.sandbox) {
+    @if (selected === 'Plus') {
+      <div class="plus-store">
+        <b>Tienda personalizada · Exclusiva de Plus</b>
+        <p>
+          Abre un catálogo público por sucursal y recibe pedidos para recoger. Comparte tu dirección en
+          redes e imprime el QR en bolsas y tarjetas.
+        </p>
+        <small>Cada tienda puede tener su propia portada, logotipo, horarios y estadísticas.</small>
+      </div>
+    }
+    @if (s.sandbox && s.nextPlan === 'Pro') {
+      <p>Ya tienes un periodo Pro programado. Podrás cambiar el plan cuando comience.</p>
+    } @else if (s.sandbox) {
       <form (ngSubmit)="review()">
         <label
           >Cupón de descuento o prueba (opcional)
@@ -92,7 +126,7 @@
         <button type="submit" class="primary" [disabled]="busy()">
           Revisar suscripción a {{ selected }}
         </button>
-        @if (s.until) {
+        @if (s.until && !s.nextPlan) {
           <button type="button" class="link" (click)="cancel = true" [disabled]="busy()">
             Volver a Esencial
           </button>
@@ -101,6 +135,7 @@
     } @else {
       <p>Las suscripciones aún no están abiertas.</p>
     }
+    <point-push [pos]="pos()" />
   }
 } @else if (!busy()) {
   <button class="btn" type="button" (click)="ngOnInit()">Reintentar</button>

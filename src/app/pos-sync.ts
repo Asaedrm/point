@@ -86,7 +86,9 @@ export function resolveCommand(op: PosCommand, ids: Record<string, number>) {
   for (const key of ['lines', 'replacement']) {
     for (const line of body[key] ?? []) line.id = lookup('products', line.id);
   }
-  if (body['hidden']) body['hidden'] = body['hidden'].map((id: number) => lookup('products', id));
+  for (const key of ['hidden', 'visible']) {
+    if (body[key]) body[key] = body[key].map((id: number) => lookup('products', id));
+  }
   return body;
 }
 
@@ -204,8 +206,14 @@ export class RegisterSync {
       redirect: 'error',
       cache: 'no-store',
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(6500),
+      // Creating an order and requesting its simulation are two provider requests.
+      signal: AbortSignal.timeout(path === 'terminal' ? 16000 : 6500),
     });
+    // logout clears identity immediately. Finish the HTTP response before leaving the page.
+    if (path === 'logout' && response.ok) {
+      await response.text();
+      return;
+    }
     if (identity !== this.identity) throw Error('La cuenta cambió.');
     if (!response.ok) throw new HttpFailure(response.status);
     const result = await response.json();
@@ -230,7 +238,11 @@ export class RegisterSync {
     this.loginError = '';
     this.identity = { binding: installationId(), scope: {} as Scope, expires: 0 };
     try {
-      const { session, expires, scope } = await this.call(create ? 'register' : 'login', data);
+      const { session, expires, scope, twoFactorRequired } = await this.call(create ? 'register' : 'login', data);
+      if(twoFactorRequired && !create){
+        this.clear();
+        return 'otp' as const;
+      }
       if (native) this.token = session;
       await this.attach({ binding: this.identity.binding, expires, scope });
     } catch (err) {
@@ -238,7 +250,7 @@ export class RegisterSync {
         err instanceof HttpFailure && err.status === 401
           ? create || 'request' in data
             ? 'Revisa los datos y códigos de acceso. Si vencieron, solicita otros.'
-            : 'Verifica el negocio, usuario y contraseña.'
+            : 'otp' in data ? 'Comprueba la contraseña y usa un código nuevo de tu autenticador.' : 'Verifica el negocio, usuario y contraseña.'
           : err instanceof HttpFailure && err.status === 409
             ? 'Ese negocio o cuenta ya existe. Revisa los datos o inicia sesión.'
             : err instanceof TypeError
@@ -307,9 +319,9 @@ export class RegisterSync {
     this.notify();
   }
 
-  async logout() {
+  async logout(reason: 'manual' | 'revoked' = 'manual') {
     if (!this.identity) return;
-    const request = this.call('logout', {}).catch(() => {});
+    const request = reason === 'manual' ? this.call('logout', {}).catch(() => {}) : undefined;
     if (
       this.replica &&
       !this.queue.length &&

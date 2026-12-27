@@ -1,3 +1,5 @@
+import groovy.json.JsonSlurper
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -8,6 +10,9 @@ android {
     namespace = "com.point.point"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+    buildFeatures {
+        resValues = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -17,6 +22,17 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.point.point"
+        // Native FCM can start before Dart after the OS stops the process.
+        // Only public app identifiers are packaged. Never include a service key.
+        providers.environmentVariable("POINT_FCM_ANDROID").orNull?.takeIf { it.isNotBlank() }?.let {
+            val app = JsonSlurper().parseText(it) as Map<*, *>
+            mapOf("google_app_id" to "appId", "google_api_key" to "apiKey",
+                "gcm_defaultSenderId" to "messagingSenderId", "project_id" to "projectId").forEach { (key, field) ->
+                val value = app[field] as String
+                require(Regex("[A-Za-z0-9:_-]+").matches(value))
+                resValue("string", key, value)
+            }
+        }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

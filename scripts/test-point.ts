@@ -10,9 +10,10 @@ const id = () => crypto.randomUUID().replaceAll('-', '');
 const tenant = 'sandbox-' + id();
 process.env.POINT_MP_TENANT = tenant;
 const dir = mkdtempSync(join(tmpdir(), 'point-mp-'));
-const { api, env } = await startApi({ database: join(dir, 'test.sqlite'), demo: true });
+const start = () => startApi({ database: join(dir, 'test.sqlite'), demo: true });
+let { api, env } = await start();
 try {
-  const bridge = rustBridge(Number(env.POINT_API_PORT), env.POINT_API_TOKEN);
+  let bridge = rustBridge(Number(env.POINT_API_PORT), env.POINT_API_TOKEN);
   let session = '';
   async function call(path: string, body?: object, expected = 200) {
     const response = await bridge(
@@ -54,8 +55,25 @@ try {
   await call('internal-approval', draft, 404);
   await call('terminal', { ...draft, amount: 2401 }, 409);
   let result = await call('terminal', draft);
-  for (let i = 0; i < 20 && result.state === 'pending'; i++) {
-    await Bun.sleep(1100);
+  const previous = result.order;
+  assert.equal((await call('terminal/pending')).order, previous);
+  await call(
+    'terminal',
+    { ...draft, lines: [{ ...lines[0], qty: 2 }], amount: 4800, attempt: id() },
+    409,
+  );
+  api.kill();
+  await api.exited;
+  ({ api, env } = await start());
+  bridge = rustBridge(Number(env.POINT_API_PORT), env.POINT_API_TOKEN);
+  const pending = await call('terminal/pending');
+  assert.equal(pending.order, previous);
+  assert.equal(pending.attempt, draft.attempt);
+  draft.attempt = id();
+  result = await call('terminal', draft);
+  assert.equal(result.order, previous);
+  for (let i = 0; i < 42 && result.state === 'pending'; i++) {
+    await Bun.sleep(1600);
     result = await call('terminal', { ...draft, order: result.order });
   }
   assert.equal(result.state, 'approved');
@@ -73,6 +91,8 @@ try {
   assert.equal((await call('sales', sale)).id, receipt.id);
   await call('sales', { ...sale, requestId: id() }, 409);
   assert.equal((await call('summary', {})).count, 1);
+  assert.equal(await call('terminal/pending'), null);
+  await call('terminal', { ...draft, attempt: pending.attempt }, 409);
   console.log(
     'OK · Terminal virtual Mercado Pago → Rust · $24.00 MXN de prueba · una venta y reintento sin duplicar.',
   );

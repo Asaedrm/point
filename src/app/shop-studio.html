@@ -1,0 +1,499 @@
+@if (error) {
+  <div role="alert" class="warning">
+    {{ error }}
+    <button type="button" class="link" [disabled]="busy" (click)="reload()">Volver a cargar</button>
+  </div>
+}
+@if (busy) {
+  <p role="status">Consultando la tienda…</p>
+}
+@if (notice) {
+  <p role="status" class="success">{{ notice }}</p>
+}
+@if (setup; as shop) {
+  <div class="studio-nav">
+    <div class="nav-group" role="group" aria-label="Tienda en línea">
+      <button
+        type="button"
+        [disabled]="busy || !!uploading"
+        [attr.aria-pressed]="tab === 'overview'"
+        (click)="choose('overview')"
+      >
+        Mi tienda
+      </button>
+      @if (owner && shop.status !== 'suspended') {
+        <button
+          type="button"
+          [disabled]="busy || !!uploading"
+          [attr.aria-pressed]="tab === 'edit'"
+          (click)="choose('edit')"
+        >
+          Personalizar tienda
+        </button>
+      }
+      @if (eligible) {
+        <button
+          type="button"
+          [disabled]="busy || !!uploading"
+          [attr.aria-pressed]="tab === 'stats'"
+          (click)="choose('stats')"
+        >
+          Estadísticas
+        </button>
+      }
+    </div>
+    <button type="button" class="link" [disabled]="busy || !!uploading" (click)="goToOrders()">
+      Ver pedidos <pt-icon name="arrow-right" />
+    </button>
+  </div>
+  @if (shop.status === 'suspended') {
+    <section class="panel paused">
+      <pt-icon name="shield" />
+      <h2>Esta tienda está suspendida</h2>
+      <p>
+        Revisa el caso con soporte desde Admin. Puedes atender los pedidos anteriores y consultar su
+        estado.
+      </p>
+      <button class="btn" type="button" (click)="reload()">Actualizar estado</button>
+    </section>
+  } @else if (tab === 'stats' && eligible) {
+    @defer (on immediate) {
+      <point-shop-stats [shop]="branch.name" [request]="stats" />
+    } @loading (after 150ms) {
+      <p role="status">Cargando estadísticas…</p>
+    } @error {
+      <p role="alert">No se pudieron cargar las estadísticas. Revisa la conexión y vuelve a entrar.</p>
+    }
+  } @else if (tab === 'share' && link) {
+    @defer (on immediate) {
+      <point-shop-share class="panel" [url]="link" [reserved]="reserved" />
+    } @loading (after 150ms) {
+      <p role="status">Preparando enlace…</p>
+    } @error {
+      <p role="alert">No se pudo preparar el QR. Revisa la conexión y vuelve a entrar.</p>
+    }
+  } @else {
+    <div class="studio-grid">
+      @if (!eligible) {
+        <section class="offer panel">
+          <div class="plan">Plus · $149 MXN al mes por negocio</div>
+          <h2>Tienda personalizada</h2>
+          @if (shop.status === 'grace' || shop.status === 'expired') {
+            <p>
+              Tu tienda está en pausa. Conservamos tu dirección y tu diseño para cuando vuelvas a Plus.
+            </p>
+            @if (shop.status === 'grace') {
+              <p>
+                Tu dirección está en el periodo de gracia de 30 días. Durante este tiempo tampoco se
+                muestra el catálogo ni se reciben pedidos nuevos.
+              </p>
+            }
+          } @else {
+            <p>
+              Usa una dirección como {{ previewSlug }}.cobrario.com para compartir tu catálogo y recibir
+              pedidos para recoger en sucursal.
+            </p>
+          }
+          <ul>
+            <li>Un enlace y un QR por sucursal para redes, bolsas y tarjetas.</li>
+            <li>Logotipo, portada, colores, horarios y ubicación pública opcional.</li>
+            <li>Existencias de tu caja y estadísticas de visitas, pedidos y ventas.</li>
+          </ul>
+          @if (owner) {
+            <button type="button" class="primary" (click)="upgrade.emit()">
+              Ver plan Plus <pt-icon name="arrow-right" />
+            </button>
+          } @else {
+            <p>El propietario del negocio puede activar Plus.</p>
+          }
+          <small>Con {{ shop.plan }} puedes atender y dar seguimiento a tus pedidos existentes.</small>
+          @if (tab === 'edit') {
+            <div class="studio-sample">
+              <b>Prueba un color en la vista previa</b>
+              <div class="palette">
+                @for (c of samples; track c) {
+                  <button
+                    type="button"
+                    [style.background-color]="c"
+                    [attr.aria-pressed]="color === c"
+                    [attr.aria-label]="'Color ' + c"
+                    (click)="changeColor(c)"
+                  ></button>
+                }
+              </div>
+              <small>La muestra es privada. Para guardar los cambios necesitas Plus.</small>
+            </div>
+          }
+        </section>
+      } @else if (tab === 'edit' && editable) {
+        <form
+          class="panel"
+          id="store-editor"
+          tabindex="-1"
+          (ngSubmit)="save()"
+          ngNativeValidate
+          (input)="dirty = true"
+        >
+          <button class="link mobile-jump" type="button" (click)="jump('store-preview')">
+            Ver vista previa
+          </button>
+          <fieldset [disabled]="busy || !!uploading">
+            <section>
+              <h2>Dirección web</h2>
+              <label
+                >Nombre de tu enlace
+                <div class="domain">
+                  <input
+                    type="text"
+                    name="slug"
+                    spellcheck="false"
+                    autocomplete="off"
+                    autocapitalize="none"
+                    [placeholder]="previewSlug"
+                    maxlength="96"
+                    [readOnly]="locked"
+                    [ngModel]="slug"
+                    (ngModelChange)="changeSlug($event)"
+                    aria-describedby="domain-result"
+                  />
+                  <span>.cobrario.com</span>
+                </div>
+              </label>
+              <div id="domain-result" role="status">
+                @if (locked) {
+                  <small
+                    >Podrás cambiar esta dirección a partir del {{ date(shop.renameAfter!) }}.</small
+                  >
+                } @else {
+                  @switch (checked) {
+                    @case ('pending') {
+                      <small>Comprobando disponibilidad…</small>
+                    }
+                    @case ('ready') {
+                      <small class="good"
+                        >{{ normalized }}.cobrario.com está disponible. Se reserva al guardar.</small
+                      >
+                    }
+                    @case ('invalid') {
+                      <small class="bad"
+                        >Usa de 3 a 48 letras y números. Quitaremos espacios, acentos y signos.</small
+                      >
+                    }
+                    @case ('unavailable') {
+                      <small class="bad"
+                        >El nombre está ocupado o reservado. Elige otra dirección.</small
+                      >
+                    }
+                    @case ('failed') {
+                      <small class="bad"
+                        >No se pudo comprobar.
+                        <button class="link" type="button" (click)="changeSlug(slug)">
+                          Reintentar
+                        </button></small
+                      >
+                    }
+                    @default {
+                      <small>{{
+                        currentSlug
+                          ? 'Tu dirección está reservada para esta sucursal.'
+                          : 'Déjalo vacío para generar la dirección con el nombre de la sucursal.'
+                      }}</small>
+                    }
+                  }
+                }
+              </div>
+              @if (renaming && checked === 'ready') {
+                <label class="studio-check"
+                  ><input type="checkbox" name="confirmRename" [(ngModel)]="confirmRename" />
+                  <span
+                    >Confirmo el cambio. Mis enlaces anteriores se conservarán y podré cambiar el nombre
+                    de nuevo en 30 días.</span
+                  >
+                </label>
+              }
+              <small
+                >Reservar un nombre no garantiza que ya esté activo. Usa el enlace que aparece al
+                compartir.</small
+              >
+            </section>
+            <section>
+              <h2>Identidad de tu tienda</h2>
+              <label
+                >Descripción
+                <textarea
+                  name="description"
+                  maxlength="300"
+                  rows="3"
+                  [(ngModel)]="draft.description"
+                  placeholder="Cuenta qué hace especial a tu negocio"
+                ></textarea>
+              </label>
+              <div class="color-line">
+                <label
+                  >Color de marca<input type="color" name="brandColor" [(ngModel)]="draft.color"
+                /></label>
+                <div class="palette">
+                  @for (c of samples; track c) {
+                    <button
+                      type="button"
+                      [style.background-color]="c"
+                      [attr.aria-pressed]="color === c"
+                      [attr.aria-label]="'Color ' + c"
+                      (click)="changeColor(c)"
+                    ></button>
+                  }
+                </div>
+              </div>
+              <div class="pictures">
+                <label
+                  >Logotipo
+                  <input
+                    type="file"
+                    #logo
+                    accept="image/png,image/jpeg,image/webp"
+                    (change)="upload(logo, 'logo')"
+                  />
+                  <small>Cuadrado con fondo blanco.</small>
+                </label>
+                @if (draft.logo) {
+                  <button type="button" class="link" (click)="draft.logo = ''; dirty = true">
+                    Quitar logotipo
+                  </button>
+                }
+                <label
+                  >Portada
+                  <input
+                    type="file"
+                    #cover
+                    accept="image/png,image/jpeg,image/webp"
+                    (change)="upload(cover, 'cover')"
+                  />
+                  <small>Se recorta al centro en formato horizontal 2 a 1.</small>
+                </label>
+                @if (draft.cover) {
+                  <button type="button" class="link" (click)="draft.cover = ''; dirty = true">
+                    Quitar portada
+                  </button>
+                }
+              </div>
+              <small
+                >JPG, PNG o WebP. Máximo 8 MB y 16 megapíxeles. Optimizamos las imágenes y quitamos sus
+                metadatos.</small
+              >
+              @if (uploading) {
+                <p role="status">Optimizando imagen…</p>
+              }
+            </section>
+            <section>
+              <h2>Información pública</h2>
+              <p>Escribe solo datos que quieras mostrar a cualquier visitante.</p>
+              <label
+                >Horarios de atención
+                <input
+                  name="hours"
+                  maxlength="180"
+                  [(ngModel)]="draft.hours"
+                  placeholder="Lun a sáb de 8 a 19 h"
+                />
+              </label>
+              <small>Son informativos. Puedes pausar los pedidos en Editar catálogo.</small>
+              <label
+                >Contacto del negocio
+                <input
+                  name="contact"
+                  maxlength="120"
+                  [(ngModel)]="draft.contact"
+                  autocomplete="off"
+                  placeholder="Teléfono o correo para clientes"
+                />
+              </label>
+              <label class="studio-check"
+                ><input type="checkbox" name="publishLocation" [(ngModel)]="publishLocation" />
+                <span>Mostrar una ubicación pública</span>
+              </label>
+              @if (publishLocation) {
+                <label
+                  >Ubicación que verán tus clientes
+                  <input
+                    required
+                    name="location"
+                    maxlength="180"
+                    autocomplete="off"
+                    [(ngModel)]="draft.location"
+                    placeholder="Calle, número y referencia"
+                  />
+                </label>
+              }
+              <small>No usamos la ubicación privada del negocio.</small>
+            </section>
+          </fieldset>
+          <footer>
+            @if (shop.status === 'active') {
+              <small>Al guardar se actualizará la tienda pública.</small>
+            }
+            @if (error) {
+              <p class="bad">{{ error }}</p>
+            }
+            <div class="commands">
+              <button class="btn mobile-jump" type="button" (click)="jump('store-preview')">
+                Ver vista previa
+              </button>
+              <button class="primary" type="submit" [disabled]="!canSave">
+                Guardar personalización
+              </button>
+              <button
+                class="btn"
+                type="button"
+                [disabled]="busy || !!uploading"
+                (click)="choose('overview')"
+              >
+                Cancelar
+              </button>
+            </div>
+          </footer>
+        </form>
+      } @else {
+        <section class="panel manage">
+          <div class="heading">
+            <h2>{{ branch.name }}</h2>
+            <span class="state" [class.live]="link">{{
+              !store.open && shop.status !== 'unpublished' ? 'Pausada' : statuses[shop.status]
+            }}</span>
+          </div>
+          @if (link) {
+            <a class="url" [href]="link" target="_blank" rel="noopener noreferrer"
+              >{{ link }} <pt-icon name="arrow-up-right"
+            /></a>
+            @if (reserved) {
+              <small
+                >{{ reserved }} está reservada. Comparte el enlace de Wallet hasta que se active.</small
+              >
+            }
+          } @else if (shop.status === 'unpublished') {
+            @if (!store.open) {
+              <p>Abre la tienda desde Editar catálogo para poder publicar.</p>
+            }
+            <p>
+              Revisa los productos y la vista previa. Cuando publiques, tus clientes podrán hacer pedidos
+              para recoger en esta sucursal.
+            </p>
+          } @else if (!store.open) {
+            <p>Abre la tienda desde Editar catálogo para volver a recibir pedidos.</p>
+          } @else {
+            <p>
+              Tu tienda no está disponible en este momento. Comprueba el estado de la sucursal antes de
+              compartirla.
+            </p>
+          }
+          <div class="commands">
+            @if (link) {
+              <button type="button" class="primary" [disabled]="busy" (click)="choose('share')">
+                <pt-icon name="qr" />Compartir tienda
+              </button>
+            } @else if (shop.status === 'unpublished' && store.open) {
+              <button
+                type="button"
+                class="primary"
+                [disabled]="busy || !online.length"
+                (click)="publish()"
+              >
+                <pt-icon name="online" />Publicar tienda
+              </button>
+            }
+            <button type="button" class="btn" [disabled]="busy" (click)="catalog.emit()">
+              <pt-icon name="settings" />Editar catálogo
+            </button>
+          </div>
+          <div class="details">
+            <b
+              >{{ online.length }}
+              {{ online.length === 1 ? 'producto disponible' : 'productos disponibles' }}</b
+            >
+            <p>{{ store.pickup }}</p>
+            @if (!online.length) {
+              <p>Elige productos con existencias en Editar catálogo antes de publicar.</p>
+            }
+            <small
+              >Comparte solo los artículos que selecciones. Las existencias se actualizan con
+              Caja.</small
+            >
+          </div>
+          <button class="link" type="button" (click)="reload()" [disabled]="busy">
+            Actualizar estado
+          </button>
+        </section>
+      }
+      <div
+        role="region"
+        class="preview"
+        id="store-preview"
+        tabindex="-1"
+        aria-label="Vista previa de la tienda"
+        [style.--tint]="color"
+        [style.--contrast]="foreground"
+      >
+        <div class="preview-title">
+          <b>Vista previa</b><small>{{ eligible ? 'Solo en tu pantalla' : 'Ejemplo de Plus' }}</small>
+          @if (tab === 'edit' && editable) {
+            <button type="button" class="link mobile-jump" (click)="jump('store-editor')">
+              Volver a editar
+            </button>
+          }
+        </div>
+        <div class="window">
+          <div class="browser">
+            <pt-icon name="online" />{{
+              tab === 'edit' || !currentSlug ? previewSlug : currentSlug
+            }}.cobrario.com
+          </div>
+          @if (profile.cover) {
+            <img class="cover" [src]="profile.cover" alt="Portada de la tienda" />
+          } @else {
+            <div class="awning" aria-hidden="true"></div>
+          }
+          <div class="intro">
+            @if (profile.logo) {
+              <img class="logo" [src]="profile.logo" alt="Logotipo de la tienda" />
+            } @else {
+              <span class="logo">{{ initial }}</span>
+            }
+            <h2>{{ branch.name }}</h2>
+            @if (profile.description) {
+              <p>{{ profile.description }}</p>
+            }
+            @if (profile.hours) {
+              <small><pt-icon name="clock-3" />{{ profile.hours }}</small>
+            }
+            @if (profile.location && (tab !== 'edit' || publishLocation)) {
+              <small><pt-icon name="store" />{{ profile.location }}</small>
+            }
+            @if (profile.contact) {
+              <small><pt-icon name="contactless" />{{ profile.contact }}</small>
+            }
+            <div class="pickup">{{ store.pickup }}</div>
+          </div>
+          <div class="shelf">
+            @for (p of online.slice(0, 4); track p.id) {
+              <div class="tile-product">
+                @if (p.image) {
+                  <img [src]="'products/' + p.image" loading="lazy" alt="" />
+                } @else {
+                  <pt-icon name="package" />
+                }
+                <div>
+                  <b>{{ p.name }}</b><small>{{ available(branch, p) }} disponibles</small>
+                </div>
+                <b>{{ money(priced(branch, p).price) }}</b>
+              </div>
+            } @empty {
+              <p>Los productos disponibles aparecerán aquí.</p>
+            }
+          </div>
+          @if (online.length > 4) {
+            <small class="extra">Y {{ online.length - 4 }} productos más</small>
+          }
+        </div>
+      </div>
+    </div>
+  }
+}

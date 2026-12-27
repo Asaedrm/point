@@ -11,6 +11,48 @@ String pickupCode(RecordMap order) => order['externalId'] != null
     ? (order['externalId'] as String).substring(0, 8).toUpperCase()
     : "P${order['id']}";
 
+class PickupCounter {
+  final RecordMap order;
+  final _scans = <int, RecordMap>{};
+  PickupCounter(this.order);
+
+  int count(int id) => _scans[id]?['qty'] ?? 0;
+  bool get complete =>
+      rows(order['lines']).every((l) => count(l['id']) == l['qty']);
+  void clear() => _scans.clear();
+
+  String scan(Store db, String raw) {
+    final p = db.lookup(raw.trim());
+    final item = rows(order['lines'])
+        .where((l) => l['id'] == p?['id'])
+        .firstOrNull;
+    if (p == null || item == null) {
+      throw StateError('Este producto no pertenece al pedido.');
+    }
+    final int id = p['id'];
+    final qty = count(id) + 1;
+    if (qty > item['qty']) {
+      throw StateError("Ya verificaste todas las unidades de ${p['name']}.");
+    }
+    _scans[id] = {'code': raw.trim(), 'qty': qty};
+    return complete
+        ? 'Pedido verificado. Ya puedes cobrar.'
+        : "${p['name']} · $qty de ${item['qty']}";
+  }
+
+  List<RecordMap> finish(Store db, RecordMap current) {
+    if (!identical(current, order) || !complete) {
+      throw StateError('Escanea todas las unidades del pedido.');
+    }
+    for (final entry in _scans.entries) {
+      if (db.lookup(entry.value['code'])?['id'] != entry.key) {
+        throw StateError('Cambió el código. Vuelve a verificar.');
+      }
+    }
+    return _scans.values.toList();
+  }
+}
+
 // Storefront and sales share a catalog. Never serialize purchase cost, barcodes,
 // customer contact information, Wallet tokens or internal stock metadata.
 extension PickupStore on Store {
@@ -22,8 +64,20 @@ extension PickupStore on Store {
   };
   List<RecordMap> get pickups => rows(shop['pickups'] ??= <RecordMap>[]);
   List<RecordMap> get awaitingPickup => pickups.where(activePickup).toList();
+  Set<int> get excludedProducts {
+    final excluded = Set<int>.from(storefront['hidden']);
+    final visible = storefront['visible'];
+    if (visible is List) {
+      final selected = visible.toSet();
+      for (final p in products) {
+        if (!selected.contains(p['id'])) excluded.add(p['id']);
+      }
+    }
+    return excluded;
+  }
+
   List<RecordMap> catalogForOrder(String channel) {
-    final hidden = (storefront['hidden'] as List).toSet();
+    final hidden = excludedProducts;
     if (channel == shopChannel && !storefront['open']) return [];
     return products
         .where(
@@ -42,17 +96,25 @@ extension PickupStore on Store {
         pickup.trim().length > 200) {
       throw StateError('Revisa el nombre y las indicaciones para recoger.');
     }
-    if (open && !products.any((p) => !hidden.contains(p['id']))) {
+    final visible = <int>[
+      for (final p in products)
+        if (!hidden.contains(p['id'])) p['id'],
+    ];
+    if (open && visible.isEmpty) {
       throw StateError('Elige al menos un producto o pausa la tienda.');
     }
+    if (visible.length > 500) {
+      throw StateError('Elige hasta 500 productos para la tienda.');
+    }
+    final selection = {
+      'visible': visible,
+      'hidden': hidden.length <= 500 ? hidden.toList() : <int>[],
+    };
     if (pos != null) {
-      if (hidden.length > 500) {
-        throw StateError('Puedes ocultar hasta 500 productos.');
-      }
       send('settings', {
         'pickup': pickup.trim(),
         'open': open,
-        'hidden': hidden.toList(),
+        ...selection,
         'receiptNote': storefront['receiptNote'] ?? '',
         'version': storefront['version'],
       });
@@ -62,7 +124,7 @@ extension PickupStore on Store {
       'name': name.trim(),
       'pickup': pickup.trim(),
       'open': open,
-      'hidden': hidden.toList(),
+      ...selection,
       if (storefront['url'] != null) 'pending': true,
     });
     logAction(open ? 'Tienda actualizada' : 'Tienda pausada', name.trim());
@@ -115,6 +177,12 @@ extension PickupStore on Store {
       throw StateError('No se pudo actualizar el enlace.');
     }
     record['url'] = link.toString();
+    final domain = result?['domain'];
+    if (domain is String && link.host != domain) {
+      record['reservedDomain'] = domain;
+    } else {
+      record.remove('reservedDomain');
+    }
     record.remove('pending');
     logAction('Catálogo compartido', record['name']);
     return link.toString();
@@ -167,6 +235,19 @@ extension PickupStore on Store {
     return order;
   }
 
+  bool _held(RecordMap order) =>
+      order['channel'] == shopChannel &&
+      (order['status'] == 'En preparación' || order['status'] == 'Listo');
+
+  void _hold(RecordMap order, int direction) {
+    for (final item in rows(order['lines'])) {
+      final p = products.where((p) => p['id'] == item['id']).firstOrNull;
+      if (p == null) continue;
+      final int qty = (p['pickupHeld'] ?? 0) + direction * item['qty'];
+      p['pickupHeld'] = qty < 0 ? 0 : qty;
+    }
+  }
+
   List<RecordMap> refreshQuote(RecordMap order) {
     if (!pickups.contains(order) || !activePickup(order)) {
       throw StateError('Pedido no disponible.');
@@ -174,7 +255,8 @@ extension PickupStore on Store {
     final next = <RecordMap>[];
     for (final item in rows(order['lines'])) {
       final p = products.where((p) => p['id'] == item['id']).firstOrNull;
-      if (p == null || available(p) < item['qty']) {
+      final int own = _held(order) ? item['qty'] : 0;
+      if (p == null || available(p) + own < item['qty']) {
         throw StateError(
           "Stock insuficiente de ${item['name']}. Repón existencias o cancela el pedido.",
         );
@@ -199,7 +281,11 @@ extension PickupStore on Store {
   }
 
   // Status moves forward exactly once. Only an in-person handoff makes a sale.
-  RecordMap? changePickup(RecordMap order, String target) {
+  RecordMap? changePickup(
+    RecordMap order,
+    String target, {
+    PickupCounter? counter,
+  }) {
     if (!pickups.contains(order) || !activePickup(order)) {
       throw StateError('Pedido ya atendido.');
     }
@@ -217,21 +303,39 @@ extension PickupStore on Store {
           'El precio cambió. Actualiza el pedido antes de cobrar.',
         );
       }
+      if (target == 'En preparación' && order['channel'] == shopChannel) {
+        _hold(order, 1);
+      }
       if (target == pickupStates.last) {
         if (!open) throw StateError('Abre la caja para cobrar.');
+        List<RecordMap>? scans;
+        if (_held(order)) {
+          if (counter == null) {
+            throw StateError('Verifica los productos antes de entregar.');
+          }
+          scans = counter.finish(this, order);
+        }
         for (final item in latest) {
           if ((cart[item['id']] ?? 0) + item['qty'] >
-              available(find(item['id']))) {
+              available(find(item['id'])) +
+                  (scans != null ? item['qty'] as int : 0)) {
             throw StateError(
               'El ticket de caja en curso necesita estas unidades. Termina esa venta primero.',
             );
           }
         }
-        sale = sellOrder(latest);
+        if (scans != null) _hold(order, -1);
+        try {
+          sale = sellOrder(latest);
+        } catch (_) {
+          if (scans != null) _hold(order, 1);
+          rethrow;
+        }
         order['ticket'] = sale['id'];
         send('sales', {
           'box': till,
           'orderId': order['externalId'],
+          'pickupScans': ?scans,
           'ref': reference(sale),
           'lines': posLines(latest),
           'payments': sale['payments'],
@@ -239,6 +343,7 @@ extension PickupStore on Store {
         }, local: sale['id']);
       }
     }
+    if (target == cancelled && _held(order)) _hold(order, -1);
     order['status'] = target;
     if (pos != null && sale == null) {
       send('order-status', {'id': order['externalId'], 'status': target});

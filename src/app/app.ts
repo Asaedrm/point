@@ -2,12 +2,15 @@ import { release } from '../connection';
 import { setPageTitle } from '../build-profile';
 import { ThemeButton, ThemePreference } from '../theme-button';
 import { Lan, type LanContext } from './lan';
-import { Subscription } from './subscription';
+import { Subscription, type Membership } from './subscription';
 import { Inventory } from './inventory';
 import { InventoryCategory } from './inventory-category';
-import { categoryKey, categoryOptions, resolveCategory, suggestCategory } from './inventory-categories';
+import { resolveCategory, suggestCategory } from './inventory-categories';
+import { saleCatalog } from './sale-catalog';
 import { Stocktake } from './stocktake';
 import { RegisterSync, remoteId, rustRegister } from './pos-sync';
+import {Security} from '../security';
+import {BusinessProfile} from './business-profile';
 import { PointAccess } from './point-access';
 import {
   type Quote,
@@ -144,6 +147,7 @@ const blank = (): Product => ({
   templateUrl: './app.html',
   imports: [
     PointAccess,
+    Security, BusinessProfile,
     Subscription,
     Lan,
     ThemeButton,
@@ -520,6 +524,7 @@ export class App {
             this.resetBuyer();
             this.selected = undefined;
             this.history = [];
+            this.catalogIndex = undefined;
             this.state = readRegister(null);
           }
           this.cd.markForCheck();
@@ -787,35 +792,35 @@ export class App {
   get units() {
     return this.cart.reduce((v, l) => v + l.qty, 0);
   }
+  private catalogIndex?: ReturnType<typeof saleCatalog>;
+  readonly catalogStep = 36;
+  catalogLimit = this.catalogStep;
+  get catalog() {
+    if (this.catalogIndex?.shop !== this.shop || this.catalogIndex.date !== dateKey())
+      this.catalogIndex = saleCatalog(this.shop);
+    return this.catalogIndex;
+  }
   get products() {
-    return this.shop.products.filter((p) => !p.archived);
+    return this.catalog.products;
   }
   get categoryList() {
     return ['', ...this.categories];
   }
   get categories() {
-    return categoryOptions(this.shop.products);
+    return this.catalog.categories;
   }
   get suggestedCategory() {
     if (this.product.category.trim()) return '';
     return suggestCategory(this.product.name, this.shop.products, this.product.id);
   }
   get low() {
-    return this.products
-      .filter((p) => available(this.shop, p) <= p.min)
-      .sort((a, b) => available(this.shop, a) - available(this.shop, b));
+    return this.catalog.low;
   }
   get title() {
     return pages.find((p) => p[0] === this.page)![1];
   }
   get items() {
-    const q = normalized(this.query);
-    return this.products.filter(
-      (p) =>
-        (!this.onlyFavorites || this.shop.favorites?.includes(p.id)) &&
-        (!this.category || categoryKey(p.category) === categoryKey(this.category)) &&
-        normalized(p.name + ' ' + p.code + ' ' + p.category).includes(q),
-    );
+    return this.catalog.search(this.query, this.category, this.onlyFavorites);
   }
   onlyFavorites = false;
   toggleStar(p: Product) {
@@ -1031,6 +1036,8 @@ export class App {
     return !this.storageError;
   }
   refresh(days: number) {
+    // Local commits, remote snapshots, branch switches and rollbacks all refresh here.
+    this.catalogIndex = undefined;
     this.days = days;
     this.today = new Date();
     this.report = overview(this.history, this.shop.products, days, this.today);
@@ -1068,6 +1075,7 @@ export class App {
     this.inventory?.clear();
     this.stockFilter = filter;
     this.onlyFavorites = false;
+    this.catalogLimit = this.catalogStep;
     this.limit = 50;
     this.buffer = '';
     this.resetBuyer();
@@ -1385,7 +1393,9 @@ export class App {
     const current=()=>this.payment===draft && this.modal==='Cobrar venta' && draft.stage==='waiting' &&
       pos.connected && remoteId(this.shop)===branch;
     try {
-      for(let i=0;i<15 && current();i++) {
+      // The virtual Point terminal can take over 45 seconds to confirm.
+      // Keep polling the same order, including when an operator retries.
+      for(let i=0;i<50 && current();i++) {
         const result=await pos.call('terminal',{attempt:draft.attempt,amount:draft.total,lines,order:draft.order},branch);
         if(!current()) return;
         draft.order=result.order;
@@ -1398,16 +1408,17 @@ export class App {
         if(result.state!=='pending') {
           draft.attempt=installationId();
           draft.order=undefined;
+          draft.pending=undefined;
           draft.stage='rejected';
           return;
         }
-        await new Promise(resolve=>setTimeout(resolve,1000));
+        if(i < 49) await new Promise(resolve=>setTimeout(resolve,1600));
       }
       throw Error();
     } catch {
       if(current()){
         draft.stage='edit';
-        this.error='No se confirmó la orden de prueba. Revisa la conexión, sincroniza la caja y reintenta.';
+        this.error='Aún falta confirmar la orden de prueba. Revisa tu conexión y vuelve a pulsar Confirmar cobro para consultar la misma orden.';
       }
     } finally { this.cd.markForCheck(); }
   }
@@ -1479,6 +1490,21 @@ export class App {
     this.payment = new PaymentDraft(this.total);
     this.enteringPhone = false;
     this.open('Cobrar venta');
+    if(this.pos?.card==='sandbox')void this.restoreTerminal(this.payment);
+  }
+  private async restoreTerminal(draft: PaymentDraft) {
+    const branch=remoteId(this.shop);
+    draft.checkingTerminal=true;
+    try {
+      const pending=await this.pos!.call('terminal/pending', undefined, branch);
+      if(this.payment!==draft || !this.pos?.connected || remoteId(this.shop)!==branch)return;
+      if(pending)draft.pendingOrder(pending,this.cart,this.shop.products);
+    } catch {
+      draft.unavailable=true;
+    } finally {
+      draft.checkingTerminal=false;
+      this.cd.markForCheck();
+    }
   }
   ticket(s: Sale) {
     this.selected = s;
@@ -1793,12 +1819,20 @@ export class App {
       this.error = (e as Error).message;
     }
   }
-  openSubscription() {
+  readonly securityRequest=(path:string, body?:object)=>this.pos!.call(path,body);
+  get profileBranch() {return remoteId(this.shop);}
+  subscriptionRevision = 0;
+  preferredPlan = '';
+  openSubscription(preferPlus = false) {
+    this.preferredPlan = preferPlus ? 'Plus' : '';
     if (this.pos?.scope?.role === 'owner') this.open('Suscripción');
   }
-  subscriptionChanged(plan: string) {
+  subscriptionChanged({plan, nextPlan, until}: Membership) {
+    this.subscriptionRevision++;
     this.close();
-    this.toast('Plan ' + plan + ' activo · Sin cargos');
+    this.toast(nextPlan && until
+      ? 'Mantienes '+plan+' hasta el '+new Date(until).toLocaleDateString('es-MX')+'. Después usarás '+nextPlan+'.'
+      : 'Plan ' + plan + ' activo · Sin cargos');
     void this.pos?.sync(true);
     void this.inventory?.refresh(30);
   }

@@ -184,6 +184,7 @@ fn inventory(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> R
     b["boxes"] = Value::Array(boxes);
     b["products"]=Value::Array(budget.collect(c,"products",None,
         "SELECT json_object('id',id,'name',name,'code',code,'category',category,'image',image,
+          'pickupHeld',coalesce((SELECT sum(qty) FROM pickup_holds h WHERE h.product=pos_products.id AND h.expires IS NULL),0),
           'stock',stock,'min',min,'price',price,'cost',cost,'archived',json(iif(archived,'true','false')),'version',version)
          FROM pos_products WHERE tenant=? AND branch=? AND (?=0 OR archived=0) ORDER BY id",
          params![s.tenant,s.branch,cashier])?);
@@ -390,7 +391,8 @@ fn orders(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> Resu
     let (settings, code): (Option<String>, Option<String>) = c
         .prepare_cached(
             "SELECT (SELECT settings FROM branch_settings WHERE tenant=?1 AND branch=?2),
-                (SELECT code FROM branch_publications WHERE tenant=?1 AND branch=?2)",
+                (SELECT p.code FROM branch_publications p JOIN shop_profiles f ON f.code=p.code
+                 WHERE p.tenant=?1 AND p.branch=?2 AND f.published=1)",
         )?
         .query_row(params![s.tenant, s.branch], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let mut store = match settings {

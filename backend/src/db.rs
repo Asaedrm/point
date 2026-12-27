@@ -9,6 +9,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 struct Outcome {
     succeeded: bool,
+    notify: bool,
     reply: Box<dyn FnOnce()>,
 }
 
@@ -20,15 +21,17 @@ fn write_batch(
     conn: &mut Connection,
     first: Job,
     rx: &mut mpsc::Receiver<Job>,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<bool> {
     let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut replies = Vec::with_capacity(16);
+    let mut notify = false;
     let queued = std::iter::from_fn(|| rx.try_recv().ok());
     for job in std::iter::once(first).chain(queued).take(16) {
         let savepoint = tx.savepoint()?;
         let outcome = job(&savepoint);
         if outcome.succeeded {
             savepoint.commit()?;
+            notify |= outcome.notify;
         } else {
             savepoint.finish()?;
         }
@@ -38,7 +41,7 @@ fn write_batch(
     for reply in replies {
         reply();
     }
-    Ok(())
+    Ok(notify)
 }
 
 #[derive(Clone)]
@@ -54,7 +57,8 @@ impl Worker {
             while let Some(job) = rx.blocking_recv() {
                 if let Some(ref changes) = changes {
                     match write_batch(&mut conn, job, &mut rx) {
-                        Ok(()) => changes.send_modify(|seq| *seq = seq.wrapping_add(1)),
+                        Ok(true) => changes.send_modify(|seq| *seq = seq.wrapping_add(1)),
+                        Ok(false) => {}
                         Err(err) => eprintln!("SQLite commit: {:?}", err.sqlite_error_code()),
                     }
                 } else {
@@ -67,6 +71,23 @@ impl Worker {
 
     pub async fn run<T: Send + 'static>(
         &self,
+        op: impl FnOnce(&Connection) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.submit(true, op).await
+    }
+
+    // Visits do not change inventory. Avoid waking every POS and public
+    // WebSocket for each analytics event.
+    pub async fn metric<T: Send + 'static>(
+        &self,
+        op: impl FnOnce(&Connection) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.submit(false, op).await
+    }
+
+    async fn submit<T: Send + 'static>(
+        &self,
+        notify: bool,
         op: impl FnOnce(&Connection) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
         let session = crate::auth::CURRENT.try_with(Clone::clone).ok();
@@ -82,6 +103,7 @@ impl Worker {
                 };
                 Outcome {
                     succeeded: result.is_ok(),
+                    notify,
                     reply: Box::new(move || {
                         let _ = tx.send(result);
                     }),
@@ -95,6 +117,8 @@ impl Worker {
 #[derive(Clone)]
 pub struct Database {
     pub read: Worker,
+    pub storefront: Worker,
+    pub traffic: crate::shops::Traffic,
     pub write: Worker,
     pub changes: watch::Receiver<u64>,
 }
@@ -147,6 +171,12 @@ pub fn backup(source: &Path, target: &Path) -> Result<(), Box<dyn std::error::Er
                 .exists([])?
             {
                 clean.execute("DELETE FROM staff_devices", [])?;
+            }
+            if clean
+                .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='push_devices'")?
+                .exists([])?
+            {
+                clean.execute_batch("DELETE FROM push_queue; DELETE FROM push_devices;")?;
             }
             clean.execute_batch(
                 "DELETE FROM staff_sessions; DELETE FROM wallet_sessions; COMMIT;",
@@ -214,11 +244,31 @@ impl Database {
         )?;
         tx.execute_batch(include_str!("identity.sql"))?;
         tx.execute_batch(include_str!("devices.sql"))?;
+        let migrate_shops = !tx
+            .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='shop_daily'")?
+            .exists([])?;
+        tx.execute_batch(include_str!("terminal.sql"))?;
+        tx.execute_batch(include_str!("shops.sql"))?;
+        if migrate_shops {
+            tx.execute_batch(
+                "INSERT INTO shop_daily (code,day,orders,completed,sales)
+                 SELECT o.code,(o.body->>'at')/86400000,count(*),sum(o.status='Entregado'),
+                        sum(CASE WHEN o.status='Entregado' THEN coalesce((
+                            SELECT sum((value->>'price')*(value->>'qty'))
+                            FROM json_each(o.body,'$.lines')),0) ELSE 0 END)
+                 FROM orders o JOIN branch_publications p ON p.code=o.code
+                 WHERE o.body->>'channel'='Tienda en línea'
+                   AND o.body->>'at' >= (unixepoch()/86400-179)*86400000
+                 GROUP BY 1,2",
+            )?;
+        }
         let backfill = !tx
             .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='inventory_slots'")?
             .exists([])?;
         tx.execute_batch(include_str!("membership.sql"))?;
+        tx.execute_batch(include_str!("support.sql"))?;
         tx.execute_batch(include_str!("lan.sql"))?;
+        tx.execute_batch(include_str!("push.sql"))?;
         if backfill {
             tx.execute_batch(
                 "INSERT INTO inventory_slots
@@ -233,6 +283,8 @@ impl Database {
         let (notify, changes) = watch::channel(0);
         Ok(Self {
             changes,
+            storefront: Worker::start(read_only(&path)?, None),
+            traffic: crate::shops::Traffic::default(),
             read: Worker::start(reader, None),
             write: Worker::start(conn, Some(notify)),
         })

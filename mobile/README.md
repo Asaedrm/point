@@ -35,22 +35,22 @@ En **Inventario**, busca por nombre o código y filtra por stock bajo. Cambia **
 
 - **Esencial** incluye periodos de 7 y 30 días, escaneo, ventas sin red durante la sesión y el lector para PC.
 - **Pro** permite consultar 90 días y abrir **Días y horas**. Elige un día y después una hora para ver los cinco productos con más unidades en ese tramo. Usa el botón de PDF para compartir el ranking del filtro y sus totales por día y hora. La API usa el desplazamiento UTC actual del teléfono para todo el periodo.
-- **Plus** amplía el periodo a 365 días e incluye caja por red local con la computadora. La comparación de sucursales está en Admin.
+- **Plus** amplía el periodo a 365 días e incluye caja por red local con la computadora y **Tienda personalizada** por sucursal. Solo Plus puede mostrar un catálogo público y recibir pedidos en línea nuevos.
 
 Si la API no responde o hay cambios pendientes, el ranking se calcula con la copia del teléfono y se marca como parcial. En ese estado se oculta el desglose por hora. La demo sin servidor permite explorar las gráficas con datos ficticios.
 
-Como propietario, abre **Más → Suscripción**, elige Pro o Plus, ingresa un cupón opcional y toca **Revisar total**. El servidor valida el importe, los meses y la vigencia al confirmar. La simulación reemplaza el periodo actual para todas las sucursales, sin cargos ni renovación automática. Si se pierde la respuesta, **Reintentar confirmación** reutiliza la misma solicitud. **Volver a Esencial** pide confirmación y cancela de inmediato. Se necesita conexión para cambiar de plan.
+Como propietario, abre **Más → Suscripción**, elige Pro o Plus, ingresa un cupón opcional y toca **Revisar total**. El servidor valida el importe, los meses y la vigencia al confirmar. La simulación se aplica a todas las sucursales, sin cargos ni renovación automática. Si se pierde la respuesta, **Reintentar confirmación** reutiliza la misma solicitud. Al ampliar un plan, el periodo se suma al actual. Si cancelas o pasas de Plus a Pro, mantienes el plan hasta que termine la vigencia. Al activar Plus desde otro plan, el cambio es inmediato. Se necesita conexión para cambiar de plan.
 
 ### Acceso, registro y recuperación
 
 Cuando Cobrario valida el usuario y la contraseña, el gestor de contraseñas del dispositivo puede ofrecer guardarlos. Acepta para poder autocompletar ambos campos al volver. Cobrario no guarda la contraseña en sus preferencias.
 
-El acceso de la caja conectada conserva su propia pantalla. **Registrar un negocio** abre una página con tres pasos. Elige el identificador del negocio y la primera sucursal, escribe los datos de la persona propietaria y confirma la contraseña con los dos códigos de verificación. Esta ruta crea un negocio independiente. El propietario da de alta a sus empleados desde **Equipo y permisos**.
+En una caja conectada, **Registrar un negocio** abre una página con tres pasos. Cuando el servidor usa verificación por correo, elige el identificador, escribe el nombre del negocio y la dirección, y nombra tu primera sucursal. Introduce los datos de la persona propietaria con su correo y termina con la contraseña y el código de seis dígitos. El propietario da de alta a sus empleados desde **Equipo y permisos**.
 
-- **Verificar correo y celular** vincula ambos datos por primera vez a una cuenta existente. Necesitas la contraseña actual, el código del correo y el del SMS.
-- **Olvidé mi contraseña** pide el identificador del negocio, el usuario y los dos contactos verificados. Usa los códigos de seis dígitos antes de que pasen diez minutos. Tras cambiar la contraseña, vuelve a entrar. Se invalidan las sesiones anteriores.
+- **Verificar correo** vincula por primera vez una cuenta existente. Necesitas la contraseña actual y el código del correo. Los servidores configurados con dos canales piden también el teléfono y el código SMS.
+- **Olvidé mi contraseña** pide el identificador del negocio, el usuario y los contactos verificados. Usa el código de cada canal antes de que pasen diez minutos. Tras cambiar la contraseña, vuelve a entrar. Se invalidan las sesiones anteriores.
 - **Continuar con Google** o **Continuar con Apple** abre el navegador del sistema para autorizar la cuenta con el correo verificado. Vuelve a Cobrario y escribe el código de ocho dígitos antes de que pasen dos minutos. La app solo admite los dominios HTTPS de esos proveedores. Las credenciales de integración se configuran en el servidor.
-- El servidor comunica qué opciones están habilitadas. En HTTPS el registro público requiere la verificación de ambos canales. El modo local sin verificación permite el registro de desarrollo solo en loopback. Si falla la carga de opciones puedes reintentar sin perder el acceso por contraseña o biometría.
+- El servidor comunica qué opciones están habilitadas. En HTTPS el registro público requiere la verificación configurada. El modo local sin verificación permite el registro de desarrollo solo en loopback. Si falla la carga de opciones puedes reintentar sin perder el acceso por contraseña o biometría.
 
 Para probar el registro verificado sin enviar correos ni SMS reales, inicia el servidor con una base desechable desde la raíz del repositorio.
 
@@ -60,6 +60,14 @@ POINT_API_DB="$(mktemp -d)/point.sqlite" POINT_IDENTITY_LOCAL=1 bun run start:ru
 ```
 
 Los códigos locales se escriben en `.tools/identity-codes.jsonl` en la raíz. Usa únicamente datos ficticios. En otra terminal, desde `mobile`, ejecuta `flutter test --no-pub --dart-define=POINT_IDENTITY_E2E=true test/identity_live_test.dart` para verificar el alta, el rechazo de códigos reutilizados, el cierre y el siguiente inicio de sesión. Para probar las pantallas sin red, ejecuta `flutter test --no-pub test/access_pages_test.dart`.
+
+### Perfil, ubicación y verificación en dos pasos
+
+Con una sesión de propietario, abre **Más → Datos del negocio**. El nombre y la dirección son obligatorios. **Usar mi ubicación** solicita una única lectura aproximada en primer plano. Si la rechazas puedes guardar el domicilio escrito. Para guardar coordenadas revisa la vista previa, marca la autorización y pulsa **Guardar datos**. Para eliminarlas, usa **Quitar ubicación** y guarda. La tienda web muestra las indicaciones de recogida configuradas por separado.
+
+En **Más → Verificación en dos pasos**, termina las operaciones pendientes, introduce la contraseña y configura el autenticador. Escanea el QR privado desde otro equipo o introduce la clave manualmente en tu aplicación de autenticación. La configuración caduca en tres minutos. Confirma con un código de seis dígitos. Tanto la activación como la desactivación cierran las sesiones de la cuenta. Tras activar, espera al siguiente código para entrar. No compartas capturas del QR o la clave con soporte.
+
+Para las pruebas de interfaz, ejecuta desde `mobile` la orden `flutter test --no-pub test/access_pages_test.dart test/account_settings_test.dart`. La simulación de permisos y códigos se complementa con una prueba en Android e iOS reales antes de distribuir.
 
 ### Acceso biométrico
 
@@ -111,7 +119,15 @@ En **Inventario** abre las herramientas de la barra superior. También puedes en
 
 ## Fase 4
 
-Abre **Más** con el perfil de propietario. En **Tienda en línea** selecciona los productos y comparte el QR del catálogo. En **Pedidos** puedes simular un mensaje de WhatsApp o pulsar **Traer pedidos** para recibir las solicitudes de otro navegador. Confirma el efectivo al entregar.
+En una sesión conectada, abre **Más → Tienda en línea**. La app consulta el plan y el estado de la sucursal en el servidor. Con Esencial o Pro puedes ver una tienda de ejemplo. El propietario puede consultar la oferta de Plus desde allí. El modo local sin servidor conserva una simulación independiente.
+
+1. Como propietario Plus abre **Personalizar tienda**. Deja el nombre de la dirección en blanco para asignación automática o comprueba la disponibilidad de uno propio. El primer cambio de dirección se permite en cualquier momento. Los cambios siguientes requieren que hayan pasado 30 días. Las direcciones anteriores siguen reservadas.
+2. Elige un logotipo y una portada JPEG o PNG de hasta 8 MB mediante el selector del sistema. El teléfono quita los metadatos y genera JPEG de hasta 24 KiB y 90 KiB respectivamente. El límite de entrada es de 24 megapíxeles para JPEG y 6 para PNG, hasta 8192 píxeles por lado. Elige el color, escribe la descripción y los horarios e indica solo la ubicación y los datos de contacto que quieres hacer públicos. Revisa la vista previa antes de guardar. Guardar en una tienda activa modifica inmediatamente su diseño público.
+3. Selecciona los productos, activa la tienda y comparte el catálogo. Copia la dirección o comparte y guarda el QR como PDF. Una dirección reservada requiere DNS y certificado activos. Mientras se habilitan, comparte el enlace de Wallet que aparece en pantalla.
+4. En **Estadísticas de tienda**, compara los últimos 7, 30 o 90 días con el periodo anterior. Consulta visitas, productos más vistos, pedidos, conversión y ventas. Los datos diarios se agrupan en UTC. El propietario puede desplegar la comparación de otras sucursales del mismo negocio.
+5. En **Pedidos**, acepta la solicitud y márcala como lista. Cuando llegue el comprador coteja el folio, escanea cada unidad, confirma el efectivo y espera la sincronización antes de entregar. Consulta la [guía de tienda, reservas y recogida](../deploy/staging/SHOPS.md).
+
+Cuando vence Plus, el catálogo y los nuevos pedidos se pausan. La dirección muestra el aviso de pausa durante los 30 días de gracia. Después dirige a Wallet, que mantiene la pausa si el negocio sigue sin Plus. Los compradores que ya tenían un pedido en ese navegador pueden seguir consultándolo en su dirección original. Al reactivar Plus se recupera el diseño sin modificar la selección de inventario. Las cuentas conservan el historial y seguimiento de pedidos en cualquier plan.
 
 En **Garantías → Productos** elige la cobertura antes de vender. En **Ticket** escanea el QR del comprobante o busca el folio. Para probar los puntos, vincula una venta de $100 a la Wallet de prueba y abre **Recompensas**. El cobro exprés también funciona sin Wallet.
 
@@ -128,6 +144,8 @@ En **Más** puedes cambiar de operador, revisar **Modo propietario**, configurar
 **Vender → Cobrar** mantiene el efectivo exacto en dos toques después de escanear. Tarjeta abre una terminal simulada de Mercado Pago Point. SPEI permite confirmar un depósito ficticio y NFC simula una tarjeta sin contacto. En **Mixto**, escribe una parte y usa **Resto** para completar el importe con otro medio. Elige **Pausar** si necesitas atender otra venta antes de terminar. Los folios en pausa se guardan en el teléfono por sucursal.
 
 En **Más** encontrarás **Compras y proveedores**, **Gastos y rentabilidad** y **Conciliación de pagos**. Las instrucciones de la [prueba completa](../README.md#fase-2--operación-comercial) incluyen ejemplos y criterios para los reembolsos. Todos los cobros son simulados.
+
+En la cuenta piloto de staging con terminal virtual de Mercado Pago, al abrir **Cobrar** se comprueba si el mismo operador dejó un cargo pendiente en esta sucursal. Si el ticket coincide, usa **Consultar estado** para concluir el cobro con el intento original. Si cambió, vuelve a armar los productos en el orden, cantidades y precios mostrados. Si ya se guardó la venta en este teléfono, sincroniza antes de volver a cobrar.
 
 ## Cobrario Wallet
 

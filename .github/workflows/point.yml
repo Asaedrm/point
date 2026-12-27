@@ -37,12 +37,18 @@ jobs:
           cargo fmt --manifest-path backend/Cargo.toml --check
           cargo clippy --manifest-path backend/Cargo.toml --locked --all-targets -- -D warnings
           bun run test:backend
+      - name: Verificar tiendas Plus, migración y permisos sin tocar staging
+        run: |
+          bun --no-env-file tests/plus-gateway.ts
+          bun --no-env-file tests/seed-hosted.ts
+          python3 -B deploy/staging/wildcard/test_wildcard.py
+          for job in deploy/staging/ops/*.sh; do bash -n "$job"; done
       - run: bun run build
       - run: bun run build:release
       - run: bun run test:release
       - name: Verificar la caja y el contenedor de Wallet
         run: |
-          grep -Fq 'https://wallet.cobrario.com' dist/point/browser/main.js
+          grep -Fq 'https://wallet.cobrario.com' dist/point/browser/*.js
           for app in point wallet admin; do
             grep -Fq 'https://api.cobrario.com' "dist/release/$app/browser/"*.js
           done

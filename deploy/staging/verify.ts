@@ -1,8 +1,52 @@
 import assert from 'node:assert/strict';
-import { adminOrigin, pointOrigin, releasePointOrigins, walletOrigin } from './origins';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  adminOrigin,
+  pointOrigin,
+  releaseAdminOrigins,
+  releasePointOrigins,
+  walletOrigin,
+} from './origins';
 
 // Opens and revokes sessions on the staging host only. No sales, stock or order changes.
 const base = 'https://api.cobrario.com';
+const pilot = process.argv.includes('--pilot');
+assert.ok(
+  process.argv.slice(2).every((arg) => arg === '--pilot'),
+  'Solo se admite --pilot.',
+);
+assert.ok(process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0', 'Se requiere validación TLS.');
+const root = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../.tools/point-staging',
+  pilot ? 'hosted' : '.',
+);
+function privateFile(name: string) {
+  const path = resolve(root, name + '.json');
+  try {
+    if (realpathSync(path) !== path) throw Error();
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.mode & 0o077 || stat.size > 4096) throw Error();
+      return JSON.parse(readFileSync(fd, 'utf8'));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    throw Error('Revisa el archivo privado de ' + name + ' y sus permisos.');
+  }
+}
 assert.equal(pointOrigin, 'https://caja.cobrario.com');
 assert.deepEqual(releasePointOrigins, [
   pointOrigin,
@@ -10,6 +54,7 @@ assert.deepEqual(releasePointOrigins, [
   'https://point-staging.asaedrm.com',
 ]);
 assert.equal(adminOrigin, 'https://admin.cobrario.com');
+assert.deepEqual(releaseAdminOrigins, [adminOrigin, 'https://admin-point-staging.asaedrm.com']);
 assert.equal(walletOrigin, 'https://wallet.cobrario.com');
 type HeadersMap = Record<string, string>;
 const newBinding = () => crypto.randomUUID().replaceAll('-', '');
@@ -58,7 +103,11 @@ function checkCookie(res: Response, name: string, path: string, clear = false) {
 }
 
 async function live({ Origin, Cookie }: HeadersMap, subscription: object) {
-  const socket = new WebSocket(base.replace('https:', 'wss:') + '/api/pos/live', {
+  const Socket = WebSocket as unknown as new (
+    url: string,
+    options: { headers: HeadersMap },
+  ) => WebSocket;
+  const socket = new Socket(base.replace('https:', 'wss:') + '/api/pos/live', {
     headers: { Origin, Cookie },
   });
   try {
@@ -82,12 +131,15 @@ async function live({ Origin, Cookie }: HeadersMap, subscription: object) {
 }
 
 async function wallet(pos: HeadersMap) {
-  const buyer = Bun.file('.tools/point-staging/wallet.json');
-  if (!(await buyer.exists())) {
+  if (!existsSync(resolve(root, 'wallet.json'))) {
     console.log('OMITIDO · Sesión de comprador y saldo por falta de wallet.json');
     return;
   }
-  const { phone, pin } = await buyer.json();
+  const { phone, pin } = privateFile('wallet');
+  assert.ok(
+    typeof phone === 'string' && typeof pin === 'string' && /^\d{6}$/.test(pin),
+    'Revisa wallet.json.',
+  );
   const Origin = walletOrigin;
   const res = await check('/mock/login', 200, { Origin }, { phone, pin });
   const { session, profile } = await res.json();
@@ -102,16 +154,20 @@ async function wallet(pos: HeadersMap) {
     assert.ok(state.session === session && profile.code && state.profile.code === profile.code);
     await live(auth, { kind: 'wallet', session });
 
-    // Resolution creates a link and audit record. It does not spend points.
-    const link = await (await check('/api/pos/resolve', 200, pos, { value: profile.code })).json();
-    assert.ok(link?.token, 'Caja no pudo vincular la cuenta de Wallet');
-    const balance = await (await check('/api/pos/balance', 200, pos, { token: link.token })).json();
-    assert.ok(Number.isSafeInteger(balance.points));
+    if (!pilot) {
+      // The original shared staging test creates a link and audit record.
+      const link = await (await check('/api/pos/resolve', 200, pos, { value: profile.code })).json();
+      assert.ok(link?.token, 'Caja no pudo vincular la cuenta de Wallet');
+      const balance = await (await check('/api/pos/balance', 200, pos, { token: link.token })).json();
+      assert.ok(Number.isSafeInteger(balance.points));
+    }
   } finally {
     checkCookie(await check('/mock/logout', 200, auth, { session }), name, '/', true);
   }
   await check('/mock/read', 401, auth, { session });
-  console.log('OK · Wallet, lectura, cookie, WSS, vinculación con caja, saldo y revocación');
+  console.log(
+    'OK · Wallet, lectura, cookie, WSS y revocación' + (pilot ? '' : ' · vinculación y saldo'),
+  );
 }
 
 assert.deepEqual(await (await check('/readyz', 200)).json(), {
@@ -122,8 +178,10 @@ assert.deepEqual(await (await check('/readyz', 200)).json(), {
 const mobile = { 'X-Point-Client': 'flutter' };
 for (const path of ['/health', '/metrics', '/v1/pos/me', '/data/point.sqlite']) await check(path, 404);
 await check('/api/pos/me', 401, mobile);
-await check('/api/pos/register', 404, mobile, {});
-await check('/api/pos/terminal', 404, mobile, {});
+// No address, proof, session or payment draft. Neither probe can send a code
+// or reach the payment provider.
+await check('/api/pos/register', pilot ? 400 : 404, mobile, {});
+await check('/api/pos/terminal', pilot ? 401 : 404, mobile, {});
 for (const Origin of [
   'https://cobrario.com',
   'http://caja.cobrario.com',
@@ -133,7 +191,7 @@ for (const Origin of [
   await check('/api/pos/login', 403, { Origin }, {});
 for (const Origin of ['https://wallet.asaedrm.com', ...releasePointOrigins, adminOrigin])
   await check('/mock/login', 403, { Origin }, {});
-for (const Origin of [...releasePointOrigins, adminOrigin]) {
+for (const Origin of [...releasePointOrigins, ...releaseAdminOrigins]) {
   await preflight(Origin, '/api/pos/login', 'POST', true);
   await preflight(Origin, '/api/pos/me', 'GET', true);
   await check('/api/pos/me', 403, { Origin });
@@ -146,16 +204,34 @@ const config = await (
   await check('/mock/identity', 200, { Origin: walletOrigin }, { action: 'config' })
 ).json();
 assert.ok(config.verification === false && config.legacy === false);
-console.log('OK · HTTPS, SQLite, CORS, enlace a Wallet, aislamiento, rutas internas y registro cerrado');
+if (pilot) {
+  const identity = await (
+    await check('/api/pos/identity', 200, { Origin: pointOrigin }, { action: 'config' })
+  ).json();
+  assert.ok(
+    identity.verification === true && identity.emailOnly === true && identity.legacy === false,
+    'Falta la verificación por correo del piloto.',
+  );
+  await check('/api/pos/register', 403, { Origin: adminOrigin }, {});
+  await check('/api/pos/terminal', 403, { Origin: adminOrigin }, {});
+}
+console.log(
+  'OK · HTTPS, SQLite, CORS, aislamiento y ' +
+    (pilot ? 'registro por correo con prueba obligatoria' : 'registro cerrado'),
+);
 
-const { tenant, login, password } = await Bun.file('.tools/point-staging/owner.json').json();
-assert.equal(tenant, 'point-staging');
-const creds = { tenant, login, password };
-for (const [kind, Origin] of [
-  ['admin', adminOrigin],
-  ...releasePointOrigins.map((origin) => ['pos', origin] as const),
-  ['mobile', ''],
-] as const) {
+const hasOperator = pilot || existsSync(resolve(root, 'super-admin.json'));
+async function verifyOwner(file: string, kind: 'admin' | 'pos' | 'mobile', Origin: string) {
+  const { tenant, login, password } = privateFile(file);
+  assert.ok(
+    tenant === (pilot ? file : 'point-staging') &&
+      typeof login === 'string' &&
+      login.length &&
+      typeof password === 'string' &&
+      password.length,
+    'Cuenta de prueba inesperada.',
+  );
+  const creds = { tenant, login, password };
   const browser = kind !== 'mobile';
   const binding = newBinding();
   const web = { Origin, 'X-Point-Binding': binding };
@@ -165,7 +241,8 @@ for (const [kind, Origin] of [
     browser ? web : { ...mobile, 'X-Point-Remember': '1' },
     creds,
   );
-  const { session, scope, deviceToken, deviceExpires, expires } = await res.json();
+  const { session, scope, deviceToken, deviceExpires, expires, twoFactorRequired } = await res.json();
+  assert.ok(!twoFactorRequired, 'La cuenta requiere verificación interactiva en dos pasos.');
   const cookie = res.headers.get('set-cookie') ?? '';
   const auth: HeadersMap = browser
     ? { ...web, Cookie: cookie.split(';')[0] }
@@ -178,16 +255,27 @@ for (const [kind, Origin] of [
       await check('/api/pos/me', 401, { ...auth, 'X-Point-Binding': newBinding() });
       await live(auth, { kind, binding });
     } else assert.ok(!cookie && /^[a-f0-9]{64}$/.test(session));
-    assert.equal(scope.tenant, tenant);
-    assert.equal((await (await check('/api/pos/me', 200, auth)).json()).card, 'disabled');
+    assert.ok(scope?.tenant === tenant && scope.role === 'owner', 'Sesión de propietario inesperada.');
+    const me = await (await check('/api/pos/me', 200, auth)).json();
+    assert.equal(me.card, pilot && tenant === 'la-veracruzana' ? 'sandbox' : 'disabled');
+    if (pilot) {
+      assert.ok(me.verified && me.twoFactorAvailable && !me.twoFactor);
+      if (kind === 'pos' && tenant !== 'la-veracruzana') await check('/api/pos/terminal', 403, auth, {});
+    }
     const membership = await (await check('/api/pos/subscription', 200, auth)).json();
-    assert.ok(membership.sandbox && membership.couponAdmin);
+    assert.ok(membership.sandbox && !membership.superAdmin);
+    assert.equal(membership.couponAdmin, !hasOperator);
     assert.deepEqual(
       membership.plans.map((p: { price: number }) => p.price),
       [0, 7900, 14900],
     );
     if (kind === 'admin') {
-      assert.ok(Array.isArray((await (await check('/api/pos/coupons', 200, auth)).json()).coupons));
+      if (hasOperator) {
+        await check('/api/pos/coupons', 403, auth);
+        await check('/api/pos/support/businesses', 403, auth, {});
+        await check('/api/pos/support/inspect', 403, auth, { tenant, reason: 'review' });
+      } else
+        assert.ok(Array.isArray((await (await check('/api/pos/coupons', 200, auth)).json()).coupons));
       await check('/api/pos/subscription/activate', 403, auth, {});
       const overview = await (await check('/api/pos/overview', 200, auth)).json();
       assert.ok(overview.branches.some((branch: { id: string }) => branch.id === scope.branch));
@@ -207,7 +295,7 @@ for (const [kind, Origin] of [
       assert.ok(snapshot.branch.remoteId === scope.branch);
       // No valid till can have this randomly generated name in the snapshot.
       // Check the membership gate without opening a shift in the shared shop.
-      if (kind === 'mobile' && !snapshot.branch.lanActive && membership.plan !== 'Plus') {
+      if (!pilot && kind === 'mobile' && !snapshot.branch.lanActive && membership.plan !== 'Plus') {
         const box = 'check-' + newBinding();
         assert.ok(!snapshot.branch.boxes.some((b: { name: string }) => b.name === box));
         await check('/api/pos/lan/open', 403, auth, {
@@ -217,7 +305,8 @@ for (const [kind, Origin] of [
         });
         console.log('OK · Caja local restringida a Plus');
       }
-      if (kind === 'pos' && Origin === pointOrigin) await wallet(auth);
+      if (kind === 'pos' && Origin === pointOrigin && (!pilot || file === 'la-veracruzana'))
+        await wallet(auth);
       if (kind === 'mobile') {
         assert.ok(/^[a-f0-9]{64}$/.test(deviceToken) && deviceToken !== session);
         // Enrollment and session creation each read the server clock.
@@ -242,5 +331,20 @@ for (const [kind, Origin] of [
     console.log('OK · Acceso de 30 días, renovación de sesión y revocación del dispositivo');
   }
   const label = kind === 'admin' ? 'Admin y panel' : browser ? 'Caja ' + Origin : 'API móvil';
-  console.log('OK · ' + label + (browser ? ', cookie y WSS' : '') + ' · acceso, sucursal y revocación');
+  console.log(
+    'OK · ' +
+      file +
+      ' · ' +
+      label +
+      (browser ? ', cookie y WSS' : '') +
+      ' · acceso, sucursal y revocación',
+  );
 }
+
+const account = pilot ? 'la-veracruzana' : 'owner';
+// A business owner can use Admin's own-business views but never gains
+// platform privileges from that origin. Super Admin is tested separately.
+await verifyOwner(account, 'admin', adminOrigin);
+for (const origin of releasePointOrigins) await verifyOwner(account, 'pos', origin);
+await verifyOwner(account, 'mobile', '');
+if (pilot) await verifyOwner('papel-y-tinta', 'pos', pointOrigin);

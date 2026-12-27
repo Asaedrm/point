@@ -1,4 +1,24 @@
 @if (draft.stage === 'edit') {
+  @if (draft.checkingTerminal) {
+    <p role="status">Consultando si tienes un cobro de prueba pendiente…</p>
+  } @else if (draft.unavailable) {
+    <p class="recover" role="alert">No se pudo comprobar la terminal. Antes de repetir un cobro con tarjeta, revisa tu conexión y vuelve a abrir esta ventana.</p>
+  } @else if (draft.pending;as order) {
+    <section class="recover" role="status">
+      <b>{{order.approved?'Cobro aprobado sin ticket':'Cobro de tarjeta pendiente'}} · {{ money(order.amount) }}</b>
+      <p>Terminal de prueba · {{when(order.created)}}</p>
+      @if(order.matches) {
+        <p>El ticket coincide. Consulta la misma orden para terminar la venta sin duplicarla.</p>
+      } @else {
+        <p>El ticket actual es distinto. Vuelve a productos y arma el ticket anterior en este orden, con los mismos precios.</p>
+        <ol>
+          @for(l of order.lines;track $index) {
+            <li>{{l.qty}} × {{l.name}} · {{money(l.price)}} c/u</li>
+          }
+        </ol>
+      }
+    </section>
+  }
   <div class="row">
     <b>Forma de pago</b>
     @if (card === 'demo') {
@@ -63,6 +83,7 @@
           type="button"
           class="btn"
           [class.active]="draft.method === m"
+          [disabled]="draft.checkingTerminal || (m==='Tarjeta' && draft.unavailable) || (!!draft.pending && (m!=='Tarjeta'||!draft.pending.matches))"
           [attr.aria-pressed]="draft.method === m"
           (click)="select(m)"
         >
@@ -133,7 +154,7 @@
       reales</small
     >
   }
-  <button class="primary" type="submit" [disabled]="!draft.ready || disabled">Confirmar cobro</button>
+  <button class="primary" type="submit" [disabled]="!draft.ready || disabled">{{draft.pending?'Consultar orden pendiente':'Confirmar cobro'}}</button>
 } @else {
   @let channel = draft.current;
   <section class="terminal" aria-live="polite">
@@ -185,7 +206,7 @@
         </svg>
       }
       <h2>{{ channel === 'Transferencia' ? draft.reference : 'Esperando autorización' }}</h2>
-      <p>{{ card === 'sandbox' ? 'Verificando la orden de prueba…' : prompts[channel] }}</p>
+      <p>{{ card === 'sandbox' ? 'Consultando la terminal virtual. La autorización puede tardar más de un minuto. Mantén abierta esta ventana.' : prompts[channel] }}</p>
     }
     @for (done of draft.channels.slice(0, draft.index); track done) {
       <small class="complete">{{ done }} · {{ money(draft.applied[done]) }} aprobado</small>

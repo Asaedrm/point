@@ -1,0 +1,215 @@
+<div class="between">
+  <div>
+    <h1>Tiendas en línea</h1>
+    <p>Visitas y pedidos de los últimos 180 días. El espacio corresponde a los perfiles guardados.</p>
+  </div>
+  <button class="btn" [disabled]="busy()" (click)="refresh()">Actualizar directorio</button>
+</div>
+@if(issue()){
+<p class="issue" role="alert">{{issue()}}</p>
+} @if(feedback()){
+<p role="status" class="done">{{feedback()}}</p>
+} @if(busy()&&!selection){
+<p role="status">Consultando tiendas…</p>
+} @if(data();as d){
+<dl class="totals">
+  <div>
+    <dt>Tiendas activas</dt>
+    <dd>{{number(d.summary.active)}} <small>de {{number(d.summary.stores)}}</small></dd>
+  </div>
+  <div>
+    <dt>Visitas</dt>
+    <dd>{{number(d.summary.visits)}}</dd>
+  </div>
+  <div>
+    <dt>Pedidos recibidos</dt>
+    <dd>{{number(d.summary.orders)}}</dd>
+  </div>
+  <div>
+    <dt>Espacio de perfiles</dt>
+    <dd>{{bytes(d.summary.bytes)}}</dd>
+  </div>
+</dl>
+<div class="tabs" role="group" aria-label="Administración de tiendas">
+  <button [attr.aria-pressed]="view==='shops'" (click)="view='shops'">Directorio</button>
+  <button [attr.aria-pressed]="view==='names'" (click)="view='names'">Nombres reservados</button>
+  <button [attr.aria-pressed]="view==='audit'" (click)="view='audit'">Historial</button>
+</div>
+@switch(view){ @case('shops'){
+<section class="panel">
+  <form class="search" (ngSubmit)="load()">
+    <label
+      >Negocio, sucursal o dirección web
+      <input
+        name="search"
+        type="search"
+        [disabled]="busy()"
+        maxlength="100"
+        autocomplete="off"
+        placeholder="Ej. centro"
+        [(ngModel)]="search"
+      />
+    </label>
+    <button class="btn main" [disabled]="busy()">Buscar tiendas</button>
+    @if(search || offset){<button type="button" class="link" [disabled]="busy()" (click)="load(0,'')">
+      Ver todas</button
+    >}
+  </form>
+  @for(shop of d.rows; track shop.slug){
+  <article>
+    <div>
+      <b>{{shop.slug}}.cobrario.com</b>
+      <p>{{shop.name}}</p>
+      <small>Negocio · {{shop.tenant}}</small>
+      @if(shop.aliases.length>1){
+      <details>
+        <summary>Direcciones anteriores</summary>
+        @for(slug of shop.aliases;track slug){@if(slug!==shop.slug){
+        <p>{{slug}}.cobrario.com</p>
+        }}
+      </details>
+      }
+    </div>
+    <div>
+      <span
+        class="state"
+        [class.good]="shop.status==='active'"
+        [class.bad]="shop.status==='suspended'"
+        [class.warn]="shop.status==='grace'"
+        >{{statuses[shop.status]}}</span
+      >
+      <p>{{shop.plan}} @if(shop.until){hasta {{stamp(shop.until)}}}</p>
+    </div>
+    <div>
+      <p>{{number(shop.visits)}} visitas · {{number(shop.orders)}} pedidos</p>
+      <small>Perfil de {{bytes(shop.bytes)}}</small>
+    </div>
+    @if(shop.status==='suspended'){
+    <button type="button" class="btn" [disabled]="busy()" (click)="prepare('resume',shop.slug,shop)">
+      Reactivar tienda
+    </button>
+    }@else{
+    <button
+      type="button"
+      class="btn danger"
+      [disabled]="busy()"
+      (click)="prepare('suspend',shop.slug,shop)"
+    >
+      Suspender tienda
+    </button>
+    }
+  </article>
+  }@empty{
+  <p class="empty">No hay tiendas con esos datos.</p>
+  }
+  <div class="pager">
+    <span
+      >{{number(d.total)}} {{d.total===1?'tienda':'tiendas'}} @if(d.total>50){· Página
+      {{offset/50+1}}}</span
+    >
+    @if(offset){<button class="link" [disabled]="busy()" (click)="refresh(-50)">Anteriores</button>}
+    @if(offset+50 < d.total){<button class="link" [disabled]="busy()" (click)="refresh(50)">
+      Siguientes</button
+    >}
+  </div>
+</section>
+} @case('names'){
+<section class="panel names">
+  <h2>Proteger una dirección</h2>
+  <p>
+    Reserva términos sensibles antes de que se asignen a una tienda. Los nombres de los servicios de
+    Cobrario siempre están protegidos.
+  </p>
+  <form class="search" (ngSubmit)="reservable && prepare('reserve', proposed)">
+    <label
+      >Nombre sin el dominio
+      <input
+        type="text"
+        name="reserved"
+        placeholder="Ej. atención"
+        maxlength="96"
+        [(ngModel)]="name"
+        autocomplete="off"
+        [disabled]="busy()"
+      />
+      <small role="status"
+        >{{name ? (proposed || '…')+'.cobrario.com' : 'Usa de 3 a 48 letras y números.'}}</small
+      >
+    </label>
+    <button class="btn main" [disabled]="busy()||!reservable">Reservar nombre</button>
+  </form>
+  @if(name&&!reservable){
+  <p class="issue">Usa un nombre válido que no esté reservado.</p>
+  }
+  <h2>Reservas de administración</h2>
+  @for(slug of d.customReserved;track slug){
+  <div class="entry">
+    <b>{{slug}}.cobrario.com</b>
+    <button class="link" (click)="prepare('release',slug)" [disabled]="busy()">Liberar nombre</button>
+  </div>
+  }@empty{
+  <p>No has añadido reservas.</p>
+  }
+  <details>
+    <summary>Servicios protegidos ({{builtins.length}})</summary>
+    <p>{{builtins.join(', ')}}</p>
+  </details>
+</section>
+} @case('audit'){
+<section class="panel names">
+  <h2>Historial de administración</h2>
+  <p>Últimos 30 cambios de suspensión, reactivación y reserva de nombres.</p>
+  @for(event of d.audit; track $index){
+  <div class="log">
+    <time>{{stamp(event.at)}}</time>
+    <div>
+      <b>{{actions[event.action]}} · {{event.slug}}.cobrario.com</b>
+      <p>{{event.reason}}</p>
+    </div>
+  </div>
+  }@empty{
+  <p>No hay cambios registrados.</p>
+  }
+</section>
+} } }
+<dialog #dialog aria-labelledby="action-title" (cancel)="$event.preventDefault();cancel()">
+  @if(selection;as change){
+  <form (ngSubmit)="apply()" ngNativeValidate>
+    <h2 id="action-title">{{actions[change.action]}}</h2>
+    <div>
+      <b>{{change.slug}}.cobrario.com</b> @if(change.tenant){
+      <p>{{change.name}} · {{change.tenant}}</p>
+      }
+    </div>
+    <p>{{detail[change.action]}}</p>
+    <label
+      >Motivo del cambio
+      <input
+        name="reason"
+        autocomplete="off"
+        required
+        minlength="8"
+        maxlength="200"
+        [(ngModel)]="reason"
+        [disabled]="busy()"
+      />
+      <small
+        >De 8 a 200 caracteres. Quedará en el historial. Evita datos personales o credenciales.</small
+      >
+    </label>
+    @if(modalError()){
+    <p role="alert" class="issue">{{modalError()}}</p>
+    }
+    <div class="entry">
+      <button type="button" class="btn" (click)="cancel()" [disabled]="busy()">Cancelar</button>
+      <button
+        class="btn main"
+        [class.destructive]="change.action==='suspend'"
+        [disabled]="busy()||reason.trim().length<8"
+      >
+        Confirmar cambio
+      </button>
+    </div>
+  </form>
+  }
+</dialog>
