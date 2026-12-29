@@ -1,0 +1,77 @@
+title = "Cobrario"
+
+[extend]
+useDefault = true
+
+# Únicamente las coincidencias revisadas en este historial. Cada par exige ruta y valor.
+[[rules]]
+id = "generic-api-key"
+  [[rules.allowlists]]
+  description = "Nombre del contenedor de staging"
+  condition = "AND"
+  paths = ['''^deploy/staging/ops/backup\.sh$''']
+  regexes = ['''^point-api-arzszjqlmokvbuqv3usjs8rb$''']
+
+  [[rules.allowlists]]
+  description = "Referencia de una orden simulada"
+  condition = "AND"
+  paths = ['''^mobile/test/payments_test\.dart$''']
+  regexes = ['''^ORD123456789ABCE$''']
+
+  [[rules.allowlists]]
+  description = "Nombre histórico del registro de localStorage"
+  condition = "AND"
+  paths = ['''^wallet/src/main\.ts$''']
+  regexes = ['''^point\.wallet\.v1$''']
+
+[[rules]]
+id = "cobrario-brevo"
+description = "Credencial de API o SMTP de Brevo"
+regex = '''(?i)\b(?:xkeysib|xsmtpsib|smtpsib)-[a-z0-9._-]{16,}'''
+
+[[rules]]
+id = "cobrario-mercadopago"
+description = "Credencial de Mercado Pago, incluida la de pruebas"
+regex = '''\b(?:APP_USR|TEST)-[a-zA-Z0-9_-]{20,}'''
+
+[[rules]]
+id = "cobrario-firebase"
+description = "Configuración de acceso de Google o token de dispositivo FCM"
+regex = '''(?:\bAIza[a-zA-Z0-9_-]{35}\b|\b[a-zA-Z0-9_-]{15,}:APA91[a-zA-Z0-9_-]{20,}|\bAAAA[a-zA-Z0-9_-]{6,}:[a-zA-Z0-9_-]{45,})'''
+
+[[rules]]
+id = "cobrario-private-key"
+description = "Material privado PEM, también en JSON de una cuenta de servicio"
+regex = '''-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:\s|\\[rn])+[a-zA-Z0-9+/=]{16,}'''
+
+[[rules]]
+id = "cobrario-server"
+description = "Secretos del backend"
+regex = '''(?i)\b(?:POINT_(?:TOTP_KEY|MP_SANDBOX_SELLER|MP_WEBHOOK_SECRET|BREVO_PASSWORD|RESEND_KEY|GOOGLE_SECRET|TWILIO_KEY_SECRET)|COOLIFY_WEBHOOK_SECRET)["']?[ \t]*[:=][ \t]*["']?([a-z0-9_.+/=-]{12,})'''
+secretGroup = 1
+
+  [[rules.allowlists]]
+  description = "Referencias a variables de configuración, sin el valor"
+  regexes = ['''^(?:process\.env|runtime|cfg)\.POINT_TOTP_KEY$''']
+
+[[rules]]
+id = "cobrario-login"
+description = "Contraseña exportada de comercio u operador"
+regex = '''(?i)["'](?:password|contraseña)["']\s*:\s*["']([^"'\s]{14,})["']'''
+secretGroup = 1
+entropy = 3.3
+
+[[rules]]
+id = "cobrario-wallet"
+description = "Acceso exportado con celular y PIN de Wallet"
+regex = '''(?i)"phone"\s*:\s*"\d{10}"\s*,\s*"pin"\s*:\s*"\d{6}"'''
+
+[[rules]]
+id = "cobrario-url-auth"
+description = "Contraseña o token en la URL de una dependencia"
+regex = '''(?i)https?://[^/\s:@"]+:[^/\s@"]{6,}@'''
+
+[[rules]]
+id = "cobrario-markdown"
+description = "Contraseña o PIN en un documento de accesos"
+regex = '''(?im)^[ \t*-]*(?:contraseña|password|pin)[ \t:*]+`(?:[0-9]{6}|[^\s`]{12,})`'''

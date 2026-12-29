@@ -2,9 +2,7 @@ name: Point y Wallet
 
 on:
   pull_request:
-    branches: [main]
   push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       publish_demo:
@@ -16,7 +14,25 @@ permissions:
   contents: read
 
 jobs:
+  gitleaks:
+    name: Gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Instalar Gitleaks con SHA-256 verificado
+        run: sh scripts/install-gitleaks.sh
+      - name: Revisar el historial completo y los mensajes de commit
+        run: python3 -B scripts/check-secrets.py history
+      - name: Probar los bloqueos con datos sintéticos sin red
+        run: python3 -B tests/secret-guard.py
+
   ci:
+    needs: gitleaks
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.base_ref == 'main'
     name: Pruebas y compilación
     runs-on: ubuntu-latest
     timeout-minutes: 15
