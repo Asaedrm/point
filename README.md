@@ -287,3 +287,18 @@ El código solo contiene una referencia aleatoria que Cobrario compara con el hi
 ## Diseño
 
 La interfaz usa DM Sans y los iconos [Lucide](public/lucide-license.txt). El azul identifica acciones y selección. Las alertas de stock se distinguen con texto, cantidad y color. Las guías de revisión utilizadas fueron [Unslop de Damir Sokolovsky (@heydamir)](https://github.com/heydamir/unslop) y [Unslop Anything de Erkam Yaman](https://github.com/erkamyaman/unslop-anything).
+
+## Protección de credenciales
+
+En una copia nueva y de confianza instala los controles de este repositorio desde la raíz. Revisa primero si ya tienes hooks propios. El instalador verifica la descarga para macOS o Linux y deja Gitleaks dentro de `.tools/`.
+
+```sh
+sh scripts/install-gitleaks.sh
+git config --local core.hooksPath .githooks
+python3 -B scripts/check-secrets.py history
+python3 -B tests/secret-guard.py
+```
+
+El control de commit revisa el índice. El de push revisa cada referencia saliente, incluidos los mensajes y las versiones intermedias. Las pruebas crean repositorios temporales y usan valores ficticios. Mantén las credenciales en archivos privados ignorados y deja vacíos los valores sensibles de `.env.example`.
+
+GitHub Actions ejecuta Gitleaks después de recibir cada push y en los pull requests. La compilación y el despliegue requieren que pase. Los hooks se activan por copia de trabajo y pueden omitirse. Si una credencial llega al remoto, revócala y reemplázala. Borrarla en el siguiente commit conserva la versión anterior. Para investigar un aviso usa la regla, el archivo y la línea, sin publicar el valor. Las excepciones deben limitarse a valores de prueba verificados y sus rutas.
