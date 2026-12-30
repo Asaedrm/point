@@ -1,5 +1,7 @@
 //! Only the bundled main window may request an update. No updater plugin
 //! commands, installation paths, URLs or keys are exposed to JavaScript.
+mod download;
+
 use reqwest::{redirect::Policy, Client, StatusCode};
 use serde_json::{json, Value};
 use std::{
@@ -129,7 +131,15 @@ async fn read_bounded(
     Ok(data)
 }
 
-fn candidate(updater: &Updater, endpoint: &Url, manifest: Value) -> Result<Option<Update>> {
+fn candidate(updater: &Updater, endpoint: &Url, mut manifest: Value) -> Result<Option<Update>> {
+    #[cfg(target_arch = "aarch64")]
+    let platform = "darwin-aarch64";
+    #[cfg(not(target_arch = "aarch64"))]
+    let platform = "darwin-x86_64";
+    let native = manifest.get("native").is_some();
+    if native {
+        manifest["platforms"] = manifest["native"].take();
+    }
     // Tauri selects the platform, compares SemVer with the running app and
     // requires the announced version to match the signed trusted comment.
     let Some(update) = updater.restore_update(manifest).map_err(|_| UNAVAILABLE)? else {
@@ -144,8 +154,13 @@ fn candidate(updater: &Updater, endpoint: &Url, manifest: Value) -> Result<Optio
     {
         return Err(UNAVAILABLE);
     }
+    let folder = if native {
+        format!("{platform}/")
+    } else {
+        String::new()
+    };
     let expected = endpoint
-        .join(&format!("{}/Cobrario.app.tar.gz", update.version))
+        .join(&format!("{}/{folder}Cobrario.app.tar.gz", update.version))
         .map_err(|_| UNAVAILABLE)?;
     if update.download_url != expected || update.signature.trim().is_empty() {
         return Err(UNAVAILABLE);
@@ -214,25 +229,31 @@ pub async fn install_desktop_update(
     if &update.version != version || &update.signature != signature {
         return Err(CHANGED);
     }
-    let response = client
-        .get(update.download_url.clone())
-        .timeout(Duration::from_secs(180))
-        .send()
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    let bytes = read_bounded(response, ARCHIVE_LIMIT, |downloaded, total| {
-        let _ = window.emit_to(
-            "main",
-            "desktop-update-progress",
-            json!({ "downloaded": downloaded, "total": total }),
-        );
-    })
+    let directory = window
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "download_storage")?
+        .join("desktop-updates-v1");
+    let archive = download::fetch(
+        &client,
+        &update.download_url,
+        signature,
+        &directory,
+        |progress| {
+            let _ = window.emit_to("main", "desktop-update-progress", progress);
+        },
+    )
     .await?;
-    // install verifies the bytes and version before touching the app bundle.
-    tauri::async_runtime::spawn_blocking(move || update.install(bytes))
-        .await
-        .map_err(|_| INSTALL_FAILED)?
-        .map_err(install_error)?;
+    // The updater checks the complete archive and signed version before installing.
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = update.install(&archive.bytes).map_err(install_error);
+        if result.is_ok() || result == Err("verification_failed") {
+            archive.discard();
+        }
+        result
+    })
+    .await
+    .map_err(|_| INSTALL_FAILED)??;
     window.app_handle().restart()
 }
 

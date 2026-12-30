@@ -122,6 +122,41 @@ class ReceiverTest(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o644)
 
     @patch.object(receiver, "subprocess")
+    def test_native_packages_must_all_verify_before_switch(self, process):
+        self.current.write_text(json.dumps({"revision": REV}))
+        previous = '{"version":"1.2.2"}'
+        self.latest.write_text(previous)
+        def frame(data, version="1.2.3"):
+            return str(len(data)).encode() + b"\n" + upload(version, data).getvalue()
+        prefix = b"cobrario-macos-v2\n" + frame(b"universal") + frame(b"arm")
+        stream = prefix + frame(b"intel")
+        for bad in [stream[:-1], stream + b"x", prefix + frame(b"intel", "2.0.1"),
+                    prefix + b"999999999\n", prefix + b"-1\n"]:
+            with self.assertRaises(ValueError):
+                self.publish(io.BytesIO(bad))
+            self.assertEqual(self.latest.read_text(), previous)
+            self.assertFalse((self.public / "1.2.3").exists())
+        with self.assertRaises(ValueError):
+            self.publish(io.BytesIO(stream), channel="production")
+        process.run.side_effect = [None, None, subprocess.CalledProcessError(1, "minisign")]
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.publish(io.BytesIO(stream))
+        self.assertEqual(self.latest.read_text(), previous)
+        self.assertFalse((self.public / "1.2.3").exists())
+        process.run.reset_mock()
+        process.run.side_effect = None
+        self.publish(io.BytesIO(stream))
+        self.assertEqual(process.run.call_count, 3)
+        actual = json.loads(self.latest.read_text())
+        self.assertEqual(set(actual["native"]), {"darwin-aarch64", "darwin-x86_64"})
+        for arch, value in (("darwin-aarch64", b"arm"), ("darwin-x86_64", b"intel")):
+            folder = self.public / "1.2.3"
+            self.assertEqual((folder / arch / receiver.ARCHIVE).read_bytes(), value)
+            self.assertTrue(actual["native"][arch]["url"].endswith(f"/1.2.3/{arch}/{receiver.ARCHIVE}"))
+            self.assertTrue(actual["platforms"][arch]["url"].endswith("/1.2.3/" + receiver.ARCHIVE))
+            self.assertEqual((folder / receiver.ARCHIVE).read_bytes(), b"universal")
+
+    @patch.object(receiver, "subprocess")
     def test_wrong_revision_replay_invalid_header_or_size_never_publish(self, process):
         self.current.write_text(json.dumps({"revision": "b" * 40}))
         with self.assertRaises(ValueError):

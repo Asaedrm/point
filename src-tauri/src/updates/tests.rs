@@ -113,6 +113,51 @@ fn only_a_newer_signed_bundle_from_the_same_channel_is_accepted() {
 }
 
 #[test]
+fn native_archive_must_match_the_host_and_the_announced_version() {
+    let platform = if cfg!(target_arch = "aarch64") {
+        "darwin-aarch64"
+    } else {
+        "darwin-x86_64"
+    };
+    let mut context = mock_context(noop_assets());
+    context
+        .config_mut()
+        .plugins
+        .0
+        .insert("updater".into(), config(STAGING));
+    let app = mock_builder()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(context)
+        .unwrap();
+    let updater = app.updater_builder().target(platform).build().unwrap();
+    let endpoint = Url::parse(STAGING).unwrap();
+    let path = format!(
+        "https://app.staging.cobrario.com/desktop/staging/1.2.3/{platform}/Cobrario.app.tar.gz"
+    );
+    let resolve = |url: &str| {
+        candidate(
+            &updater,
+            &endpoint,
+            json!({
+                "version": "1.2.3",
+                "platforms": { (platform): { "url": "https://app.staging.cobrario.com/desktop/staging/1.2.3/Cobrario.app.tar.gz", "signature": SIGNED } },
+                "native": { (platform): { "url": url, "signature": SIGNED } }
+            }),
+        )
+    };
+    let update = resolve(&path).unwrap().unwrap();
+    assert_eq!(update.download_url.as_str(), path);
+    update.verify(b"Cobrario updater test").unwrap();
+    for invalid in [
+        path.replace(platform, "other"),
+        path.replace("1.2.3", "1.2.2"),
+        path.replace("app.staging.", "app."),
+    ] {
+        assert!(resolve(&invalid).is_err());
+    }
+}
+
+#[test]
 fn streaming_stops_at_the_limit_and_never_follows_redirects() {
     tauri::async_runtime::block_on(async {
         let mut progress = Vec::new();

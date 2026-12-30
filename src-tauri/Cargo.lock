@@ -2410,6 +2410,7 @@ dependencies = [
 name = "point"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "if-addrs",
  "rand",
  "rcgen",
@@ -2422,7 +2423,9 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",
+ "tempfile",
  "tiny_http",
+ "tokio",
 ]
 
 [[package]]

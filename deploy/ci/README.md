@@ -7,7 +7,7 @@ El [flujo de GitHub Actions](../../.github/workflows/point.yml) está preparado 
 Para staging selecciona la rama `staging` y el destino `staging`. Si la rama predeterminada aún muestra el flujo antiguo, usa GitHub CLI con el archivo de la rama de pruebas. Para publicar solo escritorio en la revisión que ya sirve la API, ejecuta el siguiente comando con una versión nueva.
 
 ```sh
-gh workflow run point.yml --repo Asaedrm/point --ref staging -f target=staging -f desktop_version=0.4.2
+gh workflow run point.yml --repo Asaedrm/point --ref staging -f target=staging -f desktop_version=0.4.3
 ```
 
 Omite `desktop_version` para repetir el despliegue de servicios. La ruta de producción exige promoción de la misma revisión a `main` y una activación independiente.
@@ -85,6 +85,14 @@ Usa el contenido original de `.key.pub` como variable pública de GitHub y el de
 La compilación reutiliza Caja del artefacto probado e incluye la clave pública y el canal. El trabajo comprueba la firma, el identificador, la versión y ambas arquitecturas. Staging usa firma ad hoc de macOS y una firma Tauri obligatoria para cada actualización. Gatekeeper puede advertir sobre la instalación inicial. Producción exige además Developer ID, equipo y notarización de Apple. El servidor comprueba el paquete con minisign y publica al final el manifiesto `https://app.<dominio>/desktop/<entorno>/latest.json`. La aplicación rechaza redirecciones, versiones anteriores, cambios de canal y descargas mayores de 128 MiB.
 
 **La primera instalación es manual.** Descarga el archivo del enlace de Actions, descomprímelo y mueve la aplicación a Aplicaciones. El empaquetado local de demostración sigue sin consultar actualizaciones. Ensaya en staging con dos versiones consecutivas. Al abrir Cobrario, al reconectar y de forma periódica se buscan versiones nuevas. Pulsa el icono de descarga en el acceso o la barra superior. Con ventas activas o cambios pendientes, primero termina o sincroniza la operación. Con la caja libre se muestra el avance, se comprueba la firma y la versión, se instala y se reinicia. Confirma los datos locales y el nuevo número de versión.
+
+### Descarga y reanudación en staging
+
+El canal mantiene el archivo universal y los campos `platforms` para el instalador inicial y los clientes antiguos. Desde la versión 0.4.2, la aplicación elige el paquete de `native` correspondiente a su arquitectura cuando el manifiesto lo incluye. Una instalación anterior necesita actualizarse una vez con su descargador original.
+
+En staging, la compilación genera tres paquetes desde el mismo binario universal. Tauri firma por separado cada archivo. El receptor exige las tres firmas y la versión antes de publicar el directorio y sustituir el manifiesto. Para actualizar un host antiguo instala el receptor revisado, conserva los permisos y despliega el servicio web antes de enviar paquetes nuevos. Solo el canal de pruebas admite la nueva secuencia de tres archivos. El despliegue comprueba las respuestas completas y parciales por HTTPS.
+
+El cliente consulta el manifiesto al instalar y solicita hasta ocho intervalos de 512 KiB simultáneamente. Cada intervalo se guarda en el caché de la aplicación, en `desktop-updates-v1`. Si se corta la transferencia, se pide el primer byte pendiente de cada parte. Tras agotar los reintentos automáticos, pulsa **Reanudar**. Si cierras la app, vuelve a pulsar el icono al abrirla. Un cambio de URL o firma invalida el avance anterior. Una descarga sin soporte de rangos se procesa como archivo completo. La firma y la versión se verifican sobre el archivo final antes de instalar. Ningún fragmento se ejecuta.
 
 ## Copias periódicas y recuperación
 

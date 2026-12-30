@@ -36,15 +36,35 @@ case $1 in
     [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
     bash deploy/ci/verify.sh "$CHANNEL"
     python3 -B deploy/ci/preflight.py
-    file=desktop/Cobrario.app.tar.gz
-    { tr -d '\r\n' < "$file.sig"; printf '\n'; cat "$file"; } |
-      "${remote[@]}" "desktop $CHANNEL $GITHUB_SHA $VERSION"
+    files=(Cobrario.app.tar.gz)
+    if [[ $CHANNEL == staging ]]; then
+      files+=(darwin-aarch64/Cobrario.app.tar.gz darwin-x86_64/Cobrario.app.tar.gz)
+    fi
+    {
+      if [[ $CHANNEL == staging ]]; then printf 'cobrario-macos-v2\n'; fi
+      for path in "${files[@]}"; do
+        file="desktop/$path"
+        if [[ $CHANNEL == staging ]]; then printf '%d\n' "$(wc -c < "$file")"; fi
+        tr -d '\r\n' < "$file.sig"
+        printf '\n'
+        cat "$file"
+      done
+    } | "${remote[@]}" "desktop $CHANNEL $GITHUB_SHA $VERSION"
     domain=cobrario.com
     if [[ $CHANNEL == staging ]]; then domain=staging.cobrario.com; fi
     base="https://app.$domain/desktop/$CHANNEL"
     curl -fsS --max-time 20 "$base/latest.json" |
       jq -e --arg version "$VERSION" --arg sha "$GITHUB_SHA" '.version == $version and .revision == $sha' >/dev/null
-    curl -fsS --max-time 180 "$base/$VERSION/Cobrario.app.tar.gz" | cmp - "$file"
+    for path in "${files[@]}"; do
+      url="$base/$VERSION/$path"
+      curl -fsS --max-time 180 "$url" | cmp - "desktop/$path"
+      if [[ $CHANNEL == staging ]]; then
+        # Confirm the proxy delivers the exact requested interval, not a full 200.
+        curl -fsS --max-time 15 --range 17-80 -D "$dir/headers" "$url" -o "$dir/part"
+        grep -Eiq '^content-range: bytes 17-80/[0-9]+' "$dir/headers"
+        dd if="desktop/$path" bs=1 skip=17 count=64 2>/dev/null | cmp - "$dir/part"
+      fi
+    done
     echo "Instalador macOS · $base/$VERSION/Cobrario.app.tar.gz" >> "$GITHUB_STEP_SUMMARY" ;;
   *) exit 2 ;;
 esac

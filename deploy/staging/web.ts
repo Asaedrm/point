@@ -79,12 +79,18 @@ Bun.serve({
     const host = req.headers.get('host')?.toLowerCase().replace(/:443$/, '') ?? '';
     if (!/^[a-z0-9.-]{1,253}$/.test(host)) return new Response(null, { status: 400, headers });
     if (revision && pathname === '/version.json' && (roots.has(host) || host === 'cobrario.com'))
-      return Response.json({ environment, revision }, { headers: { ...headers, 'Cache-Control': 'no-store' } });
+      return Response.json(
+        { environment, revision },
+        { headers: { ...headers, 'Cache-Control': 'no-store' } },
+      );
     // Only expose the current channel on the main app host. The upload volume is read-only.
     if (revision && host === pointHost && pathname.startsWith(channel)) {
       const path = pathname.slice(channel.length);
       const manifest = path === 'latest.json';
-      if (!manifest && !/^\d+\.\d+\.\d+\/Cobrario\.app\.tar\.gz$/.test(path))
+      if (
+        !manifest &&
+        !/^\d+\.\d+\.\d+\/(?:darwin-(?:aarch64|x86_64)\/)?Cobrario\.app\.tar\.gz$/.test(path)
+      )
         return new Response(null, { status: 404, headers });
       const file = '/updates/' + path;
       if (!existsSync(file)) return new Response(null, { status: 404, headers });

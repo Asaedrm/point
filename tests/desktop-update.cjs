@@ -18,7 +18,8 @@ function nativeMock({ desktop, version }) {
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' } },
     transformCallback(callback) {
-      window.progress = (downloaded, total) => callback({ payload: { downloaded, total } });
+      window.progress = (downloaded, total, state = {}) =>
+        callback({ payload: { downloaded, total, ...state } });
       return 1;
     },
     async invoke(command, args) {
@@ -137,6 +138,19 @@ function nativeMock({ desktop, version }) {
     await page.evaluate(() => window.progress(40, 100));
     await dialog.getByText('40 %').waitFor();
     await preview(page, 'downloading');
+    const status = dialog.getByRole('status');
+    const progress = dialog.getByRole('progressbar');
+    await page.evaluate(() => window.progress(40, 100, { retrying: true }));
+    await status.filter({ hasText: /Reintentando automáticamente/ }).waitFor();
+    assert.equal(await progress.getAttribute('value'), '40');
+    await preview(page, 'retrying');
+    await page.evaluate(() => window.progress(40, 100, { resumed: true }));
+    await status.filter({ hasText: /Reanudando desde el 40 %/ }).waitFor();
+    await page.evaluate(() => window.progress(55, 100));
+    await dialog.getByText('55 %').waitFor();
+    assert.equal(await progress.getAttribute('value'), '55');
+    assert.equal(await page.evaluate(() => window.installs), 1);
+    await preview(page, 'resuming');
     await page.keyboard.press('Escape');
     await page.keyboard.press('F1');
     assert.ok(await dialog.isVisible());
@@ -160,10 +174,30 @@ function nativeMock({ desktop, version }) {
     await dialog.getByText(/espacio libre/).waitFor();
     await dialog.getByRole('button', { name: 'Reintentar' }).click();
     await page.waitForFunction(() => window.installs === 5 && window.listeners === 1);
+    await page.evaluate(() => window.progress(72, 100, { resumed: true }));
+    await status.filter({ hasText: /Reanudando desde el 72 %/ }).waitFor();
+    await page.evaluate(() => window.fail('download_interrupted'));
+    await dialog
+      .getByRole('alert')
+      .filter({ hasText: /Se conservó el avance/ })
+      .waitFor();
+    await status.filter({ hasText: /Descarga en pausa/ }).waitFor();
+    assert.equal(await progress.getAttribute('value'), '72');
+    await preview(page, 'interrupted');
+    const resume = dialog.getByRole('button', { name: 'Reanudar' });
+    await page.context().setOffline(true);
+    await resume.click();
+    await dialog.getByText(/Conéctate a internet/).waitFor();
+    assert.equal(await page.evaluate(() => window.installs), 5);
+    await page.context().setOffline(false);
+    await resume.click();
+    await page.waitForFunction(() => window.installs === 6 && window.listeners === 1);
+    assert.equal(await progress.getAttribute('value'), '72');
+    await page.evaluate(() => window.progress(72, 100, { resumed: true }));
     await page.evaluate(() => window.progress(100, 100));
     await dialog.getByText(/Verificando e instalando/).waitFor();
     assert.deepEqual(errors, []);
-    console.log('Tauri simulado · acceso, aviso, ventas, sincronización, progreso y reintentos');
+    console.log('Tauri simulado · acceso, ventas, sincronización, progreso, reintentos y reanudación');
   } finally {
     await browser.close();
   }

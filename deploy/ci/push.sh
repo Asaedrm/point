@@ -14,7 +14,11 @@ for role in api web; do
   image="ghcr.io/asaedrm/point-$CHANNEL-$role"
   tag="$image:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
   docker tag "cobrario-$role:$CHANNEL" "$tag"
-  docker push "$tag" | tee "$RUNNER_TEMP/push.log"
+  for delay in 0 3 9; do
+    sleep "$delay"
+    if docker push "$tag" | tee "$RUNNER_TEMP/push.log"; then break; fi
+    [[ $delay != 9 ]] || exit 1
+  done
   digest=$(sed -n 's/.*digest: \(sha256:[a-f0-9]*\) size:.*/\1/p' "$RUNNER_TEMP/push.log")
   [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
   echo "${role}_digest=$digest" >> "$GITHUB_OUTPUT"

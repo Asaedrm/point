@@ -65,41 +65,80 @@ def version_tuple(value):
     return tuple(map(int, value.split(".")))
 
 
-def desktop(channel, base, config, revision, version, stream):
-    # Keep the manifest visible until every byte of the new archive has been verified.
-    require(json.loads((base / "current.json").read_text())["revision"] == revision)
-    public = base / "updates"
-    latest = public / "latest.json"
-    prior = json.loads(latest.read_text())["version"] if latest.exists() else "0.3.0"
-    require(version_tuple(version) > version_tuple(prior))
-    signature = stream.readline(2048)
+PLATFORMS = ("darwin-aarch64", "darwin-x86_64")
+
+
+def verified_package(stream, signature, size, version, config, package, sig):
     require(signature.endswith(b"\n"))
     raw = base64.b64decode(signature[:-1], validate=True)
     fields = raw.decode().splitlines()
     require(len(fields) == 4 and fields[2].startswith("trusted comment: "))
     versions = [x for x in fields[2].split("\t") if x.startswith("version:")]
     require(versions == ["version:" + version])
+    sig.write_bytes(raw)
+    with package.open("xb") as out:
+        while size is None or out.tell() < size:
+            count = 1024 * 1024
+            chunk = stream.read(count if size is None else min(count, size - out.tell()))
+            if not chunk:
+                break
+            require(out.tell() + len(chunk) <= MAX_BYTES)
+            out.write(chunk)
+        require(out.tell() > 0 and (size is None or out.tell() == size))
+        out.flush()
+        os.fsync(out.fileno())
+    subprocess.run(["minisign", "-V", "-q", "-p", config / "updater.pub",
+                    "-x", sig, "-m", package], check=True)
+    package.chmod(0o644)
+
+
+def desktop(channel, base, config, revision, version, stream):
+    # Old clients pin the universal URL. Verify the whole set before exposing
+    # the new version. No caller-supplied filenames or paths are accepted.
+    require(json.loads((base / "current.json").read_text())["revision"] == revision)
+    public = base / "updates"
+    latest = public / "latest.json"
+    prior = json.loads(latest.read_text())["version"] if latest.exists() else "0.3.0"
+    require(version_tuple(version) > version_tuple(prior))
+    header = stream.readline(2048)
+    multiple = header == b"cobrario-macos-v2\n"
+    require(not multiple or channel == "staging")
+    packages = {}
     with tempfile.TemporaryDirectory(dir=public) as tmp:
-        package = Path(tmp) / ARCHIVE
-        sig = Path(tmp) / "archive.minisig"
-        sig.write_bytes(raw)
-        with package.open("xb") as out:
-            while chunk := stream.read(1024 * 1024):
-                require(out.tell() + len(chunk) <= MAX_BYTES)
-                out.write(chunk)
-            require(out.tell() > 0)
-        subprocess.run(["minisign", "-V", "-q", "-p", config / "updater.pub",
-                        "-x", sig, "-m", package], check=True)
-        # Only the public archive is published. Keep releases immutable.
-        package.chmod(0o644)
+        release = Path(tmp) / "release"
+        release.mkdir(mode=0o700)
+        for platform in (("", *PLATFORMS) if multiple else ("",)):
+            size, signature = None, header
+            if multiple:
+                line = stream.readline(16)
+                require(re.fullmatch(rb"[1-9][0-9]{0,8}\n", line))
+                size = int(line)
+                require(size <= MAX_BYTES)
+                signature = stream.readline(2048)
+            relative = Path(platform) / ARCHIVE
+            package = release / relative
+            if platform:
+                package.parent.mkdir()
+                package.parent.chmod(0o755)
+            verified_package(stream, signature, size, version, config, package, Path(tmp) / "signature")
+            packages[platform] = {
+                "url": f"https://app.{DOMAINS[channel]}/desktop/{channel}/{version}/{relative}",
+                "signature": signature.decode().strip(),
+            }
+        if multiple:
+            require(not stream.read(1))
         target = public / version
-        target.mkdir(mode=0o700)
-        package.rename(target / ARCHIVE)
-        target.chmod(0o755)
-    item = {"url": f"https://app.{DOMAINS[channel]}/desktop/{channel}/{version}/{ARCHIVE}",
-            "signature": signature.decode().strip()}
-    write_json(latest, {"version": version, "revision": revision,
-                        "platforms": {"darwin-aarch64": item, "darwin-x86_64": item}}, public=True)
+        if os.path.lexists(target):
+            raise FileExistsError(target)
+        release.chmod(0o755)
+        release.rename(target)
+        sync_dir(public)
+    universal = packages.pop("")
+    manifest = {"version": version, "revision": revision,
+                "platforms": {platform: universal for platform in PLATFORMS}}
+    if multiple:
+        manifest["native"] = packages
+    write_json(latest, manifest, public=True)
 
 
 def regular(path):

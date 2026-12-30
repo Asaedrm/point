@@ -21,6 +21,22 @@ def routes(channel):
         http["services"][alias] = {"loadBalancer": {
             "passHostHeader": True, "servers": [{"url": f"http://{alias}:{port}"}],
         }}
+    if channel == "staging":
+        # Decouple slow clients from the upstream file server. Buffer only
+        # archive responses and leave manifests and API streaming untouched.
+        name = "cobrario-staging-updates"
+        http["middlewares"] = {
+            name: {"buffering": {"maxResponseBodyBytes": 134217728,
+                                  "memResponseBodyBytes": 1048576, "maxRequestBodyBytes": 1024}},
+            name + "-limit": {"inFlightReq": {"amount": 20}},
+        }
+        http["routers"][name] = {
+            **http["routers"]["cobrario-staging-web"],
+            "rule": (f"Host(`app.{domain}`) && PathPrefix(`/desktop/staging/`) && "
+                     "PathRegexp(`[.]tar[.]gz$`)"),
+            "priority": 300,
+            "middlewares": [name + "-limit", name],
+        }
     return {"http": http}
 
 
