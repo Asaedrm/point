@@ -32,6 +32,11 @@ pub fn routes() -> Router<Database> {
         .route("/shop/stats", post(super::reports::stats))
         .route("/shops/list", post(super::reports::list))
         .route("/shops/manage", post(super::reports::manage))
+        .route("/platform/summary", get(super::platform::summary))
+        .route(
+            "/platform/membership-sales",
+            get(super::membership_sales::report).post(super::membership_sales::import),
+        )
 }
 
 type TenantBudgets = HashMap<String, (i64, [u32; 4])>;

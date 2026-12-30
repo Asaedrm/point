@@ -171,15 +171,18 @@ class _ProductSearchState extends State<_ProductSearch> {
                     children: [
                       if (quote == null)
                         Text(
-                          "${money(p['price'])} · ${p['stock']} en stock",
+                          "${money(p['price'])}${perUnit(p)} · ${displayQty(p, p['stock'])} en stock",
                           style: ctx.note,
                         )
                       else ...[
                         Text(
-                          "${widget.db.available(p)} disponibles",
+                          "${displayQty(p, widget.db.available(p))} disponibles",
                           style: ctx.note,
                         ),
-                        Text(money(quote(p)), style: bold(15, ctx.ink)),
+                        Text(
+                          '${money(quote(p))}${perUnit(p)}',
+                          style: bold(15, ctx.ink),
+                        ),
                       ],
                     ],
                   ),
@@ -253,7 +256,13 @@ class _PromotionsPageState extends State<PromotionsPage> {
           _gap,
           _number('Descuento (%)', percent, (v) => refresh(() => percent = v)),
           _gap,
-          _number('Unidades mínimas', count, (v) => count = v),
+          _number(
+            measured(product)
+                ? 'Mínimo en ${baseUnit(product)}'
+                : 'Unidades mínimas',
+            count,
+            (v) => count = v,
+          ),
           _datePicker(
             ctx,
             'Inicio',
@@ -339,7 +348,7 @@ class _PromotionsPageState extends State<PromotionsPage> {
       ),
       _gap,
       _pair(
-        "Desde ${offer['min']} uds.",
+        "Desde ${displayQty(p, offer['min'], pieces: true)}",
         "−${offer['percent']} %",
         color: context.accent,
       ),

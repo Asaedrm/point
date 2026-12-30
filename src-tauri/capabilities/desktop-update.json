@@ -1,0 +1,6 @@
+{
+  "identifier": "desktop-update",
+  "windows": ["main"],
+  "platforms": ["macOS"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

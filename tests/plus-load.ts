@@ -7,17 +7,20 @@ import { arch, cpus, platform, tmpdir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { startApi } from '../scripts/point-api';
+import { adminOtp, enrollAdmin } from './admin-totp';
 
 for (const key of Object.keys(process.env)) {
   if (key.startsWith('POINT_')) delete process.env[key];
 }
 const operator = randomBytes(16).toString('hex');
-process.env.POINT_SUPER_ADMIN = 'bench1/' + operator;
+process.env.POINT_SUPER_ADMIN = 'platform/' + operator;
+process.env.POINT_TOTP_KEY = randomBytes(32).toString('hex');
 const directory = mkdtempSync(join(tmpdir(), 'cobrario-plus-'));
 const file = join(directory, 'synthetic.sqlite');
 const binary = resolve(import.meta.dir, '../backend/target/release/point-api');
-const scales = [100, 500, 1000, 5000, 10000];
-const samples = 4096;
+const smoke = Bun.argv.includes('--smoke');
+const scales = smoke ? [100] : [100, 500, 1000, 5000, 10000];
+const samples = smoke ? 32 : 4096;
 const perShop = 50;
 const sessions: string[] = [];
 const digest = (s: string | Buffer) => createHash('sha256').update(s).digest();
@@ -54,7 +57,7 @@ function seed(db: Database, previous: number, next: number) {
       const tenant = 'bench' + i;
       const name = 'Panadería ' + i;
       const merchant = code(i) + '-0';
-      const user = i === 1 ? operator : code(i);
+      const user = code(i);
       const key = randomBytes(32).toString('hex');
       sessions[i] = key;
       branch.run(tenant, name, merchant);
@@ -117,7 +120,9 @@ async function main() {
         headers: {
           Authorization: 'Bearer ' + service.env.POINT_API_TOKEN,
           'Content-Type': 'application/json',
-          ...(!publicRead ? { 'X-Point-Session': sessions[i] } : {}),
+          ...(!publicRead
+            ? { 'X-Point-Session': sessions[i], 'X-Point-Portal': snapshot ? 'app' : 'admin' }
+            : {}),
         },
         body: snapshot ? undefined : JSON.stringify(publicRead ? { code: code(i) } : {}),
         redirect: 'error',
@@ -146,6 +151,29 @@ async function main() {
   let failures = 0;
   try {
     db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000');
+    const admin = { tenant: 'platform', login: 'owner', password: randomBytes(24).toString('hex') };
+    db.run("INSERT INTO branches(tenant,id,name) VALUES('platform','local','Operación')");
+    db.run(
+      "INSERT INTO staff(tenant,id,branch,login,name,role,hash) VALUES('platform',?,'local','owner','Titular','owner',?)",
+      [operator, await Bun.password.hash(admin.password, { algorithm: 'argon2id' })],
+    );
+    const { secret } = await enrollAdmin(
+      Number(service.env.POINT_API_PORT),
+      service.env.POINT_API_TOKEN,
+      admin,
+    );
+    const result = await fetch(base + 'pos/login', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + service.env.POINT_API_TOKEN,
+        'Content-Type': 'application/json',
+        'X-Point-Portal': 'admin',
+      },
+      body: JSON.stringify({ ...admin, otp: adminOtp(secret) }),
+    });
+    assert.equal(result.status, 200);
+    sessions[0] = (await result.json()).session;
+    assert(sessions[0]);
     let previous = 0;
     for (const shops of scales) {
       const begin = performance.now();
@@ -209,7 +237,7 @@ async function main() {
       const admin: number[] = [];
       for (let j = 0; j < 26; j++) {
         try {
-          const elapsed = await request('pos/shops/list', 1);
+          const elapsed = await request('pos/shops/list', 0);
           if (j > 0) admin.push(elapsed);
         } catch (e) {
           report({ kind: 'admin-error', shops, j, error: String(e) });

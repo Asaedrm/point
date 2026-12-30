@@ -24,6 +24,13 @@ async function pos(path, data) {
   try {
     const login = await pos('register', { ...credentials, name: 'Owner', branchName: 'Centro' });
     session = login.session;
+    await pos('subscription/activate', {
+      requestId: key(),
+      plan: 'Plus',
+      code: '',
+      months: 1,
+      due: 14900,
+    });
     const product = await pos('products', {
       requestId: key(),
       name: 'Pan de prueba',
@@ -34,7 +41,14 @@ async function pos(path, data) {
       code: '10000',
     });
     await pos('tills', { requestId: key(), box: 'Caja 01', action: 'open', amount: 0 });
-    await pos('settings', { version: 0, open: true, pickup: 'Entrada', hidden: [], receiptNote: '' });
+    await pos('settings', {
+      version: 0,
+      open: true,
+      pickup: 'Entrada',
+      visible: [product.id],
+      hidden: [],
+      receiptNote: '',
+    });
     const { code } = await pos('publish', {});
     const res = await fetch(base + '/mock/login', {
       method: 'POST',
@@ -68,8 +82,8 @@ async function pos(path, data) {
     const shop = await page(base + '/#tienda/' + code);
     const buyer = await page(base, customer);
     const register = await page('http://localhost:4301/');
-    const admin = await page('http://localhost:4304/');
-    for (const p of [register, admin]) {
+    const owner = await page('http://localhost:4301/');
+    for (const p of [register, owner]) {
       for (const [k, v] of Object.entries(credentials))
         await p
           .locator('[name="' + k + '"]')
@@ -77,12 +91,16 @@ async function pos(path, data) {
           .fill(v);
       await p
         .getByRole('button', {
-          name: p === register ? 'Iniciar sesión' : 'Entrar al panel',
+          name: 'Iniciar sesión',
           exact: true,
         })
         .click();
     }
-    await admin.getByText('Mis sucursales').waitFor();
+    await owner.locator('nav a[href="#propietario"]').click();
+    await owner
+      .locator('point-business-overview')
+      .getByText(/Ventas netas sincronizadas/)
+      .waitFor();
     await register.locator('[data-pos-sync]').waitFor();
     await shop.getByText('Pan de prueba').waitFor();
     for (let i = 0; i < 60 && [...frames.values()].some((ms) => !ms.includes('ready')); i++)
@@ -101,7 +119,11 @@ async function pos(path, data) {
       received: 2400,
     });
     await Promise.all([
-      admin.locator('.metrics strong').first().filter({ hasText: '24.00' }).waitFor({ timeout: 4500 }),
+      owner
+        .locator('point-business-overview .overview strong')
+        .first()
+        .filter({ hasText: '24.00' })
+        .waitFor({ timeout: 4500 }),
       shop.getByText('Pan de prueba').waitFor({ state: 'detached', timeout: 4500 }),
       buyer.waitForFunction(
         (ref) => JSON.parse(localStorage.getItem('point.wallet.v1')).tickets.some((t) => t.ref === ref),
@@ -122,7 +144,7 @@ async function pos(path, data) {
       assert.ok(ms.every((m) => ['ready', 'changed'].includes(m)));
     }
     console.log(
-      'OK · Caja, Admin, Wallet y tienda actualizaron la misma venta por WebSocket en ' +
+      'OK · Caja, Mi negocio, Wallet y tienda actualizaron la misma venta por WebSocket en ' +
         (Date.now() - start) +
         ' ms.',
     );

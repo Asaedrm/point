@@ -1,3 +1,4 @@
+import { displayQty, fromBase, perUnit } from './units';
 import {
   Component,
   DestroyRef,
@@ -61,6 +62,8 @@ export class Inventory implements OnChanges {
   );
   readonly selected = computed(() => this.visible().filter((p) => this.checked().has(p)));
   readonly money = money;
+  readonly displayQty = displayQty;
+  readonly perUnit = perUnit;
   readonly weekdays = weekdays;
   readonly hourRange = hourRange;
   readonly query = signal('');
@@ -281,16 +284,17 @@ export class Inventory implements OnChanges {
       .filter(Boolean)
       .join(' · ');
     return [
-      ['Código', 'Producto', 'Categoría', 'Costo', 'Precio', 'Stock', 'Mínimo', label],
+      ['Código', 'Producto', 'Categoría', 'Unidad', 'Costo', 'Precio', 'Stock', 'Mínimo', label],
       ...this.report().items.map(({ product: p, sold }) => [
         p.code,
         p.name,
         p.category,
+        p.unit || 'pieza',
         p.cost / 100,
         p.price / 100,
-        p.stock,
-        p.min,
-        sold,
+        fromBase(p, p.stock),
+        fromBase(p, p.min),
+        fromBase(p, sold),
       ]),
     ];
   }

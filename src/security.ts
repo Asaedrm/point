@@ -6,7 +6,21 @@ import { FormsModule } from '@angular/forms';
   imports: [FormsModule],
   template: `
     <h1>Verificación en dos pasos</h1>
-    @if (profile(); as me) {
+    @if (codes().length) {
+      <h2>Guarda tus códigos de recuperación</h2>
+      <p>
+        Solo se muestran una vez. Conserva una copia privada fuera de este dispositivo. Si pierdes el
+        autenticador, usa un código junto con tu contraseña para configurar otro.
+      </p>
+      <ol>
+        @for (code of codes(); track code) {
+          <li>
+            <code>{{ code }}</code>
+          </li>
+        }
+      </ol>
+      <button class="btn primary" type="button" (click)="finish()">Ya guardé mis códigos</button>
+    } @else if (profile(); as me) {
       @if (!me.twoFactorAvailable) {
         <p>La verificación en dos pasos aún no está configurada en el servidor.</p>
       } @else {
@@ -17,6 +31,16 @@ import { FormsModule } from '@angular/forms';
               : 'Agrega un código temporal de tu aplicación de autenticación al inicio de sesión.'
           }}
         </p>
+        @if (me.superAdmin && me.twoFactor) {
+          <p>
+            La cuenta de plataforma requiere verificación en dos pasos. Guarda tus códigos de
+            recuperación en un lugar seguro.
+          </p>
+          <p>
+            Al generar códigos nuevos, los anteriores dejarán de funcionar. Usa un código de
+            autenticación distinto del que utilizaste para entrar.
+          </p>
+        }
         <form (ngSubmit)="submit()" ngNativeValidate class="panel">
           <label
             >Contraseña actual<input
@@ -51,7 +75,9 @@ import { FormsModule } from '@angular/forms';
             <button class="btn primary" [disabled]="busy()">
               {{
                 me.twoFactor
-                  ? 'Desactivar verificación'
+                  ? me.superAdmin
+                    ? 'Renovar códigos de recuperación'
+                    : 'Desactivar verificación'
                   : enrollment()
                     ? 'Activar verificación'
                     : 'Configurar autenticador'
@@ -110,6 +136,12 @@ import { FormsModule } from '@angular/forms';
     button {
       min-height: 44px;
     }
+    ol {
+      margin: 0;
+      padding-left: 1.8em;
+      line-height: 2;
+      font-variant-numeric: tabular-nums;
+    }
     code {
       overflow-wrap: anywhere;
     }
@@ -118,7 +150,14 @@ import { FormsModule } from '@angular/forms';
 export class Security {
   request = input.required<(path: string, body?: object) => Promise<any>>();
   changed = output<void>();
-  profile = signal<{ twoFactor: boolean; twoFactorAvailable: boolean } | null>(null);
+  codes = signal<string[]>([]);
+  finish() {
+    this.codes.set([]);
+    this.changed.emit();
+  }
+  profile = signal<{ superAdmin?: boolean; twoFactor: boolean; twoFactorAvailable: boolean } | null>(
+    null,
+  );
   enrollment = signal<{ secret: string; qr: string } | null>(null);
   busy = signal(false);
   error = signal('');
@@ -143,7 +182,13 @@ export class Security {
   }
   async submit() {
     if (this.busy()) return;
-    const action = this.profile()?.twoFactor ? 'disable' : this.enrollment() ? 'enable' : 'begin';
+    const action = this.profile()?.twoFactor
+      ? this.profile()?.superAdmin
+        ? 'regenerate'
+        : 'disable'
+      : this.enrollment()
+        ? 'enable'
+        : 'begin';
     this.busy.set(true);
     this.error.set('');
     try {
@@ -159,7 +204,8 @@ export class Security {
         this.timeout = window.setTimeout(() => this.clear(), 180000);
       } else if (result.ok) {
         this.clear();
-        this.changed.emit();
+        if (result.recoveryCodes?.length) this.codes.set(result.recoveryCodes);
+        else this.changed.emit();
       }
     } catch (e) {
       this.otp = '';

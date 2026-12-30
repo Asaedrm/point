@@ -85,12 +85,13 @@ pub(crate) fn project(c: &Connection, tenant: &str, branch: &str) -> Result<Stri
             "SELECT p.id,p.name,p.category,p.image,p.price,
                 p.stock-coalesce((SELECT sum(qty) FROM pos_lots l WHERE l.tenant=p.tenant
                 AND l.branch=p.branch AND l.product=p.id AND expiry<date('now','localtime')),0)
-                -coalesce((SELECT sum(qty) FROM pickup_holds h WHERE h.product=p.id
+                -coalesce((SELECT sum(qty) FROM inventory_holds h WHERE h.product=p.id
                   AND (h.expires IS NULL OR h.expires>?4)),0) AS available,
                 (SELECT json_group_array(json_object('min',min,'percent',percent))
                 FROM pos_promotions m WHERE m.tenant=p.tenant AND m.branch=p.branch AND m.product=p.id
                 AND active=1 AND date('now','localtime') BETWEEN start AND end)
              FROM pos_products p WHERE p.tenant=?1 AND p.branch=?2 AND p.archived=0
+                AND p.code<>'' AND p.unit IS NULL
                 AND (json_type(?3,'$.visible') IS NULL OR p.id IN (SELECT value FROM json_each(?3,'$.visible')))
                 AND p.id NOT IN (SELECT value FROM json_each(?3,'$.hidden')) AND available>0
              ORDER BY p.id LIMIT 501")?;
@@ -263,9 +264,11 @@ pub(crate) fn fulfill_order(
     let actual = lines.as_array().ok_or(Error::Invalid)?;
     if actual.len() != expected.len()
         || !expected.iter().all(|line| {
-            actual
-                .iter()
-                .any(|item| ["id", "qty", "price"].iter().all(|k| item[*k] == line[*k]))
+            actual.iter().any(|item| {
+                ["id", "qty", "price", "unit"]
+                    .iter()
+                    .all(|k| item[*k] == line[*k])
+            })
         })
     {
         return Err(Error::Conflict);
@@ -314,9 +317,13 @@ fn public_lines(c: &Connection, s: &Scope, lines: &Value) -> Result<Value, Error
         lines
             .iter()
             .map(|l| {
-                json!({
+                let mut item = json!({
                     "id":l["id"], "name":l["name"],"qty":l["qty"],"price":l["price"]
-                })
+                });
+                if let Some(unit) = l.get("unit") {
+                    item["unit"] = unit.clone();
+                }
+                item
             })
             .collect(),
     ))
@@ -358,10 +365,19 @@ async fn manual_order(
             if original!=fingerprint {return Err(Error::Conflict);}
             return Ok(Json(serde_json::from_str(&body)?));
         }
-        if channel=="Tienda en línea" {crate::shops::require_plus(c,&s)?;}
+        if channel=="Tienda en línea" {
+            crate::shops::require_plus(c,&s)?;
+            crate::sales::lan::guard(c, &s.tenant, &s.branch)?;
+        }
         let lines=public_lines(c,&s,&data.lines)?;
+        if channel=="Tienda en línea" && c.prepare_cached(
+            "SELECT 1 FROM json_each(?) l JOIN pos_products p ON p.id=l.value->>'id'
+             WHERE p.tenant=? AND p.branch=? AND (p.unit IS NOT NULL OR p.code='')"
+        )?.exists(params![lines.to_string(),s.tenant,s.branch])? {
+            return Err(Error::Conflict);
+        }
         let order=json!({"id":data.id,"at":crate::auth::now_ms(),"channel":channel,"lines":lines,"status":"Nuevo"});
-        market::insert_order(c,&code,&order.to_string(),fingerprint)?;
+        market::insert_order(c,&code,&order,fingerprint)?;
         s.audit(c,"order.manual",&data.id)?;
         Ok(Json(order))
     }).await

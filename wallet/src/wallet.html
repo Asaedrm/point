@@ -16,6 +16,20 @@
         }
       </nav>
       <div class="user">
+        @if (canRequestHelp) {
+          <button
+            class="support-inbox"
+            [class.current]="tab === 'soporte'"
+            [attr.aria-label]="notices.unread() ? 'Ayuda y mis casos, ' + notices.unread() + ' sin leer' : 'Ayuda y mis casos'"
+            title="Ayuda y mis casos"
+            (click)="go('soporte')"
+          >
+            <wi name="headset" />
+            @if (notices.unread()) {
+              <b aria-hidden="true">{{ notices.unread() > 99 ? '99+' : notices.unread() }}</b>
+            }
+          </button>
+        }
         <point-theme />
         @if (profile.demo) {
           <button class="join" (click)="go('registro')">Crear mi Wallet</button>
@@ -28,7 +42,12 @@
   </div>
 </header>
 <main class="frame">
-  @if (offline) {
+  @if (temporary) {
+    <p class="offline" role="status">
+      No pudimos guardar tu sesión en este navegador. Si recargas, tendrás que volver a entrar.
+    </p>
+  }
+  @if (offline && !resumePending) {
     <p class="offline" role="status">
       {{
         profile
@@ -37,7 +56,15 @@
       }}
     </p>
   }
-  @if (loaded && access) {
+  @if (loaded && resumePending) {
+    <section class="offline" aria-live="polite" [attr.aria-busy]="busy">
+      <p>No pudimos verificar tu sesión. Al recuperar la conexión volveremos a comprobarla.</p>
+      <button class="primary" [disabled]="busy" (click)="resume()">
+        {{ busy ? 'Comprobando…' : 'Comprobar mi sesión' }}
+      </button>
+      <button class="link" [disabled]="busy" (click)="logout()">Usar otra cuenta</button>
+    </section>
+  } @else if (loaded && access) {
     <wallet-access
       [page]="access"
       [options]="options"
@@ -52,6 +79,22 @@
       (linked)="linked()"
     />
   } @else if (profile; as user) {
+    @if (tab === 'soporte' && canRequestHelp) {
+      <div class="heading">
+        <h1>Ayuda y mis casos</h1>
+        <button aria-label="Volver a Inicio" (click)="go('inicio')"><wi name="left" /></button>
+      </div>
+      @for (account of [data?.session]; track account) {
+        @defer (on immediate) {
+          <point-support [request]="supportRequest" [global]="false" [wallet]="true" [branches]="[]"
+            (unreadChange)="notices.set($event)" />
+        } @loading (after 150ms) {
+          <p role="status">Cargando tus casos…</p>
+        } @error {
+          <p role="alert">No pudimos abrir tus casos. Revisa la conexión y vuelve a entrar a Ayuda.</p>
+        }
+      }
+    }
     @if (tab === 'inicio') {
       <div class="heading">
         <h1>Hola, {{ first }}</h1>
@@ -96,6 +139,13 @@
           <button class="paper benefits-link" (click)="show('benefits')">
             <wi name="gift" /><span>Puntos y garantías</span><wi name="right" />
           </button>
+          @if (canRequestHelp) {
+            <button class="paper benefits-link" (click)="go('soporte')">
+              <wi name="headset" /><span>Ayuda y mis casos</span>
+              @if (notices.unread()) { <b class="unread">{{ notices.unread() }} sin leer</b> }
+              <wi name="right" />
+            </button>
+          }
           <article class="paper spend">
             <div class="spread">
               <h2>Gasto de {{ monthName.split(' ')[0] }}</h2>
@@ -140,7 +190,7 @@
     }
     @if (tab === 'tickets') {
       <div class="heading">
-        <h1>Mis tickets</h1>
+        <h1>Comprobantes de compra</h1>
         <button aria-label="Actualizar tickets" (click)="refresh(true)"><wi name="sync" /></button>
       </div>
       <div class="paper list tickets">
@@ -223,6 +273,13 @@
         <button class="option" (click)="show('benefits')">
           <wi name="gift" />Puntos y garantías<wi name="right" />
         </button>
+        @if (canRequestHelp) {
+          <button class="option" (click)="go('soporte')">
+            <wi name="headset" />Ayuda y mis casos
+            @if (notices.unread()) { <b class="unread">{{ notices.unread() }} sin leer</b> }
+            <wi name="right" />
+          </button>
+        }
         @if (!installed) {
           <button class="option" (click)="install()">
             <wi name="download" />Instalar Cobrario Wallet<wi name="right" />
@@ -332,8 +389,8 @@
           <div class="receipt">
             @for (l of t.lines; track $index) {
               <div class="spread">
-                <span>{{ l.qty }} × {{ l.name }}</span
-                ><b>{{ money(l.qty * l.price) }}</b>
+                <span>{{ displayQty(l, l.qty) }} × {{ l.name }}</span
+                ><b>{{ money(lineAmount(l)) }}</b>
               </div>
               @if (l.warrantyDays && l.activeQty && !t.returned) {
                 <div class="warranty-note">
@@ -344,7 +401,8 @@
                     {{ date(expires(t.at, l.warrantyDays)) }}</b
                   >
                   <small
-                    >{{ l.activeQty }} {{ l.activeQty === 1 ? 'unidad' : 'unidades' }} ·
+                    >{{ displayQty(l, l.activeQty) }}
+                    {{ l.unit ? '' : l.activeQty === 1 ? 'unidad' : 'unidades' }} ·
                     {{ l.warrantyTerms }}</small
                   >
                 </div>

@@ -1,12 +1,14 @@
 import { watchChanges } from '../live';
 import { posApi as api, release } from '../connection';
 import { isTauri } from '@tauri-apps/api/core';
-import { installationId, type Branch, type initial, type Sale } from './model';
+import { installationId, type Branch, type Sale } from './model';
+import { basket, savedCarts, type RegisterState as State } from './register-recovery';
+import { isPendingTerminal, terminalReply } from './payment-draft';
+import { methods } from './payments';
 import { preparePos, type PosCommand } from './pos-commands';
 import type { Role, Employee } from './phase3';
 import { rustPointOrigins } from '../wallet-origins';
 
-type State = ReturnType<typeof initial>;
 type Scope = { tenant: string; branch: string; role: string; user: string };
 type Identity = { expires: number; scope: Scope; binding: string };
 type RemoteBranch = Branch & { remoteId: string };
@@ -26,6 +28,7 @@ type Replica = {
   partial: Record<string, string[]>;
   dirty: boolean;
   conflict?: string;
+  sandbox?: boolean;
 };
 export type Staff = Employee & { remoteId?: string; login?: string; branch?: string; version?: number };
 export const roleNames: Record<string, Role> = {
@@ -61,6 +64,44 @@ const errorFor = (status: number) =>
 export class HttpFailure extends Error {
   constructor(readonly status: number) {
     super(errorFor(status));
+  }
+}
+
+class Unconfirmed extends Error {}
+
+// A 2xx with a truncated or unrelated receipt is not an acknowledgement.
+// Keep the original requestId in the outbox until the receipt matches.
+function checkReceipt(path: string, body: PosCommand['body'], reply: any) {
+  if (path === 'sales') {
+    const total = methods.reduce((sum, m) => sum + (body['payments'][m] ?? 0), 0);
+    if (
+      reply?.ref !== body['ref'] ||
+      reply?.box !== body['box'] ||
+      reply?.total !== total ||
+      reply?.paymentRef !== body['paymentRef'] ||
+      reply?.received !== body['received'] ||
+      !methods.every((m) => reply?.payments?.[m] === body['payments'][m]) ||
+      !Array.isArray(reply?.lines) ||
+      JSON.stringify(basket(reply.lines)) !== JSON.stringify(basket(body['lines']))
+    )
+      throw new Unconfirmed(
+        'El ticket recibido no coincide. Conservamos la venta. Sincroniza sin volver a cobrar.',
+      );
+  }
+  if (path === 'refunds') {
+    const lines = reply?.refund?.lines;
+    if (
+      reply?.sale?.ref !== body['ref'] ||
+      reply?.refund?.box !== body['box'] ||
+      reply?.replacement?.ref !== body['replacementRef'] ||
+      !Array.isArray(lines) ||
+      lines.length !== body['lines'].length ||
+      !lines.every((line, i) => {
+        const sent = body['lines'][i];
+        return line?.id === sent.id && line?.qty === sent.qty && line?.unit === sent.unit;
+      })
+    )
+      throw new Unconfirmed('Falta confirmar la devolución. Sincroniza sin repetir el movimiento.');
   }
 }
 
@@ -126,6 +167,10 @@ export class RegisterSync {
   busy = false;
   loginError = '';
   issue = '';
+  cacheIssue = '';
+  get registerKey() {
+    return this.key;
+  }
   get pendingReview() {
     return !!this.replica?.dirty;
   }
@@ -138,6 +183,9 @@ export class RegisterSync {
   confirmedSale(branch: Branch, sale: Sale): Sale {
     const id = this.replica?.ids[idKey(remoteId(branch), 'sales', sale.id)];
     return id ? { ...sale, id } : sale;
+  }
+  productId(branch: Branch, id: number) {
+    return this.replica?.ids[idKey(remoteId(branch), 'products', id)] ?? id;
   }
   constructor(
     private notify: () => void,
@@ -173,13 +221,17 @@ export class RegisterSync {
     return Object.values(this.replica?.partial ?? {}).some((items) => items.length);
   }
   get isCurrent() {
-    return (
-      !!this.identity &&
-      this.identity.expires > Date.now() &&
-      !!this.replica &&
-      !this.conflict &&
-      this.saved === localStorage.getItem(this.key)
-    );
+    try {
+      return (
+        !!this.identity &&
+        this.identity.expires > Date.now() &&
+        !!this.replica &&
+        !this.conflict &&
+        this.saved === localStorage.getItem(this.key)
+      );
+    } catch {
+      return false;
+    }
   }
   get label() {
     const count = this.queue.length;
@@ -222,14 +274,14 @@ export class RegisterSync {
   }
 
   async restore() {
-    const raw = sessionStorage.getItem(sessionKey);
-    if (!raw || native) return;
     try {
+      const raw = sessionStorage.getItem(sessionKey);
+      if (!raw || native) return;
       const identity: Identity = JSON.parse(raw);
       if (identity.expires <= Date.now()) throw new HttpFailure(401);
       await this.attach(identity);
     } catch (err) {
-      this.clear((err as Error).message);
+      this.clear(this.localError(err));
     }
   }
   async login(data: object, create: boolean) {
@@ -238,8 +290,11 @@ export class RegisterSync {
     this.loginError = '';
     this.identity = { binding: installationId(), scope: {} as Scope, expires: 0 };
     try {
-      const { session, expires, scope, twoFactorRequired } = await this.call(create ? 'register' : 'login', data);
-      if(twoFactorRequired && !create){
+      const { session, expires, scope, twoFactorRequired } = await this.call(
+        create ? 'register' : 'login',
+        data,
+      );
+      if (twoFactorRequired && !create) {
         this.clear();
         return 'otp' as const;
       }
@@ -250,12 +305,14 @@ export class RegisterSync {
         err instanceof HttpFailure && err.status === 401
           ? create || 'request' in data
             ? 'Revisa los datos y códigos de acceso. Si vencieron, solicita otros.'
-            : 'otp' in data ? 'Comprueba la contraseña y usa un código nuevo de tu autenticador.' : 'Verifica el negocio, usuario y contraseña.'
+            : 'otp' in data
+              ? 'Comprueba la contraseña y usa un código nuevo de tu autenticador.'
+              : 'Verifica el negocio, usuario y contraseña.'
           : err instanceof HttpFailure && err.status === 409
             ? 'Ese negocio o cuenta ya existe. Revisa los datos o inicia sesión.'
             : err instanceof TypeError
               ? 'No se pudo conectar con Cobrario. Comprueba la red.'
-              : (err as Error).message,
+              : this.localError(err),
       );
     } finally {
       this.busy = false;
@@ -284,7 +341,10 @@ export class RegisterSync {
     this.saved = localStorage.getItem(this.key);
     if (this.saved) {
       this.replica = JSON.parse(this.saved);
-      if (this.replica) this.receive(structuredClone(this.replica.state));
+      if (!this.replica || !Array.isArray(this.replica.queue) || !this.replica.state?.branches?.length)
+        throw new SyntaxError();
+      if (this.replica.sandbox) this.card = 'sandbox';
+      this.receive(structuredClone(this.replica.state));
     } else await this.pull(true);
     if (!native) sessionStorage.setItem(sessionKey, JSON.stringify(identity));
     this.stopLive = watchChanges(
@@ -299,7 +359,7 @@ export class RegisterSync {
       },
     );
     this.notify();
-    void this.sync(true);
+    void this.sync(!this.conflict);
   }
 
   private clear(message = '') {
@@ -313,22 +373,44 @@ export class RegisterSync {
     this.running = undefined;
     this.saved = null;
     this.token = '';
+    this.retryAt = 0;
+    this.backoff = 1000;
     this.issue = '';
     this.loginError = message;
-    sessionStorage.removeItem(sessionKey);
+    try {
+      sessionStorage.removeItem(sessionKey);
+    } catch {
+      this.loginError = 'Habilita el almacenamiento de este sitio para usar Caja.';
+    }
     this.notify();
+  }
+
+  private localError(err: unknown) {
+    if (err instanceof SyntaxError)
+      return 'No pudimos leer los datos de Caja. Consérvalos y contacta a soporte antes de continuar.';
+    if (err instanceof DOMException && ['SecurityError', 'QuotaExceededError'].includes(err.name))
+      return 'Caja necesita almacenamiento local. Revisa permisos y espacio libre sin borrar datos de este sitio.';
+    if (err instanceof TypeError || (err instanceof DOMException && err.name === 'TimeoutError'))
+      return 'No se pudo conectar con Cobrario. Comprueba la red.';
+    return (err as Error).message;
   }
 
   async logout(reason: 'manual' | 'revoked' = 'manual') {
     if (!this.identity) return;
     const request = reason === 'manual' ? this.call('logout', {}).catch(() => {}) : undefined;
-    if (
-      this.replica &&
-      !this.queue.length &&
-      !this.pendingGift &&
-      this.saved === localStorage.getItem(this.key)
-    )
-      localStorage.removeItem(this.key);
+    try {
+      if (
+        this.replica &&
+        !this.queue.length &&
+        !this.pendingGift &&
+        !this.replica.state.recovery?.terminal &&
+        !savedCarts(localStorage, this.key, this.replica.state).length &&
+        this.saved === localStorage.getItem(this.key)
+      )
+        localStorage.removeItem(this.key);
+    } catch {
+      // Keep the replica if we cannot prove there is no work left.
+    }
     this.clear();
     await request;
   }
@@ -337,6 +419,7 @@ export class RegisterSync {
   // represents. Never acknowledge a save on quota failure or stale-tab writes.
   private persist(replica: Replica) {
     if (localStorage.getItem(this.key) !== this.saved) throw Error('La caja cambió en otra pestaña.');
+    replica.sandbox = this.card === 'sandbox' || undefined;
     const value = JSON.stringify(replica);
     localStorage.setItem(this.key, value);
     this.saved = value;
@@ -371,6 +454,41 @@ export class RegisterSync {
     if (queue.length) void this.sync();
   }
 
+  reconnect() {
+    this.retryAt = 0;
+    return this.sync();
+  }
+
+  get cardConflict() {
+    const first = this.queue[0];
+    return !!this.conflict && first?.path === 'sales' && first.body['paymentRef']?.startsWith('MP-ORD');
+  }
+
+  // A sandbox approval can expire while a sale is waiting offline. An explicit
+  // sync may refresh an existing approval, never create an order or change its ID.
+  private async verifyApproval(branch: string, body: PosCommand['body']) {
+    const pending = await this.call('terminal/pending', undefined, branch);
+    if (pending === null) return; // May already be settled. Replay only the original sale ID.
+    if (
+      !isPendingTerminal(pending) ||
+      pending.state !== 'approved' ||
+      !pending.order ||
+      'MP-' + pending.order !== body['paymentRef'] ||
+      pending.amount !== body['payments'].Tarjeta ||
+      JSON.stringify(basket(pending.lines)) !== JSON.stringify(basket(body['lines']))
+    )
+      throw new Unconfirmed(
+        'La orden no coincide. Revisa los tickets con soporte. No repitas el cobro.',
+      );
+    const { attempt, order, amount, lines } = pending;
+    const reply = terminalReply(
+      await this.call('terminal', { attempt, order, amount, lines }, branch),
+      order,
+    );
+    if (reply.state !== 'approved')
+      throw new Unconfirmed('Falta confirmar la orden. No repitas el cobro.');
+  }
+
   sync(force = false) {
     if (this.running) return this.running;
     if (!this.connected || !this.identity) return Promise.resolve();
@@ -402,7 +520,9 @@ export class RegisterSync {
         const op = this.replica.queue[0];
         sending = op.key;
         const body = resolveCommand(op, this.replica.ids);
+        if (force && this.cardConflict) await this.verifyApproval(op.branch, body);
         const reply = await this.call(op.path, body, op.branch);
+        checkReceipt(op.path, body, reply);
         // More operations can be queued while the request is in flight.
         const current: Replica = this.replica;
         if (current.queue[0]?.key !== op.key) return;
@@ -419,7 +539,7 @@ export class RegisterSync {
         if (op.path === 'paused' && reply.walletToken) this.resumed(op.body['id'], reply.walletToken);
       }
       if (!this.pendingGift && this.safeToRefresh()) await this.pull(force);
-      else await this.call('me');
+      else await this.profile();
       this.online = true;
       this.backoff = 1000;
       this.retryAt = 0;
@@ -434,13 +554,20 @@ export class RegisterSync {
         sending === this.queue[0]?.key &&
         [400, 403, 404, 409, 413, 422].includes(err.status)
       ) {
-        this.persist({ ...this.replica, conflict: err.message });
+        try {
+          this.persist({ ...this.replica, conflict: err.message });
+        } catch (failure) {
+          // Never spin the queue on a rejected write if storage is full or another tab owns it.
+          this.replica.conflict = err.message;
+          this.issue = this.localError(failure);
+        }
       } else {
         if (
+          err instanceof Unconfirmed ||
           (err instanceof HttpFailure && err.status < 500) ||
           (err instanceof DOMException && err.name === 'QuotaExceededError')
         )
-          this.issue = (err as Error).message;
+          this.issue = this.localError(err);
         this.online = false;
         this.retryAt = Date.now() + this.backoff;
         this.backoff = Math.min(30000, this.backoff * 2);
@@ -485,18 +612,15 @@ export class RegisterSync {
     return rows.length;
   }
   async reconcile() {
-    if (!this.conflict || this.running || !this.replica) return;
+    if (!this.conflict || this.running || !this.replica || this.replica.state.recovery?.terminal) return;
     // Discard only after explicit review and a successful authoritative reload.
     await this.pull(true, true);
     this.notify();
   }
 
-  private async pull(force: boolean, discard = false) {
-    const revision = this.revision;
-    const old = this.replica;
+  private async profile() {
     const { scope } = this.identity!;
     const profile = await this.call('me');
-    this.card = profile.card ?? 'disabled';
     if (
       profile.scope.user !== scope.user ||
       profile.scope.role !== scope.role ||
@@ -504,6 +628,15 @@ export class RegisterSync {
       profile.scope.tenant !== scope.tenant
     )
       throw new HttpFailure(401);
+    this.card = profile.card === 'sandbox' || profile.card === 'demo' ? profile.card : 'disabled';
+    return profile;
+  }
+
+  private async pull(force: boolean, discard = false) {
+    const revision = this.revision;
+    const old = this.replica;
+    const { scope } = this.identity!;
+    const profile = await this.profile();
     const branches: RemoteBranch[] = [];
     const requests: State['requests'] = [];
     const audit: State['audit'] = [];

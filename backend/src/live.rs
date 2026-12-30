@@ -16,6 +16,9 @@ pub enum Watch {
     Admin {
         session: String,
     },
+    App {
+        session: String,
+    },
     Wallet {
         session: String,
     },
@@ -40,14 +43,22 @@ fn revision(
     catalogs: &mut HashMap<String, String>,
 ) -> Result<String, Error> {
     match watch {
-        Watch::Pos { ref session, .. } | Watch::Admin { ref session } => {
+        Watch::Pos { ref session, .. }
+        | Watch::App { ref session }
+        | Watch::Admin { ref session } => {
             let branch = match &watch {
                 Watch::Pos { branch, .. } => branch.as_deref(),
                 _ => None,
             };
-            let scope = auth::lookup(c, Sha256::digest(session.as_bytes()).into(), branch)?;
-            if matches!(watch, Watch::Admin { .. }) {
-                scope.require_owner()?;
+            let portal = if matches!(watch, Watch::Admin { .. }) {
+                auth::Portal::Admin
+            } else {
+                auth::Portal::App
+            };
+            let (scope, enrollment) =
+                auth::lookup_portal(c, Sha256::digest(session.as_bytes()).into(), branch, portal)?;
+            if enrollment {
+                return Err(Error::Forbidden);
             }
             let seq: i64 = if scope.role == "owner" && branch.is_none() {
                 c.prepare_cached("SELECT coalesce(max(seq),0) FROM audit_log WHERE tenant=?")?

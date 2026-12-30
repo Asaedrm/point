@@ -220,7 +220,7 @@
           /></label>
           <label
             >Producto de regalo<select name="gift" required [(ngModel)]="productId">
-              @for (p of products; track p.id) {
+              @for (p of giftOptions; track p.id) {
                 <option [ngValue]="p.id">{{ p.name }}</option>
               }
             </select></label
@@ -330,7 +330,10 @@
                 <b>{{ c.line.name }}</b
                 ><span class="tag" [class.neutral]="c.status !== 'Vigente'">{{ c.status }}</span>
               </div>
-              <small>{{ c.qty }} uds. · Hasta el {{ c.end | date: 'd MMMM y' }}</small>
+              <small
+                >{{ displayQty(c.line, c.qty) }}{{ c.line.unit ? '' : ' uds.' }} · Hasta el
+                {{ c.end | date: 'd MMMM y' }}</small
+              >
               <p>{{ c.line.warrantyTerms }}</p>
               @if (pending(c.line.id); as active) {
                 <button class="link" (click)="review(active)">Revisar solicitud G{{ active.id }}</button>

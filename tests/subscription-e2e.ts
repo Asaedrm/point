@@ -12,6 +12,7 @@ import { liveBridge } from '../scripts/live';
 import { startApi } from '../scripts/point-api';
 import { rustBridge } from '../scripts/rust-bridge';
 import { rustPointOrigins, rustAdminOrigins, rustWalletOrigins } from '../src/wallet-origins';
+import { adminOtp, enrollAdmin } from './admin-totp';
 
 const key = () => crypto.randomUUID().replaceAll('-', '');
 for (const name of Object.keys(process.env)) if (name.startsWith('POINT_')) delete process.env[name];
@@ -100,16 +101,21 @@ try {
   const product = await inventory();
   const other = { tenant: 'otro-negocio', login: 'owner', password: key() };
   const second = await seed('register', { ...other, name: 'Bruno', branchName: 'Mercado' });
-  if (!studio) {
-    session = second.session;
-    await inventory();
-  }
+  session = second.session;
+  if (!studio) await inventory();
+  else await seed('logout', {});
+  session = '';
+  const admin = { tenant: 'plataforma-pruebas', login: 'operador', password: key() };
+  const operator = await seed('register', { ...admin, name: 'Titular', branchName: 'Sede' });
+  session = operator.session;
+  await seed('logout', {});
   server.api.kill();
   await server.api.exited;
-  const trialAdmin = credentials.tenant + '/' + owner.scope.user;
-  if (studio) process.env.POINT_SUPER_ADMIN = other.tenant + '/' + second.scope.user;
-  server = await startApi({ database, demo: true, trialAdmin });
+  process.env.POINT_SUPER_ADMIN = admin.tenant + '/' + operator.scope.user;
+  process.env.POINT_TOTP_KEY = key() + key();
+  server = await startApi({ database, demo: true });
   const port = Number(server.env.POINT_API_PORT);
+  const { secret } = await enrollAdmin(port, server.env.POINT_API_TOKEN, admin);
   let bridge: ReturnType<typeof rustBridge>;
   const live = liveBridge(port, server.env.POINT_API_TOKEN);
   const gateway = Bun.serve({
@@ -129,7 +135,18 @@ try {
   rustWalletOrigins.unshift(api);
   bridge = rustBridge(port, server.env.POINT_API_TOKEN);
   const test = Bun.spawn(['node', studio ? 'tests/shop-studio-ui.cjs' : 'tests/subscription-ui.cjs'], {
-    stdin: new Blob([JSON.stringify({ credentials, other, productId: product.id, api, point, panel })]),
+    stdin: new Blob([
+      JSON.stringify({
+        credentials,
+        other,
+        admin,
+        otp: adminOtp(secret),
+        productId: product.id,
+        api,
+        point,
+        panel,
+      }),
+    ]),
     stdout: 'inherit',
     stderr: 'inherit',
   });

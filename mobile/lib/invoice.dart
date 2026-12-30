@@ -56,6 +56,7 @@ extension Invoicing on Store {
         for (final l in rows(net['lines']))
           <String, dynamic>{
             for (final k in ['name', 'qty', 'price', 'total']) k: l[k],
+            'unit': ?l['unit'],
           },
       ],
     };
@@ -164,7 +165,7 @@ Future<Uint8List> invoicePdf(
             for (final l in rows(invoice['lines']))
               [
                 printable(l['name']),
-                l['qty'].toString(),
+                displayQty(l, l['qty']),
                 money(l['price']),
                 money(l['total']),
               ],

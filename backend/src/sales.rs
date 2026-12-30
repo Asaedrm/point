@@ -167,11 +167,35 @@ fn lines(v: &Value) -> Result<&[Value]> {
     }
     Ok(items)
 }
+// Quantities are whole pieces, grams or millilitres. Prices and costs are
+// integer cents per piece, kg or litre. Round once after extending the line.
+pub(crate) fn line_amount(price: i64, qty: i64, unit: Option<&str>) -> Result<i64> {
+    let extended = i128::from(price) * i128::from(qty);
+    let cents = match unit {
+        None => extended,
+        Some("kg" | "L") => (extended + 500) / 1000,
+        _ => return Err(Error::Invalid),
+    };
+    if !(0..=i128::from(MAX)).contains(&cents) {
+        return Err(Error::Invalid);
+    }
+    Ok(cents as i64)
+}
+pub(crate) fn with_unit(mut doc: Value, unit: Option<String>) -> Value {
+    if let Some(unit) = unit {
+        doc["unit"] = Value::String(unit);
+    }
+    doc
+}
 fn amount(items: &[Value]) -> Result<i64> {
     let mut total = 0;
     for line in items {
-        let n = quantity(&line["qty"])? * number(&line["price"], 1, PRICE)?;
-        if n > MAX - total {
+        let n = line_amount(
+            number(&line["price"], 1, PRICE)?,
+            quantity(&line["qty"])?,
+            line["unit"].as_str(),
+        )?;
+        if n == 0 || n > MAX - total {
             return Err(Error::Invalid);
         }
         total += n;
@@ -207,15 +231,16 @@ pub(crate) fn barcode(code: &str) -> &str {
     }
 }
 fn product_row(r: &Row<'_>) -> rusqlite::Result<Value> {
-    Ok(
+    Ok(with_unit(
         json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"code":r.get::<_,String>(2)?,
         "category":r.get::<_,String>(3)?,"stock":r.get::<_,i64>(4)?,"price":r.get::<_,i64>(5)?,
         "cost":r.get::<_,i64>(6)?,"min":r.get::<_,i64>(7)?,"image":r.get::<_,String>(8)?,
         "archived":r.get::<_,bool>(9)?,"version":r.get::<_,i64>(10)?}),
-    )
+        r.get(11)?,
+    ))
 }
 fn product(c: &Connection, s: &Scope, p: i64) -> Result<Value> {
-    c.prepare_cached("SELECT id,name,code,category,stock,price,cost,min,image,archived,version FROM pos_products WHERE tenant=? AND branch=? AND id=?")?
+    c.prepare_cached("SELECT id,name,code,category,stock,price,cost,min,image,archived,version,unit FROM pos_products WHERE tenant=? AND branch=? AND id=?")?
         .query_row(params![s.tenant,s.branch,p],product_row).optional()?.ok_or(Error::NotFound)
 }
 fn active(c: &Connection, s: &Scope, p: i64) -> Result<Value> {
@@ -277,16 +302,34 @@ fn product_write(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     };
     let mut data = existing
         .clone()
-        .unwrap_or_else(|| json!({"min":0,"image":"","archived":false}));
+        .unwrap_or_else(|| json!({"min":0,"image":"","code":"","archived":false}));
     for field in [
-        "code", "name", "price", "cost", "category", "image", "min", "archived",
+        "code", "name", "price", "cost", "category", "image", "min", "archived", "unit",
     ] {
         if let Some(value) = v.get(field) {
             data[field] = value.clone()
         }
     }
     let name = text(&data["name"], 100)?;
-    let code = text(&data["code"], 100)?;
+    let unit = match data.get("unit") {
+        None => None,
+        Some(v) => Some(
+            v.as_str()
+                .filter(|u| matches!(*u, "kg" | "L"))
+                .ok_or(Error::Invalid)?,
+        ),
+    };
+    let code = data["code"].as_str().ok_or(Error::Invalid)?.trim();
+    if code.encode_utf16().count() > 100 || code.chars().any(char::is_control) {
+        return Err(Error::Invalid);
+    }
+    // Preserve the unique UPC/EAN index. Control characters are forbidden
+    // in typed/scanned codes, so this key can never alias a real barcode.
+    let key = if code.is_empty() {
+        format!("\x1f{}", Uuid::new_v4().simple())
+    } else {
+        barcode(code).to_owned()
+    };
     let cat = text(&data["category"], 100)?;
     let min = number(&data["min"], 0, QTY)?;
     let image = data["image"]
@@ -304,14 +347,34 @@ fn product_write(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     if c.prepare_cached(
         "SELECT 1 FROM pos_products WHERE tenant=? AND branch=? AND barcode=? AND id<>?",
     )?
-    .exists(params![s.tenant, s.branch, barcode(code), prior])?
+    .exists(params![s.tenant, s.branch, key, prior])?
     {
         return Err(Error::Conflict);
     }
     let p = if let Some(old) = existing {
+        // Existing stock, historical lines and open layaways share one scale.
+        if data["unit"] != old["unit"]
+            || (data["price"] != old["price"] && terminal_held(c, prior)?)
+        {
+            return Err(Error::Conflict);
+        }
+        if code.is_empty()
+            && old["code"] != ""
+            && c.prepare_cached(
+                "SELECT 1 FROM orders o JOIN branch_publications b ON o.code=b.code,
+                json_each(o.body,'$.lines') l WHERE b.tenant=? AND b.branch=?
+                AND o.status NOT IN ('Entregado','Cancelado')
+                AND o.body->>'channel'='Tienda en línea' AND l.value->>'id'=?",
+            )?
+            .exists(params![s.tenant, s.branch, prior])?
+        {
+            return Err(Error::Conflict);
+        }
         if archived
-            && c.prepare_cached("SELECT 1 FROM pickup_holds WHERE product=? AND expires IS NULL")?
-                .exists([prior])?
+            && c.prepare_cached(
+                "SELECT 1 FROM inventory_holds WHERE product=? AND expires IS NULL",
+            )?
+            .exists([prior])?
         {
             return Err(Error::Conflict);
         }
@@ -322,12 +385,12 @@ fn product_write(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         check(c.prepare_cached(
             "UPDATE pos_products SET name=?,code=?,barcode=?,category=?,price=?,cost=?,min=?,image=?,archived=?,version=version+1
              WHERE tenant=? AND branch=? AND id=? AND version=?"
-        )?.execute(params![name,code,barcode(code),cat,price,cost,min,image,archived,s.tenant,s.branch,prior,version])?)?;
+        )?.execute(params![name,code,key,cat,price,cost,min,image,archived,s.tenant,s.branch,prior,version])?)?;
         prior
     } else {
         c.prepare_cached(
-            "INSERT INTO pos_products(tenant,branch,name,code,barcode,category,price,cost,min,image,archived) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
-        )?.execute(params![s.tenant,s.branch,name,code,barcode(code),cat,price,cost,min,image,archived])?;
+            "INSERT INTO pos_products(tenant,branch,name,code,barcode,category,price,cost,min,image,archived,unit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"
+        )?.execute(params![s.tenant,s.branch,name,code,key,cat,price,cost,min,image,archived,unit])?;
         let p = c.last_insert_rowid();
         if let Some(stock) = v.get("stock") {
             let initial = number(stock, 0, QTY)?;
@@ -388,8 +451,9 @@ fn transfer(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     lan::guard(c, &s.tenant, target)?;
     let p = id(&v["id"])?;
     let qty = quantity(&v["qty"])?;
-    active(c, s, p)?;
-    if target == s.branch
+    let source = active(c, s, p)?;
+    if source["code"] == ""
+        || target == s.branch
         || !c
             .prepare_cached("SELECT 1 FROM branches WHERE tenant=? AND id=?")?
             .exists(params![s.tenant, target])?
@@ -399,10 +463,10 @@ fn transfer(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     if qty > untracked(c, s, p)? {
         return Err(Error::Conflict);
     }
-    let dest:i64=c.prepare_cached("INSERT INTO pos_products(tenant,branch,name,code,barcode,category,price,cost,min,image)
-        SELECT tenant,?1,name,code,barcode,category,price,cost,min,image FROM pos_products WHERE tenant=?2 AND branch=?3 AND id=?4
-        ON CONFLICT(tenant,branch,barcode) DO UPDATE SET archived=0 RETURNING id")?
-        .query_row(params![target,s.tenant,s.branch,p],|r|r.get(0))?;
+    let dest:i64=c.prepare_cached("INSERT INTO pos_products(tenant,branch,name,code,barcode,category,price,cost,min,image,unit)
+        SELECT tenant,?1,name,code,barcode,category,price,cost,min,image,unit FROM pos_products WHERE tenant=?2 AND branch=?3 AND id=?4
+        ON CONFLICT(tenant,branch,barcode) DO UPDATE SET archived=0 WHERE unit IS excluded.unit RETURNING id")?
+        .query_row(params![target,s.tenant,s.branch,p],|r|r.get(0)).optional()?.ok_or(Error::Conflict)?;
     let mut other = s.clone();
     other.branch = target.to_owned();
     movement(c, s, p, -qty, &format!("Hacia {target}"), None)?;
@@ -437,6 +501,13 @@ fn lot(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     )?;
     Ok(json!({"id":lot_id,"productId":p,"code":code,"expiry":expiry,"qty":qty}))
 }
+fn terminal_held(c: &Connection, product: i64) -> Result<bool> {
+    Ok(
+        c.prepare_cached("SELECT 1 FROM terminal_holds WHERE product=?")?
+            .exists([product])?,
+    )
+}
+
 fn promotion(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     s.require_management()?;
     let p = id(&v["productId"])?;
@@ -452,8 +523,19 @@ fn promotion(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         return Err(Error::Invalid);
     }
     let enabled = v["active"].as_bool().ok_or(Error::Invalid)?;
+    if terminal_held(c, p)? {
+        return Err(Error::Conflict);
+    }
     let promo = if let Some(value) = v.get("id") {
         let entry = id(value)?;
+        if c.prepare_cached(
+            "SELECT 1 FROM pos_promotions m JOIN terminal_holds h ON h.product=m.product
+             WHERE m.tenant=? AND m.branch=? AND m.id=?",
+        )?
+        .exists(params![s.tenant, s.branch, entry])?
+        {
+            return Err(Error::Conflict);
+        }
         check(c.execute("UPDATE pos_promotions SET product=?,name=?,min=?,percent=?,start=?,end=?,active=? WHERE tenant=? AND branch=? AND id=?",
             params![p,name,min,percent,start,end,enabled,s.tenant,s.branch,entry])?)?;
         entry
@@ -536,12 +618,12 @@ fn count(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
 fn stocktake(c: &Connection, s: &Scope, _: &Value) -> Result<Value> {
     s.require_management()?;
     let mut stmt=c.prepare_cached("SELECT t.product,t.version,t.expected,t.qty,t.code,p.name,p.version<>t.version OR p.archived,
-            (SELECT coalesce(sum(qty),0) FROM pos_lots WHERE tenant=t.tenant AND branch=t.branch AND product=t.product)
+            (SELECT coalesce(sum(qty),0) FROM pos_lots WHERE tenant=t.tenant AND branch=t.branch AND product=t.product), p.unit
         FROM pos_counts t JOIN pos_products p ON p.id=t.product AND p.tenant=t.tenant AND p.branch=t.branch
         WHERE t.tenant=? AND t.branch=? ORDER BY t.product")?;
-    let rows=stmt.query_map(params![s.tenant,s.branch],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"version":r.get::<_,i64>(1)?,
+    let rows=stmt.query_map(params![s.tenant,s.branch],|r|Ok(with_unit(json!({"id":r.get::<_,i64>(0)?,"version":r.get::<_,i64>(1)?,
         "expected":r.get::<_,i64>(2)?,"qty":r.get::<_,i64>(3)?,"code":r.get::<_,String>(4)?,"name":r.get::<_,String>(5)?,
-        "stale":r.get::<_,bool>(6)?,"floor":r.get::<_,i64>(7)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        "stale":r.get::<_,bool>(6)?,"floor":r.get::<_,i64>(7)?}),r.get(8)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"lines":rows}))
 }
 fn till(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
@@ -624,7 +706,7 @@ fn registers(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     Ok(result)
 }
 
-fn quote_request(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+pub(crate) fn quote_request(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     let result = quote(c, s, &v["lines"])?;
     for line in lines(&result["lines"])? {
         crate::shops::check_stock(c, id(&line["id"])?, quantity(&line["qty"])?)?;
@@ -667,6 +749,11 @@ fn cart_on(
         let p = id(&item["id"])?;
         let qty = quantity(&item["qty"])?;
         let product = active(c, s, p)?;
+        // Require an explicit scale on measured carts. A piece-only client
+        // must not charge a kilogram price for each gram, even offline.
+        if item["unit"] != product["unit"] {
+            return Err(Error::Conflict);
+        }
         let base = number(&product["price"], 1, PRICE)?;
         let promo = promos
             .query_row(params![s.tenant, s.branch, p, qty, today], |r| {
@@ -675,6 +762,9 @@ fn cart_on(
             .optional()?;
         let mut line =
             json!({"id":p,"name":product["name"],"price":base,"cost":product["cost"],"qty":qty});
+        if let Some(unit) = product.get("unit") {
+            line["unit"] = unit.clone();
+        }
         if let Some((name, percent)) = promo {
             let price = ((base * (100 - percent) + 50) / 100).max(1);
             if price < base {
@@ -834,7 +924,7 @@ fn wallet_delivery(c: &Connection, s: &Scope, sale: &Value, token: &str) -> Resu
     let mut clean = Vec::new();
     for line in lines(&sale["lines"])? {
         let mut item = json!({"name":line["name"],"qty":line["qty"],"price":line["price"]});
-        for k in ["regularPrice", "warrantyDays", "warrantyTerms"] {
+        for k in ["regularPrice", "warrantyDays", "warrantyTerms", "unit"] {
             if let Some(value) = line.get(k) {
                 item[k] = value.clone()
             }
@@ -947,6 +1037,18 @@ fn checkout(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     if let Some(order) = v.get("orderId") {
         crate::auth::fulfill_order(c, s, text(order, 32)?, &v["lines"], &v["pickupScans"])?;
     }
+    // Consume a verified Point authorization before allocating its own held
+    // units. The same savepoint restores the attempt on ANY later error, even
+    // a duplicate offline folio or a failure updating Wallet.
+    let point = v["paymentRef"]
+        .as_str()
+        .is_some_and(|value| value.starts_with("MP-"));
+    if point {
+        if v.get("orderId").is_some() {
+            return Err(Error::Conflict);
+        }
+        crate::terminal::settle(c, s, v, amount(lines(&v["lines"])?)?)?;
+    }
     let draft = cart(c, s, &v["lines"], Some((&day(c)?, "Venta")))?;
     let total = id(&draft["total"])?;
     let received = id(&v["received"])?;
@@ -959,7 +1061,9 @@ fn checkout(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     {
         return Err(Error::Forbidden);
     }
-    crate::terminal::settle(c, s, v, total)?;
+    if !point {
+        crate::terminal::settle(c, s, v, total)?;
+    }
     let mut data =
         json!({"box":name,"lines":draft["lines"],"payments":v["payments"],"received":received});
     if let Some(order) = v.get("orderId") {
@@ -967,7 +1071,11 @@ fn checkout(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         data["orderId"] = json!(key);
     }
     if let Some(reference) = v.get("paymentRef") {
-        data["paymentRef"] = json!(text(reference, 100)?);
+        let value = text(reference, 100)?;
+        if reference != value {
+            return Err(Error::Invalid);
+        }
+        data["paymentRef"] = json!(value);
     }
     apply_cash(c, s, name, v["payments"]["Efectivo"].as_i64().unwrap_or(0))?;
     save_sale(c, s, data, token, v.get("ref"))
@@ -993,6 +1101,14 @@ fn refund(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     if sale.get("returned").is_some() {
         return Err(Error::Conflict);
     }
+    // A different till may already have refunded part of this receipt.
+    // Older offline queues omit the precondition. Exact retries are replayed
+    // by execute() before comparing the current balance.
+    if let Some(expected) = v.get("expectedCredited")
+        && number(expected, 0, MAX)? != sale["credited"].as_i64().unwrap_or(0)
+    {
+        return Err(Error::Conflict);
+    }
     if s.role == "cashier" {
         check(c.prepare_cached("UPDATE pos_approvals SET status='Usada' WHERE tenant=? AND branch=? AND actor=? AND box=? AND ticket=? AND status='Aprobada'")?
             .execute(params![s.tenant,s.branch,s.user,name,ticket])?)?;
@@ -1009,6 +1125,7 @@ fn refund(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         .map(|items| cart(c, s, items, Some((&day(c)?, "Cambio"))))
         .transpose()?;
     let mut returned = vec![];
+    let mut total = 0;
     for item in lines(&v["lines"])? {
         let qty = quantity(&item["qty"])?;
         let line = sale["lines"]
@@ -1017,15 +1134,30 @@ fn refund(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
             .iter_mut()
             .find(|x| x["id"] == item["id"])
             .ok_or(Error::Invalid)?;
-        if qty > left(line)? {
+        let remaining = left(line)?;
+        if qty > remaining || item["unit"] != line["unit"] {
             return Err(Error::Conflict);
+        }
+        // Price successive partial returns as differences of rounded balances
+        // so their sum equals the original receipt, including half-cent cases.
+        let price = number(&line["price"], 1, PRICE)?;
+        let unit = line["unit"].as_str();
+        let after = line_amount(price, remaining - qty, unit)?;
+        let credit = line_amount(price, remaining, unit)? - after;
+        if credit == 0 || (after == 0 && remaining != qty) {
+            return Err(Error::Invalid);
+        }
+        total += credit;
+        let mut refunded = json!({"id":item["id"],"name":line["name"],"qty":qty,"price":price,"cost":line["cost"]});
+        if let Some(unit) = unit {
+            refunded["unit"] = json!(unit);
+            refunded["total"] = json!(credit);
         }
         let skip = line["refundedQty"].as_i64().unwrap_or(0);
         restock(c, s, line, skip, qty, &format!("Devolución #{ticket}"))?;
         line["refundedQty"] = json!(skip + qty);
-        returned.push(json!({"id":item["id"],"name":line["name"],"qty":qty,"price":line["price"],"cost":line["cost"]}));
+        returned.push(refunded);
     }
-    let total = amount(&returned)?;
     let mut balance = sale["payments"].clone();
     if let Some(prior) = sale["refunds"].as_array() {
         for r in prior {
@@ -1078,6 +1210,12 @@ fn refund(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         sale["returned"] = json!(at)
     }
     persist(c, s, &sale)?;
+    // Any other approval was issued against the old remaining balance.
+    c.execute(
+        "UPDATE pos_approvals SET status='Rechazada' WHERE tenant=? AND branch=? AND ticket=?
+         AND status IN ('Pendiente','Aprobada')",
+        params![s.tenant, s.branch, ticket],
+    )?;
     crate::operations::returned(c, s, &sale)?;
     if let Some(token) = wallet {
         wallet_delivery(c, s, &sale, &token)?;
@@ -1216,11 +1354,11 @@ fn catalog(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     let mut products = if let Some(p) = v.get("id") {
         vec![product(c, s, id(p)?)?]
     } else if let Some(code) = v.get("code") {
-        vec![c.prepare_cached("SELECT id,name,code,category,stock,price,cost,min,image,archived,version FROM pos_products
-                WHERE tenant=? AND branch=? AND barcode=?")?.query_row(params![s.tenant,s.branch,barcode(text(code,100)?)],product_row)
+        vec![c.prepare_cached("SELECT id,name,code,category,stock,price,cost,min,image,archived,version,unit FROM pos_products
+                WHERE tenant=? AND branch=? AND barcode=? AND code<>''")?.query_row(params![s.tenant,s.branch,barcode(text(code,100)?)],product_row)
             .optional()?.ok_or(Error::NotFound)?]
     } else {
-        let mut stmt=c.prepare_cached("SELECT id,name,code,category,stock,price,cost,min,image,archived,version FROM pos_products
+        let mut stmt=c.prepare_cached("SELECT id,name,code,category,stock,price,cost,min,image,archived,version,unit FROM pos_products
             WHERE tenant=? AND branch=? AND id>? AND (? OR archived=0) ORDER BY id LIMIT 500")?;
         stmt.query_map(
             params![s.tenant, s.branch, after(v)?, s.role != "cashier"],
@@ -1234,7 +1372,7 @@ fn catalog(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     let start = id(&products[0]["id"])?;
     let end = id(&products.last().ok_or(Error::Internal)?["id"])?;
     let mut available=c.prepare_cached(
-        "SELECT coalesce(sum(qty),0)+coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=?3 AND expires IS NULL),0)
+        "SELECT coalesce(sum(qty),0)+coalesce((SELECT sum(qty) FROM inventory_holds WHERE product=?3 AND expires IS NULL),0)
          FROM pos_lots WHERE tenant=?1 AND branch=?2 AND product=?3 AND expiry<?4")?;
     let today = day(c)?;
     for product in &mut products {
@@ -1262,8 +1400,8 @@ fn catalog(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
 }
 fn movements(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     s.require_management()?;
-    let changes=docs(c,"SELECT json_object('id',m.id,'productId',m.product,'name',p.name,'qty',m.qty,'at',m.at,'actor',m.actor,
-        'stock',m.stock,'reason',m.reason,'cost',m.cost,'lotId',m.lot,'waste',m.waste)
+    let changes=docs(c,"SELECT json_patch(json_object('id',m.id,'productId',m.product,'name',p.name,'qty',m.qty,'at',m.at,'actor',m.actor,
+        'stock',m.stock,'reason',m.reason,'cost',m.cost,'lotId',m.lot,'waste',m.waste), json_object('unit',p.unit))
         FROM pos_movements m JOIN pos_products p ON p.tenant=m.tenant AND p.branch=m.branch AND p.id=m.product
         WHERE m.tenant=? AND m.branch=? AND m.id>? ORDER BY m.id LIMIT 500",params![s.tenant,s.branch,after(v)?])?;
     Ok(json!({"changes":changes,"after":changes.last().map(|x|&x["id"])}))
@@ -1297,17 +1435,21 @@ fn summary(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         return Err(Error::Invalid);
     }
     let net = gross - credited;
-    let (units, low): (i64, i64) = c
+    let (units, grams, milliliters, low): (i64, i64, i64, i64) = c
         .prepare_cached(
-            "SELECT coalesce(sum(p.stock),0),count(*) FILTER(WHERE p.stock-coalesce(
+            "SELECT coalesce(sum(p.stock) FILTER(WHERE p.unit IS NULL),0),
+             coalesce(sum(p.stock) FILTER(WHERE p.unit='kg'),0),
+             coalesce(sum(p.stock) FILTER(WHERE p.unit='L'),0),
+             count(*) FILTER(WHERE p.stock-coalesce(
                (SELECT sum(l.qty) FROM pos_lots l
                 WHERE l.tenant=p.tenant AND l.branch=p.branch AND l.product=p.id AND l.expiry<date('now','localtime')),0)
-                -coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)<=p.min)
+                -coalesce((SELECT sum(qty) FROM inventory_holds WHERE product=p.id AND expires IS NULL),0)<=p.min)
              FROM pos_products p WHERE p.tenant=? AND p.branch=? AND p.archived=0",
         )?
-        .query_row(params![s.tenant, s.branch], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        .query_row(params![s.tenant, s.branch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
     Ok(
-        json!({"gross":gross,"credited":credited,"total":net,"count":n,"average":if n==0{0}else{(net+n/2)/n},"units":units,"low":low}),
+        json!({"gross":gross,"credited":credited,"total":net,"count":n,"average":if n==0{0}else{(net+n/2)/n},
+            "units":units,"grams":grams,"milliliters":milliliters,"low":low}),
     )
 }
 
@@ -1330,7 +1472,7 @@ fn export(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     let (header,sql)=match v["kind"].as_str(){
         Some("inventory")=>(
             "Código,Producto,Categoría,Costo,Precio,Stock,Mínimo",
-            "SELECT id,code,name,category,cost,price,stock,min FROM pos_products WHERE tenant=? AND branch=? AND id>? AND archived=0 ORDER BY id LIMIT ?"
+            "SELECT id,code,name,category,cost,price,stock,min,unit FROM pos_products WHERE tenant=? AND branch=? AND id>? AND archived=0 ORDER BY id LIMIT ?"
         ),
         Some("sales")=>(
             "Ticket,Fecha,Caja,Medio,Total original,Devuelto,Neto,Estado,Efectivo neto,Tarjeta neto,Transferencia neto,NFC neto",
@@ -1358,14 +1500,19 @@ fn export(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         }
         last = row.get::<_, i64>(0)?;
         let fields = if v["kind"] == "inventory" {
+            let unit: Option<String> = row.get(8)?;
+            let display = |n: i64| match &unit {
+                None => n.to_string(),
+                Some(unit) => format!("{}.{:03} {unit}", n / 1000, n % 1000),
+            };
             vec![
                 row.get(1)?,
                 row.get(2)?,
                 row.get(3)?,
                 pesos(row.get(4)?),
                 pesos(row.get(5)?),
-                row.get::<_, i64>(6)?.to_string(),
-                row.get::<_, i64>(7)?.to_string(),
+                display(row.get(6)?),
+                display(row.get(7)?),
             ]
         } else {
             let total: i64 = row.get(4)?;

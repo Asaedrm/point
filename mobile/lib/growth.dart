@@ -83,7 +83,8 @@ extension PickupStore on Store {
         .where(
           (p) =>
               available(p) > 0 &&
-              (channel == messageChannel || !hidden.contains(p['id'])),
+              (channel == messageChannel ||
+                  canPublishProduct(p) && !hidden.contains(p['id'])),
         )
         .toList();
   }
@@ -98,7 +99,7 @@ extension PickupStore on Store {
     }
     final visible = <int>[
       for (final p in products)
-        if (!hidden.contains(p['id'])) p['id'],
+        if (canPublishProduct(p) && !hidden.contains(p['id'])) p['id'],
     ];
     if (open && visible.isEmpty) {
       throw StateError('Elige al menos un producto o pausa la tienda.');
@@ -200,7 +201,11 @@ extension PickupStore on Store {
       if (p == null || entry.value < 1 || entry.value > available(p)) {
         throw StateError('Revisa la disponibilidad de los productos.');
       }
-      lines.add(quote(p, entry.value));
+      final quoted = quote(p, entry.value);
+      if (quoted['total'] < 1) {
+        throw StateError('Cada importe debe alcanzar un centavo.');
+      }
+      lines.add(quoted);
     }
     final id = pos == null ? null : newOrderId();
     send('orders', {'id': id, 'channel': channel, 'lines': posLines(lines)});
@@ -256,7 +261,9 @@ extension PickupStore on Store {
     for (final item in rows(order['lines'])) {
       final p = products.where((p) => p['id'] == item['id']).firstOrNull;
       final int own = _held(order) ? item['qty'] : 0;
-      if (p == null || available(p) + own < item['qty']) {
+      if (p == null ||
+          p['unit'] != item['unit'] ||
+          available(p) + own < item['qty']) {
         throw StateError(
           "Stock insuficiente de ${item['name']}. Repón existencias o cancela el pedido.",
         );
@@ -417,6 +424,7 @@ extension PickupStore on Store {
         lines.add(
           line({
             for (final key in ['id', 'price', 'name']) key: l[key],
+            'unit': ?l['unit'],
           }, l['qty']),
         );
       }
@@ -501,8 +509,8 @@ extension BusinessInsights on Store {
         (units * days + 13) ~/ 14,
       );
     }).toList()..sort((a, b) {
-      final gap = b.suggested.compareTo(a.suggested);
-      return gap != 0 ? gap : b.sold.compareTo(a.sold);
+      final gap = compareQty(b.product, b.suggested, a.product, a.suggested);
+      return gap != 0 ? gap : compareQty(b.product, b.sold, a.product, a.sold);
     });
   }
 
@@ -592,34 +600,50 @@ extension BusinessInsights on Store {
       'mas sal',
       'top',
     ])) {
-      final units = <String, int>{};
+      final units = <int, int>{};
+      final productsById = <int, RecordMap>{};
       for (final sale in sales) {
         for (final line in rows(sale['lines'])) {
-          final String name = line['name'];
+          final int id = line['id'];
+          productsById[id] = line;
           final qty = remaining(sale, line);
-          if (qty > 0) units[name] = (units[name] ?? 0) + qty;
+          if (qty > 0) units[id] = (units[id] ?? 0) + qty;
         }
       }
       final top = units.entries.toList()
-        ..sort((a, b) => b.value.compareTo(a.value));
+        ..sort(
+          (a, b) => compareQty(
+            productsById[b.key]!,
+            b.value,
+            productsById[a.key]!,
+            a.value,
+          ),
+        );
       return (
         title: 'Más vendidos $period',
         detail: top.isEmpty
             ? 'Sin ventas en este periodo.'
-            : top.take(3).map((p) => '${p.key} · ${p.value} uds.').join('\n'),
+            : top
+                  .take(3)
+                  .map(
+                    (p) =>
+                        '${productsById[p.key]!['name']} · ${displayQty(productsById[p.key]!, p.value, pieces: true)}',
+                  )
+                  .join('\n'),
         action: forecastTitle,
       );
     }
     if (mentions(['tendencia', 'subi', 'bajaron'])) {
       final top =
-          (forecast(7).where((f) => f.recent > 0).toList()
-                ..sort((a, b) => b.recent.compareTo(a.recent)))
+          (forecast(7).where((f) => f.recent > 0).toList()..sort(
+                (a, b) => compareQty(b.product, b.recent, a.product, a.recent),
+              ))
               .take(3);
       return (
         title: 'Más vendidos en 7 días',
         detail: top.isEmpty
             ? 'Sin ventas en este periodo.'
-            : '${top.map((f) => "${f.product['name']} · ${f.recent} uds. (antes ${f.sold - f.recent})").join('\n')}\nComparado con los 7 días anteriores.',
+            : '${top.map((f) => "${f.product['name']} · ${displayQty(f.product, f.recent, pieces: true)} (antes ${displayQty(f.product, f.sold - f.recent)})").join('\n')}\nComparado con los 7 días anteriores.',
         action: forecastTitle,
       );
     }
@@ -635,7 +659,7 @@ extension BusinessInsights on Store {
       final match = products.where((p) {
         final name = normalizeSearch(p['name']);
         return q.contains(name) ||
-            q.contains(p['code']) ||
+            (p['code'].isNotEmpty && q.contains(p['code'])) ||
             name
                 .split(' ')
                 .where((word) => word.length >= 4)
@@ -646,7 +670,7 @@ extension BusinessInsights on Store {
         return (
           title: p['name'] as String,
           detail:
-              "Disponibles · ${available(p)}. Stock mínimo · ${p['min']}. Precio por unidad · ${money(quote(p, 1)['price'])}.",
+              "Disponibles · ${displayQty(p, available(p))}. Stock mínimo · ${displayQty(p, p['min'])}. Precio por unidad · ${money(quote(p, 1)['price'])}${perUnit(p)}.",
           action: forecastTitle,
         );
       }
@@ -665,7 +689,10 @@ extension BusinessInsights on Store {
               ? 'Las existencias superan los mínimos.'
               : items
                     .take(4)
-                    .map((p) => "${p['name']} · ${available(p)} disponibles")
+                    .map(
+                      (p) =>
+                          "${p['name']} · ${displayQty(p, available(p))} disponibles",
+                    )
                     .join('\n'),
           action: forecastTitle,
         );
@@ -690,10 +717,12 @@ extension BusinessInsights on Store {
       final picks = forecast(days).where((f) => f.suggested > 0);
       final units = picks.fold<int>(0, (sum, f) => sum + f.suggested);
       return (
-        title: '$units unidades para $days días',
+        title: picks.any((f) => measured(f.product))
+            ? '${picks.length} productos para $days días'
+            : '$units unidades para $days días',
         detail: picks.isEmpty
             ? 'El stock y los pedidos pendientes cubren la proyección.'
-            : '${picks.take(3).map((f) => "${f.product['name']} · ${f.suggested} uds.").join('\n')}\nCon ventas netas de 14 días, stock y pedidos en curso.',
+            : '${picks.take(3).map((f) => "${f.product['name']} · ${displayQty(f.product, f.suggested, pieces: true)}").join('\n')}\nCon ventas netas de 14 días, stock y pedidos en curso.',
         action: forecastTitle,
       );
     }

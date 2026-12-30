@@ -1,3 +1,4 @@
+import { lineAmount, displayQty, perUnit, fromBase, toBase, scale, refundValue } from './units';
 import { priced, available } from './phase3';
 import { allocate, netPayments } from './payments';
 import {
@@ -65,7 +66,12 @@ import {
         }
         @if (success) {
           <p>
-            {{ units }} {{ units === 1 ? 'unidad reintegrada' : 'unidades reintegradas' }} al inventario.
+            @if (measured) {
+              Reintegrado al inventario · {{ summary }}
+            } @else {
+              {{ units }} {{ units === 1 ? 'unidad reintegrada' : 'unidades reintegradas' }} al
+              inventario.
+            }
           </p>
           @if (success.replacement) {
             <p>Entrega {{ newSummary }}</p>
@@ -127,41 +133,60 @@ import {
                   type="checkbox"
                   [disabled]="!left(sale, l)"
                   [checked]="count(l) > 0"
-                  (change)="set(l, count(l) ? 0 : 1)"
+                  (change)="set(l, count(l) ? 0 : l.unit ? left(sale, l) : 1)"
                 />
                 @if (image(l)) {
                   <img [src]="'products/' + image(l)" alt="" />
                 }
                 <span class="name"
                   ><b>{{ l.name }}</b
-                  ><small>{{ l.qty }} × {{ money(l.price) }}</small>
+                  ><small>{{ displayQty(l, l.qty) }} × {{ money(l.price) }}{{ perUnit(l) }}</small>
                   @if (left(sale, l) !== l.qty) {
                     <small class="prior">{{
                       left(sale, l)
-                        ? 'Devueltas · ' + (l.qty - left(sale, l)) + ' de ' + l.qty
+                        ? 'Devueltas · ' +
+                          displayQty(l, l.qty - left(sale, l)) +
+                          ' de ' +
+                          displayQty(l, l.qty)
                         : 'Ya devuelto'
                     }}</small>
                   }
                 </span>
-                <b>{{ money(l.price * (count(l) || left(sale, l))) }}</b>
+                <b>{{ money(refundValue(l, left(sale, l), count(l) || left(sale, l))) }}</b>
               </label>
               @if (left(sale, l) > 1 && count(l)) {
                 <div class="row tools">
-                  <small>{{ count(l) }} de {{ left(sale, l) }} uds.</small>
-                  <div class="stepper">
-                    <button type="button" aria-label="Restar unidad" (click)="set(l, count(l) - 1)">
-                      −
-                    </button>
-                    <b>{{ count(l) }}</b>
-                    <button
-                      type="button"
-                      aria-label="Sumar unidad"
-                      [disabled]="count(l) >= left(sale, l)"
-                      (click)="set(l, count(l) + 1)"
-                    >
-                      +
-                    </button>
-                  </div>
+                  @if (l.unit) {
+                    <label
+                      >Devolver ({{ l.unit }})
+                      <input
+                        type="number"
+                        #quantity
+                        step="0.001"
+                        min="0.001"
+                        [max]="fromBase(l, left(sale, l))"
+                        [value]="fromBase(l, count(l))"
+                        (input)="returnQuantity(l, quantity)"
+                      />
+                    </label>
+                    <small>Hasta {{ displayQty(l, left(sale, l)) }}</small>
+                  } @else {
+                    <small>{{ count(l) }} de {{ left(sale, l) }} uds.</small>
+                    <div class="stepper">
+                      <button type="button" aria-label="Restar unidad" (click)="set(l, count(l) - 1)">
+                        −
+                      </button>
+                      <b>{{ count(l) }}</b>
+                      <button
+                        type="button"
+                        aria-label="Sumar unidad"
+                        [disabled]="count(l) >= left(sale, l)"
+                        (click)="set(l, count(l) + 1)"
+                      >
+                        +
+                      </button>
+                    </div>
+                  }
                   @if (count(l) < left(sale, l)) {
                     <button type="button" class="link" (click)="set(l, left(sale, l))">Todas</button>
                   }
@@ -175,7 +200,7 @@ import {
         >
       } @else {
         <div class="row">
-          <b>Devuelve · {{ units }} {{ units === 1 ? 'ud.' : 'uds.' }}</b
+          <b>Devuelve · {{ unitLabel }}</b
           ><button type="button" class="link" (click)="scanning = false">Editar selección</button>
         </div>
         <small>{{ summary }}</small>
@@ -197,8 +222,9 @@ import {
         @if (query) {
           <div class="refund-lines">
             @for (p of matches; track p.id) {
-              <button class="option row" type="button" (click)="addCode(p.code)">
-                {{ p.name }} · {{ available(shop, p) }} uds.<b>{{ money(p.price) }}</b>
+              <button class="option row" type="button" (click)="addProduct(p)">
+                {{ p.name }} · {{ displayQty(p, available(shop, p)) }}{{ p.unit ? '' : ' uds.'
+                }}<b>{{ money(p.price) }}{{ perUnit(p) }}</b>
               </button>
             } @empty {
               <small class="pad">No hay coincidencias</small>
@@ -210,17 +236,32 @@ import {
             @for (l of next; track l.id) {
               <div class="item-return pad">
                 <div class="row">
-                  <b>{{ l.name }}</b><b>{{ money(l.price * l.qty) }}</b>
+                  <b>{{ l.name }}</b><b>{{ money(lineAmount(l)) }}</b>
                 </div>
                 <div class="row">
-                  <small>{{ money(l.price) }} c/u</small>
-                  <div class="stepper">
-                    <button type="button" aria-label="Restar nuevo" (click)="removeOne(l)">−</button
-                    ><b>{{ l.qty }}</b>
-                    <button type="button" aria-label="Sumar nuevo" (click)="addCode(codeFor(l))">
-                      +
-                    </button>
-                  </div>
+                  <small>{{ money(l.price) }}{{ perUnit(l) || ' c/u' }}</small>
+                  @if (l.unit) {
+                    <label
+                      >Cantidad ({{ l.unit }})
+                      <input
+                        #newQty
+                        type="number"
+                        min="0.001"
+                        step="0.001"
+                        [value]="fromBase(l, l.qty)"
+                        [max]="fromBase(l, available(shop, productFor(l)))"
+                        (input)="replaceQuantity(l, newQty)"
+                      />
+                    </label>
+                  } @else {
+                    <div class="stepper">
+                      <button type="button" aria-label="Restar nuevo" (click)="removeOne(l)">−</button
+                      ><b>{{ l.qty }}</b>
+                      <button type="button" aria-label="Sumar nuevo" (click)="addProduct(productFor(l))">
+                        +
+                      </button>
+                    </div>
+                  }
                   <button type="button" class="link danger" (click)="removeOne(l, true)">Quitar</button>
                 </div>
               </div>
@@ -231,6 +272,11 @@ import {
         }
       }
       <footer>
+        @if (invalidReturn.size || (scanning && invalidReplacement.size)) {
+          <p role="alert" class="error">
+            Revisa la cantidad y las existencias. Usa hasta tres decimales.
+          </p>
+        }
         @if (!box.open) {
           <p role="alert" class="error">Abre la caja para confirmar.</p>
         }
@@ -253,7 +299,7 @@ import {
           <button
             type="button"
             class="primary"
-            [disabled]="!box.open || !next.length || !units"
+            [disabled]="!box.open || !next.length || !units || invalidReplacement.size > 0"
             (click)="confirm.emit({ picked, next })"
           >
             Confirmar cambio
@@ -262,7 +308,12 @@ import {
           <div class="row">
             <span>Valor a favor</span><strong>{{ money(total) }}</strong>
           </div>
-          <button type="button" class="primary" [disabled]="!box.open || !units" (click)="start()">
+          <button
+            type="button"
+            class="primary"
+            [disabled]="!box.open || !units || invalidReturn.size > 0"
+            (click)="start()"
+          >
             Escanear producto nuevo
           </button>
         } @else {
@@ -276,14 +327,10 @@ import {
           <button
             type="button"
             class="primary"
-            [disabled]="!units || !box.open"
+            [disabled]="!units || !box.open || invalidReturn.size > 0"
             (click)="confirm.emit({ picked })"
           >
-            {{
-              units
-                ? 'Confirmar devolución · ' + units + (units === 1 ? ' ud.' : ' uds.')
-                : 'Selecciona productos'
-            }}
+            {{ units ? 'Confirmar devolución · ' + unitLabel : 'Selecciona productos' }}
           </button>
         }
       </footer>
@@ -374,7 +421,22 @@ import {
         padding: 12px;
         font-size: 14px;
       }
-      .item-return input {
+      .item-return input[type='number'] {
+        height: 38px;
+        max-width: 105px;
+        padding-inline: 8px;
+        background: var(--surface);
+      }
+      .item-return .row label {
+        padding: 0;
+        flex-wrap: wrap;
+        font-size: 13px;
+        gap: 4px;
+      }
+      .item-return .row:has(input[type='number']) {
+        flex-wrap: wrap;
+      }
+      .item-return input[type='checkbox'] {
         width: 18px;
         height: 18px;
         min-height: 0;
@@ -486,6 +548,8 @@ export class ReturnPanel {
   reset() {
     this.swapping = this.scanning = this.all = false;
     this.next = [];
+    this.invalidReplacement.clear();
+    this.invalidReturn.clear();
     this.picked.clear();
     this.buffer = this.query = this.warning = '';
   }
@@ -495,11 +559,11 @@ export class ReturnPanel {
   get summary() {
     return this.sale.lines
       .filter((l) => this.count(l))
-      .map((l) => this.count(l) + ' × ' + l.name)
+      .map((l) => displayQty(l, this.count(l)) + ' × ' + l.name)
       .join(' · ');
   }
   get newSummary() {
-    return this.next.map((l) => l.qty + ' × ' + l.name).join(' · ');
+    return this.next.map((l) => displayQty(l, l.qty) + ' × ' + l.name).join(' · ');
   }
   get newTotal() {
     return amount(this.next);
@@ -530,7 +594,7 @@ export class ReturnPanel {
     if (
       !this.scanning ||
       this.success ||
-      e.target === this.reader?.nativeElement ||
+      e.target instanceof HTMLInputElement ||
       e.ctrlKey ||
       e.metaKey ||
       e.altKey
@@ -544,16 +608,19 @@ export class ReturnPanel {
       this.buffer = '';
     } else if (e.key.length === 1) this.buffer += e.key;
   }
-  codeFor(l: Line) {
-    return this.shop.products.find((p) => p.id === l.id)!.code;
+  productFor(l: Line) {
+    return this.shop.products.find((p) => p.id === l.id)!;
   }
   addCode(raw: string) {
     const code = raw.trim();
     const other = /^0\d{12}$/.test(code) ? code.slice(1) : /^\d{12}$/.test(code) ? '0' + code : '';
-    const active = (p: Product) => !p.archived;
+    const active = (p: Product) => !!code && !p.archived;
     const p =
       this.shop.products.find((p) => active(p) && p.code === code) ??
       this.shop.products.find((p) => active(p) && other && p.code === other);
+    return this.addProduct(p);
+  }
+  addProduct(p?: Product) {
     const existing = this.next.find((l) => l.id === p?.id);
     this.query = '';
     if (this.reader) this.reader.nativeElement.value = '';
@@ -565,17 +632,19 @@ export class ReturnPanel {
       return { ok: false, message: this.warning };
     }
     this.warning = '';
-    if (existing) this.next[this.next.indexOf(existing)] = priced(this.shop, p, existing.qty + 1);
-    else this.next.unshift(priced(this.shop, p));
+    const qty = Math.min(available(this.shop, p), (existing?.qty ?? 0) + scale(p));
+    if (existing) this.next[this.next.indexOf(existing)] = priced(this.shop, p, qty);
+    else this.next.unshift(priced(this.shop, p, qty));
     return {
       ok: true,
       message: p.name,
       exchange: true,
-      quantity: (existing?.qty ?? 0) + 1,
+      quantity: fromBase(p, qty),
       total: settlement(this.difference) + ' ' + money(Math.abs(this.difference)),
     };
   }
   removeOne(l: Line, all = false) {
+    this.invalidReplacement.delete(l.id);
     if (all || l.qty === 1) this.next = this.next.filter((v) => v !== l);
     else
       this.next[this.next.indexOf(l)] = priced(
@@ -589,6 +658,32 @@ export class ReturnPanel {
 
   @Output() finish = new EventEmitter<void>();
   money = money;
+  displayQty = displayQty;
+  perUnit = perUnit;
+  fromBase = fromBase;
+  refundValue = refundValue;
+  lineAmount = lineAmount;
+  invalidReplacement = new Set<number>();
+  invalidReturn = new Set<number>();
+  replaceQuantity(l: Line, input: HTMLInputElement) {
+    if (!input.validity.valid || !input.value) {
+      this.invalidReplacement.add(l.id);
+      return;
+    }
+    this.invalidReplacement.delete(l.id);
+    this.next[this.next.indexOf(l)] = priced(
+      this.shop,
+      this.productFor(l),
+      toBase(l, input.valueAsNumber),
+    );
+  }
+  returnQuantity(l: Line, input: HTMLInputElement) {
+    if (!input.validity.valid || !input.value) {
+      this.invalidReturn.add(l.id);
+      return;
+    }
+    this.set(l, toBase(l, input.valueAsNumber));
+  }
   credited = credited;
   left = remaining;
   picked = new Map<number, number>();
@@ -601,6 +696,7 @@ export class ReturnPanel {
   }
   choose(all: boolean) {
     if (all === this.all) return;
+    this.invalidReturn.clear();
     this.all = all;
     this.picked.clear();
     if (all)
@@ -610,12 +706,27 @@ export class ReturnPanel {
       }
   }
   set(l: Line, n: number) {
+    this.invalidReturn.delete(l.id);
     this.all = false;
     if (n <= 0) this.picked.delete(l.id);
     else if (n <= remaining(this.sale, l)) this.picked.set(l.id, n);
   }
   get total() {
-    return this.sale.lines.reduce((a, l) => a + this.count(l) * l.price, 0);
+    return this.sale.lines.reduce(
+      (a, l) => a + refundValue(l, remaining(this.sale, l), this.count(l)),
+      0,
+    );
+  }
+  get measured() {
+    return this.sale.lines.some((l) => l.unit && this.count(l));
+  }
+  get unitLabel() {
+    if (this.measured) {
+      if (this.picked.size > 1) return this.picked.size + ' productos';
+      const line = this.sale.lines.find((l) => this.count(l))!;
+      return displayQty(line, this.count(line));
+    }
+    return this.units + (this.units === 1 ? ' ud.' : ' uds.');
   }
   get units() {
     return [...this.picked.values()].reduce((a, n) => a + n, 0);

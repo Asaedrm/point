@@ -1,6 +1,6 @@
 // Loopback only. Terminate TLS and forward WS Upgrade on a trusted proxy.
 import { isAbsolute } from 'node:path';
-import { startApi } from './point-api';
+import { apiReady, serveUntilShutdown, startApi } from './point-api';
 import { rustBridge } from './rust-bridge';
 import { liveBridge } from './live';
 
@@ -16,10 +16,11 @@ if (
   throw Error('Se requiere una base privada absoluta y un entorno sin credenciales de prueba ni demo.');
 process.umask(0o077);
 process.env.POINT_RELEASE = '1';
-const { api, env } = await startApi({ database, demo: false });
+const { api, env } = await startApi({ database, requireExisting: true });
 const port = Number(env.POINT_API_PORT);
 const bridge = rustBridge(port, env.POINT_API_TOKEN, true);
 const live = liveBridge(port, env.POINT_API_TOKEN, true);
+const servers = [];
 try {
   for (const [name, listen] of [
     ['point', 4301],
@@ -33,16 +34,27 @@ try {
       ),
     );
     if (!files.has('/index.html')) throw Error('Falta compilar ' + name);
-    Bun.serve({
+    const server = Bun.serve({
       hostname: '127.0.0.1',
       port: listen,
       maxRequestBodySize: 256 * 1024,
       websocket: live.websocket,
-      fetch(req, server) {
+      async fetch(req, server) {
         const { pathname } = new URL(req.url);
         if (name === 'wallet') {
+          if (pathname === '/readyz' && ['GET', 'HEAD'].includes(req.method)) {
+            const ready = await apiReady(env);
+            return Response.json(
+              { ready },
+              {
+                status: ready ? 200 : 503,
+                headers: { 'Cache-Control': 'no-store' },
+              },
+            );
+          }
           if (pathname === '/api/pos/live') return live.upgrade(req, server);
-          if (pathname.startsWith('/api/pos/') || pathname.startsWith('/mock/')) return bridge(req, server.requestIP(req)?.address);
+          if (pathname.startsWith('/api/pos/') || pathname.startsWith('/mock/'))
+            return bridge(req, server.requestIP(req)?.address);
         }
         const path = pathname === '/' ? '/index.html' : pathname;
         if (!['GET', 'HEAD'].includes(req.method) || !files.has(path))
@@ -53,21 +65,24 @@ try {
             'X-Content-Type-Options': 'nosniff',
             'X-Frame-Options': 'DENY',
             'Referrer-Policy': 'no-referrer',
-            'Permissions-Policy': name==='point' ? 'camera=(self), microphone=(), geolocation=(self)' : 'camera=(self), microphone=(), geolocation=()',
+            'Permissions-Policy':
+              name === 'point'
+                ? 'camera=(self), microphone=(), geolocation=(self)'
+                : 'camera=(self), microphone=(), geolocation=()',
             'Content-Security-Policy':
               "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; connect-src 'self' https://api.cobrario.com wss://api.cobrario.com" +
-              (name === 'point' ? ' https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com' : '') +
+              (name === 'point'
+                ? ' https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com'
+                : '') +
               "; object-src 'none'; form-action 'self'",
           },
         });
       },
     });
+    servers.push(server);
   }
   console.log('Cobrario local · 4301, 4303, 4304 · requiere proxy HTTPS');
-  process.on('SIGTERM', () => api.kill());
-  process.on('SIGINT', () => api.kill());
-  await api.exited;
-  process.exit(api.exitCode ?? 1);
+  process.exit(await serveUntilShutdown(api, servers, live));
 } finally {
   api.kill();
 }

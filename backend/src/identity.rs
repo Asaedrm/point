@@ -101,7 +101,7 @@ impl Principal {
 }
 impl Target {
     fn lookup(&self, c: &Connection) -> Result<(Principal, String), Error> {
-        match self {
+        let account = match self {
             Self::Pos { tenant, login } => c.query_row(
                 "SELECT id,branch,role,hash FROM staff WHERE tenant=? AND login=? AND active=1",
                 params![tenant, login],
@@ -124,7 +124,15 @@ impl Target {
             ),
         }
         .optional()?
-        .ok_or(Error::Unauthorized)
+        .ok_or(Error::Unauthorized)?;
+        // The public identity flow must not bind a contact, reset a password
+        // or issue a social session for a dedicated platform principal.
+        if let Principal::Staff(s) = &account.0
+            && crate::support::reserved(&s.tenant, &s.user)
+        {
+            return Err(Error::Forbidden);
+        }
+        Ok(account)
     }
 }
 #[derive(Deserialize)]

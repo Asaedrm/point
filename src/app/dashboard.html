@@ -147,7 +147,7 @@
             <pt-icon name="package" />
           }
           {{ row.p.name }}</span
-        ><span>{{ row.qty }}</span
+        ><span>{{ displayQty(row.p, row.qty) }}</span
         ><b>{{ money(row.value) }}</b>
       </div>
     } @empty {
@@ -169,7 +169,9 @@
       <button
         class="rank"
         (click)="restock.emit(p)"
-        [attr.aria-label]="'Ajustar ' + p.name + ', ' + count + ' unidades'"
+        [attr.aria-label]="
+          'Ajustar ' + p.name + ', ' + displayQty(p, count) + (p.unit ? '' : ' unidades')
+        "
       >
         <span class="identity">
           @if (p.image) {
@@ -179,8 +181,10 @@
           }
           {{ p.name }}</span
         ><span
-          ><span class="tag warn" [class.loss]="!count">{{ count }} uds.</span></span
-        ><span>{{ p.min }} uds.</span>
+          ><span class="tag warn" [class.loss]="!count"
+            >{{ displayQty(p, count) }}{{ p.unit ? '' : ' uds.' }}</span
+          ></span
+        ><span>{{ displayQty(p, p.min) }}{{ p.unit ? '' : ' uds.' }}</span>
       </button>
     } @empty {
       <p class="empty">Sin alertas de stock.</p>

@@ -17,7 +17,7 @@ extension PosSession on PosApi {
     }
     await vault.save(
       jsonEncode({
-        'origin': origin.origin,
+        'origin': storageOrigin,
         'session': _session,
         'expires': expires,
         if (device != null) ...{
@@ -25,7 +25,7 @@ extension PosSession on PosApi {
           'deviceExpires': _deviceExpires,
         },
       }),
-      origin: origin.origin,
+      origin: storageOrigin,
     );
     if (device != null) _deviceDigest = sha256.convert(utf8.encode(device));
   }
@@ -33,7 +33,7 @@ extension PosSession on PosApi {
   Future<PosApi> unlock(BiometricVault vault) async {
     final value = jsonDecode(await vault.read());
     if (value is! RecordMap ||
-        value['origin'] != origin.origin ||
+        value['origin'] != storageOrigin ||
         value['expires'] is! int ||
         value['session'] is! String ||
         !_token.hasMatch(value['session'])) {

@@ -1,4 +1,5 @@
 @let sales = report();
+@let metric = sales.mixed ? 'productos' : sales.unit || 'uds.';
 <section class="panel listing" aria-label="Inventario de la sucursal">
   <div class="filters">
     <label class="search">
@@ -20,6 +21,11 @@
       <option value="">Todo el stock</option>
       <option value="low">Stock bajo ({{ low() }})</option>
       <option value="zero">Agotados</option>
+      <option value="uncoded">Sin código de barras</option>
+      <option value="bulk">A granel</option>
+      <option value="kg">Kilogramos</option>
+      <option value="L">Litros</option>
+      <option value="piece">Piezas</option>
     </select>
     <select [(ngModel)]="order" aria-label="Orden de productos">
       <option value="catalog">Orden del catálogo</option>
@@ -45,19 +51,21 @@
         <section>
           <h2>Ventas por día</h2>
           @if (sales.maxDay) {
-            <small>{{ weekdays[sales.days.indexOf(sales.maxDay)] }} · {{ sales.maxDay }} uds.</small>
+            <small
+              >{{ weekdays[sales.days.indexOf(sales.maxDay)] }} · {{ sales.maxDay }} {{ metric }}</small
+            >
           }
           <div class="bars" role="group" aria-label="Filtrar por día">
             @for (n of sales.days; track $index; let day = $index) {
               <button
                 [attr.aria-pressed]="weekday() === day"
-                [attr.aria-label]="weekdays[day] + ', ' + n + ' unidades'"
+                [attr.aria-label]="weekdays[day] + ', ' + n + ' ' + metric"
                 [class.peak]="weekday() === null && n && n === sales.maxDay"
                 (click)="narrow('weekday', day)"
               >
                 <i [style.height.%]="(n * 100) / (sales.maxDay || 1)"></i>
                 {{ weekdays[day].slice(0, 3) }}
-                <span aria-hidden="true">{{ n }} uds.</span>
+                <span aria-hidden="true">{{ n }} {{ metric }}</span>
               </button>
             }
           </div>
@@ -65,19 +73,22 @@
         <section>
           <h2>Ventas por hora</h2>
           @if (sales.maxHour) {
-            <small>{{ hourRange(sales.hours.indexOf(sales.maxHour)) }} · {{ sales.maxHour }} uds.</small>
+            <small
+              >{{ hourRange(sales.hours.indexOf(sales.maxHour)) }} · {{ sales.maxHour }}
+              {{ metric }}</small
+            >
           }
           <div class="bars hours" role="group" aria-label="Filtrar por hora local">
             @for (n of sales.hours; track $index; let hour = $index) {
               <button
                 [attr.aria-pressed]="this.hour() === hour"
-                [attr.aria-label]="hourRange(hour) + ', ' + n + ' unidades'"
+                [attr.aria-label]="hourRange(hour) + ', ' + n + ' ' + metric"
                 [class.peak]="this.hour() === null && n && n === sales.maxHour"
                 (click)="narrow('hour', hour)"
               >
                 <i [style.height.%]="(n * 100) / (sales.maxHour || 1)"></i>
                 {{ hour % 3 === 0 ? hour + ' h' : '' }}
-                <span aria-hidden="true">{{ hourRange(hour) }} · {{ n }} uds.</span>
+                <span aria-hidden="true">{{ hourRange(hour) }} · {{ n }} {{ metric }}</span>
               </button>
             }
           </div>
@@ -87,7 +98,12 @@
     <div class="summary">
       <b role="status"
         >{{ sales.items.length }} {{ sales.items.length === 1 ? 'producto' : 'productos' }} ·
-        {{ sales.units }} {{ sales.units === 1 ? 'unidad neta vendida' : 'unidades netas vendidas' }}</b
+        {{ sales.units }}
+        {{
+          sales.mixed
+            ? 'con ventas netas'
+            : sales.unit || (sales.units === 1 ? 'unidad neta vendida' : 'unidades netas vendidas')
+        }}</b
       >
       @if (estimate()) {
         <span>Estimación con los tickets de este equipo.</span>
@@ -204,25 +220,32 @@
                   <pt-icon name="package" />
                 }
                 <div>
-                  {{ p.name }}<small>{{ p.code }}</small>
+                  {{ p.name }}
+                  @if (p.code) {
+                    <small>{{ p.code }}</small>
+                  } @else {
+                    <button class="link" (click)="edit.emit(p)" title="Asignar código de barras">
+                      Sin código
+                    </button>
+                  }
                 </div>
               </div>
             </td>
             <td>{{ p.category }}</td>
-            <td class="sold">{{ loading() ? '—' : item.sold }}<small>vendidas</small></td>
-            <td data-label="Costo">{{ money(p.cost) }}</td>
+            <td class="sold">{{ loading() ? '—' : displayQty(p, item.sold) }}<small>vendidas</small></td>
+            <td data-label="Costo">{{ money(p.cost) }}{{ perUnit(p) }}</td>
             <td data-label="Precio">
-              <b>{{ money(p.price) }}</b>
+              <b>{{ money(p.price) }}{{ perUnit(p) }}</b>
             </td>
             <td>
               <span class="tag" [class.warn]="count <= p.min" [class.loss]="!count"
-                >{{ count }} uds.</span
+                >{{ displayQty(p, count) }}{{ p.unit ? '' : ' uds.' }}</span
               >
               @if (count !== p.stock) {
-                <small>{{ p.stock - count }} vencidas</small>
+                <small>{{ displayQty(p, p.stock - count) }} sin disponibilidad</small>
               }
             </td>
-            <td data-label="Mínimo">{{ p.min }}</td>
+            <td data-label="Mínimo">{{ displayQty(p, p.min) }}</td>
             <td>
               <div class="actions">
                 <button class="link" (click)="adjust.emit(p)">Ajustar</button>

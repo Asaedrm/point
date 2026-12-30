@@ -140,7 +140,10 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
-    if (!db.canManage || db.pos != null && LanRegister.unresolved(db.pos!)) {
+    if (!db.canManage ||
+        db.pos?.recoveredCart == true ||
+        db.pos?.terminalDraft != null ||
+        db.pos != null && LanRegister.unresolved(db.pos!)) {
       tab = 1;
     }
     invitations = widget.links?.listen(invite);
@@ -382,7 +385,7 @@ class _HomeState extends State<Home> {
                 style: context.note,
               ),
               for (final item in rows(event['lines']))
-                Text("${item['qty']} × ${item['name']}"),
+                Text("${displayQty(item, item['qty'])} × ${item['name']}"),
               const SizedBox(height: 8),
             ],
             Text(
@@ -749,7 +752,7 @@ class _HomeState extends State<Home> {
                     return ListTile(
                       title: Text(m['name']),
                       subtitle: Text("${m['reason']} · ${date(m['at'])}"),
-                      trailing: Text("${m['delta']} uds."),
+                      trailing: Text(displayQty(m, m['delta'], pieces: true)),
                     );
                   },
                 ),
@@ -772,7 +775,7 @@ class _HomeState extends State<Home> {
     const tabs = ['Resumen', 'Vender', 'Inventario', 'Historial', 'Más'];
     // Preserve the destination IDs and center Vender for both role layouts.
     final visible = db.canManage ? const [0, 2, 1, 3, 4] : const [3, 1, 4];
-    final units = till.cart.values.fold<int>(0, (sum, n) => sum + n);
+    final units = till.count;
     const icons = [
       Icons.dashboard_outlined,
       Icons.shopping_cart_outlined,
@@ -983,7 +986,7 @@ class _HomeState extends State<Home> {
                       )
                     : Icon(icons[i]),
                 tooltip: i == 1 && tab != 1 && units > 0
-                    ? 'Volver al ticket · $units uds.'
+                    ? 'Volver al ticket · ${till.countLabel}'
                     : tabs[i],
                 label: tabs[i],
               ),
@@ -1154,9 +1157,9 @@ class Dashboard extends StatelessWidget {
         qty[l['id']] = (qty[l['id']] ?? 0) + (l['qty'] as int);
       }
     }
-    final productIds = {for (final p in till.products) p['id']};
-    final leaders = qty.keys.where(productIds.contains).toList()
-      ..sort((a, b) => qty[b]!.compareTo(qty[a]!));
+    final catalog = {for (final p in till.products) p['id']: p};
+    final leaders = qty.keys.where(catalog.containsKey).toList()
+      ..sort((a, b) => compareQty(catalog[b]!, qty[b]!, catalog[a]!, qty[a]!));
     final dates = List.generate(7, (i) => now.subtract(Duration(days: 6 - i)));
     final values = dates
         .map(
@@ -1296,7 +1299,7 @@ class Dashboard extends StatelessWidget {
                   leading: thumbnail(p),
                   title: Text(p['name']),
                   trailing: Text(
-                    "${till.available(p)} ${till.available(p) == 1 ? 'ud.' : 'uds.'}",
+                    displayQty(p, till.available(p), pieces: true),
                     style: bold(14, context.warning),
                   ),
                   onTap: till.local ? null : () => edit(p),
@@ -1311,7 +1314,9 @@ class Dashboard extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   leading: thumbnail(till.find(id)),
                   title: Text(till.find(id)['name']),
-                  trailing: Text('${qty[id]} uds.'),
+                  trailing: Text(
+                    displayQty(till.find(id), qty[id]!, pieces: true),
+                  ),
                 ),
             ]),
           ],

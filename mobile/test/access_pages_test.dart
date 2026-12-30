@@ -461,7 +461,7 @@ void main() {
     expect(find.text('point-staging'), findsOneWidget);
     expect(find.text('Entrar con huella o rostro'), findsNothing);
     expect(find.text('Registrar un negocio'), findsNothing);
-    expect(await api.signup(), 'https://wallet.cobrario.com/#registro');
+    expect(await api.signup(), 'https://wallet.staging.cobrario.com/#registro');
   });
 
   testWidgets(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +34,7 @@ class Server extends PosApi {
   bool logout = false;
   String role = 'owner';
   List<RecordMap>? branches;
+  List<RecordMap>? availableProducts;
   @override
   PosApi select(String id) => this;
   @override
@@ -61,10 +63,10 @@ class Server extends PosApi {
             'name': 'Norte',
             'remoteId': 'north',
             'boxes': [
-              {'name': 'Caja A', 'open': false},
+              {'name': 'Caja A', 'open': availableProducts != null},
             ],
             'sales': [],
-            'products': [],
+            'products': availableProducts ?? [],
             'changes': [],
             'lots': [],
             'promotions': [],
@@ -76,12 +78,92 @@ class Server extends PosApi {
     writes.add({'path': path, 'data': data});
     if (fail != null) throw PosFailure(fail!);
     final key = data!['requestId'];
-    final answer = posted.putIfAbsent(key, () => {'id': 40 + posted.length});
+    final answer = posted.putIfAbsent(key, () {
+      final id = 40 + posted.length;
+      if (path == 'sales') {
+        final payments = Map<String, int>.from(data['payments']);
+        return {
+          'id': id,
+          'ref': data['ref'],
+          'box': data['box'],
+          'lines': data['lines'],
+          'total': payments.values.reduce((a, b) => a + b),
+          'received': data['received'],
+          'payments': payments,
+          'paymentRef': ?data['paymentRef'],
+          'orderId': ?data['orderId'],
+        };
+      }
+      if (path == 'refunds') {
+        return {
+          'sale': <String, dynamic>{'ref': data['ref']},
+          'refund': <String, dynamic>{
+            'box': data['box'],
+            'lines': data['lines'],
+            if (data['replacement'] != null) 'replacement': id,
+          },
+          if (data['replacement'] != null)
+            'replacement': <String, dynamic>{
+              'id': id,
+              'ref': data['replacementRef'],
+              'box': data['box'],
+              'lines': data['replacement'],
+            },
+        };
+      }
+      return {'id': id};
+    });
     if (path == 'sales' && loseSale) {
       loseSale = false;
       throw const PosFailure(503);
     }
     return answer;
+  }
+}
+
+class _WrongReceipt extends Server {
+  String? wrong;
+  @override
+  Future<RecordMap> request(String path, [RecordMap? data]) async {
+    final receipt = await super.request(path, data);
+    if (path == 'sales') {
+      if (wrong == 'ref') return {...receipt, 'ref': 'otro'};
+      if (wrong == 'total') return {...receipt, 'total': 5000};
+      if (wrong == 'lines') return {...receipt, 'lines': []};
+    }
+    if (path == 'refunds' && wrong == 'refund') {
+      return {
+        ...receipt,
+        'refund': <String, dynamic>{
+          ...receipt['refund'],
+          'lines': [
+            <String, dynamic>{...data!['lines'][0], 'qty': 2},
+          ],
+        },
+      };
+    }
+    if (path == 'refunds' && wrong == 'replacement') {
+      return {
+        ...receipt,
+        'replacement': <String, dynamic>{
+          ...receipt['replacement'],
+          'ref': 'otro',
+        },
+      };
+    }
+    return receipt;
+  }
+}
+
+class _SlowServer extends Server {
+  final waiting = Completer<void>(), resume = Completer<void>();
+  @override
+  Future<RecordMap> request(String path, [RecordMap? data]) async {
+    if (path.startsWith('snapshot?')) {
+      waiting.complete();
+      await resume.future;
+    }
+    return super.request(path, data);
   }
 }
 
@@ -114,6 +196,149 @@ void main() {
     }
     expect(PosApi('http://127.0.0.1:4303').origin.port, 4303);
   });
+  test(
+    'El apartado envía el saldo revisado antes de abonar, liquidar o cancelar',
+    () async {
+      server.availableProducts = [
+        {...product, 'id': 41, 'version': 1},
+      ];
+      final db = await PosSync.open(prefs, server, profile());
+      db.add(db.products.single);
+      final order = db.reserve(100, today());
+      db.addAdvance(order, 200);
+      db.completeLayaway(order);
+      db.add(db.products.single);
+      db.cancelLayaway(db.reserve(150, today()));
+      final commands = db.pos!.queue.where((op) => op['path'] == 'layaways');
+      expect(commands.map((op) => op['body']['expectedPaid']), [
+        null,
+        100,
+        300,
+        null,
+        150,
+      ]);
+      expect(server.writes, isEmpty);
+    },
+  );
+  test(
+    'Recupera el ticket al reiniciar sin mezclar cuentas ni Wallet',
+    () async {
+      final db = await PosSync.open(prefs, server, profile());
+      db.toggleTill(0);
+      db.editProduct(null, product);
+      db.editProduct(null, {...product, 'code': '8001', 'name': 'Leche'});
+      db.chooseWallet({'token': 'private-buyer'});
+      db.add(db.products.last);
+      db.add(db.products.first);
+      db.add(db.products.first);
+      await db.pos!.saveCart();
+      expect(server.writes, isEmpty);
+      expect(prefs.getString(db.pos!.key), isNot(contains('private-buyer')));
+      await prefs.reload();
+      final other = await PosSync.open(prefs, server, profile('cashier'));
+      expect(other.cart, isEmpty);
+      server.availableProducts = [
+        {...product, 'id': 42, 'name': 'Leche', 'code': '8001', 'version': 1},
+        {...product, 'id': 41, 'price': 1100, 'version': 2},
+      ];
+      final restored = await PosSync.open(prefs, server, profile());
+      expect(restored.pos!.recoveredCart, isTrue);
+      expect(restored.wallet, isNull);
+      expect(restored.cart.keys, [41, 42]);
+      expect(restored.cart, {41: 1, 42: 2});
+      expect(restored.lines.map((l) => l['name']), ['Pan', 'Leche']);
+      expect(restored.history, isEmpty);
+      expect(total(restored.lines), 3100);
+      restored.sell('Efectivo', 3100);
+      server.fail = 503;
+      await restored.save();
+      await restored.pos!.sync();
+      await prefs.reload();
+      final sold = await PosSync.open(prefs, server, profile());
+      expect(sold.cart, isEmpty);
+      expect(sold.pos!.pending, 1);
+      expect(sold.history.single['total'], 3100);
+    },
+  );
+  test(
+    'Un producto retirado no desaparece del ticket ni puede cobrarse',
+    () async {
+      final db = await PosSync.open(prefs, server, profile());
+      db.toggleTill(0);
+      db.editProduct(null, product);
+      db.add(db.products.single);
+      await db.pos!.saveCart();
+      final restored = await PosSync.open(prefs, server, profile());
+      expect(restored.cart, db.cart);
+      expect(restored.pos!.recoveryIssue, isNotNull);
+      expect(() => restored.sell('Efectivo', 1000), throwsStateError);
+      expect(restored.history, isEmpty);
+      restored.cart.clear();
+      await restored.pos!.refresh();
+      expect(restored.pos!.recoveryIssue, isNull);
+      expect(restored.products, isEmpty);
+    },
+  );
+  test('Una actualización tardía no reemplaza una venta ya enviada', () async {
+    final slow = _SlowServer();
+    final db = await PosSync.open(prefs, slow, profile());
+    final refresh = db.pos!.refresh();
+    await slow.waiting.future;
+    db.toggleTill(0);
+    db.editProduct(null, product);
+    db.add(db.products.single);
+    db.sell('Efectivo', 1000);
+    await db.save();
+    await db.pos!.sync();
+    expect(db.pos!.pending, 0);
+    slow.resume.complete();
+    await refresh;
+    expect(db.history.single['total'], 1000);
+    expect(db.products.single['stock'], 4);
+  });
+  test(
+    'Un 200 equivocado no confirma la venta ni el cambio posterior',
+    () async {
+      final api = _WrongReceipt()..wrong = 'ref';
+      final db = await PosSync.open(prefs, api, profile());
+      db.toggleTill(0);
+      db.editProduct(null, product);
+      final item = db.products.single;
+      db.add(item);
+      final sale = db.sell('Efectivo', 1500);
+      db.exchange(sale, {item['id']: 1}, {item['id']: 1});
+      await db.save();
+      final pos = db.pos!;
+      await pos.sync();
+      expect(pos.pending, 2);
+      expect(pos.failure, 502);
+      expect(pos.error, contains('sin volver a cobrar'));
+      final request = api.writes.last['data'];
+      for (final wrong in ['total', 'lines']) {
+        api.wrong = wrong;
+        await pos.sync();
+        expect(api.writes.last['path'], 'sales');
+        expect(api.writes.last['data'], request);
+        expect(pos.pending, 2);
+      }
+      api.wrong = 'refund';
+      await pos.sync();
+      expect(pos.pending, 1);
+      expect(pos.error, contains('sin repetir'));
+      final refund = api.writes.last['data'];
+      expect(refund['expectedCredited'], 0);
+      expect(api.writes.last['path'], 'refunds');
+      api.wrong = 'replacement';
+      await pos.sync();
+      expect(pos.pending, 1);
+      expect(api.writes.last['data'], refund);
+      api.wrong = null;
+      await pos.sync();
+      expect(pos.pending, 0);
+      expect(api.writes.last['data'], refund);
+      expect(api.posted, hasLength(4));
+    },
+  );
   test('Sin fixtures. Se guarda antes de enviar y se reanuda tras perder el acuse de una venta', () async {
     final db = await PosSync.open(prefs, server, profile());
     expect(db.products, isEmpty);
@@ -147,6 +372,29 @@ void main() {
     expect(server.writes.last['data']['ref'], sent['ref']);
     expect(server.writes.last['data']['lines'][0]['id'], 41);
   });
+  test(
+    'Dos devoluciones parciales conservan el abono previo al sincronizar',
+    () async {
+      final db = await PosSync.open(prefs, server, profile());
+      db.toggleTill(0);
+      db.editProduct(null, product);
+      final item = db.products.single;
+      db.add(item);
+      db.add(item);
+      final sale = db.sell('Efectivo', 2000);
+      db.refund(sale, {item['id']: 1});
+      db.refund(sale);
+      await db.save();
+      await db.pos!.sync();
+      expect(db.pos!.pending, 0);
+      expect(
+        server.writes
+            .where((entry) => entry['path'] == 'refunds')
+            .map((entry) => entry['data']['expectedCredited']),
+        [0, 1000],
+      );
+    },
+  );
   test('Un conflicto bloquea la cadena y no se mezcla con otro rol', () async {
     final db = await PosSync.open(prefs, server, profile());
     db.toggleTill(0);

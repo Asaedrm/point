@@ -47,7 +47,7 @@ function item(b: { products: Item[] }, name: string) {
 async function run() {
   const recovery = Bun.argv[2] === '--resume-virtual-sale';
   check(Bun.argv.length === 3 && (recovery || Bun.argv[2] === '--two-fictitious-sales'));
-  check(gatewayOrigin === 'https://api.cobrario.com' && pointOrigin === 'https://caja.cobrario.com');
+  check(gatewayOrigin === 'https://api.cobrario.com' && pointOrigin === 'https://app.cobrario.com');
   const state = await call('/readyz');
   check(state.environment === 'staging' && state.ready);
   const f = '.tools/point-staging/hosted/la-veracruzana.json';

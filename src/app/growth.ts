@@ -1,3 +1,4 @@
+import { displayQty, perUnit, fromBase, lineAmount, scale, subtotal, toBase } from './units';
 import { release } from '../connection';
 import { CommonModule } from '@angular/common';
 import { RegisterSync, remoteId } from './pos-sync';
@@ -77,6 +78,22 @@ export class Growth {
   @ViewChild('thread') thread?: ElementRef<HTMLElement>;
   private cd = inject(ChangeDetectorRef);
   readonly money = money;
+  displayQty = displayQty;
+  perUnit = perUnit;
+  fromBase = fromBase;
+  lineAmount = lineAmount;
+  get publishable() {
+    return this.products.filter((p) => p.code && !p.unit);
+  }
+  invalidQuantities = new Set<number>();
+  setMeasuredQty(l: Line, input: HTMLInputElement) {
+    if (!input.value || !input.validity.valid) {
+      this.invalidQuantities.add(l.id);
+      return;
+    }
+    this.invalidQuantities.delete(l.id);
+    this.adjust(l.id, toBase(l, input.valueAsNumber) - l.qty);
+  }
   readonly amount = amount;
   readonly available = available;
   readonly priced = priced;
@@ -184,10 +201,13 @@ export class Growth {
     return this.rows.filter((r) => r.suggested > 0);
   }
   get estimated() {
-    return this.suggestions.reduce((v, r) => v + r.suggested * r.p.cost, 0);
+    return this.suggestions.reduce((v, r) => v + subtotal(r.p, r.suggested, r.p.cost), 0);
   }
   get purchaseTotal() {
-    return this.proposal.reduce((v, r) => v + r.qty * Math.round(r.cost * 100), 0);
+    return this.proposal.reduce(
+      (v, r) => v + subtotal(r.p, Math.round(r.qty * scale(r.p)), Math.round(r.cost * 100)),
+      0,
+    );
   }
 
   ngOnChanges() {
@@ -234,6 +254,7 @@ export class Growth {
   }
   dismiss() {
     this.counter = undefined;
+    this.invalidQuantities.clear();
     this.popup?.nativeElement.close();
     if (this.notice === 'Copiado') this.notice = '';
     if (this.modal === 'Mensaje de WhatsApp') this.draft = [];
@@ -277,7 +298,7 @@ export class Growth {
       '\n' +
       text +
       '\n' +
-      o.lines.map((l) => l.qty + ' × ' + l.name).join('\n') +
+      o.lines.map((l) => displayQty(l, l.qty) + ' × ' + l.name).join('\n') +
       '\nTotal ' +
       money(o.total) +
       (finished(o) ? '' : ' · Pago en efectivo al recoger.')
@@ -331,10 +352,14 @@ export class Growth {
   message() {
     this.draft = [];
     const [a, c] = this.options;
-    if (a) this.adjust(a.id, Math.min(2, available(this.b, a)));
-    if (c) this.adjust(c.id, 1);
+    if (a) this.adjust(a.id, Math.min(2 * scale(a), available(this.b, a)));
+    if (c) this.adjust(c.id, Math.min(scale(c), available(this.b, c)));
     this.productId = a?.id ?? 0;
     this.show('Mensaje de WhatsApp');
+  }
+  addRequested(id: number) {
+    const p = this.product(id);
+    if (p) this.adjust(id, Math.min(scale(p), available(this.b, p)));
   }
   adjust(id: number, delta: number) {
     const p = this.product(id);
@@ -346,6 +371,7 @@ export class Growth {
       this.error = 'Ya alcanzaste las unidades disponibles de ' + p.name + '.';
       return;
     }
+    this.invalidQuantities.delete(id);
     if (qty <= 0) {
       if (index >= 0) this.draft.splice(index, 1);
       return;
@@ -422,7 +448,7 @@ export class Growth {
   }
   apply() {
     const ok = this.save('Catálogo actualizado', () => {
-      const visible = this.products.filter((p) => !this.hidden.has(p.id)).map((p) => p.id);
+      const visible = this.publishable.filter((p) => !this.hidden.has(p.id)).map((p) => p.id);
       if (this.open && !visible.length) throw Error('Elige al menos un producto o pausa la tienda.');
       if (visible.length > 500) throw Error('Elige hasta 500 productos para la tienda.');
       this.b.storefront = {
@@ -535,12 +561,20 @@ export class Growth {
 
   propose(single?: Recommendation) {
     this.supplier = this.data.suppliers[0]?.name ?? '';
-    this.proposal = (single ? [single] : this.suggestions).map((r) => ({ ...r }));
+    this.proposal = (single ? [single] : this.suggestions).map((r) => ({
+      ...r,
+      qty: fromBase(r.p, r.qty),
+    }));
     this.show('Pedido a proveedor');
   }
   purchase() {
     const ok = this.save('Pedido creado en Compras', () => {
-      const record = replenish(this.b, this.data, this.supplier, this.proposal);
+      const record = replenish(
+        this.b,
+        this.data,
+        this.supplier,
+        this.proposal.map((r) => ({ ...r, qty: toBase(r.p, r.qty) })),
+      );
       return '#' + record.id + ' · ' + record.supplier + ' · ' + money(record.total);
     });
     if (ok) {

@@ -2392,6 +2392,22 @@ header .short-branch {
 }
 
 /* The sync indicator stays outside the scrollable catalog and receipt. */
+.recovery-message {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin: 8px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.recovery-message span {
+  flex: 1 1 270px;
+}
 .pos-sync {
   display: flex;
   align-items: center;
@@ -2447,4 +2463,109 @@ header point-theme {
   header point-theme {
     margin-right: 0;
   }
+}
+
+.code-entry,
+.quantity-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.code-entry .btn {
+  height: 42px;
+  padding-inline: 12px;
+}
+.measure-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.measure-heading span {
+  color: var(--secondary);
+}
+.measure-options {
+  display: flex;
+  gap: 3px;
+  background: var(--bg);
+  padding: 4px;
+  border-radius: 10px;
+}
+.measure-options button {
+  border-radius: 7px;
+  width: 46px;
+  height: 42px;
+  font-size: 16px;
+}
+.measure-options [aria-pressed='true'] {
+  color: white;
+  background: var(--action);
+}
+.quantity-entry input {
+  font-weight: 600;
+  font-size: 22px;
+  height: 50px;
+}
+.measured-total {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.measured-total strong {
+  font-size: 24px;
+}
+.cart-line .edit-measure {
+  background: var(--pale);
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+.cart-line .edit-measure pt-icon {
+  font-size: 14px;
+}
+
+.help-entry {
+  flex: none;
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 6px 14px 0;
+  padding: 10px 12px;
+  color: var(--secondary);
+  border-radius: 8px;
+}
+.help-entry:hover {
+  background: var(--bg);
+}
+.help-entry kbd {
+  margin-left: auto;
+}
+@media (min-width: 1001px) {
+  .compact .help-entry {
+    justify-content: center;
+    padding-inline: 0;
+  }
+  .compact .help-entry :is(span, kbd) {
+    display: none;
+  }
+}
+.quick-guide {
+  border-block: 1px solid var(--border);
+  padding-block: 16px;
+}
+.quick-guide h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.quick-guide p {
+  line-height: 1.65;
+  color: var(--secondary);
+}
+dialog a.primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: normal;
+  text-align: center;
 }

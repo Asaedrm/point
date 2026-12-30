@@ -1,3 +1,4 @@
+import { type Measured, unitField, lineAmount, subtotal } from './units';
 import type { Branch, Line, Product, initial } from './model';
 
 export type Role = 'Propietario' | 'Encargado' | 'Cajero';
@@ -39,7 +40,7 @@ export type Lot = {
   qty: number;
   cost?: number;
 };
-export type Waste = {
+export type Waste = Measured & {
   at: number;
   productId: number;
   name: string;
@@ -198,6 +199,7 @@ export function priced(b: Branch, p: Product, qty = 1): Line {
   const price = promo ? Math.max(1, Math.round((p.price * (100 - promo.percent)) / 100)) : p.price;
   return {
     id: p.id,
+    ...unitField(p),
     name: p.name,
     qty,
     price,
@@ -206,7 +208,7 @@ export function priced(b: Branch, p: Product, qty = 1): Line {
   };
 }
 export const savings = (cart: Line[]) =>
-  cart.reduce((v, l) => v + ((l.regularPrice ?? l.price) - l.price) * l.qty, 0);
+  cart.reduce((v, l) => v + (subtotal(l, l.qty, l.regularPrice ?? l.price) - lineAmount(l)), 0);
 export function available(b: Branch, p: Product, today = dateKey()) {
   return (
     p.stock -
@@ -242,6 +244,7 @@ export function writeOff(b: Branch, productId: number, lotId: number, qty: numbe
     !reason.trim() ||
     !Number.isSafeInteger(qty) ||
     qty < 1 ||
+    qty > p.stock - (p.pickupHeld ?? 0) ||
     qty > (lot?.qty ?? untracked(b, p))
   )
     throw Error('Revisa el motivo y la cantidad disponible.');
@@ -252,6 +255,7 @@ export function writeOff(b: Branch, productId: number, lotId: number, qty: numbe
     at,
     productId,
     name: p.name,
+    ...unitField(p),
     lot: lot?.code ?? 'Sin lote',
     qty,
     cost: lot?.cost ?? p.cost,
@@ -260,6 +264,7 @@ export function writeOff(b: Branch, productId: number, lotId: number, qty: numbe
   b.changes.unshift({
     at,
     name: p.name,
+    ...unitField(p),
     qty: -qty,
     reason: 'Merma · ' + (lot?.code ?? 'Sin lote') + ' · ' + reason.trim(),
   });

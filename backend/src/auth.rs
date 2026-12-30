@@ -108,10 +108,39 @@ impl Scope {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Portal {
+    App,
+    Admin,
+}
+
+impl Portal {
+    // Only the private bridge sets this header. Older internal clients have
+    // no audience marker and get exactly the same non-privileged scope as App.
+    fn from_headers(headers: &HeaderMap) -> Result<Self, Error> {
+        let mut values = headers.get_all("x-point-portal").iter();
+        match (values.next().map(|v| v.as_bytes()), values.next()) {
+            (None | Some(b"app"), None) => Ok(Self::App),
+            (Some(b"admin"), None) if !mobile_client(headers) => Ok(Self::Admin),
+            _ => Err(Error::Forbidden),
+        }
+    }
+
+    fn authorize(self, scope: &Scope) -> Result<(), Error> {
+        match self {
+            Self::Admin if crate::support::platform(scope) => Ok(()),
+            Self::App if !crate::support::reserved(&scope.tenant, &scope.user) => Ok(()),
+            _ => Err(Error::Forbidden),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Session {
     key: [u8; 32],
     scope: Scope,
+    portal: Portal,
+    pub(crate) enrollment: bool,
 }
 
 tokio::task_local! {
@@ -121,8 +150,9 @@ tokio::task_local! {
 impl Session {
     // A queued request may outlive a logout or demotion. Check again inside the transaction.
     pub(crate) fn recheck(&self, conn: &Connection) -> Result<(), Error> {
-        let current = lookup(conn, self.key, Some(&self.scope.branch))?;
-        if current != self.scope {
+        let branch = (self.portal == Portal::App).then_some(self.scope.branch.as_str());
+        let (current, enrollment) = lookup_portal(conn, self.key, branch, self.portal)?;
+        if current != self.scope || enrollment != self.enrollment {
             return Err(Error::Forbidden);
         }
         Ok(())
@@ -134,21 +164,44 @@ pub(crate) fn lookup(
     key: [u8; 32],
     selected: Option<&str>,
 ) -> Result<Scope, Error> {
-    let mut scope = conn
+    lookup_portal(conn, key, selected, Portal::App).map(|(scope, _)| scope)
+}
+
+pub(crate) fn lookup_portal(
+    conn: &Connection,
+    key: [u8; 32],
+    selected: Option<&str>,
+    portal: Portal,
+) -> Result<(Scope, bool), Error> {
+    let (mut scope, enrollment) = conn
         .prepare_cached(
-            "SELECT u.tenant,u.branch,u.id,u.role FROM staff_sessions s JOIN staff u
-         ON s.tenant=u.tenant AND s.user_id=u.id WHERE s.digest=? AND s.expires>? AND u.active=1",
+            "SELECT u.tenant,u.branch,u.id,u.role,a.enrollment FROM staff_sessions s JOIN staff u
+         ON s.tenant=u.tenant AND s.user_id=u.id LEFT JOIN staff_admin_sessions a USING(digest)
+         WHERE s.digest=? AND s.expires>? AND u.active=1",
         )?
         .query_row(params![key, now_ms()], |r| {
-            Ok(Scope {
-                tenant: r.get(0)?,
-                branch: r.get(1)?,
-                user: r.get(2)?,
-                role: r.get(3)?,
-            })
+            Ok((
+                Scope {
+                    tenant: r.get(0)?,
+                    branch: r.get(1)?,
+                    user: r.get(2)?,
+                    role: r.get(3)?,
+                },
+                r.get::<_, Option<bool>>(4)?,
+            ))
         })
         .optional()?
         .ok_or(Error::Unauthorized)?;
+    portal.authorize(&scope)?;
+    match (portal, enrollment) {
+        (Portal::App, None) => {}
+        (Portal::Admin, Some(enrolling)) if selected.is_none() => {
+            if !enrolling && !crate::security::enabled(conn, &scope)? {
+                return Err(Error::Unauthorized);
+            }
+        }
+        _ => return Err(Error::Forbidden),
+    }
     if let Some(branch) = selected.filter(|v| *v != scope.branch) {
         scope.require_owner()?;
         if !conn
@@ -159,7 +212,7 @@ pub(crate) fn lookup(
         }
         scope.branch = branch.into();
     }
-    Ok(scope)
+    Ok((scope, enrollment.unwrap_or(false)))
 }
 
 pub(crate) fn session_key(headers: &HeaderMap) -> Result<[u8; 32], Error> {
@@ -178,18 +231,54 @@ async fn authenticate(
     mut req: Request,
     next: Next,
 ) -> Result<Response, Error> {
+    let portal = Portal::from_headers(req.headers())?;
     let key = session_key(req.headers())?;
     let branch = req
         .headers()
         .get("x-point-branch")
         .map(|v| v.to_str().map(str::to_owned).map_err(|_| Error::Invalid))
         .transpose()?;
-    let scope = db
+    let (scope, enrollment) = db
         .read
-        .run(move |conn| lookup(conn, key, branch.as_deref()))
+        .run(move |conn| lookup_portal(conn, key, branch.as_deref(), portal))
         .await?;
+    if portal == Portal::Admin {
+        let path = req.uri().path();
+        let action = path.strip_prefix("/v1/pos").unwrap_or(path);
+        let setup = matches!(action, "/me" | "/two-factor" | "/logout");
+        let platform = matches!(
+            action,
+            "/subscription"
+                | "/platform/summary"
+                | "/platform/membership-sales"
+                | "/shops/list"
+                | "/shops/manage"
+                | "/coupons"
+                | "/coupons/save"
+                | "/coupons/history"
+                | "/support/cases"
+                | "/support/thread"
+                | "/support/reply"
+                | "/support/triage"
+                | "/support/businesses"
+                | "/support/inspect"
+        );
+        if !setup && (enrollment || !platform) {
+            return Err(Error::Forbidden);
+        }
+    }
     req.extensions_mut().insert(scope.clone());
-    Ok(CURRENT.scope(Session { key, scope }, next.run(req)).await)
+    Ok(CURRENT
+        .scope(
+            Session {
+                key,
+                scope,
+                portal,
+                enrollment,
+            },
+            next.run(req),
+        )
+        .await)
 }
 
 fn random_token() -> Result<String, Error> {
@@ -207,16 +296,26 @@ fn mobile_client(headers: &HeaderMap) -> bool {
 }
 
 pub(crate) fn issue(conn: &Connection, scope: Scope) -> Output {
-    issue_session(conn, scope, None)
+    issue_session(conn, scope, None, None)
 }
 
-fn issue_session(conn: &Connection, scope: Scope, device: Option<[u8; 32]>) -> Output {
+fn issue_session(
+    conn: &Connection,
+    scope: Scope,
+    device: Option<[u8; 32]>,
+    admin_enrollment: Option<bool>,
+) -> Output {
+    match (admin_enrollment, device) {
+        (None, _) => Portal::App.authorize(&scope)?,
+        (Some(_), None) => Portal::Admin.authorize(&scope)?,
+        _ => return Err(Error::Forbidden),
+    }
     let now = now_ms();
     let expires = now
-        + if crate::support::platform(&scope) {
-            60 * 60 * 1000
-        } else {
-            SESSION_LIFETIME
+        + match admin_enrollment {
+            Some(true) => 10 * 60 * 1000,
+            Some(false) => 60 * 60 * 1000,
+            None => SESSION_LIFETIME,
         };
     let token = random_token()?;
     let key = digest(&token);
@@ -228,6 +327,12 @@ fn issue_session(conn: &Connection, scope: Scope, device: Option<[u8; 32]>) -> O
         "INSERT INTO staff_sessions(digest,tenant,user_id,expires) VALUES(?,?,?,?)",
         params![key, scope.tenant, scope.user, expires],
     )?;
+    if let Some(enrollment) = admin_enrollment {
+        conn.execute(
+            "INSERT INTO staff_admin_sessions(digest,enrollment) VALUES(?,?)",
+            params![key, enrollment],
+        )?;
+    }
     if let Some(device) = device {
         let linked = conn.execute(
             "UPDATE staff_devices SET session_digest=?
@@ -239,9 +344,11 @@ fn issue_session(conn: &Connection, scope: Scope, device: Option<[u8; 32]>) -> O
         }
     }
     scope.audit(conn, "session.open", &scope.user)?;
-    Ok(Json(
-        json!({"session":token,"expires":expires,"scope":scope}),
-    ))
+    let mut payload = json!({"session":token,"expires":expires,"scope":scope});
+    if let Some(enrollment) = admin_enrollment {
+        payload["enrollmentRequired"] = json!(enrollment);
+    }
+    Ok(Json(payload))
 }
 
 fn remember_device(conn: &Connection, scope: Scope) -> Output {
@@ -262,7 +369,7 @@ fn remember_device(conn: &Connection, scope: Scope) -> Output {
         "INSERT INTO staff_devices(digest,tenant,user_id,expires) VALUES(?,?,?,?)",
         params![key, scope.tenant, scope.user, expires],
     )?;
-    let mut response = issue_session(conn, scope, Some(key))?;
+    let mut response = issue_session(conn, scope, Some(key), None)?;
     response["deviceToken"] = json!(token);
     response["deviceExpires"] = json!(expires);
     Ok(response)
@@ -279,7 +386,7 @@ async fn device_session(
     headers: HeaderMap,
     Json(input): Json<DeviceSession>,
 ) -> Output {
-    if !mobile_client(&headers) {
+    if !mobile_client(&headers) || Portal::from_headers(&headers)? != Portal::App {
         return Err(Error::Forbidden);
     }
     if input.device_token.len() != 64 || !input.device_token.bytes().all(|b| b.is_ascii_hexdigit())
@@ -306,7 +413,9 @@ async fn device_session(
                 })
                 .optional()?
                 .ok_or(Error::Unauthorized)?;
-            if crate::support::platform(&scope) || crate::security::enabled(conn, &scope)? {
+            if crate::support::reserved(&scope.tenant, &scope.user)
+                || crate::security::enabled(conn, &scope)?
+            {
                 return Err(Error::Unauthorized);
             }
             conn.execute(
@@ -315,7 +424,7 @@ async fn device_session(
                 )",
                 [key],
             )?;
-            issue_session(conn, scope, Some(key))
+            issue_session(conn, scope, Some(key), None)
         })
         .await
 }
@@ -368,7 +477,14 @@ pub(crate) struct Registration {
     branch_name: String,
     business: Option<crate::business::Profile>,
 }
-async fn register(State(db): State<Database>, Json(input): Json<Registration>) -> Output {
+async fn register(
+    State(db): State<Database>,
+    headers: HeaderMap,
+    Json(input): Json<Registration>,
+) -> Output {
+    if Portal::from_headers(&headers)? != Portal::App {
+        return Err(Error::Forbidden);
+    }
     create(db, input, None).await
 }
 pub(crate) async fn create(
@@ -403,6 +519,8 @@ pub(crate) async fn create(
 #[serde(deny_unknown_fields)]
 struct Credentials {
     otp: Option<String>,
+    #[serde(rename = "recoveryCode")]
+    recovery_code: Option<String>,
     tenant: String,
     login: String,
     password: String,
@@ -413,6 +531,10 @@ async fn login(
     headers: HeaderMap,
     Json(input): Json<Credentials>,
 ) -> Output {
+    let portal = Portal::from_headers(&headers)?;
+    if input.recovery_code.is_some() && (portal != Portal::Admin || input.otp.is_some()) {
+        return Err(Error::Invalid);
+    }
     let remember =
         mobile_client(&headers) && headers.get("x-point-remember").is_some_and(|v| v == "1");
     let tenant = account_key(&input.tenant)?;
@@ -457,8 +579,12 @@ async fn login(
                 user,
                 role,
             };
+            portal.authorize(&scope)?;
             let protected = crate::security::enabled(conn, &scope)?;
-            if protected {
+            let recovery = input.recovery_code.is_some();
+            if let Some(code) = input.recovery_code {
+                crate::security::recover_admin(conn, &scope, &code)?;
+            } else if protected {
                 let Some(otp) = input.otp else {
                     return Ok(Json(json!({"twoFactorRequired":true})));
                 };
@@ -468,7 +594,9 @@ async fn login(
                 "UPDATE staff SET attempts=0 WHERE tenant=? AND id=?",
                 [&scope.tenant, &scope.user],
             )?;
-            if remember && !protected && !crate::support::platform(&scope) {
+            if portal == Portal::Admin {
+                issue_session(conn, scope, None, Some(!protected || recovery))
+            } else if remember && !protected {
                 remember_device(conn, scope)
             } else {
                 issue(conn, scope)
@@ -539,6 +667,8 @@ async fn change_password(
 }
 
 async fn profile(State(db): State<Database>, Extension(scope): Extension<Scope>) -> Output {
+    let enrollment = CURRENT.try_with(|s| s.enrollment).unwrap_or(false);
+    let admin = crate::support::platform(&scope);
     db.read.run(move |c| {
         let mut stmt=c.prepare_cached("SELECT id,name,version FROM branches WHERE tenant=? AND (?='owner' OR id=?) ORDER BY name")?;
         let branches=stmt.query_map([&scope.tenant,&scope.role,&scope.branch], |r| Ok(json!({
@@ -547,7 +677,9 @@ async fn profile(State(db): State<Database>, Extension(scope): Extension<Scope>)
         let display:String=c.query_row("SELECT name FROM staff WHERE tenant=? AND id=?", [&scope.tenant,&scope.user],|r|r.get(0))?;
         let verified=c.prepare_cached("SELECT 1 FROM verified_contacts WHERE realm=? AND principal=?")?.exists([format!("pos/{}",scope.tenant),scope.user.clone()])?;
         let factor=crate::security::enabled(c,&scope)?;
-        Ok(Json(json!({"twoFactor":factor,"twoFactorAvailable":crate::security::available(),"scope":scope,"name":display,"branches":branches,"verified":verified})))
+        Ok(Json(json!({"twoFactor":factor && !enrollment,"twoFactorAvailable":crate::security::available(),
+            "superAdmin":admin,"enrollmentRequired":enrollment,
+            "scope":scope,"name":display,"branches":branches,"verified":verified})))
     }).await
 }
 

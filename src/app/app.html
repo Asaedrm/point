@@ -1,5 +1,42 @@
-@if (pos && !pos.connected) {
-  <point-access [pos]="pos" />
+@if (desktop) {
+  <pt-desktop-update [blocked]="updateBlocked" />
+}
+@if (pos && transition.moved() && (pos.connected || !transition.recovery())) {
+  <main class="terminal-transfer">
+    <section class="panel">
+      <img src="point.svg" width="36" height="36" alt="Cobrario" />
+      <h1>Este equipo ya usa Cobrario App</h1>
+      <p>Usa una sola aplicación para cobrar en esta terminal. Conserva Caja por si necesitas recuperar operaciones.</p>
+      @if (pos.connected) {
+        <b>{{ shop.name }} · {{ pos.label }}</b>
+        @if (pos.issue || pos.conflict) {
+          <p class="error" role="alert">{{ pos.conflict || pos.issue }}</p>
+        }
+        <button class="btn" type="button" (click)="pos.sync(true)">Sincronizar pendientes</button>
+        @if (pos.queue.length) {
+          <button class="link" type="button" (click)="pos.exportPending()">Guardar copia de pendientes</button>
+        }
+        <button class="link" type="button" (click)="transition.reset(); transition.recovery.set(false); signOut()">Cerrar sesión</button>
+        <details>
+          <summary>Necesito volver a operar en Caja</summary>
+          <label class="confirmation">
+            <input type="checkbox" [(ngModel)]="transition.confirmed" />
+            Confirmo que sincronicé y cerré App en esta terminal. Voy a usar solo Caja.
+          </label>
+          <button class="btn" type="button" [disabled]="!transition.confirmed" (click)="resumeLegacy()">Reactivar Caja</button>
+        </details>
+      } @else {
+        <a class="primary" [href]="transition.continueAt" rel="noreferrer">Continuar en App <pt-icon name="arrow-right" /></a>
+        <button class="link" type="button" (click)="transition.reset(); transition.recovery.set(true)">Recuperar pendientes en Caja</button>
+      }
+    </section>
+  </main>
+} @else if (pos && !pos.connected) {
+  <point-access [pos]="pos">
+    @if (updater(); as update) {
+      <ng-container *ngTemplateOutlet="update.trigger" />
+    }
+  </point-access>
 } @else if(lan && pos) {
   @defer (on immediate) {
     <point-lan [pos]="pos" [context]="lan" (back)="exitLocal()" />
@@ -59,6 +96,12 @@
           </a>
         }
       </nav>
+      <button type="button" class="help-entry" aria-label="Ayuda y soporte" title="Ayuda y soporte · F1" (click)="showHelp()">
+        <pt-icon name="help" /><span>Ayuda y soporte</span>
+        @if (notices.unread()) {
+          <span class="count">{{ notices.unread() }}</span>
+        } @else { <kbd>F1</kbd> }
+      </button>
       <button
         class="profile"
         (click)="open('Cambiar operador')"
@@ -101,6 +144,9 @@
           ><pt-icon name="chevron-down" />
         </button>
         <i class="divider"></i>
+        @if (updater(); as update) {
+          <ng-container *ngTemplateOutlet="update.trigger" />
+        }
         <point-theme />
         <button
           type="button"
@@ -128,11 +174,13 @@
             class="pos-sync"
             [class.attention]="!pos.online || pos.queue.length || pos.issue || pos.conflict"
           >
-            <button type="button" class="link" (click)="open('Sincronización')" data-pos-sync>
+            <button type="button" class="link" (click)="open('Sincronización')" data-pos-sync aria-live="polite">
               <i></i>{{ pos.label }}
             </button>
             @if (pos.conflict) {
               <span>Revisa la operación pendiente antes de continuar.</span>
+            } @else if (!pos.online) {
+              <span>Los cambios guardados aquí se enviarán al reconectar. No borres los datos de Caja.</span>
             } @else if (pos.partial) {
               <span>Historial reciente en este dispositivo</span>
             }
@@ -140,14 +188,54 @@
               <button type="button" class="link" (click)="startLocal()">{{shop.lanActive?'Recuperar caja local':'Caja local · Plus'}}</button>
             }
             <button type="button" class="link" (click)="pos.sync(true)">Actualizar</button>
+            @if (transition.legacy) {
+              <button type="button" class="link" (click)="transition.reset(); open('Cambiar a App')">Cambiar a App</button>
+            }
+            @if (notices.unread()) {
+              <button type="button" class="link cases-alert" (click)="showCases()">
+                <pt-icon name="help" /> {{ notices.unread() }} {{ notices.unread() === 1 ? 'caso sin leer' : 'casos sin leer' }}
+              </button>
+            } @else if (pos.scope?.role !== 'owner') {
+              <button type="button" class="link cases-alert" (click)="showHelp()">Pedir ayuda</button>
+            }
           </div>
+          @if (pos.cacheIssue) {
+            <p class="error" role="alert">{{ pos.cacheIssue }}</p>
+          }
+          @if (terminal) {
+            <div class="recovery-message" role="alert">
+              <span>{{ terminal.box }} · {{ money(terminal.amount) }} · {{ terminal.state === 'approved' ? 'Cobro aprobado sin ticket.' : 'Cobro sin confirmar.' }} No vuelvas a cobrar.</span>
+              <button type="button" class="link" (click)="reviewTerminal()">Revisar cobro</button>
+            </div>
+          }
+        }
+        @if (recovered && !terminal) {
+          <div class="recovery-message" role="status">
+            <span>{{ recovered }}</span>
+            <button type="button" class="link" (click)="recovered = ''">Entendido</button>
+          </div>
+        }
+        @if (scanError) {
+          <div class="recovery-message" role="alert">
+            <span>{{ scanError }}</span>
+            <button type="button" class="link" (click)="saveCart()">Guardar ticket</button>
+          </div>
+        }
+        @if (pos && transition.arrival()) {
+          <section class="arrival panel" role="status">
+            <div>
+              <b>Confirma tu sucursal y tu caja antes de vender</b>
+              <p>Revisa ventas, efectivo e inventario. Puedes instalar App en este equipo y volver a autorizar la cámara y los avisos. Conserva Caja para recuperar pendientes.</p>
+            </div>
+            <button type="button" class="btn" (click)="transition.arrival.set(false)">Entendido</button>
+          </section>
         }
         @if (shop.lanActive) {
           <p class="error" role="status">Turno local en curso. Vende desde la computadora que lo abrió o su celular vinculado. Cuando termine, actualiza esta caja.</p>
         }
         @if (storageError) {
-          <p class="error">
-            No se pudieron guardar los cambios en este dispositivo. Libera espacio antes de continuar.
+          <p class="error" role="alert">
+            No se guardaron los cambios. Revisa la sesión, la sincronización y el espacio libre antes de continuar.
           </p>
         }
         <div class="title row">
@@ -187,6 +275,11 @@
                   <pt-icon name="shopping-cart" />Ir a caja
                 </button>
               }
+              @case ('propietario') {
+                @if (pos?.scope?.role === 'owner') {
+                  <button class="btn" (click)="openSubscription()">Planes y suscripción</button>
+                }
+              }
               @case ('sucursales') {
                 <button class="primary" (click)="open('Nueva sucursal')">
                   <pt-icon name="plus" />Nueva sucursal
@@ -222,7 +315,6 @@
               @case ('auditoria')
               @case ('lotes')
               @case ('promociones')
-              @case ('propietario')
               @case ('compras')
               @case ('finanzas')
               @case ('conciliacion') {}
@@ -262,6 +354,7 @@
             @for (branch of [shop]; track branch) {
               @defer (on immediate) {
                 <point-stocktake
+                  (editProduct)="edit($event)"
                   [state]="state"
                   [page]="page"
                   [current]="registerCurrent"
@@ -533,17 +626,17 @@
                         } @else {
                           <pt-icon name="package" />
                         }
-                        <b>{{ p.name }}</b><span>{{ money(unit.price) }}</span>
+                        <b>{{ p.name }}</b><span>{{ money(unit.price) }}{{ perUnit(p) }}</span>
                         @if (offer(shop, p, unitsForSale); as promo) {
                           <small class="offer-label"
                             >−{{ promo.percent }}%{{
-                              promo.min > 1 ? ' desde ' + promo.min + ' uds.' : ''
+                              promo.min > 1 ? ' desde ' + displayQty(p, promo.min) + (p.unit ? '' : ' uds.') : ''
                             }}</small
                           >
                         }
                         <small [class.orange]="unitsForSale <= p.min">{{
                           unitsForSale
-                            ? unitsForSale + (unitsForSale === 1 ? ' disponible' : ' disponibles')
+                            ? displayQty(p, unitsForSale) + (unitsForSale === 1 ? ' disponible' : ' disponibles')
                             : p.pickupHeld
                               ? 'Reservado'
                               : p.stock
@@ -599,21 +692,21 @@
                     <pt-icon name="x" />
                   </button>
                   <h2>Ticket actual</h2>
-                  @if (cart.length) {
+                  @if (cart.length && !ticketLocked) {
                     <button class="link" (click)="choose(!choosing)">
                       {{ choosing ? 'Cancelar' : 'Quitar varios' }}
                     </button>
                   }
                   <button
                     class="bare"
-                    [disabled]="!cart.length"
+                    [disabled]="!cart.length || ticketLocked"
                     aria-label="Vaciar ticket"
                     (click)="open('Vaciar ticket')"
                   >
                     <pt-icon name="trash-2" />
                   </button>
                 </div>
-                @if (shop.paused?.length && !choosing) {
+                @if (shop.paused?.length && !choosing && !ticketLocked) {
                   <button class="link paused-list" (click)="open('Ventas pausadas')">
                     <pt-icon name="clock-3" /> Ventas pausadas ({{ shop.paused!.length }})
                     <pt-icon name="chevron-right" />
@@ -645,20 +738,27 @@
                           [checked]="picked.has(l.id)"
                           (change)="toggleItem(l.id)"
                         />
-                        <span>{{ l.qty }} × {{ l.name }}</span
-                        ><b>{{ money(l.qty * l.price) }}</b>
+                        <span>{{ displayQty(l, l.qty) }} × {{ l.name }}</span
+                        ><b>{{ money(lineAmount(l)) }}</b>
                       </label>
                     } @else {
                       <div class="cart-line" [attr.data-product]="l.id">
                         <div class="row">
-                          <b>{{ l.name }}</b><span>{{ money(l.qty * l.price) }}</span>
+                          <b>{{ l.name }}</b><span>{{ money(lineAmount(l)) }}</span>
                         </div>
                         @if (l.promotion) {
                           <small class="promo-note"
-                            >{{ l.promotion }} · Antes {{ money(l.regularPrice!) }} c/u</small
+                            >{{ l.promotion }} · Antes {{ money(l.regularPrice!) }}{{ perUnit(l) || ' c/u' }}</small
                           >
                         }
                         <div class="row">
+                          @if (ticketLocked) {
+                            <span>{{ displayQty(l, l.qty) }}</span>
+                          } @else if (l.unit) {
+                            <button class="link edit-measure" [attr.aria-label]="'Cambiar cantidad de ' + l.name" (click)="measure(find(l.id))">
+                              {{ displayQty(l, l.qty) }} <pt-icon name="pencil" />
+                            </button>
+                          } @else {
                           <div class="stepper">
                             <button aria-label="Quitar unidad" (click)="minus(l)">
                               <pt-icon name="minus" /></button
@@ -667,8 +767,9 @@
                               <pt-icon name="plus" />
                             </button>
                           </div>
-                          <small>{{ money(l.price) }} c/u</small
-                          ><button class="bare" aria-label="Eliminar producto" (click)="remove(l)">
+                          }
+                          <small>{{ money(l.price) }}{{ perUnit(l) || ' c/u' }}</small
+                          ><button class="bare" aria-label="Eliminar producto" [disabled]="ticketLocked" (click)="remove(l)">
                             <pt-icon name="trash-2" />
                           </button>
                         </div>
@@ -681,7 +782,7 @@
                     </div>
                   }
                 </div>
-                @if (cart.length && !choosing) {
+                @if (cart.length && !choosing && !ticketLocked) {
                   <div class="row reserve-action">
                     <button class="link" (click)="newReservation()">
                       <pt-icon name="calendar-days" />Apartar
@@ -698,7 +799,7 @@
                   <b
                     >Total
                     @if (units) {
-                      <small>· {{ units }} {{ units === 1 ? 'ud.' : 'uds.' }}</small>
+                      <small>· {{ unitCount }}</small>
                     }
                   </b>
                   <strong aria-live="polite">{{ money(total) }}</strong>
@@ -712,13 +813,13 @@
                     <button
                       class="btn"
                       title="Pausar venta (F3)"
-                      [disabled]="!cart.length"
+                      [disabled]="!cart.length || ticketLocked"
                       (click)="pause()"
                     >
                       <pt-icon name="pause" />Pausar
                     </button>
                     <button class="primary" [disabled]="!cart.length" (click)="pay()">
-                      Cobrar <kbd>F4</kbd>
+                      {{ ticketLocked ? 'Consultar' : 'Cobrar' }} <kbd>F4</kbd>
                     </button>
                   </div>
                 }
@@ -813,10 +914,17 @@
               @if(pos.scope?.role==='owner'){
                 @for(branch of [profileBranch];track branch) {
                   @defer (on immediate) {<point-business-profile class="panel tile" [pos]="pos" [branch]="branch"/>}
+                  @error { <p role="alert">No se pudo cargar el perfil. Revisa la conexión y vuelve a abrir Ajustes.</p> }
                 }
               }
               <section class="panel tile">
-                @defer (on immediate) {<point-security [request]="securityRequest" (changed)="pos.logout('revoked')"/>}
+                @if (hasCart) {
+                  <h2>Seguridad</h2>
+                  <p>Termina o pausa los carritos antes de modificar la seguridad.</p>
+                } @else {
+                  @defer (on immediate) {<point-security [request]="accountRequest" (changed)="pos.logout('revoked')"/>}
+                  @error { <p role="alert">No se pudo cargar Seguridad. Revisa la conexión y vuelve a abrir Ajustes.</p> }
+                }
               </section>
             } @else {
               <section class="panel tile">
@@ -843,7 +951,7 @@
               <h2>Productos archivados</h2>
               @for (p of archived; track p.id) {
                 <div class="row">
-                  <span>{{ p.name }} · {{ p.code }}</span
+                  <span>{{ p.name }} · {{ p.code || 'Sin código' }}</span
                   ><button class="link" (click)="p.archived = false; done('Producto restaurado')">
                     Restaurar
                   </button>
@@ -957,7 +1065,7 @@
                             <td>{{ m.at | date: 'short' }}</td>
                             <td>{{ m.name }}</td>
                             <td>{{ m.reason }}</td>
-                            <td>{{ m.qty > 0 ? '+' : '' }}{{ m.qty }}</td>
+                            <td>{{ m.qty > 0 ? '+' : '' }}{{ displayQty(m, m.qty) }}</td>
                           </tr>
                         } @empty {
                           <tr>
@@ -990,6 +1098,7 @@
     #dialog
     [class.returns]="modal === 'Devolución'"
     [class.poster]="modal === 'Cartel de registro'"
+    [class.cases]="modal === 'Casos de soporte'"
     (cancel)="$event.preventDefault(); close()"
     aria-labelledby="modal-title"
   >
@@ -998,9 +1107,49 @@
         <h2 id="modal-title">
           {{ modal === 'Devolución' ? 'Devolución o cambio' : modal }}
         </h2>
-        <button class="bare no-print" aria-label="Cerrar" (click)="close()"><pt-icon name="x" /></button>
+        <button class="bare no-print" aria-label="Cerrar" [disabled]="transition.busy()" (click)="close()"><pt-icon name="x" /></button>
       </div>
-      @if (modal === 'Suscripción' && pos) {
+      @if (modal === 'Cambiar a App' && pos && transition.legacy) {
+        <div class="transfer-steps">
+          <p>En este equipo podrás vender y administrar tu negocio desde <b>{{ transition.destination }}</b>.</p>
+          <ol>
+            <li>Termina o pausa los carritos. Cierra los turnos de Caja local y las demás pestañas de Caja.</li>
+            <li>Verifica ventas, efectivo e inventario de cada sucursal.</li>
+            <li>Inicia sesión en App y revisa los permisos de cámara y avisos. Conserva Caja para recuperar pendientes.</li>
+          </ol>
+          @if (hasCart || storageError) {
+            <p class="error" role="status">Revisa los carritos y los cambios de este dispositivo antes de continuar.</p>
+          }
+          <label class="confirmation">
+            <input type="checkbox" [(ngModel)]="transition.confirmed" [disabled]="transition.busy()" />
+            Ya revisé los saldos y usaré solo App para cobrar en esta terminal.
+          </label>
+          @if (transition.message()) { <p class="error" role="alert">{{ transition.message() }}</p> }
+          <button type="button" class="primary" [disabled]="!transition.confirmed || transition.busy() || hasCart || storageError"
+            (click)="transition.move(pos, activeWork)">
+            {{ transition.busy() ? 'Verificando…' : 'Sincronizar, cerrar sesión y abrir App' }}
+          </button>
+          <button type="button" class="link" [disabled]="transition.busy()" (click)="close()">Seguir en Caja</button>
+        </div>
+      } @else if (modal === 'Casos de soporte' && pos) {
+        @defer (on immediate) {
+          <point-support [request]="accountRequest" [global]="false" [branches]="caseBranches"
+            [employee]="pos.scope?.role !== 'owner'" [topic]="caseTopic"
+            (unreadChange)="notices.set($event)" />
+        } @loading (after 150ms) {
+          <p role="status">Cargando tus casos…</p>
+        } @error {
+          <p role="alert">No pudimos abrir tus casos. Revisa la conexión y vuelve a entrar a Ayuda.</p>
+        }
+      } @else if (modal === 'Seguridad' && pos) {
+        @if (hasCart) {
+          <p>Termina o pausa los carritos antes de modificar la seguridad. Al confirmar el cambio se cerrará tu sesión.</p>
+        } @else {
+          @defer (on immediate) {
+            <point-security [request]="accountRequest" (changed)="pos.logout('revoked')" />
+          } @error { <p role="alert">Revisa tu conexión y vuelve a abrir Seguridad.</p> }
+        }
+      } @else if (modal === 'Suscripción' && pos) {
         @defer (on immediate) {
           <point-subscription [pos]="pos" [preferred]="preferredPlan" (changed)="subscriptionChanged($event)" />
         } @loading (after 150ms) {
@@ -1026,7 +1175,7 @@
               @for (l of source; track l.id) {
                 <div class="row">
                   <div>
-                    {{ l.qty }} × {{ l.name
+                    {{ displayQty(l, l.qty) }} × {{ l.name
                     }}<small
                       >{{ money(l.price) }} c/u
                       @if (l.promotion) {
@@ -1034,7 +1183,7 @@
                       }
                     </small>
                   </div>
-                  <b>{{ money(l.qty * l.price) }}</b>
+                  <b>{{ money(lineAmount(l)) }}</b>
                 </div>
               }
             </div>
@@ -1082,7 +1231,7 @@
                   @if (change.now; as l) {
                     <div class="row">
                       <div>
-                        {{ l.qty }} × {{ l.name
+                        {{ displayQty(l, l.qty) }} × {{ l.name
                         }}<small
                           >{{ money(l.price) }} c/u
                           @if (l.promotion) {
@@ -1096,11 +1245,11 @@
                           l.promotion !== old.promotion
                         ) {
                           <small class="orange"
-                            >Antes {{ old.qty }} × {{ old.name }} a {{ money(old.price) }}</small
+                            >Antes {{ displayQty(old, old.qty) }} × {{ old.name }} a {{ money(old.price) }}</small
                           >
                         }
                       </div>
-                      <b>{{ money(l.qty * l.price) }}</b>
+                      <b>{{ money(lineAmount(l)) }}</b>
                     </div>
                   } @else {
                     <div class="danger">{{ old.name }} · Sin disponibilidad</div>
@@ -1137,6 +1286,29 @@
               }
             }
           }
+          @case ('Ayuda y soporte') {
+            <label>¿En qué necesitas ayuda?
+              <select name="helpTopic" data-focus [(ngModel)]="helpTopic">
+                @for (topic of topics; track topic) {
+                  <option [value]="topic">{{ guides[topic].name }}</option>
+                }
+              </select>
+            </label>
+            <section class="quick-guide" aria-live="polite">
+              <h3>{{ guides[helpTopic].title }}</h3>
+              <p>{{ guides[helpTopic].help }}</p>
+            </section>
+            @if (pos) {
+              <p>{{ guides[helpTopic].ask }}</p>
+              <small>Solo se incluye el tema. Tu carrito permanece en la caja.</small>
+              <button class="primary" type="button" (click)="showCases(helpTopic)">Pedir ayuda</button>
+              <button class="btn" type="button" (click)="showCases()">
+                Mis casos @if (notices.unread()) { <span class="count">{{ notices.unread() }}</span> }
+              </button>
+            } @else {
+              <small>Inicia sesión en tu negocio para enviar un caso y consultar las respuestas.</small>
+            }
+          }
           @case ('Buscar módulo') {
             <input
               type="search"
@@ -1165,8 +1337,14 @@
             @if (pos) {
               <b>{{ me.name }} · {{ me.role }}</b>
               <p>{{ pos.scope?.tenant }} · {{ shop.name }} · {{ pos.label }}</p>
+              @if (cacheStatus || pos.cacheIssue) {
+                <p role="status">{{ pos.cacheIssue || cacheStatus }}</p>
+              }
               @if (pos.issue || pos.conflict) {
-                <p class="error" role="alert">{{ pos.conflict || pos.issue }}</p>
+                <p class="error" role="alert">{{ pos.issue || pos.conflict }}</p>
+              }
+              @if (pos.cardConflict) {
+                <p>La tarjeta tiene un ticket local sin confirmar. Al sincronizar se verificará la misma orden. Evita repetir el cobro.</p>
               }
               @if (pos.queue.length) {
                 <p>
@@ -1189,10 +1367,12 @@
               <button type="button" class="btn" (click)="close(); pos.sync(true)">
                 Sincronizar ahora
               </button>
-              @if (pos.conflict) {
+              @if (pos.queue.length) {
                 <button type="button" class="btn" (click)="pos.exportPending()">
                   Guardar copia de pendientes
                 </button>
+              }
+              @if (pos.conflict && !terminal) {
                 <button type="button" class="link danger" (click)="resolveConflict()">
                   Descartar pendientes y recargar
                 </button>
@@ -1200,6 +1380,8 @@
               @if (pos.scope?.role === 'owner') {
                 <button type="button" class="btn" (click)="openSubscription()">Planes y suscripción</button>
               }
+              <button type="button" class="btn" (click)="open('Seguridad')">Seguridad</button>
+              <button type="button" class="btn" (click)="showCases()">Ayuda y mis casos</button>
               <button type="button" class="link" (click)="signOut()">Cerrar sesión</button>
             } @else {
               <p>Elige un perfil de prueba para explorar sus permisos. Este cambio es local.</p>
@@ -1240,7 +1422,7 @@
                   <small>El propietario puede autorizar la devolución desde su cuenta. Abre de nuevo el ticket cuando la apruebe.</small>
                 } @else {
                 <small
-                  >En esta demo, cambia al perfil Propietario y revisa la solicitud en Modo propietario.
+                  >En esta demo, cambia al perfil Propietario y revisa la solicitud en Mi negocio.
                   Vuelve a tu perfil y abre el mismo ticket para continuar.</small
                 >
                 <button class="btn" type="button" (click)="open('Cambiar operador')">
@@ -1259,14 +1441,14 @@
           }
           @case ('Nuevo apartado') {
             <div class="row total">
-              <b>{{ units }} {{ units === 1 ? 'ud.' : 'uds.' }}</b
+              <b>{{ unitCount }}</b
               ><strong>{{ money(total) }}</strong>
             </div>
             <div class="receipt">
               @for (l of cart; track l.id) {
                 <div class="row">
-                  <span>{{ l.qty }} × {{ l.name }}</span
-                  ><b>{{ money(l.qty * l.price) }}</b>
+                  <span>{{ displayQty(l, l.qty) }} × {{ l.name }}</span
+                  ><b>{{ money(lineAmount(l)) }}</b>
                 </div>
               }
             </div>
@@ -1359,7 +1541,7 @@
             }
             @for (p of low; track p.id) {
               <button type="button" class="option" [disabled]="!can('inventario')" (click)="adjust(p)">
-                {{ p.name }}<span class="tag warn">{{ available(shop, p) }} / {{ p.min }} uds.</span>
+                {{ p.name }}<span class="tag warn">{{ displayQty(p, available(shop,p)) }} / {{ displayQty(p,p.min) }}{{ p.unit ? '' : ' uds.' }}</span>
               </button>
             } @empty {
               <p>El inventario está por encima del mínimo.</p>
@@ -1370,19 +1552,64 @@
               </button>
             }
           }
+          @case ('Venta a granel') {
+            @let measured = measuredLine;
+            @let stock = available(shop, product);
+            <div class="measure-heading">
+              <b>{{ product.name }}</b>
+              <span>{{ money(measured?.price ?? product.price) }}{{ perUnit(product) }}</span>
+            </div>
+            <div class="quantity-entry">
+              <label>Cantidad
+                <input data-focus type="number" name="measure" inputmode="decimal" required
+                  [min]="smallUnit ? 1 : 0.001" [step]="smallUnit ? 1 : 0.001"
+                  [(ngModel)]="measureInput" placeholder="0" (ngModelChange)="error = ''"/>
+              </label>
+              <div class="measure-options" role="group" aria-label="Unidad de captura">
+                <button type="button" [attr.aria-pressed]="!smallUnit" (click)="setMeasureScale(false)">{{ product.unit }}</button>
+                <button type="button" [attr.aria-pressed]="smallUnit" (click)="setMeasureScale(true)">{{ minorUnit }}</button>
+              </div>
+            </div>
+            <div class="row">
+              <small>Disponible · {{ displayQty(product, stock) }}</small>
+              @if (measured) {
+                <small [class.orange]="measured.qty > stock">
+                  {{ smallUnit ? displayQty(product, measured.qty) : measured.qty + ' ' + minorUnit }}
+                </small>
+              }
+            </div>
+            @if (measured?.promotion) {
+              <small class="promo-note">{{ measured?.promotion }} · Antes {{ money(product.price) }}{{ perUnit(product) }}</small>
+            }
+            <div class="row measured-total" aria-live="polite">
+              <span>Importe</span><strong>{{ money(measured ? lineAmount(measured) : 0) }}</strong>
+            </div>
+            <button class="primary">{{ editingMeasure ? 'Actualizar cantidad' : 'Agregar al ticket' }}</button>
+          }
           @case ('Nuevo producto')
           @case ('Editar producto') {
             <label
               >Nombre<input name="name" [(ngModel)]="product.name" data-focus required maxlength="65"
             /></label>
-            <label
-              >Código de barras<input
-                name="code"
-                [(ngModel)]="product.code"
-                required
-                maxlength="40"
-                autocomplete="off"
-            /></label>
+            <div class="code-entry">
+              <label>Código de barras (opcional)
+                <input name="code" [(ngModel)]="product.code" maxlength="40" autocomplete="off" placeholder="Sin código" />
+              </label>
+              <button class="btn" type="button" (click)="generateCode()" [disabled]="!!product.code.trim()"
+                title="Deja el campo vacío para generar un código interno">
+                <pt-icon name="barcode" />Generar
+              </button>
+            </div>
+            <label>Unidad de venta
+              <select name="unit" [(ngModel)]="product.unit" [disabled]="!!product.id">
+                <option [ngValue]="undefined">Pieza</option>
+                <option value="kg">A granel · Kilogramo (kg)</option>
+                <option value="L">A granel · Litro (L)</option>
+              </select>
+              @if (product.unit) {
+                <small>Captura precio y costo por {{ product.unit }}. Puedes vender por {{ product.unit === 'kg' ? 'gramo' : 'mililitro' }}.</small>
+              }
+            </label>
             @if (desktop) {
               <pt-phone-reader [checkout]="'Inventario · ' + shop.name" [scan]="captureCode" />
             }
@@ -1393,7 +1620,7 @@
             />
             <div class="pair">
               <label
-                >Costo<input
+                >Costo{{ perUnit(product) }}<input
                   type="number"
                   name="cost"
                   [(ngModel)]="product.cost"
@@ -1402,7 +1629,7 @@
                   step=".01"
               /></label>
               <label
-                >Precio<input
+                >Precio{{ perUnit(product) }}<input
                   type="number"
                   name="price"
                   [(ngModel)]="product.price"
@@ -1414,8 +1641,9 @@
             <div class="pair">
               <label
                 >Stock {{ product.id ? 'actual' : 'inicial'
-                }}<input
+                }}{{ product.unit ? ' (' + product.unit + ')' : '' }}<input
                   type="number"
+                  [step]="product.unit ? 0.001 : 1"
                   name="stock"
                   [(ngModel)]="product.stock"
                   required
@@ -1423,7 +1651,7 @@
                   [disabled]="!!product.id"
               /></label>
               <label
-                >Stock mínimo<input type="number" name="min" [(ngModel)]="product.min" required min="0"
+                >Stock mínimo{{ product.unit ? ' (' + product.unit + ')' : '' }}<input type="number" [step]="product.unit ? 0.001 : 1" name="min" [(ngModel)]="product.min" required min="0"
               /></label>
             </div>
             @if (product.id) {
@@ -1435,7 +1663,7 @@
           }
           @case ('Ajustar stock') {
             <div class="row">
-              <b>{{ product.name }}</b><span>{{ product.stock }} uds.</span>
+              <b>{{ product.name }}</b><span>{{ displayQty(product, product.stock) }}{{ product.unit ? '' : ' uds.' }}</span>
             </div>
             <label
               >Movimiento<select name="mode" [(ngModel)]="mode">
@@ -1443,7 +1671,7 @@
                 <option>Salida</option>
                 <option>Conteo</option>
                 @if (state.branches.length > 1) {
-                  <option>Traspaso</option>
+                  <option [disabled]="!product.code">{{ product.code ? 'Traspaso' : 'Traspaso · requiere código' }}</option>
                 }
               </select></label
             >
@@ -1460,11 +1688,12 @@
             }
             <label
               >{{ mode === 'Conteo' ? 'Existencia contabilizada' : 'Cantidad'
-              }}<input
+              }}{{ product.unit ? ' (' + product.unit + ')' : '' }}<input
                 type="number"
                 name="qty"
                 [(ngModel)]="qty"
-                [min]="mode === 'Conteo' ? 0 : 1"
+                [step]="product.unit ? 0.001 : 1"
+                [min]="mode === 'Conteo' ? 0 : product.unit ? 0.001 : 1"
                 required
             /></label>
             <label>Motivo (opcional)<input name="reason" [(ngModel)]="reason" maxlength="80" /></label>
@@ -1521,7 +1750,7 @@
                   </button>
                 </div>
                 @for (l of t.lines; track l.id) {
-                  <p>{{ l.qty }} × {{ l.name }}</p>
+                  <p>{{ displayQty(l, l.qty) }} × {{ l.name }}</p>
                 }
                 @if (t.wallet) {
                   <small>Wallet vinculada</small>
@@ -1613,6 +1842,8 @@
               [card]="pos?.card ?? 'demo'"
               [box]="box.name"
               [disabled]="walletBusy"
+              (checkTerminal)="restoreTerminal()"
+              (reconcileTerminal)="reconcileTerminal()"
               (respond)="respond($event)"
               (cancelPayment)="cancelPayment()"
             />
@@ -1734,8 +1965,8 @@
               <div class="receipt">
                 @for (l of r.lines; track l.id) {
                   <div class="row">
-                    <span>{{ l.qty }} × {{ l.name }}</span
-                    ><b>{{ money(l.qty * l.price) }}</b>
+                    <span>{{ displayQty(l, l.qty) }} × {{ l.name }}</span
+                    ><b>{{ money(lineAmount(l)) }}</b>
                   </div>
                 }
                 <div class="row">
@@ -1821,8 +2052,8 @@
                 <div class="receipt">
                   @for (l of s.lines; track l.id) {
                     <div class="row">
-                      <span>{{ l.qty }} × {{ l.name }}</span
-                      ><b>{{ money(l.price * l.qty) }}</b>
+                      <span>{{ displayQty(l, l.qty) }} × {{ l.name }}</span
+                      ><b>{{ money(lineAmount(l)) }}</b>
                     </div>
                   }
                 </div>
@@ -1887,7 +2118,7 @@
                         </button>
                       }
                       @for (item of event.lines; track item.id) {
-                        <p>{{ item.qty }} × {{ item.name }}</p>
+                        <p>{{ displayQty(item, item.qty) }} × {{ item.name }}</p>
                       }
                     }
                     <div class="row">

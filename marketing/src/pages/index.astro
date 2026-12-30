@@ -11,7 +11,7 @@ import '../site.css';
 const title = 'Punto de venta para tiendas de abarrotes | Cobrario';
 const description = 'Prueba Cobrario sin registro. Simula una venta en efectivo, revisa cómo cambia el inventario y compara los planes para tu tienda de abarrotes en México.';
 const questions = [
-  ['¿Puedo probar Cobrario sin cuenta?', 'Sí. La demo de esta página te deja ajustar un pedido, registrar una venta de ejemplo y devolver productos. El acceso a Caja, Admin y Wallet está limitado al piloto. Si tienes una invitación, verifica tu correo y usa datos ficticios.'],
+  ['¿Puedo probar Cobrario sin cuenta?', 'Sí. La demo de esta página te deja ajustar un pedido, registrar una venta de ejemplo y devolver productos. El acceso a App y Wallet está limitado al piloto. Si tienes una invitación, verifica tu correo y usa datos ficticios.'],
   ['¿Dónde descargo la app para escanear productos?', 'La app móvil con lector de códigos y la aplicación de escritorio se distribuyen solo para pruebas internas. Todavía no tienen una descarga pública. Con una cuenta del piloto puedes usar Caja web desde el navegador y buscar los productos por nombre o código.'],
   ['¿Puedo cobrar con tarjeta o emitir facturas?', 'El piloto utiliza ventas de prueba y una terminal virtual en cuentas autorizadas. Los pedidos en línea se pagan en efectivo al recoger. El ticket en PDF es un comprobante de venta. Cobrario no emite facturas fiscales timbradas.'],
   ['¿Qué pasa si se va internet?', 'Primero inicia sesión con internet y comprueba que Caja esté al día. Mientras la sesión siga vigente, puedes registrar ventas en efectivo en ese equipo. Cuando vuelva la conexión, revisa los pendientes y resuelve las diferencias de inventario antes de cambiar de dispositivo.'],
@@ -98,26 +98,21 @@ const schema = {
       <h2>Entra con tu cuenta de prueba</h2>
       <p>El registro de negocios sigue cerrado. Si aún no tienes acceso, <a href="#demo">prueba una venta sin cuenta</a>.</p>
       <article id="caja">
-        <h3>Caja web</h3>
-        <p>Registra ventas, consulta existencias y haz el corte de tu turno desde el navegador.</p>
-        <a class="cta" href="https://caja.cobrario.com/">Abrir Caja web</a>
+        <h3>Mi negocio</h3>
+        <p>Abre la caja, administra productos, revisa tus sucursales y pide ayuda desde tu negocio.</p>
+        <a class="cta" href="https://app.cobrario.com/">Entrar a mi negocio</a>
       </article>
       <div id="instalar">
         <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></svg>
         <div>
           <h3>Instala Caja como app web</h3>
-          <p>Con tu cuenta de prueba, abre <a href="https://caja.cobrario.com/">Caja web</a> en una ventana normal. Si tu navegador lo permite, elige <strong>Instalar aplicación</strong> o <strong>Agregar a la pantalla de inicio</strong> en su menú. Inicia sesión con internet.</p>
+          <p>Con tu cuenta de prueba, abre <a href="https://app.cobrario.com/">Caja web</a> en una ventana normal. Si tu navegador lo permite, elige <strong>Instalar aplicación</strong> o <strong>Agregar a la pantalla de inicio</strong> en su menú. Inicia sesión con internet.</p>
           <p>La app móvil con lector de cámara y la versión de escritorio siguen en pruebas internas, sin descarga pública.</p>
         </div>
       </div>
-      <article id="admin">
-        <h3>Admin</h3>
-        <p>Como propietario, revisa las ventas y los movimientos de cada sucursal.</p>
-        <a href="https://admin.cobrario.com/">Abrir Admin</a>
-      </article>
       <article id="wallet">
         <h3>Wallet</h3>
-        <p>Como comprador, muestra tu QR y consulta tus tickets, puntos y garantías.</p>
+        <p>Muestra tu QR, consulta tus compras, puntos y garantías o contacta con soporte.</p>
         <a href="https://wallet.cobrario.com/">Abrir Wallet</a>
       </article>
     </section>

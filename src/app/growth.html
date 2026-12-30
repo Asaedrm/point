@@ -256,20 +256,21 @@
               }
               <div>
                 <b>{{ r.p.name }}</b><small
-                  >{{ r.sold / 14 | number: '1.0-1' }} uds. al día · {{ r.sold }} vendidas</small
+                  >{{ fromBase(r.p, r.sold) / 14 | number: '1.0-3' }} {{ r.p.unit || 'uds.' }} al día ·
+                  {{ displayQty(r.p, r.sold) }} vendidas</small
                 >
               </div>
             </div>
-            <span><small>Demanda</small>{{ r.demand }}</span>
-            <span><small>Disponibles</small>{{ r.stock }}</span>
-            <span><small>En camino</small>{{ r.pending }}</span>
+            <span><small>Demanda</small>{{ displayQty(r.p, r.demand) }}</span>
+            <span><small>Disponibles</small>{{ displayQty(r.p, r.stock) }}</span>
+            <span><small>En camino</small>{{ displayQty(r.p, r.pending) }}</span>
             @if (r.suggested) {
               <button
                 class="link"
                 (click)="propose(r)"
-                [attr.aria-label]="'Pedir ' + r.suggested + ' de ' + r.p.name"
+                [attr.aria-label]="'Pedir ' + displayQty(r.p, r.suggested) + ' de ' + r.p.name"
               >
-                Pedir {{ r.suggested }}<pt-icon name="arrow-right" />
+                Pedir {{ displayQty(r.p, r.suggested) }}<pt-icon name="arrow-right" />
               </button>
             } @else {
               <small>Sin faltante</small>
@@ -353,27 +354,42 @@
     @for (l of draft; track l.id) {
       <div class="cart-line">
         <div class="row">
-          <b>{{ l.name }}</b><span>{{ money(l.price * l.qty) }}</span>
+          <b>{{ l.name }}</b><span>{{ money(lineAmount(l)) }}</span>
         </div>
         <div class="row">
-          <div class="stepper">
-            <button
-              type="button"
-              (click)="adjust(l.id, -1)"
-              [attr.aria-label]="'Quitar uno de ' + l.name"
-            >
-              <pt-icon name="minus" />
-            </button>
-            {{ l.qty }}
-            <button
-              type="button"
-              (click)="adjust(l.id, 1)"
-              [attr.aria-label]="'Agregar uno de ' + l.name"
-            >
-              <pt-icon name="plus" />
-            </button>
-          </div>
-          <small>{{ money(l.price) }} c/u</small>
+          @if (l.unit) {
+            <label
+              >Cantidad ({{ l.unit }})
+              <input
+                #qtyInput
+                type="number"
+                step="0.001"
+                min="0.001"
+                [max]="fromBase(l, available(b, product(l.id)!))"
+                [value]="fromBase(l, l.qty)"
+                (input)="setMeasuredQty(l, qtyInput)"
+              />
+            </label>
+          } @else {
+            <div class="stepper">
+              <button
+                type="button"
+                (click)="adjust(l.id, -1)"
+                [attr.aria-label]="'Quitar uno de ' + l.name"
+              >
+                <pt-icon name="minus" />
+              </button>
+              {{ l.qty }}
+              <button
+                type="button"
+                (click)="adjust(l.id, 1)"
+                [attr.aria-label]="'Agregar uno de ' + l.name"
+              >
+                <pt-icon name="plus" />
+              </button>
+            </div>
+          }
+          <small>{{ money(l.price) }}{{ perUnit(l) || ' c/u' }}</small>
           <button
             type="button"
             class="bare"
@@ -416,7 +432,7 @@
           <p class="message">
             Hola, ¿me preparan esto para recoger?
             @for (l of draft; track l.id) {
-              <span>{{ l.qty }} × {{ l.name }}</span>
+              <span>{{ displayQty(l, l.qty) }} × {{ l.name }}</span>
             }
           </p>
           <small>Mensaje simulado. Ajusta los productos y cantidades antes de confirmar.</small>
@@ -426,7 +442,9 @@
                 <option [ngValue]="p.id">{{ p.name }}</option>
               }
             </select>
-            <button class="btn" (click)="adjust(productId, 1)" [disabled]="!productId">Agregar</button>
+            <button class="btn" (click)="addRequested(productId)" [disabled]="!productId">
+              Agregar
+            </button>
           </div>
         } @else {
           <div>
@@ -443,7 +461,7 @@
         >
         <button
           class="primary"
-          [disabled]="!draft.length"
+          [disabled]="!draft.length || invalidQuantities.size > 0"
           (click)="place(whatsapp ? 'WhatsApp' : 'Tienda en línea')"
         >
           {{ whatsapp ? 'Crear pedido' : 'Simular compra' }}
@@ -470,8 +488,8 @@
         <div class="receipt">
           @for (l of o.lines; track l.id) {
             <div class="row">
-              <span>{{ l.qty }} × {{ l.name }}</span
-              ><b>{{ money(l.qty * l.price) }}</b>
+              <span>{{ displayQty(l, l.qty) }} × {{ l.name }}</span
+              ><b>{{ money(lineAmount(l)) }}</b>
             </div>
             @if (counter && till.open) {
               <div class="pickup-meter">
@@ -602,7 +620,7 @@
               (keydown.enter)="$event.preventDefault()"
           /></label>
           <div class="choices">
-            @for (p of filtered(products, configQuery); track p.id) {
+            @for (p of filtered(publishable, configQuery); track p.id) {
               <label class="choice">
                 <input type="checkbox" [checked]="!hidden.has(p.id)" (change)="toggle(p.id)" />
                 <span
@@ -615,8 +633,8 @@
           </div>
         </div>
         <small
-          >Marca hasta 500 productos. Los nuevos quedan ocultos hasta que los elijas. Los agotados
-          vuelven a aparecer al reponerlos.</small
+          >Marca hasta 500 productos por pieza con código de barras. Los nuevos quedan ocultos hasta que
+          los elijas. Los agotados vuelven a aparecer al reponerlos.</small
         >
         <button class="primary">Guardar catálogo</button>
       </form>
@@ -652,10 +670,14 @@
             @for (r of proposal; track r.p.id) {
               <div class="purchase">
                 <div>
-                  <b>{{ r.p.name }}</b><small>Sugerido · {{ r.suggested }} uds.</small>
+                  <b>{{ r.p.name }}</b><small
+                    >Sugerido · {{ displayQty(r.p, r.suggested) }}{{ r.p.unit ? '' : ' uds.' }}</small
+                  >
                 </div>
                 <label
-                  >Unidades<input
+                  >{{ r.p.unit || 'Unidades'
+                  }}<input
+                    [step]="r.p.unit ? 0.001 : 1"
                     [name]="'quantity' + r.p.id"
                     required
                     type="number"

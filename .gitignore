@@ -91,6 +91,7 @@ local.properties
 
 # Bases locales, archivos auxiliares y respaldos
 .point-backup-*
+.point-init-*
 *.sqlite*
 *.db
 *.db3

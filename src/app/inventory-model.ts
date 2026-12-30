@@ -1,3 +1,4 @@
+import { fromBase } from './units';
 import { credited, day, normalized, remaining, type Branch, type Product, type Sale } from './model';
 import { categoryKey } from './inventory-categories';
 import { dateKey } from './phase3';
@@ -74,13 +75,25 @@ export function inventoryReport(
     .filter(
       ({ product, available, search }) =>
         (!filterKey || categoryKey(product.category) === filterKey) &&
-        (!stock || (stock === 'low' ? available <= product.min : available === 0)) &&
+        (!stock ||
+          (stock === 'low' && available <= product.min) ||
+          (stock === 'zero' && available === 0) ||
+          (stock === 'uncoded' && !product.code) ||
+          (stock === 'bulk' && !!product.unit) ||
+          stock === (product.unit ?? 'piece')) &&
         search.includes(term),
     )
     .map(({ product, available }) => ({ product, available, sold: 0 }));
   const byId = new Map(items.map((item) => [item.product.id, item]));
   const days = Array<number>(7).fill(0);
   const hours = Array<number>(24).fill(0);
+  // Never add grams, millilitres and pieces. For mixed selections, chart the
+  // number of distinct products sold in each interval instead.
+  const kinds = new Set(items.map((i) => i.product.unit ?? 'piece'));
+  const mixed = kinds.size > 1;
+  const unit = mixed ? undefined : items[0]?.product.unit;
+  const dayProducts = new Set<number>();
+  const hourProducts = new Set<number>();
   let units = 0;
   for (const row of insights.rows) {
     const item = byId.get(row.id);
@@ -91,18 +104,50 @@ export function inventoryReport(
       const sameDay = filters.weekday === null || filters.weekday === weekday;
       const sameHour = filters.hour === null || filters.hour === hour;
       // Each chart responds to the other, keeping all its own options selectable.
-      if (sameDay) hours[hour] += row.qty;
-      if (sameHour) days[weekday] += row.qty;
+      if (mixed) {
+        const dayKey = row.id * 7 + weekday,
+          hourKey = row.id * 24 + hour;
+        if (sameDay && row.qty > 0 && !hourProducts.has(hourKey)) {
+          hourProducts.add(hourKey);
+          hours[hour]++;
+        }
+        if (sameHour && row.qty > 0 && !dayProducts.has(dayKey)) {
+          dayProducts.add(dayKey);
+          days[weekday]++;
+        }
+      } else {
+        if (sameDay) hours[hour] += row.qty;
+        if (sameHour) days[weekday] += row.qty;
+      }
       if (!sameDay || !sameHour) continue;
     }
     item.sold += row.qty;
-    units += row.qty;
+    if (!mixed) units += row.qty;
   }
   if (order !== 'catalog') {
     const direction = order === 'most' ? -1 : 1;
-    items.sort((a, b) => direction * (a.sold - b.sold) || tie(a.product, b.product));
+    items.sort(
+      (a, b) =>
+        direction * (fromBase(a.product, a.sold) - fromBase(b.product, b.sold)) ||
+        tie(a.product, b.product),
+    );
   }
-  return { items, units, days, hours, maxDay: Math.max(...days), maxHour: Math.max(...hours) };
+  if (unit) {
+    units /= 1000;
+    days.forEach((value, i) => (days[i] = value / 1000));
+    hours.forEach((value, i) => (hours[i] = value / 1000));
+  }
+  if (mixed) units = items.filter((i) => i.sold > 0).length;
+  return {
+    items,
+    units,
+    mixed,
+    unit,
+    days,
+    hours,
+    maxDay: Math.max(...days),
+    maxHour: Math.max(...hours),
+  };
 }
 
 export type BranchTotals = {

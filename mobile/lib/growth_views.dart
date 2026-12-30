@@ -241,7 +241,12 @@ class _StoreSettingsState extends State<StoreSettings> {
   }
 
   List<RecordMap> get sample => db.products
-      .where((p) => db.available(p) > 0 && !hidden.contains(p['id']))
+      .where(
+        (p) =>
+            canPublishProduct(p) &&
+            db.available(p) > 0 &&
+            !hidden.contains(p['id']),
+      )
       .take(3)
       .map(
         (p) => <String, dynamic>{
@@ -400,6 +405,7 @@ class _StoreSettingsState extends State<StoreSettings> {
       );
     }
     final catalog = db.products
+        .where(canPublishProduct)
         .where(
           (p) =>
               normalizeSearch("${p['name']} ${p['category']} ${p['code']}")
@@ -407,7 +413,12 @@ class _StoreSettingsState extends State<StoreSettings> {
         )
         .toList();
     final count = db.products
-        .where((p) => db.available(p) > 0 && !hidden.contains(p['id']))
+        .where(
+          (p) =>
+              canPublishProduct(p) &&
+              db.available(p) > 0 &&
+              !hidden.contains(p['id']),
+        )
         .length;
     return Scaffold(
       appBar: AppBar(title: const Text(shopChannel)),
@@ -434,7 +445,7 @@ class _StoreSettingsState extends State<StoreSettings> {
                             ),
                             if (state['slug'] != null)
                               Text(
-                                "${state['slug']}.cobrario.com",
+                                "${state['slug']}.$shopDomain",
                                 style: context.note,
                               ),
                             Text(
@@ -635,7 +646,10 @@ class _BuyerCartState extends State<_BuyerCart> {
   void initState() {
     super.initState();
     if (message) {
-      final items = db.catalogForOrder(messageChannel).take(2);
+      final items = db
+          .catalogForOrder(messageChannel)
+          .where((p) => !measured(p))
+          .take(2);
       for (final p in items) {
         counts[p['id']] = counts.isEmpty && db.available(p) > 1 ? 2 : 1;
       }
@@ -657,7 +671,7 @@ class _BuyerCartState extends State<_BuyerCart> {
       title: 'Revisar pedido',
       builder: (ctx, _) => [
         for (final l in items)
-          _item("${l['qty']} × ${l['name']}", money(l['total'])),
+          _item("${displayQty(l, l['qty'])} × ${l['name']}", money(l['total'])),
         const Divider(height: 28),
         _item('Pago en efectivo', money(total(items)), strong: true),
         Text(db.storefront['pickup'], style: context.note),
@@ -698,6 +712,34 @@ class _BuyerCartState extends State<_BuyerCart> {
   Widget controls(RecordMap p) {
     final id = p['id'];
     final qty = counts[id] ?? 0;
+    if (measured(p)) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextButton(
+            onPressed: () async {
+              final selected = await measuredAmount(
+                context,
+                p,
+                initial: qty,
+                maximum: db.available(p),
+                amount: (n) => db.quote(p, n)['total'],
+                confirm: 'Confirmar cantidad',
+              );
+              if (mounted && selected != null) {
+                setState(() => counts[id] = selected);
+              }
+            },
+            child: Text(qty > 0 ? displayQty(p, qty) : 'Cantidad'),
+          ),
+          if (qty > 0)
+            IconButton(
+              onPressed: () => setState(() => counts.remove(id)),
+              icon: const Icon(Icons.delete_outline),
+            ),
+        ],
+      );
+    }
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -736,7 +778,9 @@ class _BuyerCartState extends State<_BuyerCart> {
               normalizeSearch("${p['name']} ${p['category']}").contains(query),
         )
         .toList();
-    final units = counts.values.fold<int>(0, (sum, n) => sum + n);
+    final units = lines.any(measured)
+        ? counts.length
+        : counts.values.fold<int>(0, (sum, n) => sum + n);
     return Scaffold(
       appBar: AppBar(
         title: Text(message ? 'Mensaje de WhatsApp' : db.storefront['name']),
@@ -811,7 +855,7 @@ class _BuyerCartState extends State<_BuyerCart> {
                             children: [
                               Text(p['name'], style: bold(15)),
                               Text(
-                                money(l['price']),
+                                '${money(l['price'])}${perUnit(l)}',
                                 style: bold(
                                   16,
                                   l['percent'] != null
@@ -823,7 +867,7 @@ class _BuyerCartState extends State<_BuyerCart> {
                                 Text(
                                   l['percent'] != null
                                       ? "−${l['percent']} % aplicado"
-                                      : "−${offer['percent']} % desde ${offer['min']} uds.",
+                                      : "−${offer['percent']} % desde ${displayQty(p, offer['min'], pieces: true)}",
                                   style: bold(13, context.accent),
                                 ),
                             ],
@@ -950,7 +994,7 @@ class _PickupState extends State<_PickupPage> {
         Text("${order['channel']} · ${order['status']}", style: context.note),
         _gap,
         for (final l in lines) ...[
-          _item("${l['qty']} × ${l['name']}", money(l['total'])),
+          _item("${displayQty(l, l['qty'])} × ${l['name']}", money(l['total'])),
           if (counter != null && db.open)
             _item(
               'Unidades verificadas',
@@ -1220,7 +1264,10 @@ class _PickupState extends State<_PickupPage> {
                             Expanded(
                               child: Text(
                                 lines
-                                    .map((l) => "${l['qty']} × ${l['name']}")
+                                    .map(
+                                      (l) =>
+                                          "${displayQty(l, l['qty'])} × ${l['name']}",
+                                    )
                                     .join(' · '),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,

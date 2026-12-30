@@ -1,9 +1,9 @@
 {
   "id": "/",
-  "name": "Cobrario Caja",
-  "short_name": "Cobrario Caja",
+  "name": "Cobrario App",
+  "short_name": "Cobrario App",
   "lang": "es-MX",
-  "description": "Registra ventas en efectivo, consulta el inventario y haz el corte de caja de tu negocio.",
+  "description": "Gestiona ventas, inventario, sucursales y soporte desde tu negocio.",
   "display": "standalone",
   "start_url": "/",
   "scope": "/",

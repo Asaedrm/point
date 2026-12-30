@@ -10,7 +10,7 @@ import { phoneKey } from './model';
 import type { RegisterSync } from './pos-sync';
 
 const titles = {
-  login: 'Entrar a la caja',
+  login: 'Entrar a mi negocio',
   registro: 'Crear un negocio',
   recuperar: 'Recuperar contraseña',
   vincular: 'Verificar mis datos',

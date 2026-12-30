@@ -1,32 +1,82 @@
-import { Component, input, signal } from '@angular/core';
+import { Component, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { stamp } from './format';
+import { stamp, normalize } from './format';
+import { guides, topics, type Topic } from './support-guides';
 
-const categories = {
-  access: 'Acceso',
-  pos: 'Cobros y caja',
-  stock: 'Inventario',
-  store: 'Tienda en línea',
-  plan: 'Suscripción',
-  other: 'Otro',
+const states = { open: 'Por atender', waiting: 'En espera de respuesta', resolved: 'Resuelto' };
+const walletGuides = {
+  wallet: {
+    name: 'Comprobantes de compra',
+    title: 'No encuentro un comprobante',
+    help: 'Abre Tickets y quita los filtros. Comprueba que usaste tu QR al pagar y que iniciaste sesión con la misma cuenta. Si la tienda estuvo sin conexión, espera a que sincronice la venta.',
+    ask: 'Indica la fecha aproximada y qué ves al consultar tus comprobantes. Omite el ticket y los datos de pago.',
+  },
+  orders: {
+    name: 'Pedidos y recogida',
+    title: 'No encuentro el estado de un pedido',
+    help: 'Vuelve al enlace donde hiciste el pedido para consultar el seguimiento. Antes de ir a la tienda, espera a que se indique que puedes recogerlo.',
+    ask: 'Indica el estado que aparece y en qué paso necesitas ayuda. No compartas el enlace ni el código de recogida.',
+  },
+  benefits: {
+    name: 'Puntos y garantías',
+    title: 'Mis puntos o mi garantía no coinciden',
+    help: 'Revisa el comprobante de la compra, los canjes y las devoluciones. Los puntos se acumulan por negocio. La cobertura depende de las condiciones que tenía la compra.',
+    ask: 'Describe la diferencia y la fecha aproximada de la compra. No adjuntes el comprobante.',
+  },
+  access: {
+    name: 'Acceso y seguridad',
+    title: 'Necesito ayuda con mi cuenta',
+    help: 'En Cuenta, revisa tus opciones de acceso. Para recuperar el acceso utiliza la opción de recuperación al iniciar sesión. El equipo de soporte nunca necesita tu PIN ni tus códigos.',
+    ask: 'Explica si necesitas ayuda para entrar, verificar o recuperar tu cuenta sin incluir datos personales.',
+  },
+  other: {
+    name: 'Otro',
+    title: 'Tengo otra duda sobre Wallet',
+    help: 'Revisa tu conexión y vuelve a abrir Wallet. Si el problema continúa, describe en qué pantalla sucede y qué esperabas ver.',
+    ask: 'Describe el paso en el que necesitas ayuda.',
+  },
 };
-const states = { open: 'Por atender', waiting: 'En espera del negocio', resolved: 'Resuelto' };
+const buyerTopics = Object.keys(walletGuides) as Topic[];
+const buyerGuides = { ...guides, ...walletGuides };
+const channels = { all: 'Todos', merchant: 'Comercios', wallet: 'Wallet' };
+type Channel = keyof typeof channels;
+const queues = {
+  open: 'Por atender',
+  unassigned: 'Sin asignar',
+  mine: 'A mi cargo',
+  escalated: 'Escalados',
+  overdue: 'Primera respuesta vencida',
+};
+const routing = {
+  unassigned: 'Sin asignar',
+  mine: 'A mi cargo',
+  assigned: 'Asignado a otro operador',
+  escalated: 'Escalado',
+};
 type Condition = keyof typeof states;
+type Queue = keyof typeof queues;
 type Ticket = {
+  channel: Exclude<Channel, 'all'>;
+  unread?: boolean;
   id: string;
   tenant: string;
   branch: string;
+  branchId: string;
   subject: string;
-  category: keyof typeof categories;
+  category: Topic;
   priority: string;
   state: Condition;
   version: number;
   updated: number;
   created: number;
+  due: number;
+  firstReply: number | null;
+  overdue: boolean;
+  routing?: { status: keyof typeof routing; revision: number; at: number | null };
 };
 type Message = {
   seq: number;
-  sender: 'merchant' | 'support' | 'internal';
+  sender: 'merchant' | 'wallet' | 'support' | 'internal';
   message: string;
   state: Condition;
   at: number;
@@ -85,9 +135,40 @@ const events: Record<string, string> = {
 export class Support {
   request = input.required<(path: string, body?: object) => Promise<any>>();
   global = input.required<boolean>();
+  superAdmin = input(false);
   branches = input.required<{ id: string; name: string }[]>();
-  categories = categories;
-  topics = Object.entries(categories);
+  wallet = input(false);
+  employee = input(false);
+  topic = input('');
+  unreadChange = output<number>();
+  creationDisabled = signal(false);
+  channels = channels;
+  channelNames = Object.keys(channels) as Channel[];
+  channel: Channel = 'all';
+  get topics() {
+    return this.wallet() || this.channel === 'wallet' ? buyerTopics : topics;
+  }
+  get guides() {
+    return this.wallet() || this.channel === 'wallet' ? buyerGuides : guides;
+  }
+  guide(item: Ticket) {
+    const wallet: Partial<typeof guides> = walletGuides;
+    return (item.channel === 'wallet' && wallet[item.category]) || guides[item.category];
+  }
+  age(item: Ticket) {
+    const minutes = Math.max(0, Math.floor((Date.now() - item.created) / 60000));
+    return minutes < 1
+      ? 'Ahora'
+      : minutes < 60
+        ? 'Hace ' + minutes + ' min'
+        : minutes < 1440
+          ? 'Hace ' + Math.floor(minutes / 60) + ' h'
+          : 'Hace ' + Math.floor(minutes / 1440) + ' d';
+  }
+  queues = queues;
+  queueNames = Object.keys(queues) as Queue[];
+  routing = routing;
+  counts = signal<Record<Queue, number> | null>(null);
   stamp = stamp;
   eventName = (key: string) => events[key] ?? key;
   states = states;
@@ -99,6 +180,11 @@ export class Support {
   directory = signal<Business[]>([]);
   inspection = signal<Diagnosis | null>(null);
   filter = '';
+  category = '';
+  priority = '';
+  query = '';
+  guideSearch = '';
+  reading = false;
   business = '';
   search = '';
   reason = '';
@@ -108,7 +194,7 @@ export class Support {
   older = false;
   nextDirectory = false;
   composing = false;
-  draft = { subject: '', category: 'pos', priority: 'normal', branch: '', message: '' };
+  draft = { subject: '', category: 'pos' as Topic, priority: 'normal', branch: '', message: '' };
   publicReply = '';
   privateNote = '';
   get answer() {
@@ -123,8 +209,20 @@ export class Support {
   private attempt = { key: '', id: '' };
   private poll = 0;
   private destroyed = false;
+  private saved = false;
+
+  get matches() {
+    const terms = normalize(this.guideSearch.trim()).split(/\s+/);
+    return this.topics.filter((topic) => {
+      const { name, title, help } = this.guides[topic];
+      const text = normalize([name, title, help].join(' '));
+      return terms.every((term) => text.includes(term));
+    });
+  }
 
   ngOnInit() {
+    const topic = this.topics.find((value) => value === this.topic());
+    if (!this.global() && topic && !this.wallet()) this.compose(topic);
     this.load();
     this.poll = window.setInterval(() => {
       if (
@@ -146,10 +244,15 @@ export class Support {
   async run(fn: () => Promise<void>) {
     if (this.busy() || this.destroyed) return;
     this.busy.set(true);
+    this.saved = false;
     this.error.set('');
     try {
       await fn();
     } catch (e) {
+      if (this.saved) {
+        this.error.set('El cambio se guardó. Actualiza la lista o la conversación para verlo.');
+        return;
+      }
       this.error.set(
         e === 409
           ? 'El caso cambió. Actualiza la conversación y revisa tu respuesta antes de enviarla.'
@@ -158,7 +261,7 @@ export class Support {
             : e === 400 || e === 422
               ? 'Revisa el texto y los campos. Evita incluir números de tarjeta o claves.'
               : e === 401 || e === 403
-                ? 'El acceso no está disponible. Vuelve a entrar al panel.'
+                ? 'El acceso no está disponible. Vuelve a iniciar sesión.'
                 : 'No se recibió confirmación. Revisa tu conexión y vuelve a intentarlo.',
       );
     } finally {
@@ -168,19 +271,36 @@ export class Support {
 
   private async queue(offset: number) {
     const data = await this.request()('support/cases', {
+      ...(this.global() && this.channel !== 'all' ? { channel: this.channel } : {}),
       state: this.filter,
       tenant: this.business,
+      category: this.category,
+      priority: this.priority,
+      search: this.query.trim(),
       offset,
     });
+    if (this.destroyed) return;
     this.tickets.set(data.rows);
+    this.creationDisabled.set(data.creationDisabled === true);
+    if (!this.global()) this.unreadChange.emit(data.unread);
+    this.counts.set(data.counts ?? null);
     this.offset = offset;
     this.more = data.more;
   }
   load(offset = 0) {
     void this.run(() => this.queue(offset));
   }
+  resetFilters(state = '') {
+    this.category = this.priority = this.query = '';
+    this.filter = state;
+  }
+  focusQueue(state = '') {
+    this.resetFilters(state);
+    this.load();
+  }
   clear() {
     this.composing = false;
+    this.reading = false;
     this.active.set(null);
     this.inspection.set(null);
     this.messages.set([]);
@@ -190,21 +310,36 @@ export class Support {
     this.error.set('');
     this.attempt = { key: '', id: '' };
   }
+  chooseChannel(channel: Channel) {
+    if (this.busy()) return;
+    this.clear();
+    this.channel = channel;
+    this.business = '';
+    this.tickets.set([]);
+    this.counts.set(null);
+    this.focusQueue();
+  }
   select(mode: 'cases' | 'businesses', tenant = '') {
     this.clear();
     this.mode = mode;
     this.business = tenant;
-    this.filter = '';
+    this.channel = tenant ? 'merchant' : 'all';
+    this.resetFilters();
+    this.counts.set(null);
     this.reason = '';
     if (mode === 'cases') this.load();
     else this.find();
   }
-  compose() {
+  readGuides() {
+    this.clear();
+    this.reading = true;
+  }
+  compose(topic?: Topic) {
     this.clear();
     this.composing = true;
     this.draft = {
-      subject: '',
-      category: 'pos',
+      subject: topic ? this.guides[topic].title : '',
+      category: topic ?? (this.wallet() ? 'wallet' : 'pos'),
       priority: 'normal',
       branch: this.branches()[0]?.id ?? '',
       message: '',
@@ -221,8 +356,9 @@ export class Support {
         ...this.draft,
         requestId: this.key(this.draft),
       });
+      this.saved = true;
       this.clear();
-      this.filter = '';
+      this.resetFilters();
       await this.queue(0);
       await this.thread(result.id);
     });
@@ -230,6 +366,11 @@ export class Support {
   private async thread(id: string, before = 0) {
     const result = await this.request()('support/thread', { id, before });
     if (!before) {
+      if (this.destroyed) return;
+      if (!this.global()) {
+        this.unreadChange.emit(result.unread);
+        this.tickets.update((rows) => rows.map((item) => (item.id === id ? result.case : item)));
+      }
       this.active.set(result.case);
       this.messages.set(result.messages);
     } else this.messages.update((rows) => [...result.messages, ...rows]);
@@ -240,6 +381,22 @@ export class Support {
     this.inspection.set(null);
     void this.run(() => this.thread(item.id));
   }
+  triage(item: Ticket, action: 'claim' | 'release' | 'escalate') {
+    if (!this.global() || !item.routing) return;
+    const payload = {
+      id: item.id,
+      channel: item.channel,
+      version: item.version,
+      revision: item.routing.revision,
+      action,
+    };
+    void this.run(async () => {
+      await this.request()('support/triage', { ...payload, requestId: this.key(payload) });
+      this.saved = true;
+      await this.thread(item.id);
+      await this.queue(this.offset);
+    });
+  }
   previous(item: Ticket) {
     void this.run(() => this.thread(item.id, this.messages()[0].seq));
   }
@@ -247,12 +404,14 @@ export class Support {
     void this.run(async () => {
       const payload = {
         id: item.id,
+        channel: item.channel,
         version: item.version,
         message: this.answer,
         internal: this.internal,
         state: this.internal ? item.state : this.global() ? this.outcome : 'open',
       };
       await this.request()('support/reply', { ...payload, requestId: this.key(payload) });
+      this.saved = true;
       this.answer = '';
       this.internal = false;
       this.outcome = 'waiting';

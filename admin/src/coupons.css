@@ -165,3 +165,21 @@ progress {
     padding-inline: 9px;
   }
 }
+:host(.standalone) .row {
+  flex-wrap: wrap;
+}
+:host(.standalone) button:focus-visible {
+  outline-offset: 2px;
+}
+@media (max-width: 480px) {
+  :host(.standalone) form {
+    padding: 16px;
+  }
+  :host(.standalone) .coupon {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  :host(.standalone) .actions button {
+    flex: 1;
+  }
+}

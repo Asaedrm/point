@@ -474,8 +474,8 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
       );
     }
     final saved = vault.enabledFor(
-      base.origin.origin,
-      allowLegacy: !base.isStaging,
+      base.storageOrigin,
+      allowLegacy: !base.isStaging && !base.isProduction,
     );
     final canResume = saved && available != false;
     if (canResume && !usePassword) {
@@ -676,6 +676,14 @@ class _SyncBar extends StatelessWidget {
               const Text(
                 'Si ya cerraste el turno en la PC, actualiza con internet para volver a vender desde el celular.',
               ),
+            if (pos.terminalDraft case final draft?) ...[
+              const SizedBox(height: 12),
+              Text("Terminal · ${money(draft['amount'])}"),
+              if (draft['order'] != null) Text("Orden ${draft['order']}"),
+              const Text(
+                'En Vender abre Cobrar para revisar el intento original. Evita cobrar de nuevo o entregar la mercancía sin confirmación.',
+              ),
+            ],
             if (count > 0) ...[
               const SizedBox(height: 12),
               const Text(
@@ -736,8 +744,14 @@ class _SyncBar extends StatelessWidget {
       final count = pos.pending;
       final offline = pos.failure == 503 && !active;
       final connected = till.pc != null;
+      final terminal = pos.terminalDraft != null;
+      final warning = pos.storageFailed || terminal || pos.error != null;
       final status = sending
           ? 'Confirmando cobro…'
+          : pos.storageFailed
+          ? 'Cambios sin guardar'
+          : terminal
+          ? 'Cobro sin confirmar'
           : connected
           ? 'PC vinculada'
           : till.waiting && !active && count == 0
@@ -750,15 +764,23 @@ class _SyncBar extends StatelessWidget {
           ? '$count pendiente${count == 1 ? '' : 's'}'
           : active
           ? 'Actualizando…'
+          : pos.recoveredCart
+          ? 'Ticket recuperado'
           : pos.error != null
           ? 'Sin sincronizar'
           : 'Sincronizado';
-      final detail = connected
+      final detail = pos.storageFailed
+          ? 'No cierres la app. Libera espacio y pulsa Actualizar y reintentar.'
+          : terminal
+          ? 'Abre Cobrar y consulta la orden antes de continuar.'
+          : connected
           ? 'Cobros en efectivo'
           : till.waiting && !active && count == 0
           ? 'Vincula la PC para vender.'
           : offline
           ? 'Puedes vender en esta sesión. Reintentaremos al recuperar la red.'
+          : pos.recoveredCart && pos.error == null
+          ? 'Revisa precios y stock de la copia local. Vuelve a vincular la Wallet si corresponde.'
           : pos.error ??
                 ((pos.store.state['truncated'] as List).isNotEmpty
                     ? 'Historial reciente · totales parciales'
@@ -771,12 +793,10 @@ class _SyncBar extends StatelessWidget {
                 ? Icons.devices_outlined
                 : active
                 ? Icons.sync
-                : pos.error == null
+                : !warning
                 ? Icons.cloud_done_outlined
                 : Icons.cloud_off_outlined,
-            color: connected || pos.error == null
-                ? context.accent
-                : context.warning,
+            color: warning ? context.warning : context.accent,
             size: 20,
           ),
           const SizedBox(width: 10),
@@ -791,12 +811,7 @@ class _SyncBar extends StatelessWidget {
                     status,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: bold(
-                      13,
-                      connected || pos.error == null
-                          ? context.ink
-                          : context.warning,
-                    ),
+                    style: bold(13, warning ? context.warning : context.ink),
                   ),
                   Text(
                     detail,

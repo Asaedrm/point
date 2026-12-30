@@ -240,6 +240,17 @@ const shops: Shop[] = [
   },
 ];
 const admin = { tenant: 'operacion-cobrario', login: 'plataforma', password: pilot?.admin ?? secret() };
+// Insert only synthetic fixture data into the offline copy. Never configure,
+// store or simulate the owner's second factor to populate the demonstration.
+function fixture(write: (db: Database) => void) {
+  const db = new Database(database, { readwrite: true, create: false });
+  try {
+    db.exec('PRAGMA foreign_keys=ON');
+    db.transaction(() => write(db))();
+  } finally {
+    db.close();
+  }
+}
 let api: Awaited<ReturnType<typeof startApi>> | undefined;
 let session = '',
   branch = '';
@@ -292,23 +303,20 @@ try {
   process.env.POINT_TOTP_KEY = pilot?.totpKey ?? randomBytes(32).toString('hex');
   api = await startApi({ database, trialAdmin: principal });
   if (!hosted) save('super-admin.json', admin);
-  await attach(admin);
-  assert.equal((await pos('subscription')).superAdmin, true);
+  await pos('login', admin, 403);
   const now = Math.floor(Date.now() / 60000) * 60000;
-  for (const offer of [
-    { code: 'VERACRUZ-PLUS', plan: 'Plus', kind: 'months', benefit: 2, maxUses: 1 },
-    { code: 'BIENVENIDA-25', plan: '*', kind: 'percent', benefit: 25, maxUses: 10 },
-    { code: 'REGRESO-CLASES', plan: 'Pro', kind: 'amount', benefit: 2000, maxUses: 5 },
-  ]) {
-    await pos('coupons/save', {
-      ...offer,
-      starts: now - 60000,
-      ends: now + 90 * 86400000,
-      active: true,
-      version: 0,
-    });
-  }
-  await logout();
+  fixture((db) => {
+    const add = db.prepare(
+      'INSERT INTO trial_coupons(code,plan,kind,benefit,max_uses,starts,ends,active,created) VALUES(?,?,?,?,?,?,?,1,?)',
+    );
+    for (const offer of [
+      ['VERACRUZ-PLUS', 'Plus', 'months', 2, 1],
+      ['BIENVENIDA-25', '*', 'percent', 25, 10],
+      ['REGRESO-CLASES', 'Pro', 'amount', 2000, 5],
+    ]) {
+      add.run(...offer, now - 60000, now + 90 * 86400000, now);
+    }
+  });
   const wallet = { phone: '0000000061', pin: pilot?.pin ?? String(randomInt(200000, 999999)) };
   const buyer = await call('identity/signup', {
     app: 'wallet',
@@ -519,29 +527,32 @@ try {
     assert.equal((await pos('me')).verified, true);
     await logout();
   }
-  await attach(admin);
-  if (hosted) {
-    for (const [i, { tenant }] of shops.entries()) {
-      const directory = await pos('support/businesses', { search: tenant });
-      assert.ok(directory.rows.some((row: { tenant: string }) => row.tenant === tenant));
-      const tickets = await pos('support/cases', { tenant });
-      assert.ok(tickets.rows.some((row: { id: string }) => row.id === cases[i]));
-    }
-  } else {
-    assert.equal((await pos('support/businesses', {})).rows.length, 2);
-    assert.equal((await pos('support/cases', {})).rows.length, 2);
-  }
-  const support = await pos('support/thread', { id: cases[0] });
-  await write('support/reply', {
-    id: cases[0],
-    version: support.case.version,
-    internal: false,
-    state: 'waiting',
-    message:
+  fixture((db) => {
+    const at = Date.now();
+    const find = db.prepare("SELECT 1 FROM support_cases WHERE id=? AND tenant=? AND state='open'");
+    for (const [i, shop] of shops.entries()) assert(find.get(cases[i], shop.tenant));
+    const reply = db.prepare(
+      "INSERT INTO support_messages(case_id,actor_tenant,actor_id,request_id,sender,message,state,at) VALUES(?,?,?,?,'support',?,'waiting',?)",
+    );
+    reply.run(
+      cases[0],
+      admin.tenant,
+      operator.scope.user,
+      id(),
       'En Compras, abre el pedido de Distribuidora del Cafetal y confirma la recepción al contar las piezas. Revisa después Inventario.',
+      at,
+    );
+    const update = db.prepare(
+      "UPDATE support_cases SET state='waiting',version=2,updated=? WHERE id=? AND version=1",
+    );
+    assert.equal(update.run(at, cases[0]).changes, 1);
+    assert(
+      db
+        .query("SELECT 1 FROM trial_activations WHERE code='VERACRUZ-PLUS' AND tenant='la-veracruzana'")
+        .get(),
+    );
+    assert(!db.query('SELECT 1 FROM staff_totp WHERE tenant=?').get(admin.tenant));
   });
-  assert.equal((await pos('coupons/history', { code: 'VERACRUZ-PLUS' })).rows.length, 1);
-  await logout();
   save('escenarios.json', {
     environment,
     created: new Date().toISOString(),

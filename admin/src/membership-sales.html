@@ -1,0 +1,220 @@
+<section aria-labelledby="membership-sales">
+  <header>
+    <h2 id="membership-sales">Ventas de membresías</h2>
+    @if (data()) {
+      <div class="filters">
+        <select
+          aria-label="Plan de membresía"
+          [value]="plan()"
+          (change)="plan.set($any($event.target).value); hover.set(null)"
+        >
+          <option value="all">Pro y Plus</option>
+          <option>Pro</option>
+          <option>Plus</option>
+        </select>
+        <select aria-label="Periodo de membresías" (change)="selectPeriod($any($event.target).value)">
+          @for (option of periods; track option[0]) {
+            <option [value]="option[0]" [selected]="period() === option[0]">{{ option[1] }}</option>
+          }
+        </select>
+      </div>
+    }
+  </header>
+  @if (saved(); as s) {
+    <p class="success" role="status">
+      Importación completada. Pagos nuevos {{ s.inserted }}, actualizados {{ s.updated }}, sin cambios
+      {{ s.unchanged }}.
+    </p>
+  }
+  @if (issue()) {
+    <p role="alert">{{ issue() }}</p>
+  } @else if (data(); as d) {
+    @if (period() === 'custom') {
+      <div class="custom">
+        <label
+          >Desde (UTC)
+          <input
+            name="from"
+            type="date"
+            required
+            min="1970-01-01"
+            [max]="today()"
+            [value]="from()"
+            (input)="from.set($any($event.target).value); hover.set(null)"
+          />
+        </label>
+        <label
+          >Hasta (UTC)
+          <input
+            name="to"
+            type="date"
+            required
+            [min]="from() || '1970-01-01'"
+            [max]="today()"
+            [value]="to()"
+            (input)="to.set($any($event.target).value); hover.set(null)"
+          />
+        </label>
+      </div>
+    }
+    @if (report(); as r) {
+      @let span = dates();
+      @if (r.payments) {
+        <div class="overview">
+          <div>
+            <h3>{{ d.trials ? 'Neto importado de prueba' : 'Neto de pagos importados' }} en MXN</h3>
+            <strong data-net>{{ money(r.net) }}</strong>
+            <p>{{ rangeLabel(span.from, span.to) }} UTC</p>
+          </div>
+          <dl>
+            <div>
+              <dt>Pagos recibidos</dt>
+              <dd>{{ number(r.payments) }}</dd>
+            </div>
+            <div>
+              <dt>Cobrado</dt>
+              <dd>{{ money(r.gross) }}</dd>
+            </div>
+            <div>
+              <dt>Reembolsos</dt>
+              <dd>{{ money(r.refunded) }}</dd>
+            </div>
+            <div>
+              <dt>Promedio neto</dt>
+              <dd>{{ money(r.average!) }}</dd>
+            </div>
+          </dl>
+        </div>
+        <div class="analysis">
+          @if (r.chart; as chart) {
+            @let item = chart.rows[index()];
+            @if (chart.rows.length > 1 && chart.max) {
+              <div>
+                <div class="reading">
+                  <span>{{ hover() === null ? 'Mayor neto' : 'Neto' }} · {{ item.label }}</span>
+                  <b>{{ money(item.net) }}</b>
+                  <span class="detail">
+                    @for (p of r.plans; track p.name) {
+                      <span>{{ p.name }} {{ money(item[p.name]) }}</span>
+                    }
+                  </span>
+                </div>
+                <div class="chart">
+                  <div class="scale" aria-hidden="true">
+                    <span>{{ money(chart.max) }}</span>
+                    <span>{{ money(chart.max / 2) }}</span>
+                    <span>$0</span>
+                  </div>
+                  <div class="plot">
+                    @for (row of chart.rows; track $index) {
+                      <div aria-hidden="true" [class.selected]="$index === index()">
+                        <i class="Plus" [style.height.%]="(row.Plus * 100) / chart.max"></i>
+                        <i class="Pro" [style.height.%]="(row.Pro * 100) / chart.max"></i>
+                      </div>
+                    }
+                    <input
+                      type="range"
+                      min="0"
+                      [max]="chart.rows.length - 1"
+                      [value]="index()"
+                      aria-label="Ventas netas de membresías por fecha"
+                      [attr.aria-valuetext]="
+                        item.label +
+                        ', ' +
+                        money(item.net) +
+                        (plan() === 'all'
+                          ? ', Pro ' + money(item.Pro) + ', Plus ' + money(item.Plus)
+                          : ' ' + plan())
+                      "
+                      (input)="hover.set(+$any($event.target).value)"
+                      (pointermove)="inspect($event, chart.rows.length)"
+                      (pointerleave)="$event.pointerType === 'mouse' && hover.set(null)"
+                      (blur)="hover.set(null)"
+                    />
+                  </div>
+                  <div class="keys" aria-hidden="true">
+                    @for (row of chart.ticks; track $index) {
+                      <span>{{ row.tick }}</span>
+                    }
+                  </div>
+                </div>
+                @if (chart.step > 1) {
+                  <p>Importes agrupados en intervalos de {{ chart.step }} días</p>
+                }
+              </div>
+            }
+          }
+          <table aria-label="Totales de membresías por plan">
+            <thead>
+              <tr>
+                <th>Plan</th>
+                <th>Pagos</th>
+                <th>Neto MXN</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (p of r.plans; track p.name) {
+                <tr>
+                  <th scope="row"><i [class]="p.name"></i>{{ p.name }}</th>
+                  <td>{{ number(p.payments) }}</td>
+                  <td>{{ money(p.net) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <div class="empty" role="status">
+          <h3>{{ d.sales.length ? 'Sin pagos para este periodo y plan' : 'Sin cobros registrados' }}</h3>
+          <p>
+            {{
+              d.sales.length
+                ? 'Cambia el periodo o el plan para consultar otros pagos.'
+                : d.trials
+                  ? 'Las activaciones de prueba no generan ingresos. Para probar el reporte, importa un CSV con pagos ficticios.'
+                  : 'Importa los pagos recibidos para ver el total neto y los reembolsos por fecha y plan.'
+            }}
+          </p>
+        </div>
+      }
+      @if (r.trials; as trials) {
+        @if (d.trials?.length) {
+          <div class="trials">
+            <b>Activaciones de prueba</b>
+            <span
+              >{{ number(trials.activations) }}
+              {{ trials.activations === 1 ? 'activación' : 'activaciones' }}</span
+            >
+            <span>{{ number(trials.coupons) }} con cupón</span>
+            <span>{{ money(trials.due) }} simulados</span>
+          </div>
+        }
+      }
+    } @else {
+      <p role="alert">Elige dos fechas en orden, desde el 1 de enero de 1970 hasta hoy en UTC.</p>
+    }
+    <footer>
+      <p>
+        @if (d.importedAt && report()?.payments) {
+          Último cambio {{ stamp(d.importedAt) }}. Los reembolsos se descuentan del día del cobro.
+        } @else if (report()) {
+          {{ rangeLabel(dates().from, dates().to) }} UTC
+        }
+      </p>
+      <div class="actions">
+        @if (report()?.payments) {
+          <button class="link" (click)="exportCsv()"><pt-icon name="download" />Exportar CSV</button>
+        }
+        <point-payment-import
+          [sandbox]="!!d.trials"
+          (opened)="saved.set(null)"
+          [today]="today()"
+          [request]="request()"
+          (saved)="imported($event)"
+        />
+      </div>
+    </footer>
+  } @else {
+    <p role="status">Consultando cobros…</p>
+  }
+</section>

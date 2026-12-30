@@ -3,26 +3,47 @@ const { chromium } = require('playwright-core');
 const { readFileSync } = require('node:fs');
 const { createHmac } = require('node:crypto');
 const assert = require('node:assert/strict');
-const { admin, owner, other, origin, apiOrigin } = JSON.parse(readFileSync(0, 'utf8'));
+const {
+  admin,
+  agent,
+  owner,
+  other,
+  recoveryCode,
+  adminOrigin: origin,
+  appOrigin,
+  apiOrigin,
+} = JSON.parse(readFileSync(0, 'utf8'));
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const field = (page, name) => page.locator('[name="' + name + '"]');
 const enter = async (page, account) => {
   for (const [name, value] of Object.entries(account)) await field(page, name).fill(value);
   await button(page, 'Entrar al panel').click();
 };
-const fit = async (page, name) => {
-  for (const width of [1280, 820, 390, 320]) {
+const fit = async (page, name, widths = [1920, 1280, 820, 768, 390, 375, 320]) => {
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => document.fonts.ready);
     assert(
-      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      await page.evaluate(() => {
+        const modal = document.querySelector('dialog[open]');
+        return (
+          document.documentElement.scrollWidth <= innerWidth &&
+          (!modal || modal.scrollWidth <= modal.clientWidth + 1)
+        );
+      }),
       name + ' ' + width,
     );
-    if (width !== 390)
+    if (width !== 390) {
+      const height = await page.evaluate(() =>
+        document.querySelector('dialog[open]') ? innerHeight : document.documentElement.scrollHeight,
+      );
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({
         path: '.tools/superadmin/' + name + '-' + width + '.png',
-        fullPage: true,
+        animations: 'disabled',
       });
+    }
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 };
@@ -38,124 +59,102 @@ function otp(secret, offset) {
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const errors = [];
-  const launch = async (account) => {
-    const page = await browser.newPage({ locale: 'es-MX' });
-    page.setDefaultTimeout(7000);
-    page.on('pageerror', (e) => errors.push(e.message));
-    await page.route('**/*', (route) =>
+  try {
+    const panel = await browser.newPage({
+      locale: 'es-MX',
+      serviceWorkers: 'block',
+      reducedMotion: 'reduce',
+    });
+    panel.setDefaultTimeout(8000);
+    panel.on('pageerror', (e) => errors.push(e.message));
+    await panel.route('**/*', (route) =>
       [origin, apiOrigin].includes(new URL(route.request().url()).origin)
         ? route.continue()
         : route.abort(),
     );
-    await page.goto(origin);
-    await enter(page, account);
-    await button(page, 'Soporte').waitFor();
-    return page;
-  };
-  try {
-    const client = await launch(owner);
-    await button(client, 'Soporte').click();
-    await button(client, 'Abrir caso').click();
-    await field(client, 'category').selectOption('stock');
-    await field(client, 'priority').selectOption('blocked');
-    await field(client, 'subject').fill('El pan de caja no aparece');
-    await field(client, 'message').fill('Actualicé el catálogo y faltan las piezas del día.');
-    await fit(client, 'crear');
-    await button(client, 'Enviar caso').click();
-    await client.locator('.thread li').waitFor();
-    const stranger = await launch(other);
-    await button(stranger, 'Soporte').click();
-    await stranger.locator('.empty').waitFor();
-    assert.equal(await stranger.locator('.item').count(), 0);
-    assert.equal(await button(stranger, 'Negocios').count(), 0);
-    const status = await stranger.evaluate(
-      async (url) =>
-        (
-          await fetch(url + '/api/pos/support/businesses', {
-            method: 'POST',
-            headers: {
-              'X-Point-Binding': sessionStorage.getItem('point.owner.binding'),
-              'Content-Type': 'application/json',
-            },
-            credentials: 'include',
-            body: '{}',
-          })
-        ).status,
-      apiOrigin,
-    );
-    assert.equal(status, 403);
-    const panel = await launch(admin);
-    await panel.locator('.item').first().click();
-    await button(panel, 'Diagnóstico del negocio').click();
-    await panel.getByText('Productos activos').waitFor();
-    await fit(panel, 'diagnostico');
-    await button(panel, 'Volver al caso').click();
-    await field(panel, 'visibility').selectOption({ label: 'Nota interna de soporte' });
-    await field(panel, 'reply').fill('Nota privada de prueba');
-    await button(panel, 'Guardar nota interna').click();
-    await panel.locator('.thread li.note').waitFor();
-    await field(panel, 'state').selectOption('resolved');
-    await field(panel, 'reply').fill('Actualiza las existencias de la sucursal Centro.');
-    await button(panel, 'Enviar respuesta').click();
-    await panel.locator('.thread li.agent').waitFor();
-    await fit(panel, 'respuesta');
-    await button(client, 'Actualizar conversación').click();
-    await button(client, 'Reabrir y responder').waitFor();
-    assert.equal(await client.getByText('Nota privada de prueba').count(), 0);
-    await field(client, 'reply').fill('Todavía no encuentro la caja.');
-    await button(client, 'Reabrir y responder').click();
-    await client.getByText('Todavía no encuentro la caja.').waitFor();
-    await button(panel, 'Negocios').click();
-    await field(panel, 'business').fill('pan-del');
-    await button(panel, 'Buscar').click();
-    await panel.locator('.shop').filter({ hasText: owner.tenant }).waitFor();
-    await panel.getByLabel('Motivo del diagnóstico').selectOption('contact');
-    await button(panel, 'Diagnóstico').first().click();
-    await panel.getByText('Productos activos').waitFor();
-    await fit(panel, 'directorio');
-    await button(panel, 'Cupones').click();
-    await button(panel, 'Crear cupón').click();
-    await field(panel, 'code').fill('PAN25');
-    await field(panel, 'kind').selectOption('percent');
-    await field(panel, 'benefit').fill('25');
-    await panel.getByText('Pro $59.25').waitFor();
-    await button(panel, 'Guardar cupón').click();
-    await button(panel, 'Canjes de PAN25').click();
-    await panel.getByText('No hay canjes registrados.').waitFor();
-    await button(panel, 'Volver a cupones').click();
-    await fit(panel, 'cupones');
-    await button(panel, 'Duplicar PAN25').click();
-    assert.equal(await field(panel, 'code').inputValue(), '');
-    assert.equal(await field(panel, 'active').isChecked(), false);
-    const registration = await panel.evaluate(
-      async () => (await navigator.serviceWorker.ready).active?.state,
-    );
-    assert.equal(registration, 'activated');
-    console.log(
-      'OK · PWA, casos, aislamiento, nota privada, diagnóstico, resolución, reapertura, filtros, cupones y anchos 320/390/820/1280.',
-    );
-    await button(panel, 'Seguridad').click();
+    await panel.goto(origin);
+    await field(panel, 'tenant').waitFor();
+    await fit(panel, 'acceso', [768, 375, 320]);
+    for (const account of [owner, agent]) {
+      const blocked = panel.waitForResponse(
+        (r) => r.url().endsWith('/pos/login') && r.request().method() === 'POST',
+      );
+      await enter(panel, account);
+      assert.equal((await blocked).status(), 403);
+      await panel.locator('[role=alert]').waitFor();
+      assert.equal(await panel.locator('nav').count(), 0);
+    }
+    await enter(panel, admin);
+    await button(panel, 'Usar un código de recuperación').click();
+    await field(panel, 'recovery').fill(recoveryCode);
+    await button(panel, 'Entrar al panel').click();
+    await button(panel, 'Configurar autenticador').waitFor();
+    assert.equal(await panel.locator('nav').count(), 0);
     await field(panel, 'password').fill(admin.password);
     await button(panel, 'Configurar autenticador').click();
-    await panel.locator('point-security img').waitFor();
     const secret = await panel.locator('point-security code').textContent();
-    if (Date.now() % 30000 > 26500) await new Promise((resolve) => setTimeout(resolve, 3600));
+    if (Date.now() % 30000 > 26000) await new Promise((r) => setTimeout(r, 4200));
     await field(panel, 'otp').fill(otp(secret, -1));
     await button(panel, 'Activar verificación').click();
-    await field(panel, 'tenant').waitFor();
+    await button(panel, 'Ya guardé mis códigos').waitFor();
+    assert.equal(await panel.locator('point-security li code').count(), 8);
+    await button(panel, 'Ya guardé mis códigos').click();
     await enter(panel, admin);
-    await field(panel, 'otp').waitFor();
     await field(panel, 'otp').fill(otp(secret, 0));
     await button(panel, 'Entrar al panel').click();
+    await panel.getByText('Membresías por plan').waitFor();
+    await panel.getByText('Operación de Cobrario').waitFor();
+    assert.equal(await panel.locator('point-platform-summary .ring b').innerText(), '2');
+    await panel.getByText('Mapa en pausa').waitFor();
+    await panel.getByText('Sin cobros registrados').waitFor();
+    await panel.getByText('1 activación', { exact: true }).waitFor();
+    await panel.getByText('0 de 2', { exact: true }).waitFor();
+    await fit(panel, 'resumen');
+    const saveLog = console.log;
+    console.log = console.error;
+    await require('./platform-ui.cjs')(panel, apiOrigin, fit);
+    await require('./membership-sales-ui.cjs')(panel, apiOrigin, fit, owner.tenant, other.tenant);
+    console.log = saveLog;
+    await button(panel, 'Ver directorio').click();
+    await button(panel, 'Actualizar directorio').waitFor();
+    await panel.getByRole('button', { name: 'Buscar tiendas' }).waitFor();
+    await fit(panel, 'directorio', [1280, 768, 375, 320]);
+    await button(panel, 'Cupones').click();
+    await button(panel, 'Crear cupón').click();
+    await panel.locator('input[name=starts]').waitFor();
+    await fit(panel, 'cupon-form', [1280, 768, 375, 320]);
+    await button(panel, 'Cancelar').click();
+    await button(panel, 'Soporte').click();
+    await panel.getByLabel('Buscar casos').waitFor();
+    await fit(panel, 'soporte', [1280, 768, 375, 320]);
     await button(panel, 'Seguridad').click();
-    await field(panel, 'password').fill(admin.password);
-    await field(panel, 'otp').fill(otp(secret, 1));
-    await button(panel, 'Desactivar verificación').click();
-    await field(panel, 'tenant').waitFor();
-    await enter(panel, admin);
-    await button(panel, 'Negocios').waitFor();
+    await panel.getByText(/La cuenta de plataforma requiere/).waitFor();
+    assert.equal(await button(panel, 'Desactivar verificación').count(), 0);
+    await fit(panel, 'seguridad', [768, 375, 320]);
+    const cookie = (await panel.context().cookies()).find((c) => c.name.startsWith('point_admin_'));
+    assert(cookie?.httpOnly && cookie.secure);
+    const binding = cookie.name.slice('point_admin_'.length);
+    async function status(Origin, action) {
+      return (
+        await panel.request.get(apiOrigin + '/api/pos/' + action, {
+          headers: { Origin, 'X-Point-Binding': binding },
+        })
+      ).status();
+    }
+    assert.equal(await status(appOrigin, 'platform/summary'), 403);
+    assert.equal(await status(appOrigin, 'platform/membership-sales'), 403);
+    assert.equal(await status(appOrigin, 'me'), 401);
+    assert.equal(await status(origin, 'overview'), 403);
+    assert.equal(await status(origin, 'platform/summary'), 200);
+    assert.equal(await status(origin, 'platform/membership-sales'), 200);
+    await Promise.all([
+      panel.waitForResponse((r) => r.url().endsWith('/pos/logout') && r.request().method() === 'POST'),
+      button(panel, 'Salir').click(),
+    ]);
+    assert.equal(await status(origin, 'platform/summary'), 401);
+    assert.equal(await status(origin, 'platform/membership-sales'), 401);
     assert.deepEqual(errors, []);
-    console.log('OK · alta de TOTP, revocación, acceso con código, baja y nuevo acceso.');
+    process.stdout.write(JSON.stringify({ secret }));
   } finally {
     await browser.close();
   }

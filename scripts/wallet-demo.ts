@@ -15,6 +15,7 @@ import {
 } from '../wallet/src/types';
 import { marketDemo } from './market-demo';
 import { validPayments } from '../src/app/payments';
+import { subtotal } from '../src/app/units';
 import { phoneKey } from '../src/app/model';
 
 const hosts = Object.entries(networkInterfaces())
@@ -86,7 +87,14 @@ function cleanTicket(t: WalletTicket): WalletTicket {
     !Array.isArray(t.lines) ||
     !t.lines.length ||
     t.lines.length > 500 ||
-    !t.lines.every((l) => str(l.name) && num(l.price) && num(l.qty) && l.qty > 0) ||
+    !t.lines.every(
+      (l) =>
+        str(l.name) &&
+        (!l.unit || l.unit === 'kg' || l.unit === 'L') &&
+        num(l.price) &&
+        num(l.qty) &&
+        l.qty > 0,
+    ) ||
     !num(gross(t)) ||
     t.credited > gross(t)
   )
@@ -106,25 +114,28 @@ function cleanTicket(t: WalletTicket): WalletTicket {
     ...(num(t.rewardStep!) && t.rewardStep && t.rewardStep <= 99999999
       ? { rewardStep: t.rewardStep }
       : {}),
-    lines: t.lines.map(({ name, qty, price, regularPrice, activeQty, warrantyDays, warrantyTerms }) => ({
-      name,
-      qty,
-      price,
-      ...(num(warrantyDays!) &&
-      warrantyDays &&
-      warrantyDays <= 1095 &&
-      typeof warrantyTerms === 'string' &&
-      warrantyTerms.length <= 160
-        ? {
-            warrantyDays,
-            warrantyTerms,
-            activeQty: t.returned ? 0 : num(activeQty!) && activeQty! <= qty ? activeQty : qty,
-          }
-        : {}),
-      ...(num(regularPrice!) && regularPrice! > price && num(regularPrice! * qty)
-        ? { regularPrice }
-        : {}),
-    })),
+    lines: t.lines.map(
+      ({ name, qty, price, unit, regularPrice, activeQty, warrantyDays, warrantyTerms }) => ({
+        name,
+        qty,
+        price,
+        ...(unit ? { unit } : {}),
+        ...(num(warrantyDays!) &&
+        warrantyDays &&
+        warrantyDays <= 1095 &&
+        typeof warrantyTerms === 'string' &&
+        warrantyTerms.length <= 160
+          ? {
+              warrantyDays,
+              warrantyTerms,
+              activeQty: t.returned ? 0 : num(activeQty!) && activeQty! <= qty ? activeQty : qty,
+            }
+          : {}),
+        ...(num(regularPrice!) && regularPrice! > price && num(subtotal({ unit }, qty, regularPrice!))
+          ? { regularPrice }
+          : {}),
+      }),
+    ),
     credited: t.credited,
     returned: t.returned === true,
     ...(num(t.exchangeOf!) && num(t.allowance!)
@@ -343,12 +354,18 @@ export async function respond(req: Request) {
 if (import.meta.main) {
   for (const hostname of hosted ? ['0.0.0.0'] : ['127.0.0.1', ...(address ? [address] : [])]) {
     const live = rust ? liveBridge(apiPort, apiToken) : undefined;
-    Bun.serve({ hostname, port, maxRequestBodySize: 256 * 1024,
-      websocket: live?.websocket,
-      fetch(req,server) {
-        if(live && new URL(req.url).pathname==='/api/pos/live') return live.upgrade(req,server);
+    const options = { hostname, port, maxRequestBodySize: 256 * 1024 };
+    if (!live) {
+      Bun.serve({ ...options, fetch: respond });
+      continue;
+    }
+    Bun.serve({
+      ...options,
+      websocket: live.websocket,
+      fetch(req, server) {
+        if (new URL(req.url).pathname === '/api/pos/live') return live.upgrade(req, server);
         return respond(req);
-      }
+      },
     });
   }
   console.log('Cobrario Wallet · ' + publicUrl);

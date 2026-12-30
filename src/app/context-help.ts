@@ -1,0 +1,32 @@
+import type { Topic } from '../../admin/src/support-guides';
+
+const areas: Record<string, Topic> = {
+  inicio: 'reports',
+  vender: 'pos',
+  ventas: 'returns',
+  cotizaciones: 'sales',
+  pedidos: 'orders',
+  apartados: 'sales',
+  facturas: 'reports',
+  cajas: 'pos',
+  inventario: 'stock',
+  conteo: 'stock',
+  etiquetas: 'labels',
+  lotes: 'stock',
+  promociones: 'sales',
+  compras: 'purchases',
+  reabastecimiento: 'purchases',
+  movimientos: 'stock',
+  tienda: 'store',
+  recompensas: 'benefits',
+  garantias: 'benefits',
+  asistente: 'reports',
+  finanzas: 'reports',
+  conciliacion: 'payments',
+  sucursales: 'staff',
+  propietario: 'staff',
+  equipo: 'staff',
+  auditoria: 'staff',
+  ajustes: 'plan',
+};
+export const topicFor = (page: string): Topic => areas[page] ?? 'other';

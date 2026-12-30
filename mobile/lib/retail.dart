@@ -9,8 +9,8 @@ int savings(Iterable<RecordMap> lines) => lines.fold<int>(
   0,
   (value, item) =>
       value +
-      (((item['regularPrice'] ?? item['price']) - item['price']) * item['qty']
-          as int),
+      lineAmount(item, item['qty'], item['regularPrice'] ?? item['price']) -
+      lineAmount(item, item['qty'], item['price']),
 );
 
 extension Retail on Store {
@@ -71,7 +71,7 @@ extension Retail on Store {
     _syncOffer(promo, creating: existing == null);
     logAction(
       existing == null ? 'Promoción creada' : 'Promoción editada',
-      "${p['name']} · $percent % desde $minimum uds.",
+      "${p['name']} · $percent % desde ${displayQty(p, minimum, pieces: true)}",
     );
   }
 
@@ -124,7 +124,7 @@ extension Retail on Store {
       'promotion': label,
       'percent': percent,
       'price': price,
-      'total': price * qty,
+      'total': lineAmount(p, qty, price),
     };
   }
 
@@ -164,6 +164,7 @@ extension Retail on Store {
       'product': p['id'],
       'code': code,
       'qty': qty,
+      'unit': ?p['unit'],
       'cost': p['cost'],
       'expires': today(expires).millisecondsSinceEpoch,
     });
@@ -174,7 +175,10 @@ extension Retail on Store {
       'qty': qty,
     }, local: lots.last['id']);
     if (pos != null) p['version']++;
-    logAction('Lote asignado', "${p['name']} · $code · $qty uds.");
+    logAction(
+      'Lote asignado',
+      "${p['name']} · $code · ${displayQty(p, qty, pieces: true)}",
+    );
   }
 
   void recordLoss(RecordMap p, int qty, String reason, {RecordMap? lot}) {
@@ -200,7 +204,8 @@ extension Retail on Store {
       'product': p['id'],
       'qty': qty,
       'cost': cost,
-      'total': qty * cost,
+      'unit': ?p['unit'],
+      'total': lineAmount(p, qty, cost),
       'reason': reason.trim(),
       if (lot != null) 'lot': lot['code'],
     };
@@ -220,7 +225,7 @@ extension Retail on Store {
     );
     logAction(
       'Merma registrada',
-      "${p['name']} · $qty uds. · ${money(entry['total'])} · ${entry['reason']}",
+      "${p['name']} · ${displayQty(p, qty, pieces: true)} · ${money(entry['total'])} · ${entry['reason']}",
     );
   }
 
@@ -280,6 +285,10 @@ extension Retail on Store {
   }
 
   RecordMap reserve(int deposit, DateTime due) {
+    if (pos?.recoveryIssue case final issue?) throw StateError(issue);
+    if (pos?.terminalDraft != null) {
+      throw StateError('Consulta el cobro pendiente antes de apartar.');
+    }
     final items = lines;
     final amount = total(items);
     if (!open ||
@@ -290,7 +299,8 @@ extension Retail on Store {
       throw StateError('Revisa la caja, el anticipo y la fecha de entrega.');
     }
     for (final item in items) {
-      if (item['qty'] > available(find(item['id']), through: due)) {
+      if (item['total'] < 1 ||
+          item['qty'] > available(find(item['id']), through: due)) {
         throw StateError(
           "No hay suficientes unidades de ${item['name']} vigentes para esa fecha.",
         );
@@ -345,12 +355,14 @@ extension Retail on Store {
         'El abono debe ser menor al saldo. Para cubrirlo, elige Liquidar.',
       );
     }
-    order['paid'] += amount;
+    final int expectedPaid = order['paid'];
+    order['paid'] = expectedPaid + amount;
     send('layaways', {
       'id': order['id'],
       'action': 'pay',
       'box': till,
       'amount': amount,
+      'expectedPaid': expectedPaid,
     });
     _advance(order, amount, 'Abono');
   }
@@ -362,7 +374,12 @@ extension Retail on Store {
       _restore(item, 0, item['qty'], "Cancelación A${order['id']}");
     }
     order['status'] = 'Cancelado';
-    send('layaways', {'id': order['id'], 'action': 'cancel', 'box': till});
+    send('layaways', {
+      'id': order['id'],
+      'action': 'cancel',
+      'box': till,
+      'expectedPaid': order['paid'],
+    });
     _advance(order, -order['paid'] as int, 'Reembolso de apartado');
   }
 
@@ -385,6 +402,7 @@ extension Retail on Store {
         'action': 'pay',
         'box': till,
         'amount': amount - ticket['deposit'],
+        'expectedPaid': ticket['deposit'],
         'ref': reference(ticket),
       },
       local: ticket['id'],

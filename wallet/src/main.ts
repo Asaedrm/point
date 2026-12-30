@@ -1,3 +1,4 @@
+import { subtotal, lineAmount, displayQty } from '../../src/app/units';
 import {
   authConfig,
   type AuthConfig,
@@ -5,6 +6,8 @@ import {
   passkeyAvailable,
   removePasskeys,
 } from '../../src/auth';
+import { Support } from '../../admin/src/support';
+import { SupportNotices } from '../../src/app/support-notices';
 import { WalletAccess, type AccessPage } from './access';
 import { buyerApi, connectedWallet, release } from '../../src/connection';
 import { watchChanges } from '../../src/live';
@@ -36,7 +39,7 @@ type PromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ 
 type WalletPage = WalletData & { revision?: number; next?: number };
 @Component({
   selector: 'point-wallet',
-  imports: [WalletAccess, ThemeButton, WalletIcon, FormsModule, NgTemplateOutlet],
+  imports: [Support, WalletAccess, ThemeButton, WalletIcon, FormsModule, NgTemplateOutlet],
   templateUrl: './wallet.html',
 })
 class Wallet {
@@ -60,6 +63,8 @@ class Wallet {
   filter = 'Todas';
   busy = false;
   offline = !navigator.onLine;
+  resumePending = false;
+  temporary = false;
   loaded = false;
   notice = '';
   error = '';
@@ -70,9 +75,14 @@ class Wallet {
   installEvent?: PromptEvent;
   installed = matchMedia('(display-mode: standalone)').matches;
   money = money;
+  displayQty = displayQty;
+  lineAmount = lineAmount;
   paymentEntries = (t: WalletTicket) => Object.entries(t.payments ?? {});
   saving = (t: WalletTicket) =>
-    t.lines.reduce((total, l) => total + ((l.regularPrice ?? l.price) - l.price) * l.qty, 0);
+    t.lines.reduce(
+      (total, l) => total + (subtotal(l, l.qty, l.regularPrice ?? l.price) - lineAmount(l)),
+      0,
+    );
   originalTotal = gross;
   net = net;
   gross = gross;
@@ -87,8 +97,33 @@ class Wallet {
   private polling = false;
   private stop?: () => void;
   private repeat = false;
+  private returnToHelp = false;
   readonly release = release;
   readonly connected = connectedWallet;
+  readonly notices = new SupportNotices();
+  get canRequestHelp() {
+    return this.connected && !!this.data?.session && !this.data.profile.demo;
+  }
+  readonly supportRequest = async (path: string, body?: object) => {
+    const session = this.data?.session;
+    if (!session || !this.canRequestHelp) throw 401;
+    try {
+      const result = await this.api(path, { ...body, session });
+      if (this.data?.session !== session) throw 401;
+      return result;
+    } catch (status) {
+      if (status === 401 && this.data?.session === session) {
+        this.forget();
+        this.clearSession();
+        this.toast('La sesión venció. Vuelve a ingresar para consultar tus casos.');
+      }
+      throw status;
+    }
+  };
+  private refreshNotices() {
+    if (this.canRequestHelp && this.tab !== 'soporte')
+      void this.notices.refresh(this.supportRequest);
+  }
   ngOnDestroy() {
     this.stop?.();
     clearInterval(this.timer);
@@ -114,9 +149,7 @@ class Wallet {
       : '+' + phone;
   }
   async ngAfterViewInit() {
-    const [options, platform] = await Promise.all([authConfig('wallet'), passkeyAvailable()]);
-    this.options = options;
-    this.platform = platform;
+    await this.configure();
     await this.restore();
     this.route();
     if (
@@ -125,38 +158,100 @@ class Wallet {
       !this.options.verification &&
       !this.data &&
       !this.access &&
-      localStorage.getItem('wallet.signedOut') !== '1'
+      this.stored('wallet.signedOut') !== '1'
     )
       await this.demo();
     else if (this.data && !release) void this.refresh();
-    if (!this.data && !this.access) this.go('login');
+    if (!this.data && !this.access && !this.resumePending) this.go('login');
     this.loaded = true;
     this.cd.markForCheck();
     this.timer = window.setInterval(
       () => {
-        if (!document.hidden) void this.refresh();
+        if (!document.hidden && this.resumePending && navigator.onLine) {
+          void this.resume();
+        } else if (!document.hidden) {
+          void this.refresh();
+          this.refreshNotices();
+        }
       },
       connectedWallet ? 30000 : 3500,
     );
   }
-  private async restore() {
-    const raw = localStorage.getItem(key);
-    if (!raw) return;
-    const id = ++this.generation;
+  private async configure() {
+    const [options, platform] = await Promise.all([authConfig('wallet'), passkeyAvailable()]);
+    this.options = options;
+    this.platform = platform;
+    this.cd.markForCheck();
+  }
+  private stored(name: string) {
     try {
-      const saved = JSON.parse(raw);
-      if (!saved?.session || typeof saved.session !== 'string') throw Error('session');
-      // Only the opaque handle may survive a reload. Verify the private cookie
-      // before displaying a name, QR or receipt from a prior session.
-      if (release && saved.profile)
+      return localStorage.getItem(name);
+    } catch {
+      this.temporary = true;
+      return null;
+    }
+  }
+  private forget() {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      this.temporary = true;
+    }
+  }
+  private async restore() {
+    const raw = this.stored(key);
+    if (!raw) {
+      this.resumePending = false;
+      return;
+    }
+    const id = ++this.generation;
+    let saved: WalletPage;
+    try {
+      saved = JSON.parse(raw);
+      if (!saved?.session || typeof saved.session !== 'string') throw Error();
+    } catch {
+      this.resumePending = false;
+      this.forget();
+      return;
+    }
+    // Only the opaque handle may survive a reload. Verify the private cookie
+    // before displaying a name, QR or receipt from a prior session.
+    if (release && saved.profile) {
+      try {
         localStorage.setItem(key, JSON.stringify({ session: saved.session }));
+      } catch {
+        this.forget();
+        this.temporary = true;
+      }
+    }
+    try {
       const data = release ? await this.history(saved.session) : saved;
-      if (id === this.generation) this.accept(data, false);
+      if (id === this.generation) {
+        this.accept(data, false);
+        this.resumePending = false;
+      }
     } catch (error) {
       if (id !== this.generation) return;
-      if (error instanceof SyntaxError || (error as Error).message === 'session')
-        localStorage.removeItem(key);
-      else this.offline = true;
+      // A truncated HTTP response is not evidence of an expired session.
+      if (!release || (error as Error).message === 'session') {
+        this.resumePending = false;
+        this.forget();
+        this.offline = !navigator.onLine;
+      } else {
+        this.offline = true;
+        this.resumePending = true;
+      }
+    }
+  }
+  async resume() {
+    if (!this.resumePending || this.busy) return;
+    this.busy = true;
+    try {
+      await this.restore();
+      if (!this.resumePending) this.route();
+    } finally {
+      this.busy = false;
+      this.cd.markForCheck();
     }
   }
   @HostListener('window:hashchange') route() {
@@ -171,7 +266,10 @@ class Wallet {
       return;
     }
     this.close();
-    if (hash === 'verificar' && this.profile && !this.profile.demo && !this.profile.verified) {
+    if (hash === 'soporte' && this.connected && !this.profile) {
+      this.access = 'login';
+      this.returnToHelp = true;
+    } else if (hash === 'verificar' && this.profile && !this.profile.demo && !this.profile.verified) {
       this.access = 'verificar';
     } else if (hash === 'login' || hash === 'registro' || hash === 'recuperar') {
       if (!this.profile || this.profile.demo) this.access = hash;
@@ -180,7 +278,9 @@ class Wallet {
       this.access = 'login';
       history.replaceState(null, '', '#login');
     }
-    this.tab = this.tabs.find((t) => t[0] === hash)?.[0] ?? 'inicio';
+    this.tab = this.canRequestHelp && hash === 'soporte'
+      ? 'soporte'
+      : this.tabs.find((t) => t[0] === hash)?.[0] ?? 'inicio';
     window.scrollTo(0, 0);
   }
   go(tab: string) {
@@ -211,8 +311,15 @@ class Wallet {
     this.installEvent = undefined;
     this.cd.markForCheck();
   }
-  @HostListener('window:online') @HostListener('window:focus') online() {
+  @HostListener('window:online') online() {
+    if (!this.data) void this.configure();
+    if (!this.data && !this.resumePending) this.offline = false;
+    this.focus();
+  }
+  @HostListener('window:focus') focus() {
+    if (this.resumePending) void this.resume();
     void this.refresh();
+    this.refreshNotices();
   }
   @HostListener('window:offline') lost() {
     this.offline = true;
@@ -227,6 +334,7 @@ class Wallet {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(5500),
     });
+    if (path.startsWith('support/') && !r.ok) throw r.status;
     if (r.status === 401)
       throw Error(path === 'login' ? 'Revisa tus datos de acceso y vuelve a intentarlo.' : 'session');
     if (r.status === 429) throw Error('Demasiados intentos. Espera un minuto para volver a intentar.');
@@ -249,6 +357,8 @@ class Wallet {
     const since = previous?.revision;
     try {
       const first: WalletPage = initial ?? (await this.api('read', { session, since }));
+      if (first?.session !== session || !first.profile || !Array.isArray(first.tickets))
+        throw Error('snapshot');
       const { revision } = first;
       if (revision == null) return first; // Bun demo returns a complete snapshot.
       if (previous && revision === since) return previous;
@@ -297,6 +407,7 @@ class Wallet {
     this.cd.markForCheck();
   }
   accept(data: WalletPage, persist = true) {
+    if (!data?.profile || !Array.isArray(data.tickets)) throw Error('snapshot');
     const changed = this.data?.profile.code !== data.profile.code || !this.personalQR;
     if (connectedWallet && (!this.stop || this.data?.session !== data.session)) {
       this.stop?.();
@@ -311,27 +422,39 @@ class Wallet {
         },
       );
     }
+    const accountChanged = this.data?.session !== data.session;
     this.data = data;
+    if (accountChanged) {
+      this.notices.set(0);
+      this.refreshNotices();
+    }
     this.offline = !navigator.onLine;
     this.tickets = [...data.tickets, ...(data.profile.demo ? seed : [])].sort((a, b) => b.at - a.at);
     if (this.selected) this.selected = this.tickets.find((t) => t.ref === this.selected?.ref);
     if (persist) {
       try {
         localStorage.setItem(key, JSON.stringify(release ? { session: data.session } : data));
+        this.temporary = false;
       } catch (error) {
-        if ((error as Error).name !== 'QuotaExceededError') throw error;
-        // Keep the session usable. Omitting the revision forces a full reload next time.
-        localStorage.setItem(
-          key,
-          JSON.stringify(
-            release
-              ? { session: data.session }
-              : { session: data.session, profile: data.profile, tickets: [] },
-          ),
-        );
-        this.toast('No hay espacio para guardar el historial sin conexión.');
+        // Keep the verified session usable even when storage is blocked or full.
+        try {
+          if (release || (error as Error).name !== 'QuotaExceededError') throw error;
+          // Omitting the revision forces a full reload of the demo next time.
+          localStorage.setItem(
+            key,
+            JSON.stringify({ session: data.session, profile: data.profile, tickets: [] }),
+          );
+          this.toast('No hay espacio para guardar el historial sin conexión.');
+        } catch {
+          this.temporary = true;
+          this.forget();
+        }
       }
-      localStorage.removeItem('wallet.signedOut');
+      try {
+        localStorage.removeItem('wallet.signedOut');
+      } catch {
+        this.temporary = true;
+      }
     }
     if (changed) this.personalQR = '';
     if (changed)
@@ -404,7 +527,8 @@ class Wallet {
       const result = await this.history(page.session, undefined, page);
       if (id !== this.generation) return;
       this.accept(result);
-      this.go('inicio');
+      this.go(this.returnToHelp && this.canRequestHelp ? 'soporte' : 'inicio');
+      this.returnToHelp = false;
       this.toast('Tu Wallet está lista');
     } catch {
       this.error = 'No pudimos abrir tus tickets. Comprueba tu conexión y vuelve a entrar.';
@@ -420,8 +544,12 @@ class Wallet {
       try {
         const result = await this.history(session);
         if (this.data?.session === session) this.accept(result);
-      } catch {
-        if (this.data?.session === session) this.logout();
+      } catch (error) {
+        if (this.data?.session !== session) return;
+        if ((error as Error).message === 'session') this.logout();
+        else this.offline = true;
+        this.toast('Datos verificados. Vuelve a conectar para actualizar tu cuenta.');
+        return;
       }
     }
     this.toast('Datos verificados');
@@ -450,14 +578,21 @@ class Wallet {
   logout() {
     if (connectedWallet && this.data?.session)
       void this.api('logout', { session: this.data.session }).catch(() => {});
-    localStorage.removeItem(key);
-    localStorage.setItem('wallet.signedOut', '1');
+    this.forget();
+    try {
+      localStorage.setItem('wallet.signedOut', '1');
+    } catch {
+      this.temporary = true;
+    }
     this.clearSession();
   }
   private clearSession() {
     this.stop?.();
     this.stop = undefined;
     this.generation++;
+    this.resumePending = false;
+    this.notices.set(0);
+    this.returnToHelp = false;
     this.data = undefined;
     this.personalQR = this.refQR = '';
     this.tickets = [];

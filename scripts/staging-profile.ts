@@ -30,7 +30,28 @@ export function stagingProfile() {
   )
     throw Error('Falta la identidad privada de pruebas.');
   process.env.POINT_SUPER_ADMIN = runtime.POINT_SUPER_ADMIN;
+  for (const key of ['POINT_MAP_PRIVACY_URL', 'POINT_MAP_CONTROLLER']) {
+    delete process.env[key];
+    if (typeof runtime[key] === 'string' && runtime[key].trim()) process.env[key] = runtime[key];
+  }
+  if (runtime.POINT_SUPPORT_AGENTS !== undefined) {
+    const operators = runtime.POINT_SUPPORT_AGENTS;
+    if (
+      typeof operators !== 'string' ||
+      (operators.trim() &&
+        !operators.split(',').every((pair) => /^[a-z0-9_@.-]{3,64}\/[a-f0-9]{32}$/.test(pair.trim())))
+    )
+      throw Error('Perfil de agentes de soporte no válido.');
+    process.env.POINT_SUPPORT_AGENTS = operators;
+  }
   process.env.POINT_TOTP_KEY = runtime.POINT_TOTP_KEY;
+  if (runtime.appTenants !== undefined) {
+    if (!Array.isArray(runtime.appTenants) ||
+        !runtime.appTenants.every((v: unknown) => typeof v === 'string' && /^[a-z0-9_@.-]{3,64}$/.test(v)))
+      throw Error('Revisa los negocios autorizados para la migración.');
+    process.env.POINT_APP_TENANTS = runtime.appTenants.join(',');
+  }
+  if (runtime.pauseWalletCases === true) process.env.POINT_PAUSE_WALLET_CASES = '1';
   const cfg = read('providers');
   for (const k of [
     'POINT_MP_WEBHOOK_SECRET',

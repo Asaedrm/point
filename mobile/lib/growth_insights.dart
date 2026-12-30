@@ -36,19 +36,33 @@ class _ForecastState extends State<_ForecastPage> {
       context,
       title: f.product['name'],
       builder: (ctx, _) => [
-        _item('Ventas netas en 14 días', '${f.sold} uds.'),
-        _item('Demanda a $days días', '${f.demand} uds.'),
-        _item('Disponibles', '${f.stock} uds.'),
-        _item('En camino', '${f.pending} uds.'),
+        _item(
+          'Ventas netas en 14 días',
+          displayQty(f.product, f.sold, pieces: true),
+        ),
+        _item(
+          'Demanda a $days días',
+          displayQty(f.product, f.demand, pieces: true),
+        ),
+        _item('Disponibles', displayQty(f.product, f.stock, pieces: true)),
+        _item('En camino', displayQty(f.product, f.pending, pieces: true)),
         const Divider(height: 22),
-        _item('Compra sugerida', '${f.suggested} uds.', strong: true),
+        _item(
+          'Compra sugerida',
+          displayQty(f.product, f.suggested, pieces: true),
+          strong: true,
+        ),
         _gap,
         Form(
           key: key,
           child: TextFormField(
             keyboardType: TextInputType.number,
             initialValue: '$qty',
-            decoration: const InputDecoration(labelText: 'Unidades a pedir'),
+            decoration: InputDecoration(
+              labelText: measured(f.product)
+                  ? 'Cantidad en ${baseUnit(f.product)}'
+                  : 'Unidades a pedir',
+            ),
             validator: (s) => RegExp(r'^\d{1,6}$').hasMatch(s ?? '')
                 ? null
                 : 'Indica 0 a 999999 unidades.',
@@ -100,7 +114,7 @@ class _ForecastState extends State<_ForecastPage> {
         ),
         _gap,
         for (final l in items)
-          _item("${l['qty']} × ${l['name']}", money(l['total'])),
+          _item("${displayQty(l, l['qty'])} × ${l['name']}", money(l['total'])),
         const Divider(height: 24),
         _item('Total estimado', money(total(items)), strong: true),
         _gap,
@@ -192,7 +206,12 @@ class _ForecastState extends State<_ForecastPage> {
                         ),
                         _gap,
                         _panel([
-                          Text('$units unidades', style: bold(26)),
+                          Text(
+                            items.any(measured)
+                                ? '${items.length} productos'
+                                : '$units unidades',
+                            style: bold(26),
+                          ),
                           Text(
                             '${items.length} productos · ${money(total(items))} de compra',
                             style: bold(15),
@@ -278,7 +297,10 @@ class _ForecastState extends State<_ForecastPage> {
                                   ),
                                 ],
                               ),
-                              _item('Demanda prevista', '${f.demand} uds.'),
+                              _item(
+                                'Demanda prevista',
+                                displayQty(f.product, f.demand, pieces: true),
+                              ),
                               LinearProgressIndicator(
                                 value: coverage,
                                 backgroundColor: context.pale,
@@ -288,12 +310,16 @@ class _ForecastState extends State<_ForecastPage> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                '${f.stock} disponibles · ${f.pending} en camino',
+                                '${displayQty(f.product, f.stock)} disponibles · ${displayQty(f.product, f.pending)} en camino',
                                 style: context.note,
                               ),
                               _item(
-                                qty > 0 ? 'Pedir $qty uds.' : 'Omitido',
-                                money(qty * f.product['cost']),
+                                qty > 0
+                                    ? 'Pedir ${displayQty(f.product, qty, pieces: true)}'
+                                    : 'Omitido',
+                                money(
+                                  lineAmount(f.product, qty, f.product['cost']),
+                                ),
                                 color: qty > 0 ? context.accent : context.muted,
                               ),
                             ],

@@ -1,3 +1,12 @@
+import {
+  type Measured,
+  unitField,
+  lineAmount,
+  displayQty,
+  refundValue,
+  subtotal,
+  fromBase,
+} from './units';
 import type { StocktakeFields } from './stocktake-model';
 import type { Layaway } from './layaways';
 import type { SalesTools } from './quotes-model';
@@ -26,8 +35,9 @@ import {
   type Payments,
 } from './payments';
 export { methods, paymentsOf, netPayments } from './payments';
-export type Product = (typeof catalog)[number] & { archived?: boolean; pickupHeld?: number };
-export type Line = Pick<Product, 'id' | 'price' | 'name'> & {
+export type Product = (typeof catalog)[number] & Measured & { archived?: boolean; pickupHeld?: number };
+export type Line = Pick<Product, 'id' | 'price' | 'name' | 'unit'> & {
+  total?: number; // Exact credit for a partially returned measured line.
   qty: number;
   cost?: number;
   regularPrice?: number;
@@ -93,7 +103,7 @@ export type Sale = {
   ref?: string;
   refunds?: Refund[];
 };
-export type Change = { at: number; name: string; qty: number; reason: string };
+export type Change = Measured & { at: number; name: string; qty: number; reason: string };
 export type Till = { name: string; open: boolean; float: number; cash: number };
 export type Paused = {
   walletLinked?: boolean;
@@ -170,7 +180,7 @@ export function readRegister(raw: string | null): ReturnType<typeof initial> {
   return state;
 }
 export const cents = (v: number) => Math.round(v * 100);
-export const amount = (lines: Line[]) => lines.reduce((v, l) => v + l.qty * l.price, 0);
+export const amount = (lines: Line[]) => lines.reduce((v, l) => v + lineAmount(l), 0);
 export const sum = (sales: Sale[]) => sales.reduce((v, s) => v + s.total, 0);
 export const day = (offset = 0, base = new Date()) =>
   new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset).getTime();
@@ -184,6 +194,7 @@ export const normalized = (s: string) =>
     .replace(/[\u0300-\u036f]/g, '');
 export const line = (p: Product, qty = 1): Line => ({
   id: p.id,
+  ...unitField(p),
   name: p.name,
   price: p.price,
   cost: p.cost,
@@ -231,10 +242,10 @@ export function sampleSales(b: Branch, anchor: number): Sale[] {
   return history;
 }
 export function change(b: Branch, p: Product, qty: number, reason: string, at = Date.now()) {
-  if (!Number.isSafeInteger(qty) || p.stock + qty < 0)
+  if (!Number.isSafeInteger(qty) || p.stock + qty < 0 || p.stock + qty > 999999)
     throw Error('Cantidad no válida para las existencias actuales');
   p.stock += qty;
-  b.changes.unshift({ at, name: p.name, qty, reason });
+  b.changes.unshift({ at, name: p.name, qty, reason, ...unitField(p) });
 }
 export function hold(b: Branch, box: Till, cart: Line[], wallet?: WalletLink) {
   if (!cart.length) throw Error('Agrega productos antes de pausar.');
@@ -252,7 +263,10 @@ export function inspectHold(b: Branch, paused: Paused) {
   for (const l of paused.lines) {
     const product = b.products.find((p) => p.id === l.id && !p.archived);
     const stock = product ? available(b, product) : 0;
-    if (stock < l.qty) problems.push(l.name + ' · ' + stock + ' de ' + l.qty + ' disponibles');
+    if (stock < l.qty)
+      problems.push(
+        l.name + ' · ' + displayQty(l, stock) + ' de ' + displayQty(l, l.qty) + ' disponibles',
+      );
     if (product && stock > 0) {
       const current = priced(b, product, Math.min(l.qty, stock));
       if (current.price !== l.price) updated = true;
@@ -287,6 +301,8 @@ export function checkout(
     cart.some(
       (l, i) =>
         !products[i] ||
+        l.unit !== products[i]!.unit ||
+        lineAmount(l) < 1 ||
         l.price !== priced(b, products[i]!, l.qty).price ||
         l.qty > available(b, products[i]!) ||
         !Number.isInteger(l.qty) ||
@@ -354,19 +370,24 @@ export function refund(b: Branch, s: Sale, box: Till, requested?: Map<number, nu
       qty < 1 ||
       qty > left ||
       !p ||
-      !Number.isSafeInteger(p.stock + qty)
+      !Number.isSafeInteger(p.stock + qty) ||
+      p.stock + qty > 999999
     )
       throw Error('Revisa los productos y las unidades disponibles para devolver.');
-    lines.push({ ...l, qty });
+    const credit = refundValue(l, left, qty);
+    if (credit <= 0 || (left > qty && subtotal(l, left - qty, l.price) === 0))
+      throw Error('El importe es menor a un centavo. Cambia la cantidad o devuelve toda la línea.');
+    lines.push({ ...l, qty, ...(l.unit ? { total: credit } : {}) });
   }
   if (!lines.length || (requested && lines.length !== requested.size))
     throw Error('Elige productos de este ticket.');
+  const total = lines.reduce((sum, l) => sum + (l.total ?? lineAmount(l)), 0);
   const event: Refund = {
     at: Date.now(),
     box: box.name,
     lines,
-    total: amount(lines),
-    payments: allocate(netPayments(s), amount(lines)),
+    total,
+    payments: allocate(netPayments(s), total),
   };
   for (const l of lines) {
     const p = b.products.find((p) => p.id === l.id)!;
@@ -398,6 +419,8 @@ export function exchange(b: Branch, s: Sale, box: Till, picked: Map<number, numb
     const p = b.products.find((p) => !p.archived && p.id === l.id);
     if (
       !p ||
+      p.unit !== l.unit ||
+      lineAmount(l) < 1 ||
       priced(b, p, l.qty).price !== l.price ||
       !Number.isSafeInteger(l.qty) ||
       l.qty < 1 ||
@@ -527,12 +550,12 @@ export function overview(history: Sale[], products: Product[], days: number, tod
         for (const l of s.lines)
           if (l.id === p.id) {
             qty += l.qty;
-            value += l.qty * l.price;
+            value += lineAmount(l);
           }
       return { p, qty, value };
     })
     .filter((r) => r.qty)
-    .sort((a, b) => b.qty - a.qty);
+    .sort((a, b) => fromBase(b.p, b.qty) - fromBase(a.p, a.qty));
   return {
     stats,
     points,

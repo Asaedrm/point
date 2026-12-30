@@ -1,3 +1,4 @@
+import { lineAmount } from './units';
 import { amount, assignReference, change, type Branch, type Line, type Sale, type Till } from './model';
 import { available, dateKey, pickLots, priced, restoreLots } from './phase3';
 import type { WalletLink } from '../../wallet/src/types';
@@ -53,6 +54,8 @@ export function reserve(
     const p = b.products.find((p) => p.id === l.id && !p.archived);
     if (
       !p ||
+      p.unit !== l.unit ||
+      lineAmount(l) < 1 ||
       l.price !== priced(b, p, l.qty).price ||
       !Number.isSafeInteger(l.qty) ||
       l.qty < 1 ||
@@ -102,7 +105,8 @@ export function settle(
   if (!b.layaways?.includes(r) || r.status !== 'Activo') throw Error('Este apartado ya no está activo.');
   if (cancel) {
     const products = r.lines.map((l) => b.products.find((p) => p.id === l.id));
-    if (products.some((p) => !p)) throw Error('Revisa los productos del apartado.');
+    if (products.some((p, i) => !p || p.unit !== r.lines[i].unit || p.stock + r.lines[i].qty > 999999))
+      throw Error('Revisa los productos y el espacio disponible para reintegrar el apartado.');
     r.lines.forEach((l, i) => {
       const p = products[i]!;
       p.archived = false;

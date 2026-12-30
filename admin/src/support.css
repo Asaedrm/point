@@ -1,6 +1,79 @@
 :host {
   display: block;
   overflow-wrap: anywhere;
+  container-type: inline-size;
+  min-width: 0;
+  color: var(--ink);
+}
+.row,
+.between {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+.between {
+  justify-content: space-between;
+}
+.channels {
+  max-width: 100%;
+  width: fit-content;
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+.channels button {
+  padding-inline: clamp(9px, 2cqw, 20px);
+  font-weight: 650;
+}
+.case-item .channel-label,
+.new-message {
+  color: var(--blue);
+  font-weight: 700;
+  font-size: 13px;
+}
+.case-item .channel-label.buyer {
+  color: var(--purple);
+}
+.desk.panel {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background-color: var(--surface);
+}
+.btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 9px;
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: normal;
+}
+.btn.primary {
+  color: white;
+  background: var(--action);
+  border-color: transparent;
+}
+.link {
+  color: var(--blue);
+  font-weight: 600;
+  font-size: 14px;
+}
+.status {
+  color: var(--green);
+  background: var(--success-bg);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.status.warn {
+  color: var(--warning);
+  background: var(--warning-bg);
+}
+.status.flat {
+  color: var(--secondary);
+  background: var(--line);
 }
 p,
 time,
@@ -24,15 +97,52 @@ time {
   background: var(--line);
   border-radius: 12px;
 }
+.switch:not(.channels) button {
+  padding-inline: 14px;
+}
 .switch button {
-  padding: 8px 14px;
-  min-height: 42px;
+  padding-block: 8px;
+  min-height: 44px;
   color: var(--secondary);
   border-radius: 9px;
 }
 .switch [aria-pressed='true'] {
   color: var(--blue);
   background: var(--surface);
+}
+.queues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 20px;
+  border-bottom: 1px solid var(--border);
+}
+.queues button {
+  min-height: 44px;
+  padding: 8px 6px;
+  color: var(--secondary);
+  border-bottom: 3px solid transparent;
+}
+.queues button[aria-pressed='true'],
+.queues button:is(:hover, :focus-visible) {
+  border-color: currentColor;
+  color: var(--blue);
+}
+.queues b {
+  min-width: 23px;
+  padding: 2px 6px;
+  background: var(--pale);
+  border-radius: 6px;
+}
+.queues .late,
+.case-tools .late {
+  color: var(--red);
+}
+.late b {
+  background: var(--danger-bg);
+}
+.queues + .desk {
+  margin-top: 14px;
 }
 .desk {
   display: grid;
@@ -41,7 +151,7 @@ time {
   min-height: 460px;
   overflow: hidden;
 }
-aside {
+.case-list {
   background: var(--subtle);
   border-right: 1px solid var(--border);
   min-width: 0;
@@ -57,10 +167,10 @@ section > .between {
 }
 .controls,
 .reason,
-.item,
+.case-item,
 .empty,
 .shop,
-aside > .link {
+.case-list > .link {
   padding: 14px 18px;
 }
 .controls {
@@ -71,6 +181,101 @@ aside > .link {
 .controls input,
 .controls select {
   flex: 1 1 140px;
+}
+.filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+}
+.filters .link {
+  justify-self: start;
+}
+.filters details,
+.filters details + button {
+  grid-column: 1 / -1;
+}
+.filters details select {
+  margin-bottom: 8px;
+}
+.filters input,
+.filters > select {
+  font-size: 14px;
+}
+.case-context {
+  color: var(--secondary);
+  font-size: 13px;
+}
+.case-tip,
+.case-tools {
+  border-left: 3px solid var(--blue);
+  padding: 12px 14px;
+  background: var(--subtle);
+  margin: 14px 0;
+}
+.case-tip b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink);
+}
+.case-tools p {
+  margin: 0 0 6px;
+}
+.guide-search {
+  margin: 18px 0 12px;
+}
+details {
+  min-width: 0;
+}
+summary {
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--blue);
+}
+.advice {
+  padding: 0 12px;
+  background: var(--pale);
+  border-radius: 9px;
+}
+.article {
+  border-top: 1px solid var(--line);
+}
+.article summary {
+  color: var(--ink);
+  font-size: 16px;
+  list-style: none;
+  position: relative;
+  padding-right: 28px;
+}
+.article summary span {
+  display: block;
+  color: var(--secondary);
+  font-size: 13px;
+  margin-bottom: 3px;
+}
+.article summary::-webkit-details-marker {
+  display: none;
+}
+.article summary::after {
+  content: '+';
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 22px;
+  color: var(--blue);
+}
+.article[open] summary::after {
+  content: '−';
+}
+.article p,
+.advice p {
+  margin: 0;
+  padding-bottom: 12px;
+  font-size: 15px;
+  line-height: 1.55;
+  max-width: 68ch;
 }
 label {
   display: grid;
@@ -108,7 +313,7 @@ textarea.private {
 .link:disabled {
   opacity: 0.65;
 }
-.item,
+.case-item,
 .shop {
   display: grid;
   gap: 7px;
@@ -118,15 +323,15 @@ textarea.private {
   min-width: 0;
   justify-content: stretch;
 }
-.item > .between > span {
+.case-item > .between > span {
   color: var(--secondary);
   font-size: 13px;
 }
-.item.selected {
+.case-item.selected {
   box-shadow: inset 4px 0 0 var(--action);
   background: var(--pale);
 }
-.item:hover:not(.selected) {
+.case-item:hover:not(.selected) {
   background: var(--hover);
 }
 strong {
@@ -244,16 +449,34 @@ dd {
   padding-block: 6px;
   border-bottom: 1px solid var(--line);
 }
-@media (max-width: 735px) {
+@container (max-width: 735px) {
+  .queues {
+    gap: 0 6px;
+    font-size: 13px;
+  }
+  .queues.hide-mobile {
+    display: none;
+  }
+  .filters input,
+  .filters > select {
+    font-size: 16px;
+  }
+  .filters > select,
+  .filters > button {
+    grid-column: 1 / -1;
+  }
+  .filters > button:first-of-type {
+    grid-column: 2;
+  }
   .desk {
     display: block;
     min-height: 0;
   }
-  .desk.detail aside,
+  .desk.detail .case-list,
   .desk:not(.detail) section {
     display: none;
   }
-  aside {
+  .case-list {
     max-height: none;
     border: 0;
   }
@@ -264,11 +487,11 @@ dd {
     font-size: 24px;
   }
 }
-@media (min-width: 736px) {
+@container (min-width: 736px) {
   .desk {
     background: linear-gradient(to right, var(--subtle) max(285px, 34%), var(--surface) max(285px, 34%));
   }
-  aside {
+  .case-list {
     align-self: start;
     position: sticky;
     top: 0;

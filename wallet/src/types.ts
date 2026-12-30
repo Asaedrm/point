@@ -1,4 +1,5 @@
-export type TicketItem = {
+import { type Measured, lineAmount } from '../../src/app/units';
+export type TicketItem = Measured & {
   name: string;
   price: number;
   qty: number;
@@ -48,7 +49,7 @@ export type WalletData = {
 };
 export type WalletLink = { token: string };
 export const isWalletCode = (value: string) => /^PW1[A-F0-9]{20}$/i.test(value.trim());
-export const gross = (t: WalletTicket) => t.lines.reduce((total, l) => total + l.qty * l.price, 0);
+export const gross = (t: WalletTicket) => t.lines.reduce((total, l) => total + lineAmount(l), 0);
 export const net = (t: WalletTicket) => Math.max(0, gross(t) - t.credited);
 export const earned = (t: WalletTicket) =>
   t.returned ? 0 : t.rewardStep ? Math.floor(net(t) / t.rewardStep) : (t.points ?? 0);

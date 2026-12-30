@@ -106,7 +106,10 @@ class _PurchasesState extends State<_Purchases> {
         const Divider(height: 30),
         for (final l in items) ...[
           _item(l['name'], money(l['total'])),
-          Text("${l['qty']} uds. × ${money(l['cost'])}", style: context.note),
+          Text(
+            "${displayQty(l, l['qty'], pieces: true)} × ${money(l['cost'])}",
+            style: context.note,
+          ),
           _gap,
         ],
         const Divider(height: 16),
@@ -212,7 +215,9 @@ class _PurchasesState extends State<_Purchases> {
                       ),
                       Text(
                         lines.length == 1
-                            ? '$units uds.'
+                            ? displayQty(lines.first, units, pieces: true)
+                            : lines.any(measured)
+                            ? '+ ${lines.length - 1} más'
                             : '+ ${lines.length - 1} más · $units uds. en total',
                         style: context.note,
                       ),
@@ -319,15 +324,16 @@ class _NewOrderState extends State<_NewOrder> {
     final int id = product['id'];
     final existing = items[id];
     final key = GlobalKey<FormState>();
-    final int suggested = product['min'] - product['stock'] + 1;
-    int qty = existing?['qty'] ?? (suggested > 0 ? suggested : 1),
+    final increment = measured(product) ? 1000 : 1;
+    final int suggested = product['min'] - product['stock'] + increment;
+    int qty = existing?['qty'] ?? (suggested > 0 ? suggested : increment),
         cost = existing?['cost'] ?? product['cost'];
     final confirm = await showSheetForm<bool>(
       context,
       title: product['name'],
       builder: (ctx, _) => [
         Text(
-          "Hay ${product['stock']} uds. · Mínimo ${product['min']}",
+          "Hay ${displayQty(product, product['stock'], pieces: true)} · Mínimo ${displayQty(product, product['min'])}",
           style: context.note,
         ),
         _gap,
@@ -337,19 +343,29 @@ class _NewOrderState extends State<_NewOrder> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               TextFormField(
-                decoration: const InputDecoration(labelText: 'Unidades'),
-                initialValue: '$qty',
-                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: measured(product)
+                      ? 'Cantidad en ${product['unit']}'
+                      : 'Unidades',
+                ),
+                initialValue: decimalQty(product, qty),
+                keyboardType: TextInputType.numberWithOptions(
+                  decimal: measured(product),
+                ),
                 textInputAction: TextInputAction.next,
-                validator: (v) => RegExp(r'^[1-9]\d{0,5}$').hasMatch(v ?? '')
-                    ? null
-                    : 'Usa de 1 a 999999 unidades',
-                onSaved: (v) => qty = int.parse(v!),
+                validator: (v) {
+                  final n = parseQty(product, v ?? '');
+                  return n != null && n > 0 && n <= 999999
+                      ? null
+                      : 'Revisa la cantidad';
+                },
+                onSaved: (v) => qty = parseQty(product, v!)!,
               ),
               _gap,
               TextFormField(
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Costo unitario',
+                  suffixText: perUnit(product),
                   prefixText: r'$ ',
                 ),
                 keyboardType: const TextInputType.numberWithOptions(
@@ -466,7 +482,7 @@ class _NewOrderState extends State<_NewOrder> {
                         contentPadding: EdgeInsets.zero,
                         title: Text(l['name']),
                         subtitle: Text(
-                          "${l['qty']} × ${money(l['cost'])} = ${money(l['total'])}",
+                          "${displayQty(l, l['qty'])} × ${money(l['cost'])} = ${money(l['total'])}",
                         ),
                         trailing: const Icon(Icons.edit_outlined),
                         onTap: () => edit(db.find(l['id'])),
@@ -501,7 +517,7 @@ class _NewOrderState extends State<_NewOrder> {
                       leading: thumbnail(p),
                       title: Text(p['name']),
                       subtitle: Text(
-                        "${p['stock']} uds. · Costo ${money(p['cost'])}",
+                        "${displayQty(p, p['stock'], pieces: true)} · Costo ${money(p['cost'])}${perUnit(p)}",
                         style: context.note,
                       ),
                       trailing: const Icon(Icons.add),

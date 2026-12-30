@@ -19,9 +19,8 @@ type Path =
   | '/api/pos/me'
   | '/api/pos/shop'
   | '/api/pos/shop/stats'
-  | '/api/pos/shops/list'
+  | '/api/pos/platform/summary'
   | '/api/pos/subscription'
-  | '/api/pos/support/businesses'
   | '/api/pos/snapshot'
   | '/api/pos/logout'
   | '/mock/store-domain'
@@ -68,7 +67,7 @@ function credentials(file: 'super-admin' | Shop['file']) {
   }
 }
 
-async function request(path: Path, headers: HeadersMap = {}, data?: object) {
+async function request(path: Path, headers: HeadersMap = {}, data?: object, expected: 200 | 403 = 200) {
   const res = await fetch(gatewayOrigin + path, {
     method: data ? 'POST' : 'GET',
     headers: data ? { ...headers, 'Content-Type': 'application/json' } : headers,
@@ -77,7 +76,7 @@ async function request(path: Path, headers: HeadersMap = {}, data?: object) {
     cache: 'no-store',
     signal: deadline(),
   });
-  check(res.status === 200, path + ' devolvió HTTP ' + res.status);
+  check(res.status === expected, path + ' devolvió HTTP ' + res.status);
   // A policy error on the login response still needs to trigger logout.
   if (path !== '/api/pos/login') checkHeaders(path, headers, res);
   return res;
@@ -272,11 +271,16 @@ async function session(shop?: Shop) {
   const response = await request('/api/pos/login', web, creds);
   const [cookie, ...attrs] = (response.headers.get('set-cookie') ?? '').split(/;\s*/);
   const [name, value] = cookie.split('=');
-  const valid = name === 'point_pos_' + binding && /^[a-f0-9]{64}$/.test(value);
+  const valid =
+    name === (shop ? 'point_pos_' : 'point_admin_') + binding && /^[a-f0-9]{64}$/.test(value);
   const auth = { ...web, Cookie: cookie };
   try {
     checkHeaders('/api/pos/login', web, response);
     const login = await response.json();
+    if (!shop && login.twoFactorRequired) {
+      check(!valid && !login.session, 'Sesión antes del segundo factor.');
+      return;
+    }
     check(
       !login.twoFactorRequired,
       'La cuenta ya exige verificación en dos pasos. Usa el acceso interactivo.',
@@ -303,35 +307,18 @@ async function session(shop?: Shop) {
       me.twoFactor === false && me.twoFactorAvailable === true,
       'Revisa la configuración de dos pasos del piloto.',
     );
+    if (!shop) {
+      check(me.enrollmentRequired && me.superAdmin, 'El titular requiere segundo factor.');
+      await request('/api/pos/platform/summary', auth, undefined, 403);
+      return;
+    }
     const plan = await (await request('/api/pos/subscription', auth)).json();
     check(
-      plan.sandbox === true && plan.superAdmin === !shop,
+      plan.sandbox === true && plan.superAdmin === false,
       'El rol de plataforma o el entorno es incorrecto.',
     );
-    if (shop) {
-      check(me.verified === true, 'El propietario de prueba no tiene un correo verificado.');
-      return await store(shop, auth, me.scope.branch);
-    }
-    const list = await (await request('/api/pos/shops/list', auth, {})).json();
-    check(
-      list.summary?.stores >= 2 &&
-        list.summary.active >= 1 &&
-        list.rows?.some(
-          (s: any) => s.slug === 'papelytinta' && s.plan === 'Esencial' && s.status !== 'active',
-        ),
-      'Falta el directorio de tiendas del piloto.',
-    );
-    for (const { file } of shops) {
-      const directory = await (
-        await request('/api/pos/support/businesses', auth, { search: file })
-      ).json();
-      check(
-        directory.rows?.some(
-          (row: { tenant: string; branches: number }) => row.tenant === file && row.branches > 0,
-        ),
-        'El directorio de soporte no incluye ambos negocios del piloto.',
-      );
-    }
+    check(me.verified === true, 'El propietario de prueba no tiene un correo verificado.');
+    return await store(shop, auth, me.scope.branch);
   } finally {
     if (valid) {
       const logout = await request('/api/pos/logout', auth, {});
@@ -352,7 +339,7 @@ try {
   check(
     process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0' &&
       gatewayOrigin === 'https://api.cobrario.com' &&
-      pointOrigin === 'https://caja.cobrario.com' &&
+      pointOrigin === 'https://app.cobrario.com' &&
       adminOrigin === 'https://admin.cobrario.com' &&
       walletOrigin === 'https://wallet.cobrario.com',
     'Revisa TLS y los orígenes fijos de staging.',
@@ -376,7 +363,7 @@ try {
   );
   step = 'superadministración';
   await session();
-  console.log('OK · Acceso, perfil, directorio de soporte y cierre de sesión.');
+  console.log('OK · Acceso restringido al segundo factor de plataforma.');
   const codes = new Set<string>();
   for (const shop of shops) {
     step = shop.name;

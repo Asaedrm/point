@@ -1,3 +1,4 @@
+import { displayQty } from './units';
 import { Component, Input, Output, EventEmitter } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Icon } from './icon';
@@ -17,8 +18,12 @@ export class PaymentPanel {
   @Input() card: 'demo' | 'sandbox' | 'disabled' = 'demo';
   @Output() cancelPayment = new EventEmitter<void>();
   @Output() respond = new EventEmitter<boolean>();
+  @Output() checkTerminal = new EventEmitter<void>();
+  @Output() reconcileTerminal = new EventEmitter<void>();
   money = money;
-  when = (time:number)=>new Date(time).toLocaleString('es-MX',{dateStyle:'medium',timeStyle:'short'});
+  displayQty = displayQty;
+  when = (time: number) =>
+    new Date(time).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
   get methods() {
     return this.card === 'demo'
       ? methods

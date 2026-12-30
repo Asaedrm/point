@@ -68,7 +68,7 @@ async function enroll(config: WebConfig) {
       </small>
       @if (desktop) {
         <small
-          >Para recibir avisos en esta computadora, abre Caja en el navegador y actívalos en
+          >Para recibir avisos en esta computadora, abre Cobrario App en el navegador y actívalos en
           Suscripción.</small
         >
       } @else if (!supported) {

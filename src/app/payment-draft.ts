@@ -1,7 +1,8 @@
 import { installationId } from './model';
 import { methods, validPayments, type Payments } from './payments';
+import { lineAmount } from './units';
 
-type PendingLine = { id: number; qty: number; price: number };
+type PendingLine = { unit?: 'kg' | 'L'; id: number; qty: number; price: number };
 export type PendingTerminal = {
   amount: number;
   attempt: string;
@@ -10,6 +11,46 @@ export type PendingTerminal = {
   state: 'pending' | 'approved';
   lines: PendingLine[];
 };
+
+const validOrder = (value: unknown): value is string =>
+  typeof value === 'string' && /^ORD[A-Z0-9]{10,48}$/.test(value);
+
+export function isPendingTerminal(value: unknown): value is PendingTerminal {
+  const v = value as PendingTerminal | null;
+  return (
+    !!v &&
+    typeof v.attempt === 'string' &&
+    /^[a-f0-9]{32}$/.test(v.attempt) &&
+    Number.isSafeInteger(v.created) &&
+    v.created > 0 &&
+    (v.state === 'pending' || v.state === 'approved') &&
+    (v.order == null ? v.state === 'pending' : validOrder(v.order)) &&
+    Number.isSafeInteger(v.amount) &&
+    v.amount > 0 &&
+    Array.isArray(v.lines) &&
+    v.lines.length > 0 &&
+    v.lines.every(
+      (l) =>
+        l &&
+        [l.id, l.qty, l.price].every((n) => Number.isSafeInteger(n) && n > 0) &&
+        (l.unit === undefined || l.unit === 'kg' || l.unit === 'L'),
+    ) &&
+    new Set(v.lines.map((l) => l.id)).size === v.lines.length &&
+    v.lines.reduce((sum, l) => sum + lineAmount(l), 0) === v.amount
+  );
+}
+
+// Only an explicit rejection of the same order releases the payment method.
+export function terminalReply(value: unknown, expected?: string) {
+  const v = value as { order?: unknown; state?: unknown } | null;
+  if (
+    !validOrder(v?.order) ||
+    (expected && v.order !== expected) ||
+    (v.state !== 'pending' && v.state !== 'approved' && v.state !== 'rejected')
+  )
+    throw Error('Respuesta de terminal sin confirmar.');
+  return { order: v.order, state: v.state } as const;
+}
 
 export class PaymentDraft {
   method = 'Efectivo';
@@ -22,7 +63,11 @@ export class PaymentDraft {
   stage: 'edit' | 'waiting' | 'rejected' = 'edit';
   index = 0;
   checkingTerminal = false;
+  checkedTerminal = false;
+  noOpenOrder = false;
   unavailable = false;
+  cashVerified = false;
+  blocked = '';
   pending?: {
     approved: boolean;
     matches: boolean;
@@ -37,7 +82,11 @@ export class PaymentDraft {
       record.amount === this.total &&
       record.lines.length === cart.length &&
       record.lines.every(
-        (l, i) => l.id === cart[i].id && l.price === cart[i].price && l.qty === cart[i].qty,
+        (l, i) =>
+          l.id === cart[i].id &&
+          l.unit === cart[i].unit &&
+          l.price === cart[i].price &&
+          l.qty === cart[i].qty,
       );
     const names = new Map(products.map((p) => [p.id, p.name]));
     this.pending = {
@@ -83,7 +132,8 @@ export class PaymentDraft {
   get ready() {
     if (
       this.checkingTerminal ||
-      (this.method === 'Tarjeta' && this.unavailable) ||
+      this.blocked ||
+      (this.unavailable && (this.method !== 'Efectivo' || !this.cashVerified)) ||
       (this.pending && (!this.pending.matches || this.method !== 'Tarjeta'))
     )
       return false;

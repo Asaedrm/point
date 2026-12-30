@@ -17,6 +17,7 @@ RecordMap _snapshot(RecordMap line) => {
     'id',
     'name',
     'qty',
+    'unit',
     'price',
     'regularPrice',
     'promotion',
@@ -81,7 +82,12 @@ extension SalesTools on Store {
     }
     final items = quoteItems;
     if (items.isEmpty ||
-        items.any((l) => l['qty'] < 1 || l['qty'] > available(find(l['id']))) ||
+        items.any(
+          (l) =>
+              l['qty'] < 1 ||
+              l['total'] < 1 ||
+              l['qty'] > available(find(l['id'])),
+        ) ||
         reviewed != null && !_sameLines(reviewed, items)) {
       throw StateError('Revisa los precios y existencias antes de cotizar.');
     }

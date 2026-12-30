@@ -42,7 +42,12 @@ export function decodeTicket(hash: string): Receipt {
     r.items.length > 500 ||
     !r.items.every(
       (l) =>
-        Array.isArray(l) && l.length === 3 && text(l[0]) && integer(l[1]) && l[1] > 0 && integer(l[2]),
+        Array.isArray(l) &&
+        (l.length === 3 || (l.length === 4 && (l[3] === 'kg' || l[3] === 'L'))) &&
+        text(l[0]) &&
+        integer(l[1]) &&
+        l[1] > 0 &&
+        integer(l[2]),
     ) ||
     !integer(sum(r)) ||
     (r.points !== undefined && !integer(r.points)) ||

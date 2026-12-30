@@ -15,6 +15,7 @@ import 'biometrics.dart';
 import 'team.dart';
 
 part 'retail.dart';
+part 'measurements.dart';
 part 'benefits.dart';
 part 'pos.dart';
 part 'pos_live.dart';
@@ -76,6 +77,7 @@ RecordMap line(RecordMap p, int qty) => {
   'name': p['name'],
   'price': p['price'],
   for (final key in [
+    'unit',
     'regularPrice',
     'promotion',
     'warrantyDays',
@@ -84,7 +86,7 @@ RecordMap line(RecordMap p, int qty) => {
     if (p[key] != null) key: p[key],
   if (p['cost'] != null) 'cost': p['cost'],
   'qty': qty,
-  'total': p['price'] * qty,
+  'total': lineAmount(p, qty, p['price']),
 };
 
 // Mirrors the seeded sales in the web app. Only changes to the fixture are saved.
@@ -146,13 +148,16 @@ String phoneKey(String raw) {
 }
 
 RecordMap? lookupProduct(Iterable<RecordMap> products, String code) {
+  if (code.trim().isEmpty) return null;
   final other = RegExp(r'^0[0-9]{12}$').hasMatch(code)
       ? code.substring(1)
       : RegExp(r'^[0-9]{12}$').hasMatch(code)
       ? '0$code'
       : null;
   return products.where((p) => p['code'] == code).firstOrNull ??
-      products.where((p) => p['code'] == other).firstOrNull;
+      (other == null
+          ? null
+          : products.where((p) => p['code'] == other).firstOrNull);
 }
 
 class Store {
@@ -248,6 +253,7 @@ class Store {
                       'name',
                       'qty',
                       'price',
+                      'unit',
                       'regularPrice',
                       'warrantyDays',
                       'warrantyTerms',
@@ -371,6 +377,9 @@ class Store {
 
   void transfer(RecordMap product, String destination, int qty) {
     requireOwner();
+    if ((product['code'] ?? '').isEmpty) {
+      throw StateError('Asigna un código antes del traspaso.');
+    }
     if (pos == null ||
         !products.contains(product) ||
         destination == pos!.api.branch ||
@@ -388,7 +397,10 @@ class Store {
       'qty': qty,
     });
     change(product, -qty, 'Traspaso');
-    logAction('Traspaso', "${product['name']} · $qty uds.");
+    logAction(
+      'Traspaso',
+      "${product['name']} · ${displayQty(product, qty, pieces: true)}",
+    );
   }
 
   void toggleTill(int cents) {
@@ -417,9 +429,11 @@ class Store {
   List<RecordMap> get products => rows(shop['items']);
   List<RecordMap> get low =>
       products.where((p) => available(p) <= p['min']).toList()
-        ..sort((a, b) => available(a).compareTo(available(b)));
+        ..sort((a, b) => compareQty(a, available(a), b, available(b)));
   List<RecordMap> get history => [...rows(shop['sales']), ...demo[branch]];
   bool returned(RecordMap s) => shop['returns'].contains(s['id']);
+  Iterable<RecordMap> get allProducts =>
+      products.followedBy(rows(shop['archived'] ?? []));
   RecordMap? lookup(String code) => lookupProduct(products, code);
 
   RecordMap find(int id) => products.firstWhere(
@@ -431,19 +445,43 @@ class Store {
   void editProduct(RecordMap? existing, RecordMap data) {
     requireManagement();
     final creating = existing == null;
+    final unit = data['unit'];
+    if (![null, 'kg', 'L'].contains(unit) ||
+        existing != null && existing['unit'] != unit) {
+      throw StateError('La unidad de venta no se puede cambiar.');
+    }
+    final code = (data['code'] as String? ?? '').trim();
+    if (lookupProduct(
+          allProducts.where((p) => p['id'] != existing?['id']),
+          code,
+        ) !=
+        null) {
+      throw StateError('Este código ya está registrado.');
+    }
     final p =
         existing ??
         <String, dynamic>{
-          'id': nextId(products.length + 1),
+          'id': nextId(
+            allProducts.fold<int>(
+                  0,
+                  (max, p) => p['id'] > max ? p['id'] : max,
+                ) +
+                1,
+          ),
           'image': '',
           'stock': 0,
         };
     final int stock = data['stock'];
     final int delta = stock - p['stock'] as int;
     final updates = <String, dynamic>{
-      for (final k in ['name', 'code', 'category', 'price', 'cost', 'min'])
+      if (code != p['code']) 'code': code,
+      for (final k in ['name', 'unit', 'category', 'price', 'cost', 'min'])
         if (data[k] != p[k]) k: data[k],
     };
+    if ((measured(data) || pos != null) &&
+        (stock > 999999 || data['min'] > 999999)) {
+      throw StateError('La cantidad excede el máximo.');
+    }
     if (stock < tracked(p)) throw StateError('Stock insuficiente');
     p.addAll(updates);
     if (creating) products.insert(0, p);
@@ -474,7 +512,7 @@ class Store {
     if (delta != 0) change(p, delta, creating ? 'Stock inicial' : 'Conteo');
     logAction(
       creating ? 'Alta de producto' : 'Edición de producto',
-      "${p['name']} · ${money(p['price'])} · ${p['stock']} uds.",
+      "${p['name']} · ${money(p['price'])}${perUnit(p)} · ${displayQty(p, p['stock'], pieces: true)}",
     );
   }
 
@@ -487,12 +525,28 @@ class Store {
     shop['changes'].insert(0, <String, dynamic>{
       'name': p['name'],
       'delta': delta,
+      'unit': ?p['unit'],
       'reason': reason,
       'at': DateTime.now().millisecondsSinceEpoch,
     });
   }
 
+  void setMeasuredQuantity(RecordMap p, int qty) {
+    if (!products.contains(p) ||
+        !measured(p) ||
+        qty <= 0 ||
+        qty > 999999 ||
+        qty > available(p)) {
+      throw StateError('Revisa la cantidad y las existencias.');
+    }
+    if (quote(p, qty)['total'] < 1) {
+      throw StateError('El importe mínimo es un centavo.');
+    }
+    cart[p['id']] = qty;
+  }
+
   bool add(RecordMap p) {
+    if (measured(p)) throw StateError('Indica el peso o volumen.');
     final id = p['id'], qty = cart[id] ?? 0;
     if (qty >= available(p)) return false;
     cart[id] = qty + 1;
@@ -582,6 +636,20 @@ class Store {
     Map<String, int>? payments,
     String? paymentRef,
   }) {
+    final pending = pos?.terminalDraft;
+    if (pos?.recoveryIssue case final issue?) throw StateError(issue);
+    if (pending != null &&
+        (pending['order'] == null ||
+            paymentRef != "MP-${pending['order']}" ||
+            pending['amount'] != total(lines) ||
+            jsonEncode(pending['lines']) != jsonEncode(pos!.terminalLines) ||
+            method != 'Tarjeta')) {
+      throw StateError('Consulta el cobro pendiente antes de volver a cobrar.');
+    }
+    if (paymentRef != null &&
+        history.any((sale) => sale['paymentRef'] == paymentRef)) {
+      throw StateError('Esta orden ya tiene un ticket. Sincroniza la caja.');
+    }
     final items = lines;
     final applied = payments ?? {method: total(items)};
     if (method != (applied.length > 1 ? 'Mixto' : applied.keys.firstOrNull)) {
@@ -603,6 +671,7 @@ class Store {
       if (wallet != null) 'walletToken': wallet!['token'],
     }, local: ticket['id']);
     _linkDelivery(ticket, wallet);
+    if (pending != null) state.remove('terminalDraft');
     chooseWallet(null);
     cart.clear();
     return ticket;
@@ -632,7 +701,9 @@ class Store {
       }
       final p = find(id);
       final current = quote(p, qty);
-      if (current['price'] != proposed['price'] || qty > available(p)) {
+      if (current['unit'] != proposed['unit'] ||
+          current['price'] != proposed['price'] ||
+          qty > available(p)) {
         throw StateError('Revisa los precios y existencias del pedido.');
       }
       lines.add(current);
@@ -663,6 +734,9 @@ class Store {
         items.any(
           (l) =>
               l['qty'] <= 0 ||
+              l['total'] < 1 ||
+              l['unit'] != find(l['id'])['unit'] ||
+              l['total'] != lineAmount(l, l['qty'], l['price']) ||
               (reservation == null && l['qty'] > available(find(l['id']))),
         )) {
       throw StateError('Revisa la caja, el pago y las existencias');
@@ -700,9 +774,14 @@ class Store {
       if (e.value < 1 || e.value > available(p)) {
         throw StateError('Stock insuficiente');
       }
-      items.add(quote(p, e.value));
+      final replacement = quote(p, e.value);
+      if (replacement['total'] < 1) {
+        throw StateError('El importe mínimo es un centavo.');
+      }
+      items.add(replacement);
     }
     if (items.isEmpty) throw StateError('Escanea un producto nuevo');
+    final expectedCredited = credited(sale);
     final event = refund(sale, picked, true);
     final price = total(items);
     final delta = price - (event['total'] as int);
@@ -723,6 +802,7 @@ class Store {
       'refunds',
       {
         'ref': reference(sale),
+        'expectedCredited': expectedCredited,
         'box': till,
         'lines': posLines(rows(event['lines']), price: false),
         'replacement': posLines(items),
@@ -823,7 +903,11 @@ class Store {
           ].any((p) => p['id'] == l['id'])) {
         throw StateError('Cantidad no disponible para devolver');
       }
-      selected.add(line(l, n));
+      final credit = refundAmount(l, left, n);
+      if (credit < 1 || left > n && lineAmount(l, left - n, l['price']) < 1) {
+        throw StateError('Ajusta la cantidad o devuelve el saldo completo.');
+      }
+      selected.add({...line(l, n), 'total': credit});
       returnedBefore[l['id']] = l['qty'] - left;
     }
     if (selected.isEmpty ||
@@ -837,6 +921,7 @@ class Store {
       'total': total(selected),
       'payments': refundPayments(s, total(selected)),
     };
+    final expectedCredited = credited(s);
     consumeRefund(s);
     final logs = shop['refunds'] ??= <String, dynamic>{};
     (logs[s['id'].toString()] ??= <RecordMap>[]).add(event);
@@ -847,6 +932,7 @@ class Store {
     if (!replacing) {
       send('refunds', {
         'ref': reference(s),
+        'expectedCredited': expectedCredited,
         'box': till,
         'lines': posLines(selected, price: false),
       });

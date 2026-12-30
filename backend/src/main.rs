@@ -41,16 +41,38 @@ use subtle::ConstantTimeEq;
 use tokio::{net::TcpListener, signal, sync::Semaphore, time::timeout};
 
 async fn ready(State(db): State<Database>) -> Result<StatusCode, market::Error> {
-    if !db.write.available() {
+    if !db.write.available() || !db.read.available() || !db.storefront.available() {
         return Err(market::Error::Busy);
     }
-    db.read
-        .run(|conn| {
-            conn.prepare_cached("SELECT 1 FROM staff_sessions LIMIT 1")?
-                .exists([])?;
-            Ok(StatusCode::NO_CONTENT)
-        })
-        .await
+    // A read alone still works when the writer is blocked. Exercise all queues
+    // and wait for COMMIT. Limit WAL traffic from public readiness checks.
+    let check = async {
+        tokio::try_join!(
+            db.read.run(|conn| {
+                conn.prepare_cached("SELECT 1 FROM staff_sessions LIMIT 1")?
+                    .exists([])?;
+                Ok(())
+            }),
+            db.storefront.run(|conn| {
+                conn.prepare_cached("SELECT 1 FROM orders LIMIT 1")?
+                    .exists([])?;
+                Ok(())
+            }),
+            db.write.metric(|conn| {
+                conn.execute(
+                    "INSERT INTO storage_probe VALUES (1,unixepoch())
+                     ON CONFLICT(id) DO UPDATE SET touched=excluded.touched
+                     WHERE touched<=excluded.touched-10 OR touched>excluded.touched",
+                    [],
+                )?;
+                Ok(())
+            })
+        )
+    };
+    match timeout(Duration::from_millis(1500), check).await {
+        Ok(Ok(_)) => Ok(StatusCode::NO_CONTENT),
+        _ => Err(market::Error::Busy),
+    }
 }
 
 #[derive(Default)]
@@ -74,7 +96,7 @@ impl Metrics {
         self.micros
             .fetch_add(start.elapsed().as_micros() as u64, Relaxed);
     }
-    fn render(&self) -> String {
+    fn render(&self, stats: &db::WorkerStats) -> String {
         format!(
             concat!(
                 "# TYPE point_http_requests_total counter\n",
@@ -82,12 +104,21 @@ impl Metrics {
                 "point_http_requests_total{{result=\"rejected\"}} {}\n",
                 "point_http_requests_total{{result=\"failed\"}} {}\n",
                 "# TYPE point_http_duration_seconds_total counter\n",
-                "point_http_duration_seconds_total {}\n"
+                "point_http_duration_seconds_total {}\n",
+                "# TYPE point_db_errors_total counter\n",
+                "point_db_errors_total{{reason=\"queue\"}} {}\n",
+                "point_db_errors_total{{reason=\"panic\"}} {}\n",
+                "point_db_errors_total{{reason=\"batch\"}} {}\n",
+                "point_db_errors_total{{reason=\"detached\"}} {}\n"
             ),
             self.ok.load(Relaxed),
             self.rejected.load(Relaxed),
             self.failed.load(Relaxed),
-            self.micros.load(Relaxed) as f64 / 1_000_000.0
+            self.micros.load(Relaxed) as f64 / 1_000_000.0,
+            stats.rejected.load(Relaxed),
+            stats.panics.load(Relaxed),
+            stats.failed_batches.load(Relaxed),
+            stats.missing_file.load(Relaxed)
         )
     }
 }
@@ -122,13 +153,18 @@ async fn private_api(
     } else {
         &guard.capacity
     };
-    let Ok(_permit) = capacity.try_acquire() else {
-        guard.metrics.record(StatusCode::SERVICE_UNAVAILABLE, start);
-        return market::Error::Busy.into_response();
+    let mut response = if let Ok(_permit) = capacity.try_acquire() {
+        timeout(Duration::from_secs(4), next.run(req))
+            .await
+            .unwrap_or_else(|_| market::Error::Busy.into_response())
+    } else {
+        market::Error::Busy.into_response()
     };
-    let mut response = timeout(Duration::from_secs(4), next.run(req))
-        .await
-        .unwrap_or_else(|_| market::Error::Busy.into_response());
+    if response.status() == StatusCode::SERVICE_UNAVAILABLE {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, header::HeaderValue::from_static("2"));
+    }
     guard.metrics.record(response.status(), start);
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -139,6 +175,7 @@ async fn private_api(
 
 fn app(db: Database, token: &str) -> Router {
     let metrics = Arc::new(Metrics::default());
+    let stats = db.stats.clone();
     let guard = Guard {
         authorization: format!("Bearer {token}").into(),
         capacity: Arc::new(Semaphore::new(32)),
@@ -164,7 +201,10 @@ fn app(db: Database, token: &str) -> Router {
         .route("/v1/live/versions", post(live::versions))
         .route("/v1/point/event", terminal::events())
         .route("/health", get(ready))
-        .route("/metrics", get(move || async move { metrics.render() }))
+        .route(
+            "/metrics",
+            get(move || async move { metrics.render(&stats) }),
+        )
         .route("/v1/store", post(market::store))
         .route("/v1/store-domain", post(shops::resolve))
         .route("/v1/store-event", post(shops::event))
@@ -182,6 +222,24 @@ fn app(db: Database, token: &str) -> Router {
 }
 
 async fn shutdown() {
+    if env::var("POINT_PARENT_PIPE").as_deref() != Ok("1") {
+        return termination_signal().await;
+    }
+    // The gateway owns the write end. EOF also covers an abrupt parent death
+    // without leaving a private API, its writer and its credentials running.
+    let (closed, parent_gone) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let _ = std::io::stdin().read(&mut [0_u8]);
+        let _ = closed.send(());
+    });
+    tokio::select! {
+        _ = termination_signal() => {},
+        _ = parent_gone => {},
+    }
+}
+
+async fn termination_signal() {
     #[cfg(unix)]
     {
         let mut term =
@@ -197,12 +255,24 @@ async fn shutdown() {
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = env::var_os("POINT_API_DB").unwrap_or_else(|| "point.sqlite".into());
     let args: Vec<_> = env::args_os().skip(1).collect();
+    let existing = match env::var("POINT_REQUIRE_EXISTING") {
+        Ok(v) if v == "1" => true,
+        Ok(v) if v == "0" => false,
+        Err(env::VarError::NotPresent) => env::var("POINT_RELEASE").as_deref() == Ok("1"),
+        _ => return Err("Valor no válido de POINT_REQUIRE_EXISTING".into()),
+    };
+    let path = match env::var_os("POINT_API_DB") {
+        Some(path) if !path.is_empty() => path,
+        None if !existing && args.is_empty() => "point.sqlite".into(),
+        _ => return Err("Configura POINT_API_DB explícitamente".into()),
+    };
     match args.as_slice() {
+        [cmd] if cmd == "init" => return db::init(Path::new(&path)),
+        [cmd] if cmd == "verify" => return db::verify(Path::new(&path)),
         [cmd, target] if cmd == "backup" => return db::backup(Path::new(&path), Path::new(target)),
         [] => {}
-        _ => return Err("Uso: point-api [backup destino.sqlite]".into()),
+        _ => return Err("Uso: point-api [init | verify | backup destino.sqlite]".into()),
     }
     let token = env::var("POINT_API_TOKEN").unwrap_or_default();
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -212,7 +282,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "4300".into())
         .parse()?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-    let db = Database::open(Path::new(&path))?;
+    let db = if existing {
+        Database::open_existing(Path::new(&path))?
+    } else {
+        Database::open(Path::new(&path))?
+    };
     println!("Point API · http://{}", listener.local_addr()?);
     axum::serve(listener, app(db, &token))
         .with_graceful_shutdown(shutdown())
@@ -225,3 +299,6 @@ mod tests;
 
 #[cfg(test)]
 mod access_tests;
+
+#[cfg(test)]
+mod resilience_tests;

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startApi } from '../scripts/point-api';
+import { apiReady, serveUntilShutdown, startApi } from '../scripts/point-api';
+import { reconciliation } from '../scripts/reconcile-point';
 import { branch, installationId } from '../src/app/model';
 import { publicCatalog } from '../src/app/growth-model';
 import { makeOrder, sanitizeStore } from '../wallet/src/market';
@@ -17,7 +18,35 @@ const draft = {
   channel: 'Tienda en línea' as const,
   lines: [{ id: item.id, qty: 1, price: item.price, name: item.name }],
 };
-let service = await startApi({ database: file, demo: true });
+function databaseCommand(database: string, args: string[], expected = true) {
+  const cmd = Bun.spawnSync([join(import.meta.dir, 'target/release/point-api'), ...args], {
+    env: { POINT_API_DB: database },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  assert.equal(cmd.success, expected, args[0] + ' ' + cmd.stderr.toString());
+}
+// A missing production volume must fail startup before creating a file.
+// A finite deadline also catches an accidental regression to an empty server.
+const missing = Bun.spawn([join(import.meta.dir, 'target/release/point-api')], {
+  env: {
+    POINT_API_DB: file,
+    POINT_RELEASE: '1',
+    POINT_API_PORT: '0',
+    POINT_API_TOKEN: installationId() + installationId(),
+  },
+  stdout: 'pipe',
+  stderr: 'pipe',
+});
+const stopMissing = setTimeout(() => missing.kill('SIGKILL'), 5000);
+const status = await missing.exited;
+clearTimeout(stopMissing);
+assert.equal(status, 1);
+assert.equal(existsSync(file), false);
+databaseCommand(file, ['init']);
+databaseCommand(file, ['init'], false);
+databaseCommand(file, ['verify']);
+let service = await startApi({ database: file, demo: true, requireExisting: true });
 async function api(action: string, body: object | undefined, session?: string, expected = 200) {
   const response = await fetch('http://127.0.0.1:' + service.env.POINT_API_PORT + '/v1/' + action, {
     method: body ? 'POST' : 'GET',
@@ -208,7 +237,8 @@ async function verify() {
   await pos('me', undefined, 401);
   const credentials = { tenant: 'test-shop', login: 'owner', password: installationId() };
   session = (await pos('register', { ...credentials, name: 'Ana', branchName: 'Centro' })).session;
-  assert.equal((await pos('me')).scope.role, 'owner');
+  const { scope } = await pos('me');
+  assert.equal(scope.role, 'owner');
   const customer = await wallet('login', { name: 'Cliente', phone: '5512341122', pin: '468109' });
   const { token } = await pos('resolve', { value: customer.profile.code });
   assert.ok(token);
@@ -236,7 +266,9 @@ async function verify() {
     payments: { Efectivo: item.price },
     received: item.price,
   };
-  const sale = await pos('sales', charge);
+  const [sale, ...replays] = await Promise.all(Array.from({ length: 6 }, () => pos('sales', charge)));
+  for (const replay of replays) assert.deepEqual(replay, sale);
+  await pos('sales', { ...charge, received: item.price + 1 }, 409);
   assert.equal(sale.total, item.price);
   assert.deepEqual(await pos('sales', charge), sale);
   assert.equal((await pos('balance', { token })).points, Math.floor(item.price / 100));
@@ -250,10 +282,22 @@ async function verify() {
   await wallet('logout', walletSession);
   await wallet('read', walletSession, 401);
   assert.equal(statSync(file).mode & 0o077, 0);
+  // Back up a live WAL, keeping the durable receipt but revoking old sessions.
+  const restored = join(dir, 'restored.sqlite');
+  databaseCommand(file, ['backup', restored]);
+  databaseCommand(file, ['backup', restored], false);
+  databaseCommand(restored, ['verify']);
+  assert.deepEqual(reconciliation(restored, credentials.tenant, scope.branch), {
+    attempts: [],
+    unlinked: [],
+    openLan: null,
+  });
   service.api.kill('SIGKILL');
   await service.api.exited;
   await wallet('place', { code, ...draft }, 503);
-  service = await startApi({ database: file, demo: true });
+  assert.equal(await apiReady(service.env), false);
+  service = await startApi({ database: file, demo: true, requireExisting: true });
+  assert.equal(await apiReady(service.env), true);
   assert.deepEqual(await api('track', ref), ready);
   assert.deepEqual(await api('place', { code, ...draft }), ready);
   assert.deepEqual(await api('orders', { merchant }), { orders: [ready] });
@@ -261,7 +305,7 @@ async function verify() {
   assert.equal((await api('pos/summary', {}, session)).count, 1);
   service.api.kill();
   await service.api.exited;
-  service = await startApi({ database: file });
+  service = await startApi({ database: file, requireExisting: true });
   await api('demo', {}, undefined, 403);
   await api('publish', { merchant, store }, undefined, 404);
   await api('orders', { merchant }, undefined, 404);
@@ -269,6 +313,46 @@ async function verify() {
   await api('pos/summary', {}, undefined, 401);
   assert.equal((await api('pos/summary', {}, session)).count, 1);
   console.log('OK · Acceso, caja, Wallet, puntos, pedidos y recuperación tras SIGKILL');
+  service.api.kill();
+  await service.api.exited;
+  service = await startApi({ database: restored, requireExisting: true });
+  await api('pos/summary', {}, session, 401);
+  const again = (await api('pos/login', credentials)).session;
+  assert.deepEqual(await api('pos/sales', charge, again), sale);
+  assert.equal((await api('pos/summary', {}, again)).count, 1);
+  const snapshot = await api('pos/snapshot', undefined, again);
+  assert.equal(snapshot.branch.products[0].stock, 2);
+  assert.equal(snapshot.branch.sales.length, 1);
+  console.log('OK · Copia en caliente, acceso revocado y reintento sin repetir venta ni inventario');
+
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const listener = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch() {
+      started.resolve();
+      await finish.promise;
+      return Response.json(await api('pos/sales', charge, again));
+    },
+  });
+  const draining = serveUntilShutdown(service.api, [listener], { close: () => finish.resolve() });
+  const pending = fetch(listener.url, { signal: AbortSignal.timeout(6000) });
+  await started.promise;
+  process.emit('SIGTERM', 'SIGTERM');
+  assert.deepEqual(await (await pending).json(), sale);
+  assert.equal(await draining, 0);
+  console.log('OK · Reinicio programado con una solicitud en curso');
+  service = await startApi({ database: restored, requireExisting: true });
+  const checks = await Promise.all(Array.from({ length: 48 }, () => apiReady(service.env)));
+  assert.ok(checks.every(Boolean));
+  await service.api.stdin.end();
+  const timeout = setTimeout(() => service.api.kill('SIGKILL'), 6000);
+  const exit = await service.api.exited;
+  clearTimeout(timeout);
+  assert.equal(exit, 0);
+  assert.equal(await apiReady(service.env), false);
+  console.log('OK · El proceso privado termina al perder el enlace con la pasarela');
 }
 
 async function measure(action: string, count: number, parallel: number, run: () => Promise<void>) {
@@ -327,8 +411,12 @@ async function bench() {
       session,
     );
   }
-  const offer = await api('pos/subscription/quote', {plan:'Plus',code:''},session);
-  await api('pos/subscription/activate',{plan:'Plus',code:'',months:offer.months,due:offer.due,requestId:installationId()},session);
+  const offer = await api('pos/subscription/quote', { plan: 'Plus', code: '' }, session);
+  await api(
+    'pos/subscription/activate',
+    { plan: 'Plus', code: '', months: offer.months, due: offer.due, requestId: installationId() },
+    session,
+  );
   await api('pos/settings', { version: 0, open: true, pickup: 'Caja', hidden: [] }, session);
   const live = await api('pos/publish', {}, session);
   const readLive = async () =>

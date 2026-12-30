@@ -65,7 +65,7 @@ Future<Uint8List> labelsPdf(Store db, Map<int, int> copies) async {
             ),
             pw.SizedBox(width: 7),
             pw.Text(
-              money(p['price']),
+              "${money(p['price'])}${perUnit(p)}",
               style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold),
             ),
           ],
@@ -204,7 +204,7 @@ class _LabelsState extends State<LabelsPage> {
                           children: [
                             Text(p['name'], style: bold(15)),
                             Text(
-                              "${p['code']} · ${money(p['price'])}",
+                              "${p['code'].isEmpty ? 'Sin código' : p['code']} · ${money(p['price'])}${perUnit(p)}",
                               style: TextStyle(
                                 color: context.muted,
                                 fontSize: 13,
@@ -230,7 +230,7 @@ class _LabelsState extends State<LabelsPage> {
                                 },
                               )
                             : const Text(
-                                'Usa de 1 a 40 caracteres ASCII imprimibles.',
+                                'Asigna un código de hasta 40 caracteres ASCII en Inventario.',
                               );
                         return Container(
                           color: count > 0 ? context.pale : context.surface,

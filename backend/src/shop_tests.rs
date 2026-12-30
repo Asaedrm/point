@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "platform_tests.rs"]
+mod platform;
+
 fn client(db: &Database, tenant: &str, branch: &str, role: &str) -> Router {
     let scope = Scope {
         tenant: tenant.into(),
@@ -353,6 +356,9 @@ async fn daily_counts_compare_periods_and_scanner_commits_only_once() {
     let north = call(&owner, "/publish", json!({}), 200).await;
     let branch = call(&south, "/publish", json!({}), 200).await;
     let code = north["code"].clone();
+    // Commit notifications follow the HTTP result. Drain that publication
+    // before checking that analytics-only writes never wake POS clients.
+    db.write.metric(|_| Ok(())).await.unwrap();
     let sequence = *db.changes.borrow();
     call(&owner, "/store-event", json!({"code":code}), 200).await;
     call(
@@ -525,4 +531,132 @@ async fn migrating_a_published_alias_keeps_order_tracking_without_double_countin
             1
         );
     }
+}
+
+#[tokio::test]
+async fn counter_pickups_share_public_stock_and_replay_after_restart() {
+    let (dir, db, owner) = setup().await;
+    activate(&owner, "Plus").await;
+    let shop = call(&owner, "/publish", json!({}), 200).await;
+    let counter = |id: char| {
+        json!({"id":id.to_string().repeat(32),"channel":"Tienda en línea",
+               "lines":[{"id":1,"qty":3,"price":1200}]})
+    };
+    let first = counter('a');
+    let second = counter('b');
+    let (a, b) = tokio::join!(
+        send(&owner, "/orders", first.clone()),
+        send(&owner, "/orders", second.clone())
+    );
+    let (winner, saved) = match (a.0, b.0) {
+        (200, 409) => (first, a.1),
+        (409, 200) => (second, b.1),
+        codes => panic!("unexpected counter results {codes:?}"),
+    };
+    let public = draft(&shop["code"], &"c".repeat(32));
+    assert_eq!(
+        call(&owner, "/place", public.clone(), 200).await["changed"],
+        true
+    );
+    assert_eq!(
+        call(&owner, "/shop/stats", json!({"days":7}), 200).await["current"]["orders"],
+        1
+    );
+    drop(owner);
+    drop(db);
+    let db = Database::open(&dir.path().join("test.sqlite")).unwrap();
+    let owner = client(&db, "a", "north", "owner");
+    // A retry after losing the original reply must not extend a hold.
+    db.write
+        .run(|c| {
+            assert_eq!(c.execute("UPDATE pickup_holds SET expires=1", [])?, 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(call(&owner, "/orders", winner, 200).await, saved);
+    assert_eq!(
+        call(&owner, "/place", public.clone(), 200).await["id"],
+        public["id"]
+    );
+    // A delayed acceptance of the expired order must respect newer holds.
+    let delayed = json!({"id":saved["id"],"status":"En preparación"});
+    call(&owner, "/order-status", delayed.clone(), 409).await;
+    call(&owner, "/orders", counter('d'), 409).await;
+    call(
+        &owner,
+        "/order-status",
+        json!({"id":public["id"],"status":"Cancelado"}),
+        200,
+    )
+    .await;
+    call(&owner, "/order-status", delayed, 200).await;
+    call(&owner, "/orders", counter('d'), 409).await;
+    call(
+        &owner,
+        "/order-status",
+        json!({"id":saved["id"],"status":"Cancelado"}),
+        200,
+    )
+    .await;
+    call(&owner, "/orders", counter('d'), 200).await;
+}
+
+#[tokio::test]
+async fn unreconciled_lan_allows_replays_but_blocks_new_counter_pickups() {
+    let (_dir, db, owner) = setup().await;
+    activate(&owner, "Plus").await;
+    let mut order = json!({"id":"a".repeat(32),"channel":"Tienda en línea",
+                           "lines":[{"id":1,"qty":1,"price":1200}]});
+    let saved = call(&owner, "/orders", order.clone(), 200).await;
+    db.write
+        .run(|c| {
+            c.execute(
+                "INSERT INTO pos_lan(session,tenant,branch,actor,proof,box,opened,deadline,business_day)
+                 VALUES('session','a','north','admin',X'00','Caja',0,1,'2025-01-01')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(call(&owner, "/orders", order.clone(), 200).await, saved);
+    order["id"] = json!("b".repeat(32));
+    call(&owner, "/orders", order, 409).await;
+}
+
+#[tokio::test]
+async fn public_catalog_omits_measured_and_unscannable_items_even_with_stale_settings() {
+    let (_dir, db, owner) = setup().await;
+    activate(&owner, "Plus").await;
+    let rice = call(
+        &owner,
+        "/products",
+        json!({"name":"Arroz","category":"Granos","code":"AR","unit":"kg",
+        "stock":3000,"price":4500,"cost":2300,"requestId":"create-rice"}),
+        200,
+    )
+    .await;
+    let bag = call(
+        &owner,
+        "/products",
+        json!({"name":"Bolsa","category":"Accesorios","stock":4,
+        "price":100,"cost":10,"requestId":"create-bag"}),
+        200,
+    )
+    .await;
+    let visible = json!([1, rice["id"], bag["id"]]);
+    let projected = db.write.run(move|c| {
+        c.execute("UPDATE branch_settings SET settings=json_set(settings,'$.visible',json(?)) WHERE tenant='a' AND branch='north'",[visible.to_string()])?;
+        Ok(serde_json::from_str::<Value>(&commerce::project(c,"a","north")?)?)
+    }).await.unwrap();
+    assert_eq!(projected["products"].as_array().unwrap().len(), 1);
+    assert_eq!(projected["products"][0]["id"], 1);
+    let mut order = json!({"id":Uuid::new_v4().simple().to_string(),"channel":"Tienda en línea",
+        "lines":[{"id":rice["id"],"qty":250,"price":4500,"unit":"kg"}]});
+    call(&owner, "/orders", order.clone(), 409).await;
+    order["channel"] = json!("WhatsApp");
+    let saved = call(&owner, "/orders", order, 200).await;
+    assert_eq!(saved["lines"][0]["unit"], "kg");
+    assert!(saved["lines"][0].get("cost").is_none());
 }

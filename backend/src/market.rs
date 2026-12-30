@@ -55,7 +55,17 @@ impl From<rusqlite::Error> for Error {
             return Self::Busy;
         }
         eprintln!("SQLite: {:?}", err.sqlite_error_code());
-        Self::Internal
+        use rusqlite::ErrorCode;
+        match err.sqlite_error_code() {
+            Some(
+                ErrorCode::DiskFull
+                | ErrorCode::ReadOnly
+                | ErrorCode::SystemIoFailure
+                | ErrorCode::CannotOpen
+                | ErrorCode::FileLockingProtocolFailed,
+            ) => Self::Busy,
+            _ => Self::Internal,
+        }
     }
 }
 
@@ -225,13 +235,10 @@ pub async fn place(
                 .duration_since(UNIX_EPOCH)
                 .map_err(|_| Error::Internal)?
                 .as_millis();
-            let body = json!({
+            let order = json!({
                 "id": draft.id, "at": at, "channel": draft.channel, "lines": lines, "status": "Nuevo"
-            }).to_string();
-            insert_order(tx,&draft.code,&body,fingerprint)?;
-            if draft.channel == "Tienda en línea" {
-                crate::shops::hold(tx, &draft.code, &draft.id, false)?;
-            }
+            });
+            let body = insert_order(tx, &draft.code, &order, fingerprint)?;
             Ok(document(Some(body)))
         })
         .await
@@ -301,9 +308,10 @@ pub async fn update(
 pub fn insert_order(
     c: &Connection,
     code: &str,
-    body: &str,
+    order: &Value,
     fingerprint: [u8; 32],
-) -> Result<(), Error> {
+) -> Result<String, Error> {
+    let body = order.to_string();
     let inserted = c
         .prepare_cached(
             "INSERT INTO orders (code, body, fingerprint)
@@ -316,5 +324,11 @@ pub fn insert_order(
     if inserted == 0 {
         return Err(Error::Full);
     }
-    Ok(())
+    // Counter and web orders must compete for the same units. The writer
+    // rolls back the order and its statistics if the reservation fails.
+    if order["channel"] == "Tienda en línea" {
+        let id = order["id"].as_str().ok_or(Error::Internal)?;
+        crate::shops::hold(c, code, id, false)?;
+    }
+    Ok(body)
 }

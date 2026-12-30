@@ -6,8 +6,8 @@
       <p>
         {{
           labels
-            ? 'Elige copias por producto. Cada lectura agrega una etiqueta.'
-            : 'Cada lectura suma una unidad. El borrador se guarda en esta sucursal.'
+            ? 'Elige cuántas copias imprimir. Personaliza el diseño en la vista previa.'
+            : 'Cada lectura suma una pieza. Para granel, escribe el peso o el volumen. El borrador se guarda en esta sucursal.'
         }}
       </p>
     </div>
@@ -39,15 +39,15 @@
   <div class="stage">
     @if (labels) {
       <div>
-        <b>{{ total }} etiquetas</b><small>A4 · Código 128 · Hasta 500</small>
+        <b>{{ total }} de 500 etiquetas</b><small>Code 128 · Hoja A4 o rollo térmico</small>
       </div>
       <button class="primary" [disabled]="!total || busy" (click)="open()">
         <pt-icon name="printer" />Vista previa
       </button>
     } @else {
       <div>
-        <b>{{ count.rows.length }} de {{ b.products.length }} productos · {{ count.units }} uds.</b
-        ><small>{{ count.missing }} faltantes · {{ count.extra }} sobrantes</small>
+        <b>{{ count.rows.length }} de {{ b.products.length }} productos · {{ count.counted }}</b
+        ><small>{{ count.differences }}</small>
       </div>
       <div class="actions">
         @if (count.rows.length) {
@@ -77,12 +77,16 @@
           <img [src]="'products/' + p.image" alt="" />
         }
         <div>
-          <b>{{ p.name }}</b
-          ><small>{{ p.code }} · {{ labels ? money(p.price) : 'Stock ' + p.stock }}</small>
+          <b>{{ p.name }}</b><small
+            >{{ p.code || 'Sin código' }} ·
+            {{ labels ? money(p.price) + perUnit(p) : 'Stock ' + displayQty(p, p.stock) }}</small
+          >
         </div>
       </div>
       @if (labels && !validCode(p.code)) {
-        <small>Código no compatible con Code 128</small>
+        <button class="btn assign" (click)="editProduct.emit(p)">
+          <pt-icon name="barcode" />{{ p.code ? 'Cambiar código incompatible' : 'Asignar código' }}
+        </button>
       } @else {
         <div class="controls">
           @if (!labels && item.r; as result) {
@@ -91,14 +95,18 @@
                 ? 'Recontar'
                 : result.difference === 0
                   ? 'Exacto'
-                  : (result.difference > 0 ? '+' : '') + result.difference + ' uds.'
+                  : (result.difference > 0 ? '+' : '') +
+                    displayQty(p, result.difference) +
+                    (p.unit ? '' : ' uds.')
             }}</span>
           }
-          <div class="stepper">
+          @let measured = !labels && !!p.unit;
+          @let step = measured ? scale(p) : 1;
+          <div class="stepper" [class.measured]="measured">
             <button
               [attr.aria-label]="'Restar ' + p.name"
               [disabled]="!item.qty || item.r?.stale"
-              (click)="change(p, item.qty! - 1)"
+              (click)="change(p, item.qty! > step ? item.qty! - step : 0)"
             >
               <pt-icon name="minus" />
             </button>
@@ -107,17 +115,24 @@
               type="number"
               [attr.aria-label]="(labels ? 'Copias de ' : 'Conteo de ') + p.name"
               min="0"
-              [max]="labels ? 100 : 999999"
+              [max]="labels ? 100 : fromBase(p, 999999)"
+              [step]="measured ? 0.001 : 1"
+              [attr.inputmode]="measured ? 'decimal' : 'numeric'"
               placeholder="—"
-              [value]="item.r?.stale ? '' : (item.qty ?? '')"
+              [value]="
+                item.r?.stale || item.qty == null ? '' : labels ? item.qty : fromBase(p, item.qty)
+              "
               (focus)="n.select()"
               (change)="edit(p, n, !!item.r?.stale)"
               (keydown.enter)="n.blur(); entry.focus()"
             />
+            @if (measured) {
+              <span>{{ p.unit }}</span>
+            }
             <button
               [attr.aria-label]="'Sumar ' + p.name"
               [disabled]="!!item.r?.stale"
-              (click)="change(p, (item.qty ?? 0) + 1)"
+              (click)="change(p, (item.qty ?? 0) + step)"
             >
               <pt-icon name="plus" />
             </button>
@@ -145,47 +160,133 @@
 <dialog #confirm aria-labelledby="review-title" [class.sheet]="labels">
   <div class="row dialog-title">
     <h2 id="review-title">
-      {{ labels ? 'Vista previa' : discarding ? 'Descartar conteo' : 'Revisar conteo' }}
+      {{ labels ? 'Vista previa de etiquetas' : discarding ? 'Descartar conteo' : 'Revisar conteo' }}
     </h2>
-    <button class="bare" aria-label="Cerrar revisión" (click)="confirm.close()">
+    <button class="bare" aria-label="Cerrar revisión" [disabled]="busy" (click)="confirm.close()">
       <pt-icon name="x" />
     </button>
   </div>
   @if (labels) {
-    @if (preview; as plan) {
-      <p>{{ plan.count }} etiquetas de {{ plan.width }} × 34 mm · A4 al 100 %</p>
-      <div class="paper" [class.wide]="plan.width === 190">
-        @for (l of plan.sheets[sheet]; track $index) {
-          <div class="label">
-            <div class="row">
-              <b>{{ l.name }}</b
-              ><strong>{{ l.price }}</strong>
-            </div>
-            <svg
-              [attr.viewBox]="'0 0 ' + plan.width + ' 17'"
-              role="img"
-              [attr.aria-label]="l.code"
-              preserveAspectRatio="none"
-            >
-              <path
-                [attr.d]="l.path"
-                [attr.transform]="'translate(' + l.offset + ' 0) scale(' + l.unit + ' 17)'"
-              /></svg
-            ><span>{{ l.code }}</span>
+    <div class="designer">
+      <fieldset [disabled]="busy">
+        <label
+          >Formato
+          <select [ngModel]="options.format" (ngModelChange)="design({ format: $event })">
+            <option value="sheet">A4 · Automático</option>
+            <option value="wide">A4 · 190 × 34 mm</option>
+            <option value="thermal">Rollo · 58 × 40 mm</option>
+          </select>
+        </label>
+        <label
+          >Encabezado opcional
+          <input
+            type="text"
+            maxlength="32"
+            placeholder="Nombre de tu tienda"
+            [ngModel]="options.header"
+            (ngModelChange)="design({ header: $event })"
+          />
+        </label>
+        <label class="check">
+          <input type="checkbox" [ngModel]="options.name" (ngModelChange)="design({ name: $event })" />
+          Nombre del producto
+        </label>
+        <label class="check">
+          <input type="checkbox" [ngModel]="options.price" (ngModelChange)="design({ price: $event })" />
+          Precio de venta
+        </label>
+        @if (options.format !== 'thermal') {
+          <label class="check">
+            <input
+              type="checkbox"
+              [ngModel]="options.guides"
+              (ngModelChange)="design({ guides: $event })"
+            />
+            Guías de corte
+          </label>
+        }
+      </fieldset>
+      <div class="proof">
+        @if (preview; as plan) {
+          <div class="proof-title">
+            <b>{{ plan.width }} × {{ plan.height }} mm</b>
+            <span>{{ plan.thermal ? 'Una por página' : plan.perPage + ' por hoja A4' }}</span>
           </div>
+          <div
+            class="paper"
+            [class.double]="plan.columns === 2 && plan.sheets[sheet].length > 1"
+            [class.thermal]="plan.thermal"
+          >
+            @for (l of plan.sheets[sheet]; track $index) {
+              <svg
+                [attr.viewBox]="'0 0 ' + plan.width + ' ' + plan.height"
+                role="img"
+                [attr.aria-label]="l.name + ' ' + l.code + ' ' + l.price"
+                [class.guides]="plan.guides"
+              >
+                @for (run of l.text; track $index) {
+                  <text
+                    [attr.x]="run.x"
+                    [attr.y]="run.y"
+                    [attr.font-weight]="run.bold ? 700 : 400"
+                    [attr.font-size]="previewSize(run)"
+                    [attr.text-anchor]="run.align"
+                  >
+                    {{ run.text }}
+                  </text>
+                }
+                <path
+                  [attr.d]="l.path"
+                  [attr.transform]="
+                    'translate(' +
+                    l.offset +
+                    ' ' +
+                    l.barY +
+                    ') scale(' +
+                    l.unit +
+                    ' ' +
+                    l.barHeight +
+                    ')'
+                  "
+                />
+              </svg>
+            }
+          </div>
+          @if (plan.sheets.length > 1) {
+            <div class="pages">
+              <button
+                class="btn"
+                aria-label="Página anterior"
+                [disabled]="!sheet"
+                (click)="sheet = sheet - 1"
+              >
+                <pt-icon name="chevron-right" class="back" />
+              </button>
+              <span aria-live="polite">{{ sheet + 1 }} / {{ plan.sheets.length }}</span>
+              <button
+                class="btn"
+                aria-label="Página siguiente"
+                [disabled]="sheet >= plan.sheets.length - 1"
+                (click)="sheet = sheet + 1"
+              >
+                <pt-icon name="chevron-right" />
+              </button>
+            </div>
+          }
+        } @else {
+          <p role="alert" class="error">{{ previewError }}</p>
         }
       </div>
-      <div class="row">
-        <button class="btn" [disabled]="!sheet" (click)="sheet = sheet - 1">Anterior</button
-        >{{ sheet + 1 }} / {{ plan.sheets.length }}
-        <button class="btn" [disabled]="sheet >= plan.sheets.length - 1" (click)="sheet = sheet + 1">
-          Siguiente
-        </button>
-      </div>
-      <button class="primary" [disabled]="busy" (click)="download()">
-        {{ busy ? 'Preparando…' : 'Descargar PDF' }}
+    </div>
+    <div class="download">
+      <span
+        >{{ total }} {{ total === 1 ? 'etiqueta' : 'etiquetas' }} · Imprime al 100 % sin ajustar a la
+        página.</span
+      >
+      <button class="primary" [disabled]="busy || !preview" (click)="download()">
+        <pt-icon name="printer" />{{ busy ? 'Preparando…' : 'Descargar PDF' }}
       </button>
-    }
+    </div>
   } @else {
     @if (discarding) {
       <p>
@@ -195,13 +296,12 @@
       <p>Solo se ajustarán los productos contados. Cada diferencia quedará en Movimientos.</p>
       @for (r of count.rows; track r.line.id) {
         <div class="row diff">
-          <span>{{ r.line.name }}</span
-          ><b>{{ r.line.expected }} → {{ r.line.qty }}</b>
+          <span>{{ r.line.name }}</span><b
+            >{{ displayQty(r.p ?? {}, r.line.expected) }} → {{ displayQty(r.p ?? {}, r.line.qty) }}</b
+          >
         </div>
       }
-      <p>
-        {{ count.adjustments }} ajustes · {{ count.missing }} faltantes · {{ count.extra }} sobrantes
-      </p>
+      <p>{{ count.adjustments }} ajustes · {{ count.differences }}</p>
     }
     <button class="primary" [class.destructive]="discarding" (click)="finish()">
       {{ discarding ? 'Descartar borrador' : 'Confirmar conteo' }}

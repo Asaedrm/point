@@ -1,3 +1,4 @@
+import { displayQty } from './units';
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { Icon } from './icon';
@@ -18,6 +19,7 @@ export class Dashboard {
   @Output() navigate = new EventEmitter<string>();
   @Output() restock = new EventEmitter<Product>();
   money = money;
+  displayQty = displayQty;
   hover = -1;
   icons = ['circle-dollar-sign', 'calendar-range', 'calendar-days', 'ticket'];
   get days() {

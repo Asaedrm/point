@@ -41,6 +41,13 @@ class _StocktakeState extends State<StocktakePage> {
 
   void scan(String code) {
     if (code.trim().isEmpty) return;
+    final p = db.lookup(code.trim());
+    if (p != null && measured(p)) {
+      if (ModalRoute.isCurrentOf(context) == true) {
+        edit(p, db.counted.where((line) => line.id == p['id']).firstOrNull);
+      }
+      return;
+    }
     update(() {
       db.scanCount(code);
       search.clear();
@@ -57,10 +64,14 @@ class _StocktakeState extends State<StocktakePage> {
       title: p['name'],
       hint: [
         if (stale) 'El inventario cambió. Vuelve a contar desde cero.',
-        "Stock físico · ${p['stock']} uds.${lots > 0 ? ' · $lots en lotes' : ''}",
+        "Stock físico · ${displayQty(p, p['stock'], pieces: true)}${lots > 0 ? ' · ${displayQty(p, lots)} en lotes' : ''}",
         'Usa 0 si ya no quedan unidades.',
       ].join('\n'),
-      label: stale ? 'Nuevo conteo' : 'Unidades contadas',
+      label: measured(p)
+          ? 'Conteo en ${baseUnit(p)}'
+          : stale
+          ? 'Nuevo conteo'
+          : 'Unidades contadas',
       initial: stale ? null : line?.quantity,
       maximum: maxCount,
       remove: line == null ? null : 'Quitar del conteo',
@@ -125,7 +136,8 @@ class _StocktakeState extends State<StocktakePage> {
           '${lines.length} contados · ${changed.length} ajustes',
           style: bold(16),
         ),
-        Text('$entered entradas · $removed salidas'),
+        if (!lines.any((l) => measured(l.entry)))
+          Text('$entered entradas · $removed salidas'),
         const SizedBox(height: 10),
         Text(
           'Solo se actualizarán los productos contados. Las unidades nuevas quedarán sin lote.',
@@ -137,7 +149,7 @@ class _StocktakeState extends State<StocktakePage> {
           const Divider(height: 22),
           Text(line.name, style: bold(15)),
           Text(
-            '${line.original} → ${line.quantity} uds.  (${signed(line.delta)})',
+            '${line.original} → ${line.quantity} ${baseUnit(line.entry)}  (${signed(line.delta)})',
           ),
           if (line.issue != null)
             Text(line.issue!, style: bold(14, context.warning)),
@@ -227,17 +239,19 @@ class _StocktakeState extends State<StocktakePage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        "Stock · ${p['stock']}",
+                        "Stock · ${displayQty(p, p['stock'])}",
                         style: TextStyle(color: context.muted, fontSize: 13),
                       ),
                       if (lots > 0)
                         Text(
-                          '$lots en lotes',
+                          '${displayQty(p, lots)} en lotes',
                           style: TextStyle(color: context.muted, fontSize: 13),
                         ),
                       if (line != null && !line.stale)
                         Text(
-                          changed ? '${signed(line.delta)} uds.' : 'Coincide',
+                          changed
+                              ? '${signed(line.delta)} ${baseUnit(p)}'
+                              : 'Coincide',
                           style: bold(
                             14,
                             changed ? context.warning : context.accent,
@@ -250,6 +264,13 @@ class _StocktakeState extends State<StocktakePage> {
                   OutlinedButton(
                     onPressed: () => edit(p, line),
                     child: const Text('Recontar'),
+                  )
+                else if (measured(p))
+                  TextButton(
+                    onPressed: () => edit(p, line),
+                    child: Text(
+                      line == null ? 'Contar' : displayQty(p, line.quantity),
+                    ),
                   )
                 else
                   QuantityButtons(

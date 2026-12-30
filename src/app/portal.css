@@ -1,0 +1,92 @@
+dialog.cases {
+  width: min(1100px, 96vw);
+  max-height: 94dvh;
+  margin: auto;
+  background: var(--bg);
+  padding: clamp(14px, 3vw, 30px);
+}
+.cases .dialog-title {
+  position: sticky;
+  top: -1px;
+  background: var(--bg);
+  padding-block: 4px;
+  z-index: 2;
+}
+.help-entry {
+  gap: 8px;
+  text-align: left;
+  font-size: 13px;
+}
+.help-entry .count {
+  margin-left: auto;
+}
+.cases-alert {
+  margin-left: auto;
+}
+.terminal-transfer {
+  display: grid;
+  place-content: center;
+  min-height: 100dvh;
+  padding: 20px;
+}
+.terminal-transfer section,
+.transfer-steps {
+  display: grid;
+  gap: 16px;
+}
+.terminal-transfer section {
+  width: min(450px, 100%);
+  margin-inline: auto;
+  padding: clamp(18px, 4vw, 36px);
+}
+.terminal-transfer summary {
+  cursor: pointer;
+  color: var(--secondary);
+}
+.terminal-transfer details .confirmation {
+  margin-block: 14px;
+}
+.transfer-steps ol {
+  display: grid;
+  gap: 10px;
+  padding-left: 1.4em;
+  margin: 0;
+}
+.transfer-steps li::marker {
+  font-weight: 700;
+  color: var(--blue);
+}
+label.confirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+}
+.confirmation input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0;
+  accent-color: var(--action);
+}
+.arrival {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.arrival div {
+  flex: 1 1 300px;
+}
+.arrival p {
+  color: var(--secondary);
+}
+@media (max-width: 360px) {
+  .transfer-steps .primary {
+    font-size: 13px;
+    padding-inline: 8px;
+    white-space: normal;
+  }
+}

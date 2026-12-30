@@ -30,12 +30,13 @@ try {
         await page.locator('link[rel=canonical]').getAttribute('href'),
         'https://cobrario.com/',
       );
-      for (const app of ['caja', 'wallet', 'admin'])
+      assert.equal(await page.locator('a[href*="admin.cobrario.com"]').count(), 0);
+      for (const app of ['caja', 'wallet'])
         assert.equal(
           await page.locator('#' + app + ' a').getAttribute('href'),
-          'https://' + app + '.cobrario.com/',
+          'https://' + (app === 'caja' ? 'app' : app) + '.cobrario.com/',
         );
-      assert.equal(await page.locator('#instalar a').getAttribute('href'), 'https://caja.cobrario.com/');
+      assert.equal(await page.locator('#instalar a').getAttribute('href'), 'https://app.cobrario.com/');
       const decoded = await page.evaluate(async () => {
         const urls = new Set([...document.querySelectorAll('a[href^="/capturas/"]')].map((a) => a.href));
         for (const url of urls) {
@@ -147,7 +148,7 @@ try {
       assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
       assert.equal(
         await dialog.locator('a.cta').getAttribute('href'),
-        'https://caja.cobrario.com/#ajustes',
+        'https://app.cobrario.com/#ajustes',
       );
       if ([320, 1440].includes(width)) {
         await dialog.screenshot({ path: '.astro/' + plan + '-' + width + '.png' });

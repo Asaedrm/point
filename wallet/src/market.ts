@@ -74,7 +74,7 @@ export function offerPrice(p: Listing, qty: number) {
   const off = (p.offers ?? []).reduce((best, o) => (o.min <= qty ? Math.max(best, o.percent) : best), 0);
   return Math.max(1, Math.round((p.price * (100 - off)) / 100));
 }
-export const orderTotal = (lines: RemoteOrder['lines']) =>
+export const orderTotal = (lines: Pick<RemoteOrder['lines'][number], 'price' | 'qty'>[]) =>
   lines.reduce((n, l) => n + l.qty * l.price, 0);
 export const orderCode = (id: string) => id.slice(0, 8).toUpperCase();
 export function sanitizeStore(data: Storefront): Storefront {

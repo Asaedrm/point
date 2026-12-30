@@ -1,38 +1,28 @@
-import { Component, ChangeDetectorRef, inject } from '@angular/core';
+import { Component, ChangeDetectorRef, HostListener, inject } from '@angular/core';
 import { Coupons } from './coupons';
 import { Support } from './support';
 import { ShopDirectory } from './shop-directory';
+import { PlatformSummary } from './platform-summary';
+import { Icon } from '../../src/app/icon';
 import { Security } from '../../src/security';
 import type { Membership } from '../../src/app/subscription';
 import { FormsModule } from '@angular/forms';
 import { ThemeButton } from '../../src/theme-button';
 import { watchChanges } from '../../src/live';
 import { posApi } from '../../src/connection';
-import { money, number, time } from './format';
-
-type Totals = { total: number; week: number; month: number; count: number; open: number };
-type Overview = Totals & {
-  branches: (Totals & {
-    id: string;
-    name: string;
-    expired: number;
-    expiring: number;
-    pending: number;
-    due: number;
-    low: number;
-  })[];
-};
-const key = 'point.owner.binding';
+const key = 'point.platform.binding';
 
 @Component({
   selector: 'point-admin',
-  imports: [ThemeButton, FormsModule, Coupons, Support, Security, ShopDirectory],
+  imports: [ThemeButton, FormsModule, Coupons, Support, Security, ShopDirectory, PlatformSummary, Icon],
   templateUrl: './owner.html',
   styleUrl: './owner.css',
 })
 export class Owner {
   private cd = inject(ChangeDetectorRef);
-  private binding = sessionStorage.getItem(key) ?? '';
+  private binding = '';
+  resuming = false;
+  temporary = false;
   private stop?: () => void;
   private timer = 0;
   private otpTimer = 0;
@@ -42,24 +32,55 @@ export class Owner {
   password = '';
   otp = '';
   challenge = false;
-  page: 'stores' | 'support' | 'coupons' | 'security' | 'shops' = 'stores';
+  recovery = false;
+  enrollment = false;
+  showCodes = false;
+  page: 'support' | 'coupons' | 'security' | 'shops' | 'summary' = 'summary';
   reveal = false;
   error = '';
   busy = false;
-  updated = '';
-  data?: Overview;
-  membership?: Membership & { superAdmin?: boolean };
-  period = 30;
-  comparison: { id: string; name: string; total: number; previous: number; tickets: number }[] = [];
-  api = (path: string, body?: object) => this.request(path, body);
-  money = money;
-  number = number;
-
+  membership?: Membership & { superAdmin: true };
+  api = async (path: string, body?: object) => {
+    const binding = this.binding;
+    if (!binding) throw 401;
+    try {
+      return await this.request(path, body);
+    } catch (e) {
+      // TOTP also uses 401 for an incorrect password or verification code.
+      if (e === 401 && path !== 'two-factor' && binding === this.binding)
+        this.leave('La sesión venció. Vuelve a entrar.', 'revoked');
+      throw e;
+    }
+  };
   ngOnInit() {
+    try {
+      sessionStorage.removeItem('point.owner.binding');
+      this.binding = sessionStorage.getItem(key) ?? '';
+      this.resuming = !!this.binding;
+    } catch {
+      this.temporary = true;
+    }
     if (this.binding) void this.refresh();
     this.timer = window.setInterval(() => {
-      if (this.binding && this.data && !document.hidden) void this.refresh();
+      if (!document.hidden && navigator.onLine) this.reconnect();
     }, 30000);
+  }
+  @HostListener('window:online')
+  reconnect() {
+    if (this.binding && (this.membership || this.resuming)) void this.refresh();
+  }
+  @HostListener('window:offline')
+  disconnect() {
+    if (this.membership) this.error = 'Sin conexión. Los datos pueden estar desactualizados.';
+  }
+  private saveBinding() {
+    try {
+      if (this.binding) sessionStorage.setItem(key, this.binding);
+      else sessionStorage.removeItem(key);
+      this.temporary = false;
+    } catch {
+      this.temporary = true;
+    }
   }
   ngOnDestroy() {
     this.stop?.();
@@ -67,6 +88,7 @@ export class Owner {
     clearTimeout(this.otpTimer);
   }
   private async request(action: string, body?: object) {
+    const binding = this.binding;
     const res = await fetch(posApi + action, {
       method: body ? 'POST' : 'GET',
       credentials: 'include',
@@ -77,7 +99,18 @@ export class Owner {
       signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) throw res.status;
-    return await res.json();
+    const result = await res.json();
+    if (binding !== this.binding) throw 401;
+    if (action === 'two-factor' && result.recoveryCodes?.length) {
+      // The server revoked all sessions. Keep the one-time codes on screen until acknowledged.
+      this.stop?.();
+      this.stop = undefined;
+      this.binding = '';
+      this.saveBinding();
+      this.showCodes = true;
+      this.cd.markForCheck();
+    }
+    return result;
   }
   async refresh(signIn = false) {
     if (this.busy) {
@@ -94,7 +127,11 @@ export class Owner {
           tenant: this.tenant,
           login: this.login,
           password: this.password,
-          ...(this.challenge ? { otp: this.otp } : {}),
+          ...(this.challenge
+            ? this.recovery
+              ? { recoveryCode: this.otp.trim() }
+              : { otp: this.otp }
+            : {}),
         };
         this.reveal = false;
         const { scope, twoFactorRequired } = await this.request('login', payload);
@@ -112,30 +149,27 @@ export class Owner {
         this.challenge = false;
         clearTimeout(this.otpTimer);
         if (scope.role !== 'owner') throw 403;
+        this.resuming = true;
       }
-      const [result, membership] = await Promise.all([
-        this.request('overview'),
-        this.request('subscription').catch(() => undefined),
-      ]);
+      // A password-only or recovery session may configure TOTP, never load a dashboard.
+      const me = await this.request('me');
       if (this.binding !== current) return;
-      const comparison =
-        membership?.plan === 'Plus'
-          ? await this.request(
-              'branch-comparison?days=' +
-                this.period +
-                '&offsetMinutes=' +
-                -new Date().getTimezoneOffset(),
-            ).catch(() => null)
-          : null;
+      if (!me.superAdmin) throw 403;
+      this.enrollment = !!me.enrollmentRequired;
+      if (this.enrollment) {
+        this.resuming = false;
+        this.membership = undefined;
+        return;
+      }
+      if (!me.twoFactor) throw 403;
+      const membership = await this.request('subscription');
       if (this.binding !== current) return;
-      if (!this.data && (membership?.superAdmin || location.hash === '#soporte')) this.page = 'support';
-      this.membership = membership ?? this.membership;
-      this.comparison = comparison?.branches ?? [];
-      if (!membership || (membership.plan === 'Plus' && !comparison))
-        this.error = 'No se pudo actualizar la información del plan. Vuelve a intentarlo.';
-      this.data = result;
-      this.updated = time(Date.now());
-      sessionStorage.setItem(key, current);
+      if (!membership.superAdmin) throw 403;
+      if (!this.membership)
+        this.page = location.hash.split('?')[0] === '#soporte' ? 'support' : 'summary';
+      this.membership = membership;
+      this.resuming = false;
+      this.saveBinding();
       this.stop ??= watchChanges(
         { kind: 'admin', binding: current },
         () => void this.refresh(),
@@ -143,18 +177,20 @@ export class Owner {
       );
     } catch (e) {
       if (this.binding !== current) return;
-      if (e === 401 || e === 403 || signIn)
+      if (e === 401 || e === 403 || (signIn && !this.resuming))
         this.leave(
           e === 429
             ? 'Demasiados intentos. Espera un minuto antes de volver a intentar.'
             : e === 403
-              ? 'Se requiere una cuenta de propietario.'
+              ? 'Acceso exclusivo del titular de Cobrario.'
               : e === 401
                 ? 'Revisa tu acceso o vuelve a ingresar.'
                 : 'No se pudo conectar a Cobrario.',
           e === 401 ? 'revoked' : 'active',
         );
-      else this.error = 'No se pudo actualizar. Se muestra la última lectura.';
+      else this.error = this.resuming
+        ? 'No pudimos verificar tu sesión. Revisa tu conexión e intenta de nuevo.'
+        : 'No se pudo actualizar. Se muestra la última lectura.';
     } finally {
       this.busy = false;
       this.cd.markForCheck();
@@ -167,16 +203,15 @@ export class Owner {
   leave(message = '', session: 'active' | 'revoked' = 'active') {
     clearTimeout(this.otpTimer);
     this.password = this.otp = '';
-    this.challenge = this.reveal = false;
-    this.page = 'stores';
+    this.challenge = this.recovery = this.enrollment = this.showCodes = this.reveal = false;
+    this.page = 'summary';
     this.stop?.();
     this.stop = undefined;
     if (this.binding && session === 'active') void this.request('logout', {}).catch(() => {});
-    sessionStorage.removeItem(key);
     this.binding = '';
-    this.data = undefined;
+    this.saveBinding();
+    this.resuming = false;
     this.membership = undefined;
-    this.comparison = [];
     this.error = message;
     this.again = false;
     this.cd.markForCheck();

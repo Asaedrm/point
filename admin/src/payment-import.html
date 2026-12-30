@@ -1,0 +1,73 @@
+<button class="btn" type="button" (click)="opened.emit(); dialog.showModal()">Importar CSV</button>
+<dialog
+  #dialog
+  aria-labelledby="import-title"
+  (cancel)="saving() ? $event.preventDefault() : null"
+  (close)="clear(); file.value = ''; help.open = false"
+>
+  <h2 id="import-title">Importar cobros de membresías</h2>
+  @if (sandbox()) {
+    <p class="sandbox">Entorno de prueba. Usa datos ficticios.</p>
+  } @else {
+    <p>Incluye solo pagos recibidos. Importar no genera cargos ni activa planes.</p>
+  }
+  <button type="button" class="link" (click)="template()">Descargar plantilla CSV</button>
+  <details #help>
+    <summary>Cómo llenar el archivo</summary>
+    <p>
+      Usa una referencia única por pago, el identificador del negocio, la fecha UTC (AAAA-MM-DD) y el
+      plan Pro o Plus. Escribe los importes en pesos con punto decimal.
+    </p>
+    <p>
+      Para actualizar un reembolso, repite la referencia con el nuevo total reembolsado. Usa 0 si no hubo
+      devolución.
+    </p>
+  </details>
+  <label>
+    Archivo CSV de hasta 250 pagos
+    <input
+      #file
+      type="file"
+      accept=".csv,text/csv"
+      [disabled]="saving()"
+      (change)="select(file.files?.[0])"
+    />
+  </label>
+  @if (preview(); as batch) {
+    <div role="status">
+      <h3>Resumen del archivo</h3>
+      <dl>
+        <dt>Pagos</dt>
+        <dd>{{ batch.rows.length }}</dd>
+        <dt>Cobrado</dt>
+        <dd>{{ money(batch.gross) }}</dd>
+        <dt>Reembolsos</dt>
+        <dd>{{ money(batch.refunded) }}</dd>
+        <dt>Neto en MXN</dt>
+        <dd>{{ money(batch.gross - batch.refunded) }}</dd>
+      </dl>
+    </div>
+    <details>
+      <summary>Revisar movimientos</summary>
+      @for (row of batch.rows; track row.reference) {
+        <div class="payment">
+          <b>{{ row.tenant }} · {{ row.plan }}</b>
+          <span>{{ row.day }} · {{ row.reference }}</span>
+          <span>Cobrado {{ money(row.gross) }} · Reembolsado {{ money(row.refunded) }}</span>
+        </div>
+      }
+    </details>
+    <p>
+      Los pagos repetidos cuentan una sola vez. Después de guardar solo podrás aumentar el reembolso.
+    </p>
+  }
+  @if (issue()) {
+    <p role="alert">{{ issue() }}</p>
+  }
+  <footer>
+    <button class="btn" [disabled]="saving()" (click)="dialog.close()">Cancelar</button>
+    <button class="btn primary" [disabled]="saving() || !preview()" (click)="confirm(dialog)">
+      {{ saving() ? 'Importando…' : 'Confirmar importación' }}
+    </button>
+  </footer>
+</dialog>

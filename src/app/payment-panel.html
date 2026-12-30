@@ -1,19 +1,38 @@
 @if (draft.stage === 'edit') {
   @if (draft.checkingTerminal) {
     <p role="status">Consultando si tienes un cobro de prueba pendiente…</p>
-  } @else if (draft.unavailable) {
-    <p class="recover" role="alert">No se pudo comprobar la terminal. Antes de repetir un cobro con tarjeta, revisa tu conexión y vuelve a abrir esta ventana.</p>
+  } @else if (draft.unavailable || draft.blocked) {
+    <section class="recover" role="alert">
+      <b>{{ draft.blocked || 'No se pudo comprobar la terminal.' }}</b>
+      @if (draft.pending) {
+        <p>{{ money(draft.pending.amount) }} · {{ when(draft.pending.created) }}. No vuelvas a cobrar.</p>
+        <p>{{ draft.order ? 'Orden ' + draft.order : 'Intento ' + draft.attempt }}</p>
+      } @else if (!draft.blocked) {
+        <p>Si ya enviaste un pago, espera a recuperar la conexión y revisa el resultado.</p>
+        <label class="verify-cash">
+          <input name="cashVerified" type="checkbox" [(ngModel)]="draft.cashVerified" />
+          Confirmo que no se envió otro cobro para este ticket.
+        </label>
+      }
+      <button type="button" class="link" (click)="checkTerminal.emit()">Revisar terminal</button>
+      @if (draft.noOpenOrder) {
+        <button type="button" class="btn" (click)="reconcileTerminal.emit()">Revisar conciliación</button>
+      }
+    </section>
   } @else if (draft.pending;as order) {
     <section class="recover" role="status">
       <b>{{order.approved?'Cobro aprobado sin ticket':'Cobro de tarjeta pendiente'}} · {{ money(order.amount) }}</b>
       <p>Terminal de prueba · {{when(order.created)}}</p>
+      @if (draft.order) { <p>Orden {{ draft.order }}</p> }
       @if(order.matches) {
         <p>El ticket coincide. Consulta la misma orden para terminar la venta sin duplicarla.</p>
       } @else {
         <p>El ticket actual es distinto. Vuelve a productos y arma el ticket anterior en este orden, con los mismos precios.</p>
         <ol>
-          @for(l of order.lines;track $index) {
-            <li>{{l.qty}} × {{l.name}} · {{money(l.price)}} c/u</li>
+          @for (l of order.lines; track $index) {
+            <li>
+              {{ displayQty(l, l.qty) }} × {{ l.name }} · {{ money(l.price) }}/{{ l.unit || 'pieza' }}
+            </li>
           }
         </ol>
       }
@@ -83,7 +102,7 @@
           type="button"
           class="btn"
           [class.active]="draft.method === m"
-          [disabled]="draft.checkingTerminal || (m==='Tarjeta' && draft.unavailable) || (!!draft.pending && (m!=='Tarjeta'||!draft.pending.matches))"
+          [disabled]="draft.checkingTerminal || !!draft.blocked || (m==='Tarjeta' && draft.unavailable) || (!!draft.pending && (m!=='Tarjeta'||!draft.pending.matches))"
           [attr.aria-pressed]="draft.method === m"
           (click)="select(m)"
         >

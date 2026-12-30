@@ -1,3 +1,4 @@
+import { fromBase, displayQty, lineAmount, unitField } from './units';
 import {
   type Branch,
   type Product,
@@ -82,7 +83,9 @@ export function excludedProducts(b: Branch) {
 }
 export function catalog(b: Branch) {
   const hidden = excludedProducts(b);
-  return b.products.filter((p) => !p.archived && !hidden.has(p.id) && available(b, p) > 0);
+  return b.products.filter(
+    (p) => !p.archived && !!p.code && !p.unit && !hidden.has(p.id) && available(b, p) > 0,
+  );
 }
 
 // Share only what the buyer needs. Keep costs, lots and ticket data in the register.
@@ -116,9 +119,14 @@ function quote(b: Branch, lines: Line[], ownHold = false) {
     const p = b.products.find((p) => p.id === l.id && !p.archived);
     if (!p) throw Error(l.name + ' ya no está disponible.');
     const stock = available(b, p) + (ownHold ? Math.min(l.qty, p.pickupHeld ?? 0) : 0);
-    if (!Number.isSafeInteger(l.qty) || l.qty < 1 || l.qty > stock)
-      throw Error(p.name + ' · ' + stock + ' de ' + l.qty + ' unidades disponibles.');
-    return priced(b, p, l.qty);
+    if (l.unit !== p.unit || !Number.isSafeInteger(l.qty) || l.qty < 1 || l.qty > stock)
+      throw Error(
+        p.name + ' · ' + displayQty(p, stock) + ' de ' + displayQty(p, l.qty) + ' disponibles.',
+      );
+    const valid = priced(b, p, l.qty);
+    if (lineAmount(valid) < 1)
+      throw Error('Aumenta la cantidad de ' + p.name + ' para cobrar al menos un centavo.');
+    return valid;
   });
 }
 export function createOrder(b: Branch, channel: Channel, lines: Line[]) {
@@ -289,7 +297,11 @@ export function forecast(
       const suggested = Math.max(0, demand - stock - pending);
       return { p, sold, stock, pending, demand, suggested, qty: suggested, cost: p.cost / 100 };
     })
-    .sort((a, b) => b.suggested - a.suggested || b.sold - a.sold);
+    .sort(
+      (a, b) =>
+        fromBase(b.p, b.suggested) - fromBase(a.p, a.suggested) ||
+        fromBase(b.p, b.sold) - fromBase(a.p, a.sold),
+    );
 }
 export function replenish(b: Branch, data: Ledger, supplier: string, rows: Recommendation[]) {
   if (rows.some((r) => !Number.isSafeInteger(r.qty) || r.qty < 0))
@@ -304,6 +316,7 @@ export function replenish(b: Branch, data: Ledger, supplier: string, rows: Recom
         id: r.p.id,
         name: r.p.name,
         qty: r.qty,
+        ...unitField(r.p),
         cost: Math.round(r.cost * 100),
       })),
   );

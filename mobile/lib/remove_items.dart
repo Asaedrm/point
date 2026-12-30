@@ -14,7 +14,10 @@ Future<Map<int, int>?> pickItems(BuildContext context, List<RecordMap> lines) {
         final units = picked.values.fold<int>(0, (s, n) => s + n);
         final amount = lines.fold<int>(
           0,
-          (s, l) => s + (l['price'] as int) * (picked[l['id']] ?? 0),
+          (s, l) => s + refundAmount(l, l['qty'], picked[l['id']] ?? 0),
+        );
+        final byWeight = lines.any(
+          (l) => measured(l) && picked.containsKey(l['id']),
         );
         final all = lines.every((l) => picked[l['id']] == l['qty']);
         void choose(int id, int qty) => refresh(() {
@@ -52,7 +55,10 @@ Future<Map<int, int>?> pickItems(BuildContext context, List<RecordMap> lines) {
                   ),
                   Padding(
                     padding: const EdgeInsets.only(right: 16),
-                    child: Text('$units uds.', style: context.note),
+                    child: Text(
+                      byWeight ? '${picked.length} productos' : '$units uds.',
+                      style: context.note,
+                    ),
                   ),
                 ],
               ),
@@ -101,13 +107,13 @@ Future<Map<int, int>?> pickItems(BuildContext context, List<RecordMap> lines) {
                                       ),
                                     ),
                                     Text(
-                                      '$qty × ${money(l['price'])}',
+                                      '${displayQty(l, qty)} × ${money(l['price'])}${perUnit(l)}',
                                       style: context.small,
                                     ),
                                   ],
                                 ),
                               ),
-                              if (qty > 1) ...[
+                              if (qty > 1 && !measured(l)) ...[
                                 IconButton(
                                   tooltip: 'Quitar menos',
                                   onPressed: n > 0
@@ -143,6 +149,8 @@ Future<Map<int, int>?> pickItems(BuildContext context, List<RecordMap> lines) {
             child: Text(
               units == 0
                   ? 'Elige los productos'
+                  : byWeight
+                  ? 'Quitar selección · ${money(amount)}'
                   : 'Quitar $units · ${money(amount)}',
             ),
           ),

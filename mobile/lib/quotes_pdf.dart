@@ -181,7 +181,7 @@ Future<Uint8List> quotePdf(RecordMap document) async {
                         ? null
                         : "${item['promotion']} · Antes ${money(item['regularPrice'])}",
                   ),
-                  cell("${item['qty']}"),
+                  cell(displayQty(item, item['qty'])),
                   cell(money(item['price'])),
                   cell(money(item['total'])),
                 ],

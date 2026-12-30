@@ -2,8 +2,8 @@
 @import '../../src/theme.css';
 :root {
   --ink: #162039;
-  --muted: #64728a;
-  --blue: #2d5df5;
+  --muted: #58677e;
+  --blue: #2352d6;
   --pale: #edf3ff;
   --line: #e3e8f1;
   --red: #c03e46;
@@ -64,10 +64,7 @@ button,
 a {
   text-decoration: none;
   color: inherit;
-  transition:
-    background 0.15s,
-    color 0.15s,
-    border-color 0.15s;
+  transition: border-color 0.15s;
 }
 button {
   display: inline-flex;
@@ -79,6 +76,13 @@ button {
 button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+button:active:not(:disabled) {
+  filter: brightness(0.94);
+}
+.masthead point-theme button {
+  min-width: 44px;
+  min-height: 44px;
 }
 :focus-visible {
   outline: 2px solid var(--blue);
@@ -135,7 +139,6 @@ pt-icon {
 .panel {
   border: 1px solid var(--line);
   background: var(--surface);
-  box-shadow: 0 2px 5px #1f325007;
   border-radius: 16px;
   min-width: 0;
 }
@@ -144,11 +147,10 @@ pt-icon {
   color: var(--secondary);
   border-radius: 9px;
   background: var(--surface);
-  height: 40px;
+  min-height: 44px;
   padding: 0 14px;
   font-size: 14px;
   font-weight: 550;
-  box-shadow: 0 1px 2px #213a6308;
 }
 .btn:hover:not(:disabled),
 .icon-btn:hover:not(:disabled) {
@@ -189,7 +191,6 @@ pt-icon {
   padding: 0 12px;
   font-size: 14px;
   font-weight: 520;
-  box-shadow: 0 1px 2px #213a6308;
   display: flex;
   align-items: center;
   gap: 9px;

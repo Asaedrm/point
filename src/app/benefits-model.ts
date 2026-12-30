@@ -30,7 +30,7 @@ export function rule(b: Branch): RewardRule {
       active: true,
       step: 1000,
       threshold: 10,
-      gift: b.products.find((p) => !p.archived)?.id ?? 0,
+      gift: b.products.find((p) => !p.archived && !p.unit)?.id ?? 0,
     }
   );
 }
@@ -43,7 +43,7 @@ export function saveRule(b: Branch, r: RewardRule) {
     !Number.isSafeInteger(r.threshold) ||
     r.threshold < 1 ||
     r.threshold > 999999 ||
-    (r.active && !b.products.some((p) => !p.archived && p.id === r.gift))
+    (r.active && !b.products.some((p) => !p.archived && !p.unit && p.id === r.gift))
   )
     throw Error('Revisa el importe, los puntos y el producto de regalo.');
   b.rewardRule = { ...r };
@@ -129,7 +129,7 @@ function move(b: Branch, p: Product, qty: number, reason: string) {
 // same anonymous receipt key, so no second unit or balance can be deducted.
 export function prepareGift(b: Branch, id: string, token: string, points: number) {
   const r = rule(b);
-  const p = b.products.find((p) => p.id === r.gift && !p.archived);
+  const p = b.products.find((p) => p.id === r.gift && !p.archived && !p.unit);
   if (
     !p ||
     !r.active ||

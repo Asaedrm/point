@@ -20,7 +20,7 @@
           </button>
         }
         @if (active) {
-          <button class="btn" [disabled]="busy || !!cart.size" (click)="confirmClose.showModal()">
+          <button class="btn" [disabled]="locked || !!cart.size" (click)="confirmClose.showModal()">
             Cerrar turno
           </button>
         }
@@ -49,7 +49,9 @@
         Mantén la computadora encendida. El turno acepta ventas hasta la medianoche del negocio o el
         vencimiento de Plus. Vuelve a tener internet para cerrarlo.
       </p>
-      @if (checking) {
+      @if (checking && !busy) {
+        <button class="primary" (click)="inspectShift()">Volver a revisar el turno</button>
+      } @else if (checking) {
         <p>Revisando el turno…</p>
       } @else if (shift) {
         <button class="primary" [disabled]="busy" (click)="open()">Recuperar apertura</button>
@@ -111,6 +113,7 @@
             type="search"
             aria-label="Buscar productos"
             placeholder="Escanea un código o busca por producto o categoría"
+            [disabled]="locked || expired"
             [(ngModel)]="search"
             (keydown.enter)="scan()"
           />
@@ -118,13 +121,12 @@
             @for (p of matches; track p.id) {
               <button
                 class="tile"
-                [disabled]="busy || expired || p.stock <= (cart.get(p) ?? 0)"
+                [disabled]="locked || expired || p.stock <= (cart.get(p) ?? 0)"
                 (click)="change(p, 1)"
               >
                 <small>{{ p.category || 'Sin categoría' }}</small><b>{{ p.name }}</b>
                 <div>
-                  <strong>{{ money(p.price) }}</strong
-                  ><small>{{ p.stock }} disp.</small>
+                  <strong>{{ money(p.price) }}</strong><small>{{ p.stock }} disp.</small>
                 </div>
                 @if (p.tiers.length) {
                   <small>Promoción por cantidad</small>
@@ -143,20 +145,32 @@
               ><small>{{ paid.ref }}</small>
             </div>
           }
+          @if (ticketIssue) {
+            <p class="warn" role="alert">{{ ticketIssue }}</p>
+            <button class="btn" [disabled]="busy" (click)="checkTicket()">Volver a comprobar</button>
+          } @else if (uncertain) {
+            <p class="warn" role="alert">
+              <b>Cobro por verificar.</b> No vuelvas a pedir efectivo. Al verificar, se buscará este
+              ticket en la computadora y, si falta, se registrará con el importe original.
+            </p>
+          } @else if (recovered) {
+            <p class="warn" role="status">
+              Recuperamos tu ticket. Revisa las cantidades antes de cobrar.
+            </p>
+          }
           @for (l of lines; track l.item.id) {
             <div class="entry">
-              <b>{{ l.item.name }}</b
-              ><strong>{{ money(l.qty * l.price) }}</strong>
+              <b>{{ l.item.name }}</b><strong>{{ money(l.qty * l.price) }}</strong>
               <div>
                 <button
-                  [disabled]="busy"
+                  [disabled]="locked"
                   [attr.aria-label]="'Quitar ' + l.item.name"
                   (click)="change(l.item, -1)"
                 >
                   −</button
                 >{{ l.qty
                 }}<button
-                  [disabled]="busy || l.qty >= l.item.stock"
+                  [disabled]="locked || expired || l.qty >= l.item.stock"
                   [attr.aria-label]="'Agregar ' + l.item.name"
                   (click)="change(l.item, 1)"
                 >
@@ -174,16 +188,22 @@
           <label
             >Efectivo recibido
             <input
-              [disabled]="busy"
+              [disabled]="locked || expired"
               inputmode="decimal"
               placeholder="0.00"
               [(ngModel)]="received"
               (keydown.enter)="charge()"
           /></label>
-          <button class="primary" [disabled]="!payable" (click)="charge()">
-            Cobrar {{ money(total) }}
-          </button>
-          @if (cash >= total && total) {
+          @if (uncertain) {
+            <button class="primary" [disabled]="busy || !!ticketIssue" (click)="charge()">
+              {{ busy ? 'Verificando…' : 'Verificar el mismo ticket' }}
+            </button>
+          } @else {
+            <button class="primary" [disabled]="!payable" (click)="charge()">
+              Cobrar {{ money(total) }}
+            </button>
+          }
+          @if (!uncertain && cash >= total && total) {
             <p>Cambio · {{ money(cash - total) }}</p>
           }
         </section>

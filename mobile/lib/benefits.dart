@@ -47,10 +47,11 @@ extension Benefits on Store {
     'enabled': true,
     'step': 1000,
     'threshold': 10,
-    'product': products.firstOrNull?['id'],
+    'product': products.where((p) => !measured(p)).firstOrNull?['id'],
   };
-  RecordMap? get gift =>
-      products.where((p) => p['id'] == rewards['product']).firstOrNull;
+  RecordMap? get gift => products
+      .where((p) => !measured(p) && p['id'] == rewards['product'])
+      .firstOrNull;
   List<RecordMap> get redemptions =>
       rows(shop['redemptions'] ??= <RecordMap>[]);
   RecordMap? get pendingRedemption => shop['pendingRedemption'];
@@ -60,6 +61,9 @@ extension Benefits on Store {
     requireManagement();
     if (pendingRedemption != null) {
       throw StateError('Primero confirma el canje pendiente.');
+    }
+    if (measured(p)) {
+      throw StateError('Elige un regalo que se venda por pieza.');
     }
     if (step < 1 ||
         step > 99999999 ||

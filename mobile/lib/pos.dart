@@ -1,6 +1,9 @@
 part of 'store.dart';
 
 const posUrl = String.fromEnvironment('POINT_POS_URL');
+const shopDomain = posUrl == PosApi.stagingOrigin
+    ? 'staging.cobrario.com'
+    : 'cobrario.com';
 
 class PosFailure implements Exception {
   final int status;
@@ -19,8 +22,17 @@ class PosFailure implements Exception {
 
 // The service credential stays on the bridge. Only the native vault may retain a session.
 class PosApi extends WalletApi {
-  static const stagingOrigin = 'https://api.cobrario.com';
-  bool get isStaging => origin.origin == stagingOrigin;
+  static const stagingOrigin = 'https://api.staging.cobrario.com';
+  static const productionOrigin = 'https://api.cobrario.com';
+  // Existing pilot builds use the production hostname until the DNS cutover.
+  bool get isProduction =>
+      origin.origin == productionOrigin &&
+      const String.fromEnvironment('POINT_ENVIRONMENT') == 'production';
+  bool get isStaging =>
+      origin.origin == stagingOrigin ||
+      (origin.origin == productionOrigin && !isProduction);
+  String get storageOrigin =>
+      isProduction ? 'production:${origin.origin}' : origin.origin;
   final Uri origin;
   final String? _session;
   final String? branch;
@@ -116,7 +128,10 @@ class PosApi extends WalletApi {
       if (result == null && (path == 'resolve' || path == 'terminal/pending')) {
         return {};
       }
-      if (result is! RecordMap) throw const PosFailure(502);
+      if (result is! RecordMap ||
+          (path == 'terminal/pending' && result.isEmpty)) {
+        throw const PosFailure(502);
+      }
       return result;
     }
 
@@ -124,6 +139,8 @@ class PosApi extends WalletApi {
       return await send().timeout(const Duration(seconds: 10));
     } on PosFailure {
       rethrow;
+    } on FormatException {
+      throw const PosFailure(502);
     } catch (_) {
       throw const PosFailure(503);
     } finally {
@@ -135,7 +152,11 @@ class PosApi extends WalletApi {
   Future<RecordMap?> post(String path, RecordMap body) async {
     if (path == 'info') {
       return {
-        'url': isStaging ? 'https://wallet.cobrario.com/' : '${origin.origin}/',
+        'url': switch (origin.origin) {
+          stagingOrigin => 'https://wallet.staging.cobrario.com/',
+          productionOrigin => 'https://wallet.cobrario.com/',
+          _ => '${origin.origin}/',
+        },
       };
     }
     if (path == 'resolve') {
@@ -169,8 +190,118 @@ String subscriptionRequestId() {
 String posDate(DateTime date) => DateFormat('yyyy-MM-dd').format(date);
 List<RecordMap> posLines(List<RecordMap> items, {bool price = true}) => [
   for (final l in items)
-    {'id': l['id'], 'qty': l['qty'], if (price) 'price': l['price']},
+    {
+      'id': l['id'],
+      'qty': l['qty'],
+      'unit': ?l['unit'],
+      if (price) 'price': l['price'],
+    },
 ];
+
+bool validTerminalOrder(Object? id) =>
+    id is String && RegExp(r'^ORD[A-Z0-9]{10,48}$').hasMatch(id);
+
+// Accept only the fields needed to identify the original request. A partial
+// response is not evidence of a rejection, approval or absence of a charge.
+RecordMap terminalRecord(RecordMap data) {
+  final attempt = data['attempt'], order = data['order'];
+  if (attempt is! String ||
+      !RegExp(r'^[0-9a-f]{32}$').hasMatch(attempt) ||
+      data['created'] is! int ||
+      data['created'] < 1 ||
+      data['created'] > 8640000000000000 ||
+      data['amount'] is! int ||
+      data['amount'] <= 0 ||
+      (order != null && !validTerminalOrder(order)) ||
+      !(data['state'] == 'pending' ||
+          data['state'] == 'approved' && order != null)) {
+    throw const PosFailure(502);
+  }
+  final lines = posLines(rows(data['lines']));
+  final ids = <int>{};
+  var amount = 0;
+  for (final line in lines) {
+    if (line['id'] is! int ||
+        !ids.add(line['id']) ||
+        line['qty'] is! int ||
+        line['qty'] <= 0 ||
+        line['price'] is! int ||
+        line['price'] <= 0) {
+      throw const PosFailure(502);
+    }
+    amount += lineAmount(line, line['qty'], line['price']);
+  }
+  if (amount != data['amount']) throw const PosFailure(502);
+  return {
+    'attempt': attempt,
+    'created': data['created'],
+    'amount': amount,
+    'lines': lines,
+    'state': data['state'],
+    'order': ?order,
+  };
+}
+
+// Rust enriches lines with names, promotions and allocations. Compare only
+// the request fields, in order, after resolving provisional product IDs.
+bool _sameReceiptLines(dynamic expected, dynamic actual) {
+  if (actual is! List ||
+      expected is! List ||
+      actual.length != expected.length ||
+      actual.isEmpty) {
+    return false;
+  }
+  for (final (index, item) in actual.indexed) {
+    final sent = expected[index];
+    if (item is! RecordMap ||
+        item['id'] != sent['id'] ||
+        item['qty'] != sent['qty'] ||
+        item['unit'] != sent['unit'] ||
+        sent['price'] != null && item['price'] != sent['price']) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _matchesReceipt(String path, RecordMap sent, RecordMap reply) {
+  if (path == 'sales') {
+    final payments = Map<String, int>.from(sent['payments']);
+    return reply['id'] is int &&
+        reply['id'] > 0 &&
+        reply['ref'] == sent['ref'] &&
+        reply['box'] == sent['box'] &&
+        reply['paymentRef'] == sent['paymentRef'] &&
+        reply['orderId'] == sent['orderId'] &&
+        reply['received'] == sent['received'] &&
+        reply['total'] == payments.values.fold<int>(0, (a, b) => a + b) &&
+        reply['payments'] is RecordMap &&
+        mapEquals<String, dynamic>(reply['payments'], payments) &&
+        _sameReceiptLines(sent['lines'], reply['lines']);
+  }
+  if (path == 'refunds') {
+    final sale = reply['sale'], refund = reply['refund'];
+    if (sale is! RecordMap ||
+        sale['ref'] != sent['ref'] ||
+        refund is! RecordMap ||
+        refund['box'] != sent['box'] ||
+        !_sameReceiptLines(sent['lines'], refund['lines'])) {
+      return false;
+    }
+    final replacement = reply['replacement'];
+    if (sent['replacement'] == null) {
+      return replacement == null && refund['replacement'] == null;
+    }
+    return replacement is RecordMap &&
+        replacement['id'] is int &&
+        replacement['id'] > 0 &&
+        replacement['id'] == refund['replacement'] &&
+        replacement['ref'] == sent['replacementRef'] &&
+        replacement['box'] == sent['box'] &&
+        _sameReceiptLines(sent['replacement'], replacement['lines']);
+  }
+  return true;
+}
 
 // Local IDs are allocated once, across all document types in a branch.
 // Only ID fields are translated. Prices, dates, quantities and QR references
@@ -188,10 +319,18 @@ class PosSync extends ChangeNotifier {
   int? failure;
   Future<bool> _writes = Future.value(true);
   Future<void>? _active;
+  int _revision = 0;
+  bool recoveredCart = false;
+  String? recoveryIssue;
+  bool storageFailed = false;
   final _saved = <String>{};
   RecordMap get _state => store.state;
   List<RecordMap> get queue => rows(_state['queue']);
-  int get pending => queue.length + (store.pendingRedemption == null ? 0 : 1);
+  RecordMap? get terminalDraft => _state['terminalDraft'];
+  int get pending =>
+      queue.length +
+      (store.pendingRedemption == null ? 0 : 1) +
+      (terminalDraft == null ? 0 : 1);
   bool get canRetry => ![400, 401, 403, 404, 409, 422].contains(failure);
   int localId() => _state['serial'] = (_state['serial'] ?? 1000000000) + 1;
 
@@ -209,7 +348,7 @@ class PosSync extends ChangeNotifier {
       throw const PosFailure(403);
     }
     final identity = jsonEncode([
-      api.origin.origin,
+      api.storageOrigin,
       scope['tenant'],
       scope['user'],
       scope['role'],
@@ -238,7 +377,28 @@ class PosSync extends ChangeNotifier {
     pos.store = Store._remote(prefs, pos, state);
     pos._markSaved(pos.queue);
     if (raw != null) {
-      await pos.refresh();
+      if (pos.terminalDraft case final draft?) {
+        state['terminalDraft'] = terminalRecord(draft);
+      }
+      // The draft and its local product IDs come from this exact snapshot.
+      // Never replace it under the operator or replay a terminal request.
+      final draft = state.remove('ticketDraft');
+      if (draft != null) {
+        for (final item in rows(draft)) {
+          final int id = item['id'], qty = item['qty'];
+          if (qty <= 0 || pos.store.cart.containsKey(id)) {
+            throw const FormatException('Ticket local no válido');
+          }
+          pos.store.find(id);
+          pos.store.cart[id] = qty;
+        }
+        pos.recoveredCart = pos.store.cart.isNotEmpty;
+      }
+      if (pos.terminalDraft != null) {
+        await pos.sync();
+      } else {
+        await pos.refresh();
+      }
       if ([401, 403].contains(pos.failure)) throw PosFailure(pos.failure!);
     }
     return pos.store;
@@ -278,6 +438,7 @@ class PosSync extends ChangeNotifier {
         path == 'approvals' && body['action'] != 'request') {
       store.requireOwner();
     }
+    _revision++;
     queue.add({
       'path': path,
       'body': {...body, 'requestId': _randomId()},
@@ -288,18 +449,40 @@ class PosSync extends ChangeNotifier {
   // A single preference contains the optimistic view, ordered outbox, and
   // resolved ID bindings. Never POST a command until its write has succeeded.
   Future<bool> persist() {
-    final encoded = jsonEncode(_state);
+    _cartChanged = false;
+    if (store.cart.isEmpty) recoveredCart = false;
+    final encoded = jsonEncode({
+      ..._state,
+      // An ordered list preserves scan order. Never persist phone inputs,
+      // biometric credentials or a buyer's Wallet in a cart draft.
+      if (store.cart.isNotEmpty)
+        'ticketDraft': [
+          for (final entry in store.cart.entries)
+            {'id': entry.key, 'qty': entry.value},
+        ],
+    });
     final entries = queue.toList();
     return _writes = _writes.then((_) async {
       try {
         if (await prefs.setString(key, encoded)) {
           _markSaved(entries);
+          if (storageFailed) {
+            storageFailed = false;
+            notifyListeners();
+          }
           return true;
         }
       } catch (_) {
         // Leave the in-memory command pending and block its transmission.
       }
-      error = 'No se pudo guardar en el dispositivo.';
+      // SharedPreferences updates its memory cache *before* the platform
+      // write. A failed checkout must not reappear as a saved sale at login.
+      storageFailed = true;
+      try {
+        await prefs.reload();
+      } catch (_) {
+        // The next successful write will replace the failed cache entry.
+      }
       notifyListeners();
       return false;
     });
@@ -309,6 +492,90 @@ class PosSync extends ChangeNotifier {
     final ok = await persist();
     if (ok && canRetry && !stopped) unawaited(sync());
     return ok;
+  }
+
+  // The sale outbox translates provisional product IDs on the way out.
+  // Point must see the same final IDs before it accepts the payment.
+  List<RecordMap> get terminalLines =>
+      rows(_resolve({'lines': posLines(store.lines)})['lines']);
+
+  Future<RecordMap> terminalRequest([RecordMap? body]) async {
+    requireActive();
+    try {
+      return await api.request(
+        body == null ? 'terminal/pending' : 'terminal',
+        body,
+      );
+    } on PosFailure catch (e) {
+      if (e.status == 401) {
+        _report(e);
+        notifyListeners();
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> prepareTerminal() async {
+    requireActive();
+    if (recoveryIssue != null) throw StateError(recoveryIssue!);
+    if (queue.isEmpty) return;
+    if (!await persist()) {
+      throw StateError('Libera espacio antes de enviar el cobro.');
+    }
+    if (canRetry) {
+      await sync().timeout(const Duration(seconds: 15), onTimeout: () {});
+    }
+    requireActive();
+    if (queue.isNotEmpty || storageFailed) {
+      throw StateError(
+        'Sincroniza los cambios de la caja antes de enviar el cobro.',
+      );
+    }
+  }
+
+  // Coalesce scans while a platform write is in flight. Checkout, pause and
+  // logout always write the latest cart with the outbox in the same record.
+  bool _savingCart = false, _cartChanged = false;
+  Future<void> saveCart() async {
+    if (stopped) return;
+    _cartChanged = true;
+    if (_savingCart) return;
+    _savingCart = true;
+    try {
+      while (_cartChanged && !stopped) {
+        await persist();
+      }
+    } finally {
+      _savingCart = false;
+    }
+  }
+
+  // This is a recovery record, never an outbox command. Only an explicit
+  // operator action may contact the terminal.
+  Future<void> rememberTerminal(
+    RecordMap? draft, {
+    bool starting = false,
+  }) async {
+    requireActive();
+    final previous = terminalDraft;
+    if (starting && previous != null) {
+      throw StateError(
+        'Abre Cobrar de nuevo para revisar el intento anterior.',
+      );
+    }
+    if (draft == null) {
+      _state.remove('terminalDraft');
+    } else {
+      _state['terminalDraft'] = draft;
+    }
+    if (!await persist()) {
+      if (starting) _state.remove('terminalDraft');
+      if (previous != null) _state['terminalDraft'] = previous;
+      throw StateError(
+        'No se pudo guardar el estado de la terminal. Libera espacio y vuelve a consultar.',
+      );
+    }
+    notifyListeners();
   }
 
   RecordMap _resolve(RecordMap body) {
@@ -355,11 +622,28 @@ class PosSync extends ChangeNotifier {
     notifyListeners();
     try {
       while (!stopped && queue.isNotEmpty) {
-        if (!await _writes || queue.isEmpty) return;
+        if (!await _writes || stopped || queue.isEmpty) return;
         final entry = queue.first;
         final body = entry['body'];
         if (!_saved.contains(body['requestId'])) return;
-        final result = await _post(entry['path'], _resolve(body));
+        final request = _resolve(body);
+        final result = await _post(entry['path'], request);
+        if (!_matchesReceipt(entry['path'], request, result)) {
+          // Keep the original requestId and all dependent operations queued.
+          failure = 502;
+          error = entry['path'] == 'sales'
+              ? 'El ticket recibido no coincide. Sincroniza sin volver a cobrar.'
+              : 'Falta confirmar la devolución. Sincroniza sin repetir el movimiento.';
+          return;
+        }
+        // A concurrent checkout may still roll back on a storage error.
+        // Do not checkpoint that provisional sale with this earlier receipt.
+        // A lost acknowledgement can safely replay the original request ID.
+        while (true) {
+          final writes = _writes;
+          if (!await writes) return;
+          if (writes == _writes) break;
+        }
         if (entry['path'] == 'paused' &&
             body['action'] == 'resume' &&
             result['walletToken'] != null) {
@@ -406,11 +690,15 @@ class PosSync extends ChangeNotifier {
       if (store.pendingRedemption != null) {
         await store.redeemReward();
       }
-      if (store.cart.isNotEmpty || store.wallet != null) {
+      if (terminalDraft != null) return;
+      final recovering = recoveredCart && store.cart.isNotEmpty;
+      if (store.cart.isNotEmpty && !recovering || store.wallet != null) {
         error = 'Termina o pausa la venta para actualizar los datos.';
         return;
       }
+      final draft = recovering ? terminalLines : null;
       final cursor = _state['cursor'];
+      final revision = _revision;
       final data = await api.request(
         _state['dirty'] == true ||
                 cursor == null ||
@@ -418,9 +706,14 @@ class PosSync extends ChangeNotifier {
             ? 'snapshot'
             : 'snapshot?after=$cursor',
       );
-      if (queue.isNotEmpty ||
+      // An intervening write may already have left the outbox by now.
+      if (revision != _revision ||
+          queue.isNotEmpty ||
           stopped ||
-          store.cart.isNotEmpty ||
+          terminalDraft != null ||
+          (draft == null
+              ? store.cart.isNotEmpty
+              : jsonEncode(draft) != jsonEncode(terminalLines)) ||
           store.wallet != null) {
         return;
       }
@@ -428,6 +721,26 @@ class PosSync extends ChangeNotifier {
         final selected = store.till;
         final updated = _snapshot(data);
         final index = (updated['shops'][0]['tills'] as List).indexOf(selected);
+        if (draft != null) {
+          // Refresh prices and stock, translating provisional IDs once.
+          // Do not silently drop a missing line or switch tills.
+          final shop = updated['shops'][0];
+          final products = {for (final p in rows(shop['items'])) p['id']: p};
+          if (index < 0 ||
+              shop['lanActive'] == true ||
+              draft.any(
+                (l) =>
+                    !products.containsKey(l['id']) ||
+                    products[l['id']]!['unit'] != l['unit'],
+              )) {
+            recoveryIssue = 'La caja o un producto ya no está disponible. Vacía el ticket recuperado y actualiza la caja antes de vender.';
+            error = recoveryIssue;
+            return;
+          }
+          store.cart
+            ..clear()
+            ..addAll({for (final l in draft) l['id'] as int: l['qty'] as int});
+        }
         if (index >= 0) updated['box'] = index;
         _state
           ..clear()
@@ -436,6 +749,7 @@ class PosSync extends ChangeNotifier {
       }
       error = null;
       failure = null;
+      recoveryIssue = null;
     } catch (e) {
       _report(e);
     } finally {
@@ -446,6 +760,7 @@ class PosSync extends ChangeNotifier {
 
   bool get rejected =>
       [400, 404, 409, 422].contains(failure) &&
+      terminalDraft == null &&
       !syncing &&
       !refreshing &&
       queue.isNotEmpty;
@@ -458,7 +773,10 @@ class PosSync extends ChangeNotifier {
     final revision = jsonEncode(queue);
     try {
       final replacement = _snapshot(await api.request('snapshot'));
-      if (stopped || revision != jsonEncode(queue) || store.cart.isNotEmpty) {
+      if (stopped ||
+          terminalDraft != null ||
+          revision != jsonEncode(queue) ||
+          store.cart.isNotEmpty) {
         return;
       }
       if (!await prefs.setString(key, jsonEncode(replacement))) {
@@ -482,6 +800,10 @@ class PosSync extends ChangeNotifier {
     stopped = true;
     await _active;
     await _writes;
-    if (pending == 0) await prefs.remove(key);
+    if (pending == 0 && store.cart.isEmpty) {
+      await prefs.remove(key);
+    } else if (storageFailed || store.cart.isNotEmpty) {
+      await persist();
+    }
   }
 }

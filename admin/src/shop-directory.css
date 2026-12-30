@@ -44,14 +44,14 @@ summary {
   background: var(--surface);
   border: 1px solid var(--border);
 }
-.btn:not(:disabled):hover {
+.btn:not(:disabled):is(:hover, :focus-visible) {
   background: var(--hover);
 }
 .link,
 .tabs [aria-pressed='true'] {
   color: var(--blue);
 }
-.link:hover {
+.link:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
 .btn.main {
@@ -237,8 +237,13 @@ dialog form {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
+  .tabs {
+    gap: 4px;
+  }
   .tabs button {
-    padding: 6px 8px;
+    flex: 1 0 auto;
+    padding: 6px;
+    font-size: 13px;
   }
   .totals {
     padding: 14px;

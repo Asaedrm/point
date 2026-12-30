@@ -4,7 +4,15 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 
 (async () => {
-  const { credentials, other, api, point, panel } = JSON.parse(readFileSync(0, 'utf8'));
+  const {
+    credentials,
+    other,
+    admin: operator,
+    otp,
+    api,
+    point,
+    panel,
+  } = JSON.parse(readFileSync(0, 'utf8'));
   for (const origin of [point, panel, api]) assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
   const browser = await chromium.launch({
     channel: 'chrome',
@@ -52,36 +60,38 @@ const { readFileSync } = require('node:fs');
         .first()
         .fill(value);
     await button(page, isAdmin ? 'Entrar al panel' : 'Iniciar sesión').click();
-    await page.locator(isAdmin ? '.metrics' : '[data-pos-sync]').waitFor();
+    if (isAdmin) {
+      await page.locator('[name="otp"]').fill(otp);
+      await button(page, 'Entrar al panel').click();
+      await button(page, 'Cupones').click();
+    }
+    await page.locator(isAdmin ? 'point-coupons' : '[data-pos-sync]').waitFor();
     return page;
   };
+  const overview = async (account) => {
+    const page = await signIn(false, account);
+    await page.locator('nav a[href="#propietario"]').click();
+    const report = page.locator('point-business-overview');
+    await report.getByText(/Ventas netas sincronizadas/).waitFor();
+    return report;
+  };
   try {
-    const regular = await signIn(true, other);
-    assert.equal(await regular.locator('point-coupons').count(), 0);
-    assert.equal(
-      await regular.evaluate(async (api) => {
-        const response = await fetch(api + '/api/pos/coupons', {
-          credentials: 'include',
-          headers: { 'X-Point-Binding': sessionStorage.getItem('point.owner.binding') },
-        });
-        return response.status;
-      }, api),
-      403,
-    );
-    await regular.close();
-    const admin = await signIn(true);
+    const admin = await signIn(true, operator);
+    const owner = await overview(credentials);
+    assert.equal(await owner.page().locator('point-coupons').count(), 0);
+    assert.equal((await fetch(api + '/api/pos/coupons', { headers: { Origin: point } })).status, 403);
     let pos = await signIn(false);
     const identifier = 'BIENVENIDA';
     const coupon = admin.locator('.coupon').filter({ hasText: identifier });
     const editor = admin.locator('point-coupons');
     let dialog = pos.locator('point-subscription');
     const field = (name) => editor.locator('[name="' + name + '"]');
-    await admin
-      .locator('.metrics article')
+    await owner
+      .locator('.overview > div')
       .first()
       .getByText(/48\.00/)
       .waitFor();
-    assert.equal(await admin.locator('.comparison').count(), 0);
+    assert.equal(await owner.locator('.comparison').count(), 0);
     await button(admin, 'Crear cupón').click();
     await field('code').fill(identifier);
     await field('plan').selectOption('Plus');
@@ -141,22 +151,22 @@ const { readFileSync } = require('node:fs');
     await pos.getByRole('heading', { name: 'Ventas por día' }).waitFor();
     await pos.getByLabel('Periodo de ventas').selectOption({ label: 'Últimos 365 días' });
     await pos.getByText(/2 unidades netas vendidas/).waitFor();
-    await button(admin, 'Actualizar').click();
-    await admin
+    await button(owner, 'Actualizar resumen').click();
+    await owner
       .locator('.comparison .result')
       .filter({ hasText: 'Centro' })
       .getByText('+$48.00')
       .waitFor();
-    await admin
+    await owner
       .locator('.comparison .result')
       .filter({ hasText: 'Norte' })
       .getByText('0 tickets')
       .waitFor();
-    await admin.getByLabel('Periodo de comparación').selectOption({ label: 'Últimos 365 días' });
+    await owner.getByLabel('Periodo de comparación').selectOption({ label: 'Últimos 365 días' });
     await button(admin, 'Actualizar cupones').click();
     await coupon.getByText('1 / 1 usos').waitFor();
     await coupon.getByText('Agotado').waitFor();
-    await capture(admin, 'comparacion');
+    await capture(owner.page(), 'comparacion');
     await pos.locator('nav a[href="#ajustes"]').click();
     await button(pos, 'Planes y suscripción').click();
     await dialog.locator('input[name=coupon]').fill(identifier);
@@ -168,8 +178,8 @@ const { readFileSync } = require('node:fs');
     await button(pos, 'Volver a Esencial').click();
     await button(pos, 'Confirmar cambio a Esencial').click();
     await dialog.waitFor({ state: 'detached' });
-    await button(admin, 'Actualizar').click();
-    await admin.locator('.comparison').waitFor();
+    await button(owner, 'Actualizar resumen').click();
+    await owner.locator('.comparison').waitFor();
     await button(pos, 'Planes y suscripción').click();
     await dialog.getByText(/Al terminar este periodo pasarás a Esencial/).waitFor();
     await button(pos, 'Cerrar').click();
@@ -182,7 +192,7 @@ const { readFileSync } = require('node:fs');
     await pos.close();
     pos = await signIn(false, other);
     dialog = pos.locator('point-subscription');
-    const proAdmin = await signIn(true, other);
+    const proAdmin = await overview(other);
     for (const [kind, code, benefit, total] of [
       ['percent', 'PROMO25', '25', '$59.25'],
       ['amount', 'AHORRO', '10.25', '$68.75'],
@@ -230,9 +240,9 @@ const { readFileSync } = require('node:fs');
       await pos.getByLabel('Periodo de ventas').selectOption({ label: 'Últimos 90 días' });
       await pos.getByRole('heading', { name: 'Ventas por día' }).waitFor();
       assert.equal(await pos.getByLabel('Periodo de ventas').locator('option').count(), 3);
-      await button(proAdmin, 'Actualizar').click();
+      await button(proAdmin, 'Actualizar resumen').click();
       assert.equal(await proAdmin.locator('.comparison').count(), 0);
-      assert.equal(await admin.locator('.comparison').count(), 1);
+      assert.equal(await owner.locator('.comparison').count(), 1);
     }
     await pos.locator('nav a[href="#tienda"]').click();
     const shop = pos.locator('point-shop-studio');

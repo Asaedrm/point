@@ -70,7 +70,7 @@ function otp(secret, offset) {
     const security = page.locator('point-security');
     const signedIn = page.locator('[data-pos-sync]').first();
     const writes = [];
-    await page.route('**/*', (r) =>
+    await context.route('**/*', (r) =>
       [origin, panel, apiOrigin].includes(new URL(r.request().url()).origin) ? r.continue() : r.abort(),
     );
     page.on('pageerror', (e) => issues.push('Excepción en la página ' + e.name));
@@ -263,34 +263,27 @@ function otp(secret, offset) {
     await noSession();
     assert(!(await hasSessionCookie()));
     console.log('OK · Baja TOTP, nuevo acceso con contraseña y cierre manual con borrado de cookie.');
-    await page.goto(panel);
-    const enterPanel = async (credentials) => {
-      await fill(credentials, 'point-admin');
-      return request('login', () => click('Entrar al panel'));
-    };
-    await enterPanel({ tenant, login, password });
-    await click('Seguridad');
-    await fill({ password }, 'point-security');
-    await request('two-factor', () => click('Configurar autenticador'));
-    await security.locator('summary').click();
-    const next = await security.locator('code').textContent();
-    if (Date.now() % 30000 > 26000) await new Promise((done) => setTimeout(done, 4100));
-    await fill({ otp: otp(next, -1) }, 'point-security');
-    await request('two-factor', () => click('Activar verificación'));
-    await field('point-admin', 'tenant').waitFor();
-    assert(!(await hasSessionCookie()));
-    const panelChallenge = await enterPanel({ tenant, login, password });
-    assert.deepEqual(await panelChallenge.json(), { twoFactorRequired: true });
-    await enterPanel({ otp: otp(next, 0) });
-    await click('Seguridad');
-    await fill({ password, otp: otp(next, 1) }, 'point-security');
-    await request('two-factor', () => click('Desactivar verificación'));
-    await field('point-admin', 'tenant').waitFor();
-    assert(!(await hasSessionCookie()));
-    assert(await page.evaluate(() => sessionStorage.getItem('point.owner.binding') === null));
-    console.log('OK · El propietario también puede activar, usar y desactivar TOTP en Admin.');
+    // A merchant manages the business inside App. The same credentials must
+    // fail before Admin grants a session, including through the support link.
+    const restricted = await context.newPage();
+    restricted.on('pageerror', (e) => issues.push('Excepción en Admin ' + e.name));
+    restricted.setDefaultTimeout(8000);
+    await restricted.goto(panel + '/#soporte');
+    for (const [name, value] of Object.entries({ tenant, login, password })) {
+      await restricted.locator('point-admin [name="' + name + '"]').fill(value);
+    }
+    const [denied] = await Promise.all([
+      restricted.waitForResponse((r) => r.request().method() === 'POST' && r.url() === api + 'login'),
+      restricted.getByRole('button', { name: 'Entrar al panel' }).click(),
+    ]);
+    assert.equal(denied.status(), 403);
+    await restricted.getByText('Acceso exclusivo del titular de Cobrario.').waitFor();
+    assert.equal(await restricted.locator('nav, point-security, point-support').count(), 0);
+    assert(!(await context.cookies(api)).some((c) => c.name.startsWith('point_admin_')));
+    assert(await restricted.evaluate(() => sessionStorage.getItem('point.platform.binding') === null));
+    console.log('OK · Admin rechaza al propietario sin emitir sesión ni abrir Soporte.');
     assert.deepEqual(issues, []);
-    console.log('OK · Sin excepciones, errores HTTP, de consola o de red en el recorrido.');
+    console.log('OK · Sin excepciones ni errores inesperados en el recorrido.');
   } finally {
     if (issues.length) console.warn(issues);
     await browser.close();

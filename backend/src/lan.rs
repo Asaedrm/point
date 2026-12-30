@@ -99,6 +99,13 @@ fn open(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         if plan != "Plus" {
             return Err(Error::Forbidden);
         }
+        // Do not fence out the cashier who still has to finish a terminal
+        // payment, or export those units to an offline host.
+        if c.prepare_cached("SELECT 1 FROM terminal_holds WHERE tenant=? AND branch=?")?
+            .exists(params![s.tenant, s.branch])?
+        {
+            return Err(Error::Conflict);
+        }
         let (today,tomorrow):(String,i64)=c.query_row(
             "SELECT date(?1/1000,'unixepoch','localtime'),unixepoch(?1/1000,'unixepoch','localtime','start of day','+1 day','utc')*1000",
             [now],|r|Ok((r.get(0)?,r.get(1)?)))?;
@@ -120,7 +127,7 @@ fn open(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         -coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)),
         (SELECT json_group_array(json_object('min',m.min,'price',max(1,(p.price*(100-m.percent)+50)/100)))
         FROM pos_promotions m WHERE m.tenant=p.tenant AND m.branch=p.branch AND m.product=p.id AND active=1 AND start<=?3 AND end>=?3)
-        FROM pos_products p WHERE p.tenant=?1 AND p.branch=?2 AND archived=0 ORDER BY p.name,p.id")?;
+        FROM pos_products p WHERE p.tenant=?1 AND p.branch=?2 AND archived=0 AND p.unit IS NULL ORDER BY p.name,p.id")?;
     let mut rows = stmt.query(params![s.tenant, s.branch, lock.date])?;
     while let Some(r) = rows.next()? {
         let tiers: Value = serde_json::from_str(&r.get::<_, String>(6)?)?;
@@ -161,7 +168,11 @@ fn post_sale(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     let total = amount(lines(&v["lines"])?)?;
     let received = number(&v["received"], total, MAX)?;
     let draft = cart_on(c, s, &v["lines"], Some((&lock.date, "Venta")), &lock.date)?;
-    if draft["total"] != total {
+    if draft["total"] != total
+        || lines(&draft["lines"])?
+            .iter()
+            .any(|l| l.get("unit").is_some())
+    {
         return Err(Error::Conflict);
     }
     let reference = text(&v["ref"], 35)?;

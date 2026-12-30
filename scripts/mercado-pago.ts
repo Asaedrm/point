@@ -13,6 +13,7 @@ type Draft = {
   order?: string;
 };
 type Transport = (url: string, init: RequestInit) => Promise<Response>;
+type BindOrder = (order: string) => Promise<boolean>;
 
 export function fingerprint(scope: Scope, draft: Draft) {
   if (
@@ -35,8 +36,22 @@ export function fingerprint(scope: Scope, draft: Draft) {
 }
 
 function cents(value: unknown) {
+  if (typeof value !== 'string' && typeof value !== 'number') return NaN;
   const parts = String(value).match(/^(\d+)(?:\.(\d{1,2}))?$/);
   return parts ? Number(parts[1] + (parts[2] ?? '').padEnd(2, '0')) : NaN;
+}
+
+function matchesAmount(
+  order: { currency?: unknown; total_amount?: unknown; transactions?: { payments?: unknown } },
+  expected: number,
+) {
+  const payments = order.transactions?.payments;
+  return (
+    (order.currency === undefined || order.currency === 'MXN') &&
+    (order.total_amount === undefined || cents(order.total_amount) === expected) &&
+    (payments === undefined ||
+      (Array.isArray(payments) && payments.length === 1 && cents(payments[0]?.amount) === expected))
+  );
 }
 
 export function sandbox(token: string, transport: Transport = fetch) {
@@ -57,7 +72,7 @@ export function sandbox(token: string, transport: Transport = fetch) {
     if (!res.ok) throw Error('provider');
     return res.status === 204 ? {} : res.json();
   }
-  return async (scope: Scope, draft: Draft) => {
+  return async (scope: Scope, draft: Draft, bind?: BindOrder) => {
     const ref = fingerprint(scope, draft);
     const amount = (draft.amount / 100).toFixed(2);
     if (!draft.order) {
@@ -73,19 +88,32 @@ export function sandbox(token: string, transport: Transport = fetch) {
         ref,
       );
       if (
+        typeof created.id !== 'string' ||
         !orderPattern.test(created.id) ||
-        created.live_mode === true ||
+        (created.live_mode !== undefined && created.live_mode !== false) ||
+        (created.type !== undefined && created.type !== 'point') ||
+        (created.config?.point?.terminal_id && created.config.point.terminal_id !== virtualTerminal) ||
+        !matchesAmount(created, draft.amount) ||
         created.external_reference !== ref
       )
         throw Error('order');
-      if (created.status === 'created' || created.status === 'at_terminal') {
-        await call('/' + created.id + '/events', {
-          status: 'processed',
-          payment_method_type: 'credit_card',
-          installments: 1,
-          payment_method_id: 'visa',
-          status_detail: 'accredited',
-        });
+      // Persist the provider reference before the simulated payment. Only
+      // the first committed binding can send an event, even on a retry.
+      const first = bind ? await bind(created.id) : true;
+      if (first && (created.status === 'created' || created.status === 'at_terminal')) {
+        try {
+          await call('/' + created.id + '/events', {
+            status: 'processed',
+            payment_method_type: 'credit_card',
+            installments: 1,
+            payment_method_id: 'visa',
+            status_detail: 'accredited',
+          });
+        } catch (error) {
+          // With a durable reference the POS can poll immediately. A lost
+          // event reply says nothing about whether the charge succeeded.
+          if (!bind) throw error;
+        }
       }
       return { order: created.id, state: 'pending' };
     }
@@ -95,28 +123,42 @@ export function sandbox(token: string, transport: Transport = fetch) {
       order.id !== draft.order ||
       order.external_reference !== ref ||
       order.type !== 'point' ||
-      order.live_mode === true ||
+      (order.live_mode !== undefined && order.live_mode !== false) ||
       (order.config?.point?.terminal_id && order.config.point.terminal_id !== virtualTerminal)
     )
       throw Error('mismatch');
-    if (['created', 'at_terminal', 'action_required', 'processing'].includes(order.status))
+    if (
+      ['created', 'at_terminal', 'action_required', 'processing'].includes(order.status) ||
+      !matchesAmount(order, draft.amount)
+    )
       return { order: draft.order, state: 'pending' };
     const payments = order.transactions?.payments;
     const payment = payments?.[0];
     const approved =
       order.status === 'processed' &&
       order.status_detail === 'accredited' &&
-      payments?.length === 1 &&
-      payment.status === 'processed' &&
+      Array.isArray(payments) &&
+      payments.length === 1 &&
+      payment?.status === 'processed' &&
       payment.status_detail === 'accredited' &&
-      cents(payment.amount) === draft.amount &&
       cents(payment.paid_amount ?? payment.amount) === draft.amount &&
-      cents(order.total_paid_amount ?? payment.amount) === draft.amount &&
-      (!order.currency || order.currency === 'MXN');
-    // Unrecognized or inconsistent responses require reconciliation. Never
-    // clear a pending attempt to allow a new charge on an ambiguous result.
-    if (!approved && !['failed', 'canceled', 'expired', 'refunded'].includes(order.status))
-      return { order: draft.order, state: 'pending' };
-    return { order: draft.order, state: approved ? 'approved' : 'rejected' };
+      cents(order.total_paid_amount ?? payment.amount) === draft.amount;
+    if (approved) return { order: draft.order, state: 'approved' };
+    // A failed outer status with a credited payment is ambiguous. Do not
+    // release the attempt and allow another charge until it is reconciled.
+    const rejected =
+      ['failed', 'canceled', 'expired', 'refunded'].includes(order.status) &&
+      order.status_detail !== 'accredited' &&
+      (order.status === 'refunded' || cents(order.total_paid_amount ?? 0) === 0) &&
+      (payments == null ||
+        (Array.isArray(payments) &&
+          payments.every(
+            (p) =>
+              p &&
+              p.status !== 'processed' &&
+              p.status_detail !== 'accredited' &&
+              (p.status === 'refunded' || cents(p.paid_amount ?? 0) === 0),
+          )));
+    return { order: draft.order, state: rejected ? 'rejected' : 'pending' };
   };
 }

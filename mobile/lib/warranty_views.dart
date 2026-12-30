@@ -166,7 +166,9 @@ class _WarrantyPageState extends State<WarrantyPage> {
       if (item['warrantyDays'] != null) ...[
         _gap,
         Text(
-          "${db.remaining(ticket, item)} de ${item['qty']} ${item['qty'] == 1 ? 'unidad' : 'unidades'} · ${warrantyDuration(item)}",
+          measured(item)
+              ? "${displayQty(item, db.remaining(ticket, item))} de ${displayQty(item, item['qty'])} · ${warrantyDuration(item)}"
+              : "${db.remaining(ticket, item)} de ${item['qty']} ${item['qty'] == 1 ? 'unidad' : 'unidades'} · ${warrantyDuration(item)}",
         ),
         Text('Hasta el ${warrantyDate(ticket, item)}'),
         const SizedBox(height: 6),

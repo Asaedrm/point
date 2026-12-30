@@ -446,11 +446,28 @@ async fn terminal_approval_is_scoped_consumed_and_retryable() {
         })
         .await
         .unwrap();
+    // An orphan approval cannot be consumed. The failed sale must leave
+    // the approval and inventory intact for the matching attempt.
+    call(&owner, "/sales", draft.clone(), 409).await;
+    db.write
+        .run(|c| {
+            c.execute(
+                "INSERT INTO mp_attempts(tenant,branch,actor,attempt,amount,basket,lines,provider_id,created,updated,state)
+                 SELECT tenant,branch,actor,?,amount,basket,?,id,at,at,'approved'
+                 FROM mp_test_orders WHERE id='ORD1234567890' AND used=0",
+                params!["a".repeat(32), sale(1)["lines"].to_string()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     call(&client(&db, "a", "cashier"), "/sales", draft.clone(), 409).await;
+    call(&owner, "/sales", sale(1), 409).await;
     let receipt = ok(&owner, "/sales", draft.clone()).await;
     assert_eq!(ok(&owner, "/sales", draft.clone()).await, receipt);
     draft["requestId"] = json!("terminal-2");
     call(&owner, "/sales", draft, 409).await;
+    assert_eq!(ok(&owner, "/summary", json!({})).await["count"], 1);
 }
 
 #[tokio::test]
@@ -537,4 +554,310 @@ async fn lan_fences_branch_preserves_business_time_and_replays_after_expiration(
     );
     ok(&cashier, "/sales", sale(1)).await;
     call(&cashier, "/sales", sale(1), 409).await;
+}
+
+#[tokio::test]
+async fn uncoded_products_have_distinct_identities_and_can_receive_a_code_later() {
+    let (_dir, db, owner) = setup(2).await;
+    let mut product = json!({"name":"Bolillo","category":"Pan","price":650,"cost":215,"stock":3});
+    let bread = ok(&owner, "/products", product.clone()).await;
+    product["code"] = json!("  ");
+    let other = ok(&owner, "/products", product).await;
+    assert_ne!(bread["id"], other["id"]);
+    assert_eq!(bread["code"], "");
+    assert_eq!(other["code"], "");
+    assert!(other.get("barcode").is_none());
+    assert!(other.get("unit").is_none());
+    call(&owner, "/catalog", json!({"code":""}), 400).await;
+    call(
+        &owner,
+        "/transfers",
+        json!({"id":other["id"],"qty":1,"destination":"b"}),
+        400,
+    )
+    .await;
+    ok(
+        &owner,
+        "/sales",
+        json!({"box":"Caja","lines":[{"id":bread["id"],"qty":1,"price":650}],
+        "payments":{"Efectivo":650},"received":650}),
+    )
+    .await;
+    let catalog = ok(&owner, "/catalog", json!({})).await;
+    assert_eq!(catalog["products"][1]["stock"], 2);
+    assert_eq!(catalog["products"][2]["stock"], 3);
+
+    let mut edit = json!({"id":other["id"],"version":other["version"],"code":"123456789012"});
+    call(&owner, "/products", edit.clone(), 409).await; // alias of the existing UPC
+    edit["code"] = json!("INTERNO-001");
+    let saved = ok(&owner, "/products", edit).await;
+    assert_eq!(
+        ok(&owner, "/catalog", json!({"code":"INTERNO-001"})).await["products"][0]["id"],
+        other["id"]
+    );
+    ok(
+        &owner,
+        "/products",
+        json!({"id":saved["id"],"version":saved["version"],"code":""}),
+    )
+    .await;
+    call(&owner, "/catalog", json!({"code":"INTERNO-001"}), 404).await;
+    call(
+        &client(&db, "a", "cashier"),
+        "/products",
+        json!({"name":"Sin permiso"}),
+        403,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn measured_checkout_rounds_per_line_and_partial_credits_balance_to_the_cent() {
+    let (_dir, db, owner) = setup(2).await;
+    let mut data = json!({"name":"Frijol","category":"Granos","stock":1200,"unit":"g","cost":1234,"price":2999});
+    call(&owner, "/products", data.clone(), 400).await;
+    data["unit"] = json!("kg");
+    let rice = ok(&owner, "/products", data).await;
+    assert_eq!(rice["unit"], "kg");
+    call(
+        &owner,
+        "/products",
+        json!({"id":rice["id"],"version":rice["version"],"unit":"L"}),
+        409,
+    )
+    .await;
+    let cashier = client(&db, "a", "cashier");
+    let line = json!({"id":rice["id"],"qty":1000,"unit":"kg","price":2999});
+    let mut draft =
+        json!({"box":"Caja","lines":[line],"received":2999,"payments":{"Efectivo":2999}});
+    for wrong in [json!(null), json!("L")] {
+        let mut invalid = draft.clone();
+        invalid["lines"][0]["unit"] = wrong;
+        call(&cashier, "/sales", invalid, 409).await;
+    }
+    let mut invalid = draft.clone();
+    invalid["lines"][0]["qty"] = json!(0.5);
+    call(&cashier, "/sales", invalid, 400).await;
+    let mut invalid = draft.clone();
+    invalid["lines"][0]["qty"] = json!(1201);
+    call(&cashier, "/sales", invalid, 409).await;
+    let paused = ok(
+        &cashier,
+        "/paused",
+        json!({"action":"hold","box":"Caja","lines":draft["lines"]}),
+    )
+    .await;
+    assert_eq!(
+        ok(
+            &cashier,
+            "/paused",
+            json!({"action":"resume","id":paused["id"]})
+        )
+        .await["total"],
+        2999
+    );
+
+    let link = db.write.run(|c| {
+        c.execute("INSERT INTO wallet_accounts(name,phone,code,pin_hash) VALUES('Test','525500001111','PW1ABC','fixture')",[])?;
+        let merchant:String=c.query_row("SELECT merchant FROM branches WHERE tenant='shop' AND id='a'",[],|r|r.get(0))?;
+        crate::wallet::resolve_for_merchant(c,&merchant,"5500001111")
+    }).await.unwrap();
+    draft["walletToken"] = link["token"].clone();
+    draft["requestId"] = json!("rice-sale");
+    let ticket = ok(&cashier, "/sales", draft.clone()).await;
+    assert_eq!(ticket, ok(&cashier, "/sales", draft).await);
+    assert_eq!(ticket["lines"][0]["unit"], "kg");
+    assert!(ticket["lines"][0].get("cost").is_none());
+    let summary = ok(&owner, "/summary", json!({})).await;
+    assert_eq!(summary["grams"], 200);
+    assert_eq!(summary["units"], 2);
+    let refund =
+        json!({"box":"Caja","ref":ticket["ref"],"lines":[{"id":rice["id"],"qty":500,"unit":"kg"}]});
+    for (credit, cumulative, stock) in [(1499, 1499, 700), (1500, 2999, 1200)] {
+        let sale = ok(&owner, "/refunds", refund.clone()).await;
+        assert_eq!(sale["refund"]["total"], credit);
+        assert_eq!(sale["refund"]["lines"][0]["total"], credit);
+        assert_eq!(sale["refund"]["lines"][0]["unit"], "kg");
+        assert_eq!(sale["sale"]["credited"], cumulative);
+        let summary = ok(&owner, "/summary", json!({})).await;
+        assert_eq!(summary["grams"], stock);
+        assert_eq!(summary["total"], 2999 - cumulative);
+        let wallet: Value = db
+            .read
+            .run(|c| {
+                let raw: String =
+                    c.query_row("SELECT body FROM wallet_tickets", [], |r| r.get(0))?;
+                Ok(serde_json::from_str(&raw)?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(wallet["credited"], cumulative);
+        assert_eq!(wallet["lines"][0]["unit"], "kg");
+        assert!(wallet["lines"][0].get("cost").is_none());
+    }
+    call(&owner, "/refunds", refund, 409).await;
+    assert_eq!(
+        ok(&owner, "/registers", json!({})).await["boxes"][0]["cash"],
+        0
+    );
+    let export = ok(&owner, "/export", json!({"kind":"inventory"})).await;
+    assert!(export["csv"].as_str().unwrap().contains("1.200 kg"));
+}
+
+#[tokio::test]
+async fn measured_stock_transfers_preserve_scale_and_subcent_returns_are_rejected() {
+    let (_dir, db, owner) = setup(0).await;
+    let north = client(&db, "b", "owner");
+    let data = json!({"name":"Agua","category":"Líquidos","code":"AGUA","price":100,"cost":30,"unit":"L","stock":2000});
+    let water = ok(&owner, "/products", data).await;
+    let transfer = json!({"id":water["id"],"destination":"b","qty":500});
+    let dest = ok(&owner, "/transfers", transfer.clone()).await;
+    let item = ok(&north, "/catalog", json!({"id":dest["productId"]})).await["products"][0].clone();
+    assert_eq!(item["unit"], "L");
+    assert_eq!(item["stock"], 500);
+    ok(
+        &north,
+        "/products",
+        json!({"id":item["id"],"version":item["version"],"code":"BOTELLA"}),
+    )
+    .await;
+    ok(
+        &north,
+        "/products",
+        json!({"name":"Botella","category":"Bebidas","price":500,"cost":100,"code":"AGUA"}),
+    )
+    .await;
+    call(&owner, "/transfers", transfer, 409).await;
+    call(
+        &owner,
+        "/quote",
+        json!({"lines":[{"id":water["id"],"qty":1,"unit":"L"}]}),
+        400,
+    )
+    .await;
+    let ticket = ok(
+        &owner,
+        "/sales",
+        json!({"box":"Caja","lines":[{"id":water["id"],"qty":10,"unit":"L","price":100}],
+        "received":1,"payments":{"Efectivo":1}}),
+    )
+    .await;
+    for qty in [1, 9] {
+        call(&owner,"/refunds",json!({"box":"Caja","ref":ticket["ref"],"lines":[{"id":water["id"],"unit":"L","qty":qty}]}),400).await;
+    }
+    assert_eq!(ok(&owner, "/summary", json!({})).await["milliliters"], 1490);
+    ok(
+        &owner,
+        "/refunds",
+        json!({"box":"Caja","ref":ticket["ref"],"lines":[{"id":water["id"],"unit":"L","qty":10}]}),
+    )
+    .await;
+    assert_eq!(ok(&owner, "/summary", json!({})).await["milliliters"], 1500);
+}
+
+#[tokio::test]
+async fn terminal_holds_survive_restart_and_are_released_only_in_the_matching_sale() {
+    let (dir, db, owner) = setup(1).await;
+    db.write.run(|c| {
+        c.execute("INSERT INTO trial_subscriptions VALUES ('shop','Plus',?)", [now_ms()+86400000])?;
+        c.execute("INSERT INTO mp_attempts(tenant,branch,actor,attempt,amount,basket,lines,provider_id,created,updated,state)
+            VALUES ('shop','a','owner',?1,100,?2,?3,'ORD1234567890',?4,?4,'pending')",
+            params!["a".repeat(32), Sha256::digest(b"[[1,1,100]]").to_vec(),sale(1)["lines"].to_string(),now_ms()])?;
+        Ok(())
+    }).await.unwrap();
+    let other = client(&db, "a", "cashier");
+    call(&other, "/sales", sale(1), 409).await;
+    call(&other, "/quote", json!({"lines":[{"id":1,"qty":1}]}), 409).await;
+    call(
+        &owner,
+        "/products",
+        json!({"id":1,"price":150,"version":2}),
+        409,
+    )
+    .await;
+    call(&owner, "/promotions", json!({"productId":1,"name":"Oferta","min":1,"percent":10,"start":"2000-01-01","end":"2099-12-31","active":true}),409).await;
+    call(
+        &owner,
+        "/lan/open",
+        json!({"box":"Caja","session":"11".repeat(16),"secret":"ee".repeat(16)}),
+        409,
+    )
+    .await;
+    db.write.run(|c| {
+        c.execute("UPDATE mp_attempts SET state='approved',created=1", [])?;
+        c.execute("INSERT INTO mp_test_orders SELECT provider_id,tenant,branch,actor,amount,basket,?,0 FROM mp_attempts", [now_ms()])?;
+        Ok(())
+    }).await.unwrap();
+    drop((other, owner, db));
+    let reopened = Database::open_existing(&dir.path().join("test.sqlite")).unwrap();
+    let owner = client(&reopened, "a", "owner");
+    let other = client(&reopened, "a", "cashier");
+    let mut draft = sale(1);
+    draft["payments"] = json!({"Tarjeta":100});
+    draft["paymentRef"] = json!("MP-ORD1234567890");
+    draft["box"] = json!("Cerrada");
+    call(&owner, "/sales", draft.clone(), 409).await;
+    assert_eq!(
+        ok(&owner, "/catalog", json!({})).await["products"][0]["available"],
+        0
+    );
+    call(&other, "/sales", sale(1), 409).await;
+    draft["box"] = json!("Caja");
+    draft["requestId"] = json!("terminal-reserved");
+    let receipt = ok(&owner, "/sales", draft.clone()).await;
+    assert_eq!(ok(&owner, "/sales", draft).await, receipt);
+    assert_eq!(ok(&owner, "/summary", json!({})).await["count"], 1);
+}
+
+#[tokio::test]
+async fn stale_pending_stock_can_be_sold_without_forgetting_the_payment_attempt() {
+    let (_dir, db, _) = setup(1).await;
+    db.write.run(|c| {
+        c.execute("INSERT INTO mp_attempts(tenant,branch,actor,attempt,amount,basket,lines,created,updated,state)
+            VALUES ('shop','a','owner',?1,100,x'00',?2,1,1,'pending')",
+            params!["a".repeat(32), sale(1)["lines"].to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    ok(&client(&db, "a", "cashier"), "/sales", sale(1)).await;
+    assert!(
+        db.read
+            .run(|c| Ok(c
+                .prepare("SELECT 1 FROM mp_attempts WHERE state='pending'")?
+                .exists([])?))
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn stale_partial_refund_cannot_duplicate_credit_or_use_an_old_approval() {
+    let (_dir, db, owner) = setup(4).await;
+    let cashier = client(&db, "a", "cashier");
+    let ticket = ok(&owner, "/sales", sale(3)).await;
+    let req = ok(
+        &cashier,
+        "/approvals",
+        json!({"action":"request","ref":ticket["ref"],"box":"Caja"}),
+    )
+    .await;
+    ok(
+        &owner,
+        "/approvals",
+        json!({"action":"approve","id":req["id"]}),
+    )
+    .await;
+    let first = json!({"requestId":"refund-1","ref":ticket["ref"],"box":"Caja","expectedCredited":0,
+                         "lines":[{"id":1,"qty":1}]});
+    let result = ok(&owner, "/refunds", first.clone()).await;
+    assert_eq!(ok(&owner, "/refunds", first.clone()).await, result);
+    let mut stale = first;
+    stale["requestId"] = json!("refund-2");
+    call(&owner, "/refunds", stale.clone(), 409).await;
+    stale["expectedCredited"] = json!(100);
+    call(&cashier, "/refunds", stale.clone(), 409).await;
+    assert_eq!(
+        ok(&owner, "/history", json!({"ref":ticket["ref"]})).await["credited"],
+        100
+    );
+    assert_eq!(ok(&owner, "/refunds", stale).await["sale"]["credited"], 200);
 }

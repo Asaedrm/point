@@ -60,6 +60,7 @@ export function enqueue(s: Sale, shop: string) {
     lines: s.lines.map((l) => ({
       name: l.name,
       qty: l.qty,
+      ...(l.unit ? { unit: l.unit } : {}),
       price: l.price,
       regularPrice: l.regularPrice,
       ...(l.warrantyDays

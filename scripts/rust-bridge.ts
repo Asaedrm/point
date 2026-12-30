@@ -1,4 +1,4 @@
-import { budgets, cleanImage, resolveShop, sourceIP } from './shop-gateway';
+import { budgets, cleanImage, DecoderUnavailable, resolveShop, sourceIP } from './shop-gateway';
 import { AuthError } from './identity-codes';
 import { identityGateway } from './identity';
 import { randomBytes } from 'node:crypto';
@@ -9,6 +9,7 @@ import { pushWorker } from './fcm';
 import { storefrontLinks, storefrontSlug } from './store-domain';
 import {
   stagingImage,
+  appOrigin,
   rustPointOrigins,
   rustAdminOrigins,
   rustWalletOrigins,
@@ -18,7 +19,8 @@ import {
 } from '../src/wallet-origins';
 
 const storefront = new Set(['store-domain', 'store', 'store-event', 'place', 'track']);
-const buyer = new Set(['identity', 'login', 'logout', 'read', 'demo', ...storefront]);
+const requester = ['support/cases', 'support/create', 'support/thread', 'support/reply'];
+const buyer = new Set([...requester, 'identity', 'login', 'logout', 'read', 'demo', ...storefront]);
 const register = new Set([
   'info',
   'resolve',
@@ -44,6 +46,8 @@ export function rustBridge(
   const owners = release ? releaseAdminOrigins : rustAdminOrigins;
   if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^[a-f0-9]{64}$/i.test(token))
     throw Error('Falta la conexión privada a Cobrario API.');
+  // Optional staged rollout. Existing sessions can always drain unsent operations.
+  const pilotBusinesses = process.env.POINT_APP_TENANTS?.split(',').map((v) => v.trim());
   const accounts = identityGateway(port, token, release);
   const push = pushWorker(port, token, shutdown);
   const tenant = process.env.POINT_MP_TENANT;
@@ -86,15 +90,14 @@ export function rustBridge(
     const admin = !!origin && owners.includes(origin);
     const allowed = !pos && buyer.has(action) ? customers : pos && admin ? owners : employees;
     const campaigns = [
+      'platform/summary',
+      'platform/membership-sales',
       'shops/list',
       'shops/manage',
       'coupons',
       'coupons/save',
       'coupons/history',
-      'support/cases',
-      'support/create',
-      'support/thread',
-      'support/reply',
+      'support/triage',
       'support/businesses',
       'support/inspect',
     ];
@@ -106,10 +109,9 @@ export function rustBridge(
           'login',
           'logout',
           'me',
-          'overview',
           'two-factor',
           'subscription',
-          'branch-comparison',
+          ...requester.filter((action) => action !== 'support/create'),
           ...campaigns,
         ].includes(action))
     )
@@ -141,7 +143,10 @@ export function rustBridge(
       'Cache-Control': 'no-store',
       Vary: 'Origin',
     };
-    const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
+    const replyHeaders = (status: number) =>
+      status === 503 ? { ...headers, 'Retry-After': '2' } : headers;
+    const json = (data: unknown, status = 200) =>
+      Response.json(data, { status, headers: replyHeaders(status) });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
     if (req.method !== 'POST' && !(pos && req.method === 'GET')) return json(null, 405);
     const publicShop = !pos && storefront.has(action);
@@ -174,12 +179,16 @@ export function rustBridge(
     if (action !== 'identity' && (admin || (release && pos && !native && !mobile)) && !binding)
       return json(null, 403);
     if (binding && (!pos || mobile || native || !/^[a-f0-9]{32}$/.test(binding))) return json(null, 403);
-    const cookie = 'point_pos_' + binding;
+    const cookie = (admin ? 'point_admin_' : 'point_pos_') + binding;
+    const intakePaused = !pos && process.env.POINT_PAUSE_WALLET_CASES === '1';
+    if (intakePaused && action === 'support/create') return json(null, 403);
     const internal = new Headers({
       'Content-Type': 'application/json',
       Authorization: 'Bearer ' + token,
     });
     if (pos) {
+      // The caller never selects the portal from request headers or JSON.
+      internal.set('X-Point-Portal', admin ? 'admin' : 'app');
       if (mobile && action === 'device-session') {
         if (req.method !== 'POST') return json(null, 405);
         internal.set('X-Point-Client', 'flutter');
@@ -225,19 +234,42 @@ export function rustBridge(
         };
         const reserved = await request('internal-terminal', input);
         if (!reserved.ok) return json(null, reserved.status);
-        const draft = { ...input, ...(await reserved.json()) };
-        const status = await terminal(scope, draft);
-        if (!draft.order || status.state === 'rejected') {
+        const reservation = await reserved.json();
+        if (
+          typeof reservation?.attempt !== 'string' ||
+          !Number.isSafeInteger(reservation.checkedAt) ||
+          (reservation.order !== null &&
+            (typeof reservation.order !== 'string' ||
+              !/^ORD[A-Z0-9]{10,48}$/.test(reservation.order))) ||
+          (input.order != null && input.order !== reservation.order)
+        )
+          return json(null, 503);
+        const draft = { ...input, attempt: reservation.attempt, order: reservation.order };
+        const status = await terminal(scope, draft, async (order) => {
+          const saved = await request('internal-terminal', { ...draft, order, state: 'pending' });
+          if (!saved.ok) throw Error('No se pudo guardar la orden.');
+          const result = await saved.json();
+          if (result?.ok !== true || typeof result.first !== 'boolean')
+            throw Error('Falta confirmar la orden.');
+          return result.first;
+        });
+        if (status.state === 'rejected') {
           const saved = await request('internal-terminal', { ...draft, ...status });
           if (!saved.ok) return json(null, saved.status);
+          if ((await saved.json())?.ok !== true) return json(null, 503);
         }
         if (status.state !== 'approved') return json(status);
         const approval = await request('internal-approval', {
+          attempt: draft.attempt,
+          checkedAt: reservation.checkedAt,
           order: status.order,
           lines: draft.lines,
           amount: draft.amount,
         });
-        return json(await approval.json(), approval.status);
+        if (!approval.ok) return json(null, approval.status);
+        const confirmed = await approval.json();
+        if (confirmed?.order !== status.order || confirmed.state !== 'approved') return json(null, 503);
+        return json(status);
       }
       let loginResponse: Response | undefined;
       let authBody: string | undefined;
@@ -254,10 +286,25 @@ export function rustBridge(
         if (req.method !== 'POST') return json(null, 405);
         const data = await req.json().catch(() => null);
         if (!data || typeof data !== 'object' || Array.isArray(data)) return json(null, 400);
+        if (
+          release &&
+          pos &&
+          origin === appOrigin &&
+          pilotBusinesses &&
+          (action === 'login' || action === 'register') &&
+          (action !== 'login' ||
+            data.request !== undefined ||
+            typeof data.tenant !== 'string' ||
+            !pilotBusinesses.includes(data.tenant.trim().toLowerCase()))
+        )
+          return json({ error: 'app_not_active' }, 403);
         const app = pos ? 'pos' : 'wallet';
         if (action === 'identity')
           return json(await accounts.action(app, data, origin ?? '', req.headers.get('Cookie') ?? ''));
-        const result = await accounts.login(app, data, origin ?? '', action === 'register');
+        if (admin && data.request !== undefined) return json(null, 403);
+        const result = admin
+          ? undefined
+          : await accounts.login(app, data, origin ?? '', action === 'register');
         if (result) loginResponse = Response.json(result);
         else if (
           mobile &&
@@ -316,14 +363,19 @@ export function rustBridge(
           try {
             for (const key of ['logo', 'cover'] as const)
               data.profile[key] = await cleanImage(data.profile[key], key, current.profile?.[key]);
-          } catch {
+          } catch (error) {
+            if (error instanceof DecoderUnavailable) return json({ error: 'image_unavailable' }, 503);
             return json({ error: 'image' }, 400);
           } finally {
             images--;
           }
         }
         body = JSON.stringify(data);
-      } else if (release && !pos && (action === 'read' || action === 'logout')) {
+      } else if (
+        release &&
+        !pos &&
+        (action === 'read' || action === 'logout' || requester.includes(action))
+      ) {
         const data = await req.json().catch(() => null);
         const secret = walletSession(req.headers.get('Cookie') ?? '', data?.session);
         if (!secret) return json(null, 401);
@@ -344,6 +396,8 @@ export function rustBridge(
         await response.body?.cancel();
         return json(null, response.status);
       }
+      if (response.ok && intakePaused && action === 'support/cases')
+        return json({ ...(await response.json()), creationDisabled: true });
       if (response.ok && release && !pos && (action === 'login' || handle)) {
         const data = await response.json();
         if (action === 'logout' && handle)
@@ -427,7 +481,7 @@ export function rustBridge(
       }
       return new Response(response.body, {
         status: response.status,
-        headers: { ...headers, 'Content-Type': 'application/json' },
+        headers: { ...replyHeaders(response.status), 'Content-Type': 'application/json' },
       });
     } catch (error) {
       if (error instanceof AuthError) return json({ error: 'identity' }, error.status);

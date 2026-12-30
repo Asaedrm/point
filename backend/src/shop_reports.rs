@@ -34,7 +34,8 @@ pub async fn event(State(db): State<Database>, Json(event): Json<Event>) -> Outp
                AND NOT EXISTS(SELECT 1 FROM pos_lan l WHERE l.tenant=b.tenant AND l.branch=b.branch AND l.closed IS NULL)
                AND (?2 IS NULL OR EXISTS(
                  SELECT 1 FROM pos_products p WHERE p.tenant=b.tenant AND p.branch=b.branch AND p.id=?2 AND p.archived=0
-                 AND p.stock>coalesce((SELECT sum(qty) FROM pickup_holds h WHERE h.product=p.id
+                 AND p.code<>'' AND p.unit IS NULL
+                 AND p.stock>coalesce((SELECT sum(qty) FROM inventory_holds h WHERE h.product=p.id
                       AND (h.expires IS NULL OR h.expires>?3)),0)
                       +coalesce((SELECT sum(qty) FROM pos_lots l WHERE l.product=p.id AND l.expiry<date('now','localtime')),0)
                  AND p.id IN (SELECT value FROM json_each(s.settings,'$.visible'))

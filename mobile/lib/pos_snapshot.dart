@@ -40,7 +40,7 @@ extension on PosSync {
     }
     void lines(RecordMap doc) {
       for (final l in rows(doc['lines'])) {
-        l['total'] = (l['price'] ?? l['cost']) * l['qty'];
+        l['total'] ??= lineAmount(l, l['qty'], l['price'] ?? l['cost']);
         for (final a in rows(l['allocations'] ?? [])) {
           a['lot'] = a['id'];
           a['expires'] = expiries[a['id']] ?? date(a['expiry']);
@@ -149,7 +149,7 @@ extension on PosSync {
           <String, dynamic>{
             ...l,
             'product': l['productId'],
-            'total': l['cost'] * l['qty'],
+            'total': lineAmount(l, l['qty'], l['cost']),
           },
       ],
       'promotions': [

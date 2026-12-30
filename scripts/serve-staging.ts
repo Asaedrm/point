@@ -1,6 +1,6 @@
 import { pointWebhook } from './point-webhook';
 import { stagingProfile } from './staging-profile';
-import { startApi } from './point-api';
+import { apiReady, serveUntilShutdown, startApi } from './point-api';
 import { rustBridge } from './rust-bridge';
 import { liveBridge } from './live';
 import { stagingImage, walletOrigin } from '../src/wallet-origins';
@@ -21,6 +21,7 @@ if (process.env.POINT_BREVO_PASSWORD && !process.env.POINT_MAIL_ALLOWLIST?.trim(
 process.umask(0o077);
 process.env.POINT_RELEASE = '1';
 const { api, env } = await startApi({
+  requireExisting: true,
   database: process.env.POINT_API_DB,
   trialAdmin: 'point-staging/3b6f823a8cd241e49840321ba432c69f',
 });
@@ -40,7 +41,7 @@ setInterval(() => {
   failures = limited = served = 0;
 }, 60_000).unref();
 try {
-  Bun.serve({
+  const server = Bun.serve({
     hostname: '0.0.0.0',
     port: 4303,
     maxRequestBodySize: 256 * 1024,
@@ -57,15 +58,9 @@ try {
         return response;
       }
       if ((pathname === '/' || pathname === '/readyz') && ['GET', 'HEAD'].includes(req.method)) {
-        const ready = await fetch('http://127.0.0.1:' + port + '/health', {
-          headers: { Authorization: 'Bearer ' + env.POINT_API_TOKEN },
-          signal: AbortSignal.timeout(2000),
-          redirect: 'error',
-        })
-          .then((res) => res.status === 204)
-          .catch(() => false);
+        const ready = await apiReady(env);
         return Response.json(
-          { service: 'point-api', environment: 'staging', ready },
+          { service: 'point-api', environment: 'staging', ready, revision: process.env.SOURCE_COMMIT },
           {
             status: ready ? 200 : 503,
             headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' },
@@ -75,10 +70,7 @@ try {
       return new Response(null, { status: 404 });
     },
   });
-  process.on('SIGTERM', () => api.kill());
-  process.on('SIGINT', () => api.kill());
-  await api.exited;
-  process.exit(api.exitCode ?? 1);
+  process.exit(await serveUntilShutdown(api, [server], live));
 } finally {
   api.kill();
 }

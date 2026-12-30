@@ -51,27 +51,45 @@ const origin = (port) => 'http://127.0.0.1:' + port;
     const admin = await page(origin(4604) + '/');
     await fill(admin, data('super-admin'));
     await click(admin, 'Entrar al panel');
-    await admin.getByText('Centro de soporte').waitFor();
-    await admin.locator('.item').first().waitFor();
-    await click(admin, 'Negocios');
-    await admin.locator('.shop').filter({ hasText: 'la-veracruzana' }).waitFor();
-    await admin.locator('.shop').filter({ hasText: 'papel-y-tinta' }).waitFor();
-    await click(admin, 'Cupones');
-    await click(admin, 'Canjes de VERACRUZ-PLUS');
-    await admin.getByText('la-veracruzana').waitFor();
-    await click(admin, 'Salir');
-    console.log('OK · Superadmin, directorio y canje de Plus.');
+    // Never take over an authenticator on a persistent candidate. The full
+    // Admin and recovery journeys use a disposable account in superadmin-e2e.ts.
+    await admin
+      .getByRole('button', { name: /^(Configurar autenticador|Usar un código de recuperación)$/ })
+      .waitFor();
+    assert.equal(await admin.locator('nav, point-platform-summary, point-support').count(), 0);
+    if (await admin.locator('point-security').count()) {
+      const [response] = await Promise.all([
+        admin.waitForResponse(
+          (r) => r.url() === api + '/api/pos/logout' && r.request().method() === 'POST',
+        ),
+        click(admin, 'Volver al acceso'),
+      ]);
+      assert.equal(response.status(), 200);
+    } else {
+      await click(admin, 'Volver al acceso');
+    }
+    await admin.locator('[name="tenant"]').waitFor();
+    console.log('OK · Admin exige el segundo factor antes de mostrar el panel.');
     for (const b of cases.businesses) {
       const shop = await page(b.store);
       if (b.plan === 'Plus') await shop.getByText(b.order[0].name, { exact: true }).waitFor();
       else {
-        await shop.getByText(/pausada|no disponible|cerrada|no acepta|no está disponible|no recibe/i).first().waitFor();
-        assert.equal(await shop.getByText(b.order[0].name,{exact:true}).count(), 0);
+        await shop.getByRole('heading', { name: 'La tienda pausó los pedidos' }).waitFor();
+        assert.equal(await shop.getByText(b.order[0].name, { exact: true }).count(), 0);
       }
       const pos = await page(origin(4601) + '/');
       await fill(pos, data(b.tenant));
       await pos.locator('.pos-entry .primary').first().click();
       await pos.locator('[data-pos-sync]').waitFor();
+      await pos.goto(origin(4601) + '/#propietario');
+      await pos.locator('point-business-overview .overview').waitFor();
+      assert.equal(
+        await pos.locator('point-business-overview .comparison').count(),
+        b.plan === 'Plus' ? 1 : 0,
+      );
+      await pos.goto(origin(4601) + '/#soporte');
+      await pos.locator('point-support .case-item').first().waitFor();
+      await click(pos, 'Cerrar');
       await pos.goto(origin(4601) + '/#pedidos');
       await pos.locator('point-growth .order').first().waitFor();
       await click(pos, 'Cambiar operador');
@@ -82,7 +100,10 @@ const origin = (port) => 'http://127.0.0.1:' + port;
     const wallet = await page(origin(4603) + '/#login');
     await fill(wallet, data('wallet'));
     await wallet.locator('button[type=submit]').first().click();
-    await wallet.locator('.benefits-link').waitFor();
+    await wallet.locator('.benefits-link').first().waitFor();
+    await wallet.goto(origin(4603) + '/#soporte');
+    await wallet.getByRole('heading', { name: 'Ayuda y mis casos' }).waitFor();
+    await wallet.locator('point-support').getByRole('button', { name: 'Abrir caso' }).waitFor();
     await wallet.goto(origin(4603) + '/#cuenta');
     await click(wallet, 'Cerrar sesión');
     assert.deepEqual(errors, []);

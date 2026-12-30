@@ -1,0 +1,52 @@
+# Installed on the server, outside the CI checkout. Only the pinned image references change.
+x-restrictions: &restrictions
+  init: true
+  labels: { traefik.enable: "false" }
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=32m,mode=1777"]
+  pull_policy: never
+
+services:
+  api:
+    networks:
+      default:
+        aliases: ["cobrario-${CHANNEL}-api"]
+    <<: *restrictions
+    image: ${API_IMAGE:?}
+    stop_grace_period: 20s
+    env_file:
+      - path: /etc/cobrario/${CHANNEL:?}/runtime.env
+        format: raw
+    volumes:
+      - type: bind
+        source: /srv/cobrario/${CHANNEL}/sqlite
+        target: /data
+        bind: { create_host_path: false, selinux: z }
+    ports: ["127.0.0.1:${API_PORT:?}:4303"]
+    mem_limit: 768m
+    pids_limit: 128
+    cpus: 1.5
+  web:
+    networks:
+      default:
+        aliases: ["cobrario-${CHANNEL}-web"]
+    <<: *restrictions
+    image: ${WEB_IMAGE:?}
+    volumes:
+      - type: bind
+        source: /srv/cobrario/${CHANNEL}/updates
+        target: /updates
+        read_only: true
+        bind: { create_host_path: false, selinux: z }
+    ports: ["127.0.0.1:${WEB_PORT:?}:8080"]
+    mem_limit: 256m
+    pids_limit: 64
+    cpus: 0.75
+
+networks:
+  default:
+    name: cobrario-${CHANNEL}-proxy
+    external: true

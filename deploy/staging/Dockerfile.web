@@ -6,5 +6,5 @@ COPY --chown=bun:bun dist/staging/ ./dist/staging/
 COPY --chown=bun:bun marketing/dist/ ./marketing/dist/
 USER bun
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=6s --start-period=5s --retries=3 CMD ["bun","-e","for (const host of ['caja','wallet','admin','']) if (!(await fetch('http://127.0.0.1:8080/', {headers: {Host: (host ? host+'.' : '')+'cobrario.com'}})).ok) process.exit(1)"]
+HEALTHCHECK --interval=30s --timeout=6s --start-period=5s --retries=3 CMD ["bun","-e","for (const host of ['app','caja','wallet','admin','']) if (!(await fetch('http://127.0.0.1:8080/', {headers: {Host: (host ? host+'.' : '')+'cobrario.com'}})).ok) process.exit(1)"]
 CMD ["bun","deploy/staging/web.ts"]

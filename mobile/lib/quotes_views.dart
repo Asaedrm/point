@@ -35,17 +35,17 @@ Widget _item(RecordMap initial, {RecordMap? current, bool comparing = false}) {
           Text(item?['name'] ?? initial['name'], style: bold(15)),
           if (item == null)
             Text(
-              "Sin existencias · Se omiten ${initial['qty']} uds.",
+              "Sin existencias · Se omiten ${displayQty(initial, initial['qty'], pieces: true)}",
               style: context.alertText,
             )
           else ...[
             _pair(
-              "${item['qty']} × ${money(item['price'])}",
+              "${displayQty(item, item['qty'])} × ${money(item['price'])}",
               money(item['total']),
             ),
             if (initial['qty'] != item['qty'])
               Text(
-                "Solo hay ${item['qty']} de ${initial['qty']} uds.",
+                "Solo hay ${displayQty(item, item['qty'])} de ${displayQty(initial, initial['qty'], pieces: true)}",
                 style: context.alertText,
               ),
             if (changedPrice)

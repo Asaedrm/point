@@ -1,5 +1,6 @@
 import { change, type Product, type initial } from './model';
-import { allowed, logEvent, untracked } from './phase3';
+import { allowed, available, logEvent, untracked } from './phase3';
+import { displayQty, sameBarcode } from './units';
 
 type State = ReturnType<typeof initial>;
 export type CountLine = Pick<Product, 'id' | 'code' | 'name'> & {
@@ -25,10 +26,7 @@ function active(state: State) {
 export function byBarcode(products: Product[], raw: string) {
   const code = raw.trim();
   if (!code) return;
-  const exact = products.find((p) => p.code === code && !p.archived);
-  if (exact) return exact;
-  const alternate = /^0\d{12}$/.test(code) ? code.slice(1) : /^\d{12}$/.test(code) ? '0' + code : '';
-  return alternate ? products.find((p) => p.code === alternate && !p.archived) : undefined;
+  return products.find((p) => !p.archived && sameBarcode(p.code, code));
 }
 
 function valid(qty: number) {
@@ -47,8 +45,10 @@ function changed(p: CountedProduct, line: CountLine) {
 export function setCount(state: State, p: CountedProduct, qty: number, recount = false) {
   const b = active(state);
   if (!b.products.includes(p) || p.archived) throw Error('El producto no está activo en esta sucursal.');
-  if (!valid(qty)) throw Error('Indica una cantidad entera de 0 a 999,999.');
+  if (!valid(qty)) throw Error('Indica una cantidad de 0 a ' + displayQty(p, maxCount) + '.');
   const previous = b.stocktake?.find((l) => l.id === p.id);
+  if (!previous && p.version !== undefined && (b.stocktake?.length ?? 0) >= 500)
+    throw Error('Confirma el conteo de 500 productos antes de iniciar otro.');
   if (previous && !recount && changed(p, previous))
     throw Error('Cambió el inventario. Vuelve a contar ' + p.name + '.');
   const line: CountLine = { id: p.id, name: p.name, code: p.code, expected: p.stock, qty };
@@ -63,14 +63,25 @@ export function forgetCount(state: State, id: number) {
   if (!b.stocktake?.length) delete b.stocktake;
 }
 
+function totals() {
+  return { pieces: 0, kg: 0, L: 0 };
+}
+function summary(values: ReturnType<typeof totals>) {
+  const parts = [];
+  if (values.pieces) parts.push(values.pieces + ' uds.');
+  for (const unit of ['kg', 'L'] as const)
+    if (values[unit]) parts.push(displayQty({ unit }, values[unit]));
+  return parts.join(' · ') || '0';
+}
+
 export function reviewCount(state: State) {
   const b = active(state);
   const products = new Map(b.products.map((p) => [p.id, p]));
   const seen = new Set<number>();
-  let missing = 0,
-    extra = 0,
-    units = 0,
-    adjustments = 0;
+  const missing = totals(),
+    extra = totals(),
+    units = totals();
+  let adjustments = 0;
   const rows = (b.stocktake ?? []).map((line) => {
     const p = products.get(line.id);
     const floor = p ? p.stock - untracked(b, p) : 0;
@@ -86,16 +97,33 @@ export function reviewCount(state: State) {
             : !valid(line.qty) || !Number.isSafeInteger(difference)
               ? 'Revisa la cantidad.'
               : line.qty < floor
-                ? 'Hay ' + floor + ' unidades en lotes. Revisa las mermas o corrige el conteo.'
-                : '';
+                ? 'Hay ' +
+                  displayQty(p, floor) +
+                  (p.unit ? '' : ' unidades') +
+                  ' en lotes. Revisa las mermas o corrige el conteo.'
+                : difference < 0 && -difference > available(b, p)
+                  ? 'Hay existencias reservadas para pedidos. Revisa las entregas antes de ajustar.'
+                  : '';
     seen.add(line.id);
-    units += line.qty;
-    if (difference > 0) extra += difference;
-    if (difference < 0) missing -= difference;
+    const key = p?.unit ?? 'pieces';
+    units[key] += line.qty;
+    if (difference > 0) extra[key] += difference;
+    if (difference < 0) missing[key] -= difference;
     if (difference !== 0) adjustments++;
     return { line, p, difference, issue, stale, floor };
   });
-  return { rows, missing, extra, units, adjustments, blocked: rows.some((r) => !!r.issue) };
+  return {
+    rows,
+    missing: missing.pieces,
+    extra: extra.pieces,
+    units: units.pieces,
+    adjustments,
+    counted: summary(units),
+    differences: adjustments
+      ? 'Faltan ' + summary(missing) + ' · Sobran ' + summary(extra)
+      : 'Sin diferencias',
+    blocked: rows.some((r) => !!r.issue),
+  };
 }
 
 export function discardCount(state: State) {
@@ -107,7 +135,7 @@ export function discardCount(state: State) {
 
 export function applyCount(state: State) {
   const b = active(state);
-  const { rows, blocked, missing, extra, adjustments } = reviewCount(state);
+  const { rows, blocked, differences, adjustments } = reviewCount(state);
   if (!rows.length) throw Error('Agrega un producto para confirmar el conteo.');
   if (blocked) throw Error('Corrige los productos marcados antes de confirmar.');
   // All lines must pass before the first movement, even when another item is unchanged.
@@ -116,14 +144,7 @@ export function applyCount(state: State) {
   logEvent(
     state,
     'Conteo físico',
-    rows.length +
-      ' productos · ' +
-      adjustments +
-      ' ajustes · ' +
-      missing +
-      ' faltantes · ' +
-      extra +
-      ' sobrantes',
+    rows.length + ' productos · ' + adjustments + ' ajustes · ' + differences,
   );
   delete b.stocktake;
   return adjustments;

@@ -38,7 +38,9 @@ try {
   const closed = await request('logout', '{}', session);
   if (!closed.ok) throw Error('Cuenta creada. Revisa el cierre de la sesión inicial.');
   console.log('Negocio y propietario creados. Sesión inicial cerrada.');
-  if (Bun.argv.includes('--print-admin-id'))
+  if (Bun.argv.includes('--print-support-id'))
+    console.log(`POINT_SUPPORT_AGENTS=${scope.tenant}/${scope.user}`);
+  else if (Bun.argv.includes('--print-admin-id'))
     console.log(`POINT_SUPER_ADMIN=${scope.tenant}/${scope.user}`);
 } finally {
   api.kill();

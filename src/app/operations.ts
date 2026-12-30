@@ -1,3 +1,4 @@
+import { displayQty, perUnit, scale, subtotal, toBase, unitField } from './units';
 import { release } from '../connection';
 import { CommonModule } from '@angular/common';
 import {
@@ -61,6 +62,9 @@ export class Operations {
 
   readonly methods = methods;
   readonly money = money;
+  displayQty = displayQty;
+  perUnit = perUnit;
+  subtotal = subtotal;
   readonly categories = categories;
   readonly methodIcons = ['banknote', 'credit-card', 'landmark', 'contactless'];
   data!: Ledger;
@@ -171,6 +175,7 @@ export class Operations {
     return this.products.filter((p) => !q || normalized(p.name + ' ' + p.code).includes(q));
   }
   scan() {
+    if (!this.query.trim()) return;
     const matches = this.matches;
     const p =
       matches.find((p) => p.code === this.query.trim()) ??
@@ -188,7 +193,10 @@ export class Operations {
     popup.querySelector<HTMLInputElement>('[type=search]')?.focus({ preventScroll: true });
   }
   get total() {
-    return this.draft.reduce((a, l) => a + l.qty * cents(l.cost), 0);
+    return this.draft.reduce(
+      (a, l) => a + subtotal(l.product, Math.round(l.qty * scale(l.product)), cents(l.cost)),
+      0,
+    );
   }
   saveOrder() {
     this.save('Pedido pendiente de recepción', () => {
@@ -199,7 +207,8 @@ export class Operations {
         this.draft.map((l) => ({
           id: l.product.id,
           name: l.product.name,
-          qty: l.qty,
+          qty: toBase(l.product, l.qty),
+          ...unitField(l.product),
           cost: cents(l.cost),
         })),
       );

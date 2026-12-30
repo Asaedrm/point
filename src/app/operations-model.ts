@@ -1,3 +1,4 @@
+import { type Measured, subtotal } from './units';
 import {
   type Branch,
   type Sale,
@@ -10,7 +11,7 @@ import {
 } from './model';
 
 export type Supplier = { name: string; phone: string };
-export type PurchaseLine = { id: number; name: string; qty: number; cost: number };
+export type PurchaseLine = Measured & { id: number; name: string; qty: number; cost: number };
 export type Purchase = {
   id: number;
   supplier: string;
@@ -86,8 +87,12 @@ function validateOrder(b: Branch, lines: PurchaseLine[]) {
   const products = lines.map((l) => {
     const p = b.products.find((p) => p.id === l.id && !p.archived);
     if (!p) throw Error(l.name + ' ya no está disponible. Revisa el inventario.');
-    total += l.qty * l.cost;
+    const value = subtotal(p, l.qty, l.cost);
+    total += value;
     if (
+      p.unit !== l.unit ||
+      value < 1 ||
+      p.stock + l.qty > 999999 ||
       !Number.isSafeInteger(l.qty) ||
       l.qty < 1 ||
       !Number.isSafeInteger(l.cost) ||
@@ -164,15 +169,15 @@ export function financials(b: Branch, sales: Sale[], data: Ledger, month: boolea
     count++;
     for (const l of sale.lines) {
       const qty = remaining(sale, l);
-      revenue += l.price * qty;
-      cost += (l.cost ?? costs.get(l.id) ?? 0) * qty;
+      revenue += subtotal(l, qty, l.price);
+      cost += subtotal(l, qty, l.cost ?? costs.get(l.id) ?? 0);
     }
   }
   const expenses = data.expenses.filter((e) => e.at >= from && e.at < end);
   const spending = expenses.reduce((a, e) => a + e.amount, 0);
   const waste = (b.waste ?? [])
     .filter((w) => w.at >= from && w.at < end)
-    .reduce((v, w) => v + w.qty * w.cost, 0);
+    .reduce((v, w) => v + subtotal(w, w.qty, w.cost), 0);
   const rewards = (b.gifts ?? []).reduce((n, g) => n + (g.at >= from && g.at < end ? g.cost : 0), 0);
   const profit = revenue - cost - spending - waste - rewards;
   return {

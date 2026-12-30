@@ -34,7 +34,7 @@ for (const app of ['point', 'wallet', 'admin']) {
     if (app === 'wallet' || app === 'point' || app === 'admin') {
       const manifest = dir + '/manifest.webmanifest';
       const data = await Bun.file(manifest).json();
-      const product = app === 'point' ? 'Caja' : app === 'admin' ? 'Admin' : 'Wallet';
+      const product = app === 'point' ? 'App' : app === 'admin' ? 'Admin' : 'Wallet';
       await Bun.write(
         manifest,
         JSON.stringify({ ...data, name: `Cobrario ${product} Staging`, short_name: `${product} Stg` }),

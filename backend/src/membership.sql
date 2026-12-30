@@ -1,5 +1,5 @@
--- Only sandbox activations live here. A production entitlement must come from
--- a verified payment provider and must never consume these rows.
+-- Only sandbox activations live in trial_* tables. A production entitlement
+-- must come from a verified payment provider and never consume these rows.
 CREATE TABLE IF NOT EXISTS trial_subscriptions (
     tenant TEXT PRIMARY KEY, plan TEXT NOT NULL CHECK(plan IN ('Pro','Plus')),
     until_ms INTEGER NOT NULL
@@ -29,6 +29,20 @@ CREATE TABLE IF NOT EXISTS trial_activations (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS trial_plus_expiry ON trial_activations(tenant,until_ms DESC)
     WHERE plan='Plus';
+
+-- Operator-reconciled membership sales, solely for reporting. An import
+-- cannot activate, cancel or extend a subscription. Amounts are MXN cents.
+CREATE TABLE IF NOT EXISTS membership_payments (
+    sandbox INTEGER NOT NULL CHECK(sandbox IN (0,1)),
+    reference_digest BLOB NOT NULL CHECK(length(reference_digest)=32),
+    tenant TEXT NOT NULL, plan TEXT NOT NULL CHECK(plan IN ('Pro','Plus')),
+    day TEXT NOT NULL CHECK(date(day,'+0 days') IS day AND day>='1970-01-01'),
+    gross INTEGER NOT NULL CHECK(gross BETWEEN 1 AND 100000000),
+    refunded INTEGER NOT NULL CHECK(refunded BETWEEN 0 AND gross),
+    imported_at INTEGER NOT NULL,
+    PRIMARY KEY(sandbox,reference_digest)
+) STRICT;
+CREATE INDEX IF NOT EXISTS membership_payments_daily ON membership_payments(sandbox,day,plan);
 
 -- One compact aggregate per branch, 15-minute UTC interval and product.
 -- Both the initial projection and the update trigger use the same definition

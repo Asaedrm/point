@@ -27,7 +27,10 @@ class _LotsPageState extends State<LotsPage> {
       context,
       title: 'Asignar lote',
       builder: (ctx, refresh) => [
-        Text("${p['name']} · $free uds. sin lote", style: context.note),
+        Text(
+          "${p['name']} · ${displayQty(p, free, pieces: true)} sin lote",
+          style: context.note,
+        ),
         _gap,
         TextFormField(
           textCapitalization: TextCapitalization.characters,
@@ -35,7 +38,13 @@ class _LotsPageState extends State<LotsPage> {
           onChanged: (v) => code = v,
         ),
         _gap,
-        _number('Unidades del stock actual', qty, (v) => qty = v),
+        _number(
+          measured(p)
+              ? 'Cantidad en ${baseUnit(p)}'
+              : 'Unidades del stock actual',
+          qty,
+          (v) => qty = v,
+        ),
         _datePicker(
           ctx,
           'Caducidad',
@@ -103,13 +112,15 @@ class _LotsPageState extends State<LotsPage> {
                 if (free > 0)
                   DropdownMenuItem(
                     value: 0,
-                    child: Text('Sin lote · $free uds.'),
+                    child: Text(
+                      'Sin lote · ${displayQty(p, free, pieces: true)}',
+                    ),
                   ),
                 for (final batch in from)
                   DropdownMenuItem(
                     value: batch['id'],
                     child: Text(
-                      "${batch['code']} · ${batch['qty']} uds.",
+                      "${batch['code']} · ${displayQty(p, batch['qty'], pieces: true)}",
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -119,9 +130,18 @@ class _LotsPageState extends State<LotsPage> {
               ),
             )
           else
-            Text('Sin lote · $max uds.', style: bold(15)),
+            Text(
+              'Sin lote · ${displayQty(p, max, pieces: true)}',
+              style: bold(15),
+            ),
           _gap,
-          _number('Unidades a descontar', qty, (v) => refresh(() => qty = v)),
+          _number(
+            measured(p)
+                ? 'Descontar en ${baseUnit(p)}'
+                : 'Unidades a descontar',
+            qty,
+            (v) => refresh(() => qty = v),
+          ),
           _gap,
           TextFormField(
             onChanged: (v) => reason = v,
@@ -133,7 +153,7 @@ class _LotsPageState extends State<LotsPage> {
           ),
           _pair(
             'Pérdida a costo',
-            money(_quantity(qty) * cost),
+            money(lineAmount(p, _quantity(qty), cost)),
             color: context.warning,
           ),
           if (error != null) Text(error!, style: context.errorText),
@@ -181,7 +201,7 @@ class _LotsPageState extends State<LotsPage> {
               children: [
                 Text(p['name'], style: bold(16)),
                 Text(
-                  "Lote ${lot['code']} · ${lot['qty']} uds.",
+                  "Lote ${lot['code']} · ${displayQty(p, lot['qty'], pieces: true)}",
                   style: context.note,
                 ),
               ],
@@ -260,7 +280,7 @@ class _LotsPageState extends State<LotsPage> {
                 _panel([
                   _pair(loss['name'], money(loss['total'])),
                   Text(
-                    "${loss['qty']} uds. · ${loss['reason']}",
+                    "${displayQty(loss, loss['qty'], pieces: true)} · ${loss['reason']}",
                     style: bold(15),
                   ),
                   Text(

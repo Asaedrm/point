@@ -1,0 +1,271 @@
+<header class="between">
+  <h1>Resumen de plataforma</h1>
+  <div class="row">
+    @if (data(); as d) {
+      <span class="stamp"
+        >Actualizado <span>{{ stamp(d.asOf) }}</span></span
+      >
+    }
+    <button class="btn" (click)="refresh()" [disabled]="busy()">
+      <pt-icon name="repeat" />{{ busy() ? 'Actualizando…' : 'Actualizar' }}
+    </button>
+  </div>
+</header>
+@if (issue()) {
+  <p class="notice" role="alert">{{ issue() }}</p>
+} @else if (data(); as d) {
+  @if (d.operations; as ops) {
+    <div class="pulse">
+      @if (ops.sales.merchants != null) {
+        <span
+          ><b>{{ number(ops.sales.merchants) }} de {{ number(d.businesses) }}</b> negocios con ventas en
+          30 días</span
+        >
+      }
+      <span
+        ><b>{{ money(ops.sales.net) }}</b> netos en comercios en 30 días</span
+      >
+      <span
+        ><b>{{ number(openCases()) }}</b>
+        {{ openCases() === 1 ? 'caso por atender' : 'casos por atender' }}</span
+      >
+    </div>
+  }
+  <div class="overview">
+    <point-membership-sales [request]="request()" [asOf]="d.asOf" />
+    <div class="snapshot">
+      <section aria-labelledby="plans">
+        <div class="between">
+          <h2 id="plans">Membresías por plan</h2>
+          <span class="branch row"
+            ><pt-icon name="store" />{{ number(d.branches) }}
+            {{ d.branches === 1 ? 'sucursal' : 'sucursales' }}</span
+          >
+        </div>
+        @if (d.sandbox) {
+          <span class="trial">Planes de prueba</span>
+        }
+        <div class="breakdown">
+          <div
+            class="ring"
+            role="img"
+            [attr.aria-label]="number(d.businesses) + ' negocios en total'"
+            (pointerleave)="plan.set(null)"
+          >
+            <svg viewBox="0 0 120 120">
+              @if (!d.businesses) {
+                <circle cx="60" cy="60" r="50" stroke="var(--line)" />
+              }
+              @for (p of plans(); track p.name) {
+                @if (p.count) {
+                  <circle
+                    cx="60"
+                    cy="60"
+                    r="50"
+                    pathLength="100"
+                    transform="rotate(-90 60 60)"
+                    [class]="p.name"
+                    [class.faded]="plan() && plan() !== p.name"
+                    [attr.stroke-dasharray]="p.width + ' ' + (100 - p.width)"
+                    [attr.stroke-dashoffset]="-p.start"
+                    (pointerenter)="plan.set(p.name)"
+                  />
+                }
+              }
+            </svg>
+            <div>
+              @if (plan(); as p) {
+                <b>{{ number(d.plans[p]) }}</b>{{ p }}
+              } @else {
+                <b>{{ number(d.businesses) }}</b>{{ d.businesses === 1 ? 'negocio' : 'negocios' }}
+              }
+            </div>
+          </div>
+          <div class="legend" (pointerleave)="plan.set(null)">
+            @for (p of plans(); track p.name) {
+              <div [class]="p.name" (pointerenter)="plan.set(p.name)">
+                <i></i>{{ p.name }}<b>{{ number(p.count) }}</b
+                ><span>{{ p.share }}</span>
+              </div>
+            }
+          </div>
+        </div>
+      </section>
+      <section aria-labelledby="shops">
+        <div class="between">
+          <h2 id="shops">Tiendas en línea</h2>
+          <button class="directory" (click)="directory.emit()">
+            Ver directorio <pt-icon name="arrow-right" />
+          </button>
+        </div>
+        <div class="highlight">
+          <b>{{ number(d.shops.total) }}</b> {{ d.shops.total === 1 ? 'tienda' : 'tiendas' }}
+          @if (d.shops.total) {
+            <strong>{{ share(d.shops.active, d.shops.total) }} activas</strong>
+          }
+        </div>
+        @if (d.shops.total) {
+          <div class="strip" aria-hidden="true">
+            @for (s of shopStates; track s[0]) {
+              @if (d.shops[s[0]]) {
+                <i [class]="s[0]" [style.flex-grow]="d.shops[s[0]]"></i>
+              }
+            }
+          </div>
+          <div class="states">
+            @for (s of shopStates; track s[0]) {
+              <div [class]="s[0]">
+                <i></i>{{ s[1] }}<b>{{ number(d.shops[s[0]]) }}</b>
+              </div>
+            }
+          </div>
+        } @else {
+          <p class="none">Aún no hay sucursales con una tienda configurada.</p>
+        }
+      </section>
+    </div>
+  </div>
+  @let c = chart();
+  <div class="explore" [class.quiet-period]="!c[metric()]">
+    <section class="activity" aria-labelledby="activity" [class.orders]="metric() === 'orders'">
+      <div class="between">
+        <h2 id="activity">Actividad de tiendas</h2>
+        <label class="pick">
+          <pt-icon name="calendar-days" />{{ period() }} días<pt-icon name="chevron-down" />
+          <select
+            aria-label="Periodo de actividad"
+            [value]="period()"
+            (change)="period.set(+$any($event.target).value); hover.set(null)"
+          >
+            @for (n of [30, 90, 180]; track n) {
+              <option [value]="n">{{ n }} días</option>
+            }
+          </select>
+        </label>
+      </div>
+      <div class="metrics" role="group" aria-label="Métrica diaria">
+        <button [attr.aria-pressed]="metric() === 'visits'" (click)="metric.set('visits')">
+          Visitas <b>{{ number(c.visits) }}</b>
+        </button>
+        <button [attr.aria-pressed]="metric() === 'orders'" (click)="metric.set('orders')">
+          Pedidos <b>{{ number(c.orders) }}</b>
+        </button>
+      </div>
+      <div class="chart">
+        <div class="scale" aria-hidden="true">
+          @for (tick of c.ticks; track tick) {
+            <span>{{ number(tick) }}</span>
+          }
+        </div>
+        <div class="plot">
+          @if (!c[metric()] && !point()) {
+            <p class="quiet">Sin {{ metric() === 'visits' ? 'visitas' : 'pedidos' }} en este periodo</p>
+          }
+          <svg viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="traffic" x1="0" y1="0" x2="0" y2="1">
+                <stop stop-color="currentColor" stop-opacity=".26" />
+                <stop offset="1" stop-color="currentColor" stop-opacity=".01" />
+              </linearGradient>
+            </defs>
+            <path class="grid" d="M0 0H600 M0 50H600 M0 100H600 M0 150H600 M0 200H600" />
+            <path [attr.d]="c.path + ' L600 200H0Z'" fill="url(#traffic)" />
+            <path
+              [attr.d]="c.path"
+              stroke="currentColor"
+              fill="none"
+              stroke-width="2.8"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <div class="dates" aria-hidden="true">
+            @for (l of c.labels; track l.x) {
+              <span [style.left.%]="l.x">{{ l.label }}</span>
+            }
+          </div>
+          @if (point(); as p) {
+            <div class="guide" [style.left.%]="p.x">
+              <i [style.top.%]="p.y"></i>
+              <span [class.flip]="p.x > 50"
+                >{{ p.label }} · {{ number(p[metric()]) }}
+                {{ metric() === 'visits' ? 'visitas' : 'pedidos' }}</span
+              >
+            </div>
+          }
+          <input
+            type="range"
+            min="0"
+            [max]="c.rows.length - 1"
+            [value]="hover() ?? c.rows.length - 1"
+            [attr.aria-label]="metric() === 'visits' ? 'Visitas por día' : 'Pedidos por día'"
+            [attr.aria-valuetext]="
+              (point() ?? c.rows.at(-1)!).label + ', ' + number((point() ?? c.rows.at(-1)!)[metric()])
+            "
+            (input)="hover.set(+$any($event.target).value)"
+            (focus)="hover.set(hover() ?? c.rows.length - 1)"
+            (pointermove)="inspect($event)"
+            (pointerleave)="hover.set(null)"
+            (blur)="hover.set(null)"
+          />
+        </div>
+      </div>
+      @if (c.visits) {
+        <p class="ratio">
+          {{ ((100 * c.orders) / c.visits).toLocaleString('es-MX', { maximumFractionDigits: 2 }) }}
+          pedidos por cada 100 visitas
+        </p>
+      }
+      <div class="footnote">
+        <pt-icon name="clock-3" />Por día en UTC. Hoy incluye lo registrado hasta ahora.
+      </div>
+    </section>
+    <point-platform-map [enabled]="d.mapEnabled" [regions]="d.regions" />
+  </div>
+  @if (d.operations; as ops) {
+    <section class="ledger" aria-labelledby="movements">
+      <div class="between">
+        <h2 id="movements">Operación de Cobrario</h2>
+        <button class="directory" (click)="support.emit()">
+          Abrir soporte <pt-icon name="arrow-right" />
+        </button>
+      </div>
+      <div class="records">
+        <div>
+          <h3>Ventas netas de comercios</h3>
+          <strong>{{ money(ops.sales.net) }}</strong>
+          <p>
+            {{ number(ops.sales.tickets) }}
+            {{ ops.sales.tickets === 1 ? 'comprobante' : 'comprobantes' }} con importe neto en los
+            últimos 30 días.
+          </p>
+          @if (ops.sales.tickets) {
+            <p>Promedio por comprobante {{ money(ops.sales.net / ops.sales.tickets) }}</p>
+          }
+        </div>
+        <div>
+          <h3>Cuentas de Wallet</h3>
+          <strong>{{ number(ops.wallet.accounts) }}</strong>
+          <p>{{ number(ops.wallet.receipts) }} comprobantes acumulados.</p>
+          <p>{{ number(ops.wallet.redemptions) }} canjes en los últimos 30 días.</p>
+        </div>
+        <div>
+          <h3>Atención por canal</h3>
+          @for (row of ops.cases; track row.channel) {
+            <p>
+              <b>{{ row.channel === 'wallet' ? 'Wallet' : 'Comercios' }}</b> · {{ number(row.open) }} por
+              atender · {{ number(row.waiting) }} en espera
+            </p>
+            <p>Primera respuesta media · {{ duration(row.avgMs) }}</p>
+          }
+        </div>
+      </div>
+      <p class="scope">
+        Ventas sincronizadas en MXN, descontando devoluciones. El promedio considera casos creados y
+        respondidos en los últimos 30 días, incluido hoy en UTC. Los pendientes incluyen todos los
+        periodos.
+      </p>
+    </section>
+  }
+} @else {
+  <p class="notice" role="status">Consultando membresías y tiendas…</p>
+}

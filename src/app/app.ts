@@ -1,3 +1,11 @@
+import { Support } from '../../admin/src/support';
+import { SupportNotices } from './support-notices';
+import { TerminalTransition, unfinishedWork } from './terminal-transition';
+import { DesktopUpdate } from './desktop-update';
+import { guides, topics, type Topic } from '../../admin/src/support-guides';
+import { topicFor } from './context-help';
+import { displayQty, fromBase, toBase, lineAmount, perUnit, sameBarcode, unitField } from './units';
+import { generateBarcode } from './barcode-generator';
 import { release } from '../connection';
 import { setPageTitle } from '../build-profile';
 import { ThemeButton, ThemePreference } from '../theme-button';
@@ -8,7 +16,7 @@ import { InventoryCategory } from './inventory-category';
 import { resolveCategory, suggestCategory } from './inventory-categories';
 import { saleCatalog } from './sale-catalog';
 import { Stocktake } from './stocktake';
-import { RegisterSync, remoteId, rustRegister } from './pos-sync';
+import { HttpFailure, RegisterSync, remoteId, rustRegister } from './pos-sync';
 import {Security} from '../security';
 import {BusinessProfile} from './business-profile';
 import { PointAccess } from './point-access';
@@ -44,6 +52,7 @@ import {
   Component,
   ElementRef,
   HostListener,
+  viewChild,
   ViewChild,
   ChangeDetectorRef,
   inject,
@@ -58,7 +67,10 @@ import { PhoneReader, ScanResult, TicketEdit } from './phone-reader';
 import { isWalletCode, type WalletLink } from '../../wallet/src/types';
 import { enqueue, flush, pending, resolveWallet, signupUrl, walletSignup } from './wallet-bridge';
 import { PaymentPanel } from './payment-panel';
-import { PaymentDraft } from './payment-draft';
+import { isPendingTerminal, PaymentDraft, terminalReply, type PendingTerminal } from './payment-draft';
+import {
+  basket, cartKey, checkpoint, restoreCarts, saveScan, type RegisterState, type TerminalIntent,
+} from './register-recovery';
 import { Operations } from './operations';
 import { Icon } from './icon';
 import { Dashboard } from './dashboard';
@@ -126,7 +138,7 @@ const pages = [
   ['finanzas', 'Finanzas', 'chart-no-axes-combined'],
   ['conciliacion', 'Conciliación', 'calculator'],
   ['sucursales', 'Sucursales', 'store'],
-  ['propietario', 'Modo propietario', 'owner'],
+  ['propietario', 'Mi negocio', 'owner'],
   ['equipo', 'Equipo', 'users'],
   ['auditoria', 'Auditoría', 'audit'],
   ['ajustes', 'Configuración', 'settings'],
@@ -145,12 +157,16 @@ const blank = (): Product => ({
 @Component({
   selector: 'point-app',
   templateUrl: './app.html',
+  styleUrl: './portal.css',
   imports: [
     PointAccess,
-    Security, BusinessProfile,
+    Support,
+    Security,
+    BusinessProfile,
     Subscription,
     Lan,
     ThemeButton,
+    DesktopUpdate,
     CommonModule,
     FormsModule,
     Icon,
@@ -177,6 +193,43 @@ export class App {
   cd = inject(ChangeDetectorRef);
   readonly release = release;
   readonly desktop = isTauri();
+  readonly updater = viewChild(DesktopUpdate);
+  readonly updateBlocked = () => {
+    if (!navigator.onLine) return 'Conéctate a internet para descargar la actualización.';
+    if (
+      this.modal ||
+      this.payment.stage === 'waiting' ||
+      this.payment.checkingTerminal ||
+      this.payment.pending ||
+      this.payment.order
+    )
+      return 'Termina la operación y confirma los cobros pendientes antes de actualizar.';
+    if (this.walletBusy || this.wallet)
+      return 'Termina la venta o desvincula la Wallet antes de actualizar.';
+    if (this.hasCart || this.choosing) return 'Termina o pausa las ventas antes de actualizar.';
+    // Other modules may have open forms or unsaved edits outside dialogs.
+    const safePages = [
+      '',
+      'inicio',
+      'vender',
+      'ventas',
+      'cajas',
+      'sucursales',
+      'movimientos',
+      'cotizaciones',
+      'apartados',
+    ];
+    if (!safePages.includes(this.page))
+      return 'Guarda los cambios y vuelve a Punto de venta para actualizar.';
+    if (
+      this.storageError ||
+      this.lan ||
+      this.transition.busy() ||
+      (this.pos?.connected && (!this.pos.isCurrent || this.pos.busy || this.pos.issue))
+    )
+      return 'Revisa la sincronización de la caja antes de actualizar.';
+    return unfinishedWork(localStorage);
+  };
 
   constructor() {
     if (this.desktop) {
@@ -208,8 +261,18 @@ export class App {
     return { ok: true, inventory: true, message: 'Código capturado · ' + code };
   };
   readonly editFromPhone = (request: TicketEdit): ScanResult => {
-    if (this.page !== 'vender' || this.modal || this.drawer || this.choosing || !this.box.open)
+    if (this.updater()?.installing()) return { ok: false, message: 'Actualizando Cobrario.' };
+    if (
+      this.page !== 'vender' ||
+      this.modal ||
+      this.drawer ||
+      this.choosing ||
+      !this.box.open ||
+      this.ticketLocked
+    )
       return { ok: false, message: 'La caja está ocupada. Vuelve a intentarlo.' };
+    if (this.cart.some((l) => l.unit))
+      return { ok: false, message: 'Este ticket incluye granel. Edita las cantidades en la caja.' };
     if (request.type === 'ticket')
       return {
         ok: true,
@@ -250,6 +313,7 @@ export class App {
     if (s) this.ticket(s);
   }
   readonly fromPhone = (code: string): ScanResult | Promise<ScanResult> => {
+    if (this.updater()?.installing()) return { ok: false, message: 'Actualizando Cobrario.' };
     if (
       isWalletCode(code) &&
       this.page === 'vender' &&
@@ -284,6 +348,7 @@ export class App {
     if (!this.add(p)) return { ok: false, message: 'Sin stock suficiente para ' + p.name };
     this.query = this.category = '';
     this.cd.markForCheck();
+    if (p.unit) return { ok: true, message: 'Indica la cantidad de ' + p.name + ' en la caja.' };
     return {
       ok: true,
       message: p.name,
@@ -305,12 +370,73 @@ export class App {
   get pages() {
     return pages.filter((p) => this.can(p[0]));
   }
+  readonly guides = guides;
+  readonly topics = topics;
+  helpTopic: Topic = 'pos';
+  showHelp() {
+    this.drawer = false;
+    this.helpTopic = topicFor(this.page);
+    this.open('Ayuda y soporte');
+  }
+  readonly notices = new SupportNotices();
+  readonly transition = new TerminalTransition();
+  @HostListener('window:storage', ['$event'])
+  terminalMoved(event: StorageEvent) {
+    this.transition.onStorage(event);
+  }
+  readonly activeWork = () => this.hasCart || this.storageError || !!this.lan;
+  resumeLegacy() {
+    this.transition.resumeHere();
+    this.route();
+    this.refreshNotices();
+  }
+  caseTopic = '';
+  caseBranches: { id: string; name: string }[] = [];
+  get hasCart() {
+    return (
+      !!this.terminal ||
+      this.walletBusy ||
+      !!this.wallet ||
+      Object.values(this.carts).some((cart) => cart.length)
+    );
+  }
+  readonly accountRequest = async (path: string, body?: object) => {
+    if (!this.pos?.connected) throw 401;
+    try {
+      return await this.pos.call(path, body);
+    } catch (err) {
+      if (err instanceof HttpFailure) {
+        if (err.status === 401 && path.startsWith('support/')) void this.pos.sync();
+        throw err.status;
+      }
+      throw err;
+    }
+  };
+  showCases(topic = '') {
+    if (!this.pos?.connected || this.transition.moved()) return;
+    const branches =
+      this.pos.scope?.role === 'owner'
+        ? [this.shop, ...this.state.branches.filter((b) => b !== this.shop)]
+        : [this.shop];
+    this.caseBranches = branches.map((b) => ({ id: remoteId(b), name: b.name }));
+    this.caseTopic = topic;
+    this.open('Casos de soporte');
+  }
+  @HostListener('window:focus')
+  @HostListener('window:online')
+  refreshNotices() {
+    if (this.pos?.connected && this.modal !== 'Casos de soporte' && !this.transition.moved())
+      void this.notices.refresh(this.accountRequest);
+  }
   readonly shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   get moduleResults() {
     const aliases: Record<string, string> = {
       cotizaciones: 'presupuestos cotizar pdf',
       conteo: 'inventario contar escaneo ajuste',
       etiquetas: 'imprimir precios codigo',
+      inventario: 'granel peso kilogramo litro producto sin codigo',
+      ayuda: 'asistencia guia casos problemas',
+      propietario: 'modo propietario sucursales comparativas autorizaciones',
       vender: 'venta rapida favoritos',
       pedidos: 'whatsapp mensajes entrega recoger',
       tienda: 'catalogo en linea compartir enlace',
@@ -325,16 +451,17 @@ export class App {
       equipo: 'permisos empleados',
     };
     const q = normalized(this.name);
-    return this.pages.filter(([id, name]) =>
+    return [...this.pages, ['ayuda', 'Ayuda y soporte', 'help']].filter(([id, name]) =>
       normalized(name + ' ' + id + ' ' + (aliases[id] ?? '')).includes(q),
     );
   }
   openModule(id: string) {
+    if (id === 'ayuda') return this.showHelp();
     if (id === this.page) this.close();
     else this.go(id);
   }
   can(page: string) {
-    return !(release && page==='facturas') && allowed(this.me.role, page);
+    return !(release && page === 'facturas') && allowed(this.me.role, page);
   }
   get pendingRequests() {
     return this.state.requests.filter((r) => r.status === 'Pendiente').length;
@@ -407,6 +534,15 @@ export class App {
   approvalFor = approvalFor;
   available = available;
   priced = priced;
+  displayQty = displayQty;
+  lineAmount = lineAmount;
+  perUnit = perUnit;
+  fromBase = fromBase;
+  get unitCount() {
+    if (this.cart.some((l) => l.unit))
+      return this.cart.length + (this.cart.length === 1 ? ' producto' : ' productos');
+    return this.units + (this.units === 1 ? ' ud.' : ' uds.');
+  }
   offer = offer;
   savings = savings;
   cents = cents;
@@ -472,7 +608,7 @@ export class App {
       'Apartado',
       'A' + r.id + ' · Anticipo ' + money(r.paid) + ' de ' + money(r.total),
     );
-    if (!this.commit()) throw Error('No se guardó el apartado.');
+    if (!this.commit([])) throw Error('No se guardó el apartado.');
     this.cart.length = 0;
     this.cartVersion++;
     this.cartOpen = false;
@@ -508,7 +644,7 @@ export class App {
   money = money;
   methods = methods;
   today = new Date();
-  state = readRegister(rustRegister ? null : localStorage.getItem(KEY));
+  state: RegisterState = readRegister(rustRegister ? null : localStorage.getItem(KEY));
   private resumedPause?: number;
   private wasConnected = false;
   readonly pos = rustRegister
@@ -516,11 +652,16 @@ export class App {
         () => {
           if (this.wasConnected && !this.pos?.connected) {
             this.wasConnected = false;
-            this.lan=undefined;
+            this.notices.set(0);
+            this.caseBranches = [];
+            this.lan = undefined;
             history.replaceState(null, '', '#login');
             this.dialog?.nativeElement.close();
             this.page = this.modal = this.savedSnapshot = this.notice = '';
             this.carts = {};
+            this.terminal = undefined;
+            this.recovered = this.scanError = '';
+            this.payment = new PaymentDraft(0);
             this.resetBuyer();
             this.selected = undefined;
             this.history = [];
@@ -537,17 +678,16 @@ export class App {
           this.storageError = false;
           this.refresh(this.days);
           if (!this.wasConnected) {
+            this.restoreWork();
             this.wasConnected = true;
             this.route();
+            this.refreshNotices();
           }
           this.cd.markForCheck();
         },
         () =>
-          !this.modal &&
-          !document.querySelector('dialog[open]') &&
-          !this.walletBusy &&
-          !this.wallet &&
-          !Object.values(this.carts).some((cart) => cart.length),
+          (this.modal === 'Cambiar a App' || (!this.modal && !document.querySelector('dialog[open]'))) &&
+          !this.hasCart,
         (id, token) => {
           if (id === this.resumedPause && !this.wallet && this.cart.length) {
             this.wallet = { token };
@@ -556,18 +696,25 @@ export class App {
         },
       )
     : undefined;
-  lan?:LanContext;
-  startLocal(){
-    const scope=this.pos?.scope;
-    if(!this.desktop||!scope||scope.role!=='owner')return;
-    if(this.walletBusy||this.wallet||Object.values(this.carts).some(c=>c.length)){
+  lan?: LanContext;
+  startLocal() {
+    const scope = this.pos?.scope;
+    if (!this.desktop || !scope || scope.role !== 'owner') return;
+    if (this.walletBusy || this.wallet || Object.values(this.carts).some((c) => c.length)) {
       this.toast('Pausa o termina tus carritos antes de vincular una caja.');
       return;
     }
-    this.lan={tenant:scope.tenant,user:scope.user,branch:remoteId(this.shop),branchName:this.shop.name,box:this.box.name,open:this.box.open};
+    this.lan = {
+      tenant: scope.tenant,
+      user: scope.user,
+      branch: remoteId(this.shop),
+      branchName: this.shop.name,
+      box: this.box.name,
+      open: this.box.open,
+    };
   }
-  exitLocal(){
-    this.lan=undefined;
+  exitLocal() {
+    this.lan = undefined;
     void this.pos?.sync(true);
   }
   signOut() {
@@ -579,9 +726,14 @@ export class App {
   }
   async resolveConflict() {
     if (!this.pos || !this.pos.conflict) return;
+    if (this.terminal) {
+      this.error =
+        'Hay un cobro sin confirmar. Guarda una copia y contacta a soporte antes de descartar cambios.';
+      return;
+    }
     if (
       !confirm(
-        'Se quitarán de este dispositivo todos los cambios pendientes de esta cuenta, incluidos los cobros sin confirmar. Revisa y guarda sus datos antes de continuar. ¿Recargar la copia del servidor?',
+        'Se quitarán todos los cambios pendientes y carritos de esta cuenta en este dispositivo, incluidos los cobros sin confirmar. Guarda una copia y revisa los tickets antes de continuar. ¿Recargar la copia del servidor?',
       )
     )
       return;
@@ -589,6 +741,7 @@ export class App {
       await this.pos.reconcile();
       if (this.pos.conflict) throw Error();
       this.carts = {};
+      this.recovered = this.scanError = '';
       this.resetBuyer();
       this.close();
     } catch {
@@ -747,6 +900,44 @@ export class App {
   filterDate = '';
   methodFilter = '';
   carts: Record<string, Line[]> = {};
+  recovered = '';
+  scanError = '';
+  terminal?: TerminalIntent;
+  private terminalRequest = false;
+  get ticketLocked() {
+    return (
+      !!this.terminal &&
+      this.terminal.branch === remoteId(this.shop) &&
+      this.terminal.box === this.box.name
+    );
+  }
+  private get registerKey() {
+    return this.pos?.registerKey ?? KEY;
+  }
+  private restoreWork() {
+    const { carts, terminal, changed } = restoreCarts(localStorage, this.registerKey, this.state);
+    this.carts = carts;
+    this.terminal = terminal;
+    if (Object.keys(carts).length) {
+      this.recovered =
+        (changed ? 'Se actualizaron precios. ' : '') +
+        'Recuperamos los productos del ticket. Revisa cantidades y cobros antes de continuar. Si usabas Wallet, vuelve a vincularla.';
+    }
+  }
+  saveCart() {
+    try {
+      if (!this.registerCurrent()) {
+        this.scanError = 'No se guardó el ticket. Revisa la sesión y los cambios pendientes en Caja.';
+        return;
+      }
+      saveScan(localStorage, this.registerKey, this.state, this.carts);
+      this.scanError = '';
+      if (!this.hasCart) this.recovered = '';
+    } catch {
+      this.scanError =
+        'El ticket solo está en memoria. Libera espacio sin borrar datos de Caja y vuelve a guardar antes de salir.';
+    }
+  }
   payment = new PaymentDraft(0);
   readonly amount = amount;
   readonly inspectHold = inspectHold;
@@ -790,7 +981,7 @@ export class App {
     return amount(this.cart);
   }
   get units() {
-    return this.cart.reduce((v, l) => v + l.qty, 0);
+    return this.cart.some((l) => l.unit) ? this.cart.length : this.cart.reduce((v, l) => v + l.qty, 0);
   }
   private catalogIndex?: ReturnType<typeof saleCatalog>;
   readonly catalogStep = 36;
@@ -856,7 +1047,7 @@ export class App {
   issueQuote() {
     const doc = createQuote(this.shop, this.cart, this.qty);
     logEvent(this.state, 'Cotización creada', 'C' + doc.id + ' · ' + money(doc.total));
-    if (!this.commit()) throw Error('No se pudo guardar. El ticket se conserva.');
+    if (!this.commit([])) throw Error('No se pudo guardar. El ticket se conserva.');
     this.cart.length = 0;
     this.cartVersion++;
     this.resetBuyer();
@@ -914,7 +1105,7 @@ export class App {
       doc ? 'Cotización al carrito' : 'Venta repetida',
       (doc ? 'C' + doc.id : '#' + this.sourceTicket!.id) + ' · ' + money(fresh.total),
     );
-    if (!this.commit()) throw Error('No se pudo guardar. Conservamos el ticket actual.');
+    if (!this.commit(fresh.lines)) throw Error('No se pudo guardar. Conservamos el ticket actual.');
     this.cart.splice(0, this.cart.length, ...fresh.lines);
     this.currentReview = undefined;
     this.go('vender');
@@ -980,14 +1171,39 @@ export class App {
       this.cd.markForCheck();
     }
   }
+  cacheStatus = '';
+  private async prepareOffline() {
+    const pos = this.pos;
+    if (!pos || this.desktop || (location.port !== '4301' && location.protocol !== 'https:')) return;
+    const failed = () => {
+      this.cacheStatus = '';
+      pos.cacheIssue =
+        'No se pudo preparar la apertura sin internet. Mantén esta pestaña abierta y revisa la conexión y el espacio libre.';
+      this.cd.markForCheck();
+    };
+    try {
+      this.cacheStatus = 'Preparando la aplicación para abrirla sin internet…';
+      const registration = await navigator.serviceWorker.register('/sw.js');
+      const worker = registration.installing;
+      const update = () => {
+        if (registration.active || worker?.state === 'activated') {
+          this.cacheStatus =
+            'Aplicación instalada en este navegador. Abrir Caja sin red requiere una sesión vigente.';
+          pos.cacheIssue = '';
+          this.cd.markForCheck();
+        } else if (!worker || worker.state === 'redundant') failed();
+      };
+      worker?.addEventListener('statechange', update);
+      update();
+    } catch {
+      failed();
+    }
+  }
   ngOnInit() {
     if (this.pos) {
-      if ((location.port === '4301' || location.protocol === 'https:') && 'serviceWorker' in navigator)
-        void navigator.serviceWorker.register('/sw.js').catch(() => {
-          this.pos!.issue = 'No se pudo guardar la aplicación para trabajar sin red.';
-          this.cd.markForCheck();
-        });
+      void this.prepareOffline();
       void this.pos.restore();
+      window.setInterval(() => this.refreshNotices(), 30000);
       window.setInterval(() => {
         if (!document.hidden || this.pos?.queue.length) void this.pos?.sync();
       }, 12000);
@@ -997,6 +1213,7 @@ export class App {
     window.setInterval(() => {
       if (!document.hidden) void this.sendWallet();
     }, 15000);
+    this.restoreWork();
     this.load();
 
     this.route();
@@ -1012,23 +1229,38 @@ export class App {
     }
     this.save();
   }
-  save() {
+  save(next?: Line[], settled = false) {
     try {
+      if (next && this.ticketLocked && !settled) throw Error('Revisa el cobro pendiente.');
+      this.state.recovery = checkpoint(
+        this.state,
+        this.carts,
+        settled ? undefined : this.terminal,
+        next,
+      );
       this.pos?.commit(this.state);
       const data = JSON.stringify(this.state);
       if (!this.pos) localStorage.setItem(KEY, data);
       this.savedSnapshot = data;
       this.storageError = false;
+      this.scanError = '';
+      if (!this.state.recovery.carts.length) this.recovered = '';
+      if (settled) this.terminal = undefined;
+      try {
+        localStorage.removeItem(cartKey(this.registerKey));
+      } catch {
+        // Its revision no longer matches. Never roll back an already committed payment.
+      }
     } catch {
       this.storageError = true;
     }
     this.history = [...this.shop.sales, ...this.fixtures];
     this.refresh(this.days);
   }
-  private commit() {
-    this.save();
+  private commit(next?: Line[], settled = false) {
+    this.save(next, settled);
     if (this.storageError && this.savedSnapshot) {
-      this.state = readRegister(this.savedSnapshot);
+      this.state = this.pos ? JSON.parse(this.savedSnapshot) : readRegister(this.savedSnapshot);
       this.fixtures = sampleSales(this.shop, this.state.anchor);
       this.history = [...this.shop.sales, ...this.fixtures];
       this.refresh(this.days);
@@ -1052,16 +1284,49 @@ export class App {
   @HostListener('window:offline') disconnected() {
     if (this.pos) this.pos.online = false;
   }
+  @HostListener('window:online') reconnected() {
+    if (this.pos?.cacheIssue) void this.prepareOffline();
+    void this.pos?.reconnect();
+  }
+  @HostListener('window:beforeunload', ['$event']) unsaved(event: BeforeUnloadEvent) {
+    if (this.scanError || this.storageError || this.payment.stage === 'waiting') {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  }
   @HostListener('window:hashchange') route() {
-    if (this.lan || (this.pos && !this.pos.connected)) return;
-    const page = location.hash.slice(1);
-    if (!this.page || this.page !== page) this.go(pages.some((p) => p[0] === page) ? page : 'inicio');
+    if (this.updater()?.installing()) return;
+    if (
+      this.lan ||
+      (this.pos && !this.pos.connected) ||
+      this.transition.moved() ||
+      this.transition.busy()
+    )
+      return;
+    const [page, query] = location.hash.slice(1).split('?');
+    const home = this.pos && this.pos.scope?.role !== 'owner' ? 'vender' : 'inicio';
+    if (page === 'soporte' && this.pos) {
+      const topic = new URLSearchParams(query).get('modulo');
+      const scope = this.pos.scope;
+      history.replaceState(null, '', '#' + (this.page || home));
+      if (!this.page) this.go(home);
+      afterNextRender(
+        () => {
+          if (this.pos?.scope === scope && !this.modal && !document.querySelector('dialog[open]'))
+            this.showCases(topics.find((value) => value === topic));
+        },
+        { injector: this.injector },
+      );
+      this.cd.markForCheck();
+      return;
+    }
+    if (!this.page || this.page !== page) this.go(pages.some((p) => p[0] === page) ? page : home);
   }
   go(page: string, filter = '') {
     this.notice = '';
     this.invoiceTicket = undefined;
     this.warrantyTicket = undefined;
-    if (!this.can(page)) page = this.me.role === 'Cajero' ? 'vender' : 'inicio';
+    if (!this.can(page)) page = this.pos || this.me.role === 'Cajero' ? 'vender' : 'inicio';
     this.reservationStatus = 'Activo';
     if (page === 'vender') this.priceCart();
     this.resumePayment = false;
@@ -1080,7 +1345,7 @@ export class App {
     this.buffer = '';
     this.resetBuyer();
     window.scrollTo(0, 0);
-    if (this.pos && PointAccess.isAccessPage(location.hash)) {
+    if (this.pos && (PointAccess.isAccessPage(location.hash) || location.hash === '#bienvenida')) {
       history.replaceState(null, '', '#' + page);
     } else if (location.hash !== '#' + page) location.hash = page;
     setPageTitle(this.title + ' · Cobrario');
@@ -1094,6 +1359,7 @@ export class App {
       setTimeout(() => this.scanner?.nativeElement.focus({ preventScroll: true }), 0);
   }
   open(modal: string) {
+    if (this.updater()?.installing()) return;
     this.sharing = false;
     this.error = '';
     this.modal = modal;
@@ -1103,10 +1369,12 @@ export class App {
     this.cash = 0;
     this.destination = this.state.active === 0 ? 1 : 0;
     this.dialog.nativeElement.showModal();
+    this.dialog.nativeElement.scrollTop = 0;
     if (modal !== 'Cobrar venta' || matchMedia('(pointer: fine)').matches)
       setTimeout(() => this.dialog.nativeElement.querySelector<HTMLElement>('[data-focus]')?.focus());
   }
   close() {
+    if (this.transition.busy()) return;
     this.cancelPayment();
     this.cancelLookup();
     this.phone = '';
@@ -1164,7 +1432,7 @@ export class App {
     this.done(this.box.name + ' seleccionada');
   }
   @HostListener('window:keydown', ['$event']) key(e: KeyboardEvent) {
-    if (this.lan || (this.pos && !this.pos.connected)) return;
+    if (this.lan || (this.pos && !this.pos.connected) || this.transition.moved()) return;
     if (
       (e.ctrlKey || e.metaKey) &&
       e.key.toLowerCase() === 'k' &&
@@ -1176,6 +1444,11 @@ export class App {
     }
     if (this.modal || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey)
       return;
+    if (e.key === 'F1') {
+      e.preventDefault();
+      this.showHelp();
+      return;
+    }
     if (e.key === 'F2') {
       e.preventDefault();
       if (this.page === 'vender') this.focusScan();
@@ -1228,12 +1501,8 @@ export class App {
   }
   matchCode(products: Product[], value: string) {
     const code = value.trim();
-    const alternate = /^0[0-9]{12}$/.test(code)
-      ? code.slice(1)
-      : /^[0-9]{12}$/.test(code)
-        ? '0' + code
-        : '';
-    return products.find((p) => p.code === code) ?? products.find((p) => p.code === alternate);
+    if (!code) return;
+    return products.find((p) => sameBarcode(p.code, code));
   }
   scan(value: string) {
     if (isWalletCode(value)) {
@@ -1261,18 +1530,75 @@ export class App {
   find(id: number) {
     return this.shop.products.find((p) => p.id === id)!;
   }
+  measureInput: number | null = null;
+  smallUnit = false;
+  get minorUnit() {
+    return this.product.unit === 'kg' ? 'g' : 'ml';
+  }
+  measure(p: Product) {
+    this.product = p;
+    this.smallUnit = false;
+    const current = this.cart.find((l) => l.id === p.id);
+    this.measureInput = current ? fromBase(p, current.qty) : null;
+    this.open('Venta a granel');
+    setTimeout(() =>
+      this.dialog.nativeElement.querySelector<HTMLInputElement>('[name=measure]')?.select(),
+    );
+  }
+  setMeasureScale(small: boolean) {
+    if (this.smallUnit === small) return;
+    if (this.measureInput != null)
+      this.measureInput = Number((this.measureInput * (small ? 1000 : 0.001)).toPrecision(13));
+    this.smallUnit = small;
+  }
+  get editingMeasure() {
+    return this.cart.some((l) => l.id === this.product.id);
+  }
+  get measuredLine() {
+    if (this.measureInput == null || this.measureInput <= 0) return;
+    try {
+      const qty = toBase(this.smallUnit ? {} : this.product, this.measureInput);
+      return priced(this.shop, this.product, qty);
+    } catch {
+      return;
+    }
+  }
+  private confirmMeasure() {
+    const p = this.find(this.product.id);
+    const line = this.measuredLine;
+    if (!p || p !== this.product || p.archived || !p.unit)
+      throw Error('Cambió el producto. Vuelve a seleccionarlo.');
+    if (!line) throw Error('Escribe una cantidad válida de al menos 1 ' + this.minorUnit + '.');
+    if (line.qty > available(this.shop, p))
+      throw Error('La cantidad supera las existencias disponibles.');
+    if (lineAmount(line) < 1) throw Error('El importe debe ser de al menos un centavo.');
+    this.putLine(line);
+    this.close();
+  }
+  private putLine(line: Line) {
+    const index = this.cart.findIndex((l) => l.id === line.id);
+    this.cartVersion++;
+    if (index === -1) this.cart.unshift(line);
+    else this.cart[index] = line;
+    this.saveCart();
+    afterNextRender(() => this.revealLine(line.id), { injector: this.injector });
+  }
   add(p: Product) {
+    if (this.ticketLocked) {
+      this.toast('Primero revisa el cobro pendiente.');
+      return false;
+    }
     if (this.choosing) return false;
     const item = this.cart.find((l) => l.id === p.id);
+    if (p.unit && available(this.shop, p) > 0) {
+      this.measure(p);
+      return true;
+    }
     if ((item?.qty ?? 0) >= available(this.shop, p)) {
       this.toast('No quedan más unidades de ' + p.name);
       return false;
     }
-    this.cartVersion++;
-    if (item) this.cart[this.cart.indexOf(item)] = priced(this.shop, p, item.qty + 1);
-    else this.cart.unshift(priced(this.shop, p));
-    // Keep the edited line in sight, even for a repeated barcode deep in the ticket.
-    afterNextRender(() => this.revealLine(p.id), { injector: this.injector });
+    this.putLine(priced(this.shop, p, (item?.qty ?? 0) + 1));
     return true;
   }
   private revealLine(id: number) {
@@ -1305,6 +1631,7 @@ export class App {
     this.focusScan();
   }
   private subtract(changes: Map<number, number>) {
+    if (this.ticketLocked) return this.toast('Primero revisa el cobro pendiente.');
     for (let i = this.cart.length - 1; i >= 0; i--) {
       const l = this.cart[i];
       l.qty -= changes.get(l.id) ?? 0;
@@ -1313,14 +1640,16 @@ export class App {
     }
     if (!this.cart.length) this.resetBuyer();
     this.cartVersion++;
+    this.saveCart();
   }
   discard?: Paused;
   pause() {
+    if (this.ticketLocked) return this.toast('Primero revisa el cobro pendiente.');
     if (!this.cart.length || this.choosing || this.modal) return;
     if (!this.registerCurrent()) return this.toast('Actualiza la caja. Hay cambios en otra ventana.');
     const ticket = hold(this.shop, this.box, this.cart, this.wallet);
     logEvent(this.state, 'Venta pausada', 'P' + ticket.id + ' · ' + money(this.total));
-    if (!this.commit()) return;
+    if (!this.commit([])) return;
     this.cart.length = 0;
     this.cartOpen = false;
     this.cartVersion++;
@@ -1345,7 +1674,7 @@ export class App {
     logEvent(this.state, discard ? 'Venta descartada' : 'Venta reanudada', 'P' + ticket.id);
     const swapped =
       !discard && this.cart.length ? hold(this.shop, this.box, this.cart, this.wallet) : null;
-    if (!this.commit()) {
+    if (!this.commit(discard ? undefined : lines)) {
       this.error = 'No se guardó el cambio. Libera espacio en el dispositivo.';
       return;
     }
@@ -1373,57 +1702,165 @@ export class App {
   startPayment() {
     const draft = this.payment;
     if (draft.stage === 'waiting' || !draft.ready || draft.total !== this.total) return;
+    if (this.pos?.card === 'sandbox' && !draft.checkedTerminal) {
+      void this.restoreTerminal();
+      return;
+    }
+    if (
+      this.terminal &&
+      (!this.ticketLocked ||
+        draft.method !== 'Tarjeta' ||
+        !draft.pending?.matches ||
+        draft.attempt !== this.terminal.attempt ||
+        this.pos?.card !== 'sandbox')
+    ) {
+      this.error = 'Revisa primero la orden pendiente en la caja original.';
+      return;
+    }
     if (!draft.current) return this.completePayment();
     if (this.pos && this.pos.card !== 'demo') {
-      if(this.pos.card!=='sandbox' || draft.method!=='Tarjeta') {
-        this.error='Este entorno solo admite efectivo' + (this.pos.card==='sandbox'?' o tarjeta sin dividir.':'.');
+      if (this.pos.card !== 'sandbox' || draft.method !== 'Tarjeta') {
+        this.error =
+          'Este entorno solo admite efectivo' +
+          (this.pos.card === 'sandbox' ? ' o tarjeta sin dividir.' : '.');
         return;
       }
-      draft.stage='waiting';
+      draft.stage = 'waiting';
       void this.payTerminal(draft);
       return;
     }
     draft.stage = 'waiting';
     this.dialog.nativeElement.scrollTop = 0;
   }
-  private async payTerminal(draft:PaymentDraft) {
-    const pos=this.pos!;
-    const branch=remoteId(this.shop);
-    const lines=this.cart.map(({id,qty,price})=>({id,qty,price}));
-    const current=()=>this.payment===draft && this.modal==='Cobrar venta' && draft.stage==='waiting' &&
-      pos.connected && remoteId(this.shop)===branch;
+  private hasPayment(order: string) {
+    const ref = 'MP-' + order;
+    return (
+      this.shop.sales.some((s) => s.paymentRef === ref) ||
+      this.pos?.queue.some((op) => op.path === 'sales' && op.body['paymentRef'] === ref)
+    );
+  }
+  private recordIntent(intent?: TerminalIntent) {
+    const previous = this.terminal;
+    this.terminal = intent;
+    if (this.commit()) return true;
+    this.terminal = previous;
+    return false;
+  }
+  // An offline product may have received its permanent ID while this ticket
+  // was open. Point and the subsequent sale must see exactly the same IDs.
+  private terminalLines() {
+    return basket(this.cart).map((line) => ({
+      ...line, id: this.pos!.productId(this.shop, line.id),
+    }));
+  }
+  private showPending(draft: PaymentDraft, intent: PendingTerminal) {
+    const products = this.shop.products.map(({ id, name }) => ({
+      id: this.pos!.productId(this.shop, id), name,
+    }));
+    draft.pendingOrder(intent, this.terminalLines(), products);
+  }
+  private async payTerminal(draft: PaymentDraft) {
+    const pos = this.pos!;
+    const branch = remoteId(this.shop);
+    const box = this.box.name;
+    const lines = this.terminalLines();
+    const current = () =>
+      this.payment === draft &&
+      this.modal === 'Cobrar venta' &&
+      draft.stage === 'waiting' &&
+      pos.connected &&
+      remoteId(this.shop) === branch &&
+      this.box.name === box;
+    let intent: TerminalIntent = {
+      branch,
+      box,
+      lines,
+      amount: draft.total,
+      attempt: draft.attempt,
+      order: draft.order,
+      created: draft.pending?.created ?? Date.now(),
+      state: draft.pending?.approved ? 'approved' : 'pending',
+    };
     try {
-      // The virtual Point terminal can take over 45 seconds to confirm.
-      // Keep polling the same order, including when an operator retries.
-      for(let i=0;i<50 && current();i++) {
-        const result=await pos.call('terminal',{attempt:draft.attempt,amount:draft.total,lines,order:draft.order},branch);
-        if(!current()) return;
-        draft.order=result.order;
-        if(result.state==='approved'){
-          if(this.total!==draft.total || JSON.stringify(lines)!==JSON.stringify(this.cart.map(({id,qty,price})=>({id,qty,price})))) throw Error();
-          draft.reference='MP-'+result.order;
+      if (pos.queue.length || !navigator.onLine || !pos.isCurrent) {
+        draft.stage = 'edit';
+        this.error = 'Conecta la caja y sincroniza los pendientes antes de usar la terminal.';
+        return;
+      }
+      if (this.terminalRequest) {
+        draft.stage = 'edit';
+        this.error =
+          'La terminal todavía está procesando la solicitud anterior. Espera antes de consultar.';
+        return;
+      }
+      if (this.terminal && (!this.ticketLocked || this.terminal.attempt !== intent.attempt))
+        throw Error();
+      if (!this.recordIntent(intent)) {
+        draft.stage = 'edit';
+        this.error =
+          'No se pudo guardar el intento en esta caja. Revisa el espacio y la sincronización. No se envió ninguna solicitud nueva.';
+        return;
+      }
+      this.showPending(draft, intent);
+      // Each response is checked against the original basket and order. A lost
+      // response never rotates the attempt, even after closing the dialog.
+      const deadline = Date.now() + 90000;
+      for (let i = 0; i < 50 && current() && Date.now() < deadline; i++) {
+        this.terminalRequest = true;
+        const reply = await pos
+          .call(
+            'terminal',
+            { attempt: draft.attempt, amount: draft.total, lines, order: draft.order },
+            branch,
+          )
+          .finally(() => {
+            this.terminalRequest = false;
+          });
+        if (!current()) return;
+        const result = terminalReply(reply, draft.order);
+        if (
+          this.total !== draft.total ||
+          JSON.stringify(lines) !== JSON.stringify(this.terminalLines()) ||
+          this.hasPayment(result.order)
+        )
+          throw Error();
+        if (result.state === 'rejected') {
+          if (intent.state === 'approved' || !this.recordIntent()) throw Error();
+          draft.attempt = installationId();
+          draft.order = draft.pending = undefined;
+          draft.stage = 'rejected';
+          return;
+        }
+        if (result.order !== intent.order || result.state !== intent.state) {
+          if (intent.state === 'approved') throw Error();
+          intent = { ...intent, order: result.order, state: result.state };
+          this.showPending(draft, intent);
+          if (!this.recordIntent(intent)) throw Error();
+        }
+        if (result.state === 'approved') {
+          draft.reference = 'MP-' + result.order;
           this.completePayment();
           return;
         }
-        if(result.state!=='pending') {
-          draft.attempt=installationId();
-          draft.order=undefined;
-          draft.pending=undefined;
-          draft.stage='rejected';
-          return;
-        }
-        if(i < 49) await new Promise(resolve=>setTimeout(resolve,1600));
+        if (i < 49) await new Promise((resolve) => setTimeout(resolve, 1600));
       }
       throw Error();
-    } catch {
-      if(current()){
-        draft.stage='edit';
-        this.error='Aún falta confirmar la orden de prueba. Revisa tu conexión y vuelve a pulsar Confirmar cobro para consultar la misma orden.';
+    } catch (err) {
+      if (current()) {
+        draft.stage = 'edit';
+        if (!draft.order) draft.checkedTerminal = false;
+        this.error = draft.pending?.approved
+          ? 'Cobro aprobado sin ticket. Revisa espacio y conexión. Consulta la misma orden para guardar la venta. No vuelvas a cobrar.'
+          : err instanceof HttpFailure && err.status === 409
+            ? 'No se pudo conciliar la orden. Revisa los tickets y contacta a soporte. No repitas el cobro.'
+            : 'La terminal no confirmó el resultado. Revisa la conexión y consulta la misma orden. No cobres por otro medio.';
       }
-    } finally { this.cd.markForCheck(); }
+    } finally {
+      this.cd.markForCheck();
+    }
   }
   respond(ok: boolean) {
-    if(this.pos && this.pos.card!=='demo') return;
+    if (this.pos && this.pos.card !== 'demo') return;
     const draft = this.payment;
     if (draft.stage !== 'waiting' || this.modal !== 'Cobrar venta') return;
     if (!ok) {
@@ -1453,7 +1890,9 @@ export class App {
           money(sale.total) +
           (savings(sale.lines) ? ' · Descuento ' + money(savings(sale.lines)) : ''),
       );
-      if (!this.commit()) throw Error('No se guardó la venta. Libera espacio y vuelve a intentarlo.');
+      if (!this.commit([], !!this.terminal))
+        throw Error('No se guardó la venta. Revisa el espacio y la sincronización antes de continuar.');
+      draft.pending = draft.order = undefined;
       this.cartVersion++;
       this.cart.length = 0;
       this.cartOpen = false;
@@ -1461,10 +1900,31 @@ export class App {
       this.sendToWallet(sale);
       this.ticket(sale);
     } catch (e) {
-      this.error = (e as Error).message;
+      this.error = draft.pending?.approved
+        ? 'Cobro aprobado sin ticket. No cobres de nuevo. Consulta la misma orden para guardar la venta. ' +
+          (e as Error).message
+        : (e as Error).message;
     }
   }
+  reviewTerminal() {
+    if (!this.terminal) return;
+    const branch = this.state.branches.findIndex((b) => remoteId(b) === this.terminal!.branch);
+    const till = this.state.branches[branch]?.boxes.findIndex((b) => b.name === this.terminal!.box);
+    if (branch < 0 || till < 0) return;
+    if (!this.ticketLocked) {
+      this.state.active = branch;
+      this.state.till = till;
+      this.history = [...this.shop.sales];
+      this.refresh(this.days);
+      this.go('vender');
+    }
+    this.pay();
+  }
   pay() {
+    if (this.terminal && !this.ticketLocked) {
+      this.toast('Revisa primero el cobro pendiente en ' + this.terminal.box + '.');
+      return;
+    }
     if (this.resumedPause !== undefined) {
       this.toast('Recupera la conexión para vincular la Wallet de esta venta.');
       return;
@@ -1483,6 +1943,10 @@ export class App {
       return;
     }
     this.priceCart();
+    if (this.cart.some((l) => lineAmount(l) < 1)) {
+      this.toast('Ajusta la cantidad a granel para cobrar al menos un centavo por producto.');
+      return;
+    }
     if (this.cart.some((l) => l.qty > available(this.shop, this.find(l.id)))) {
       this.toast('Revisa las cantidades. Hay unidades agotadas o vencidas.');
       return;
@@ -1490,19 +1954,127 @@ export class App {
     this.payment = new PaymentDraft(this.total);
     this.enteringPhone = false;
     this.open('Cobrar venta');
-    if(this.pos?.card==='sandbox')void this.restoreTerminal(this.payment);
+    if (this.pos?.card === 'sandbox' || this.terminal) void this.restoreTerminal();
   }
-  private async restoreTerminal(draft: PaymentDraft) {
-    const branch=remoteId(this.shop);
-    draft.checkingTerminal=true;
+  async restoreTerminal() {
+    const pos = this.pos;
+    const draft = this.payment;
+    if (!pos || draft.checkingTerminal || draft.stage !== 'edit') return;
+    const branch = remoteId(this.shop);
+    const local = this.terminal;
+    this.error = draft.blocked = '';
+    draft.unavailable = false;
+    draft.cashVerified = false;
+    draft.noOpenOrder = false;
+    draft.checkedTerminal = true;
+    draft.checkingTerminal = true;
+    if (local) this.showPending(draft, local);
     try {
-      const pending=await this.pos!.call('terminal/pending', undefined, branch);
-      if(this.payment!==draft || !this.pos?.connected || remoteId(this.shop)!==branch)return;
-      if(pending)draft.pendingOrder(pending,this.cart,this.shop.products);
-    } catch {
-      draft.unavailable=true;
+      if (!navigator.onLine || pos.card !== 'sandbox') throw Error();
+      const pending: unknown = await pos.call('terminal/pending', undefined, branch);
+      if (this.payment !== draft || !pos.connected || remoteId(this.shop) !== branch) return;
+      if (pending === null) {
+        // A missing result can mean a rejected order, a late request or a sale
+        // settled on a different device. Do not initiate another charge.
+        if (local) {
+          draft.noOpenOrder = true;
+          draft.blocked =
+            'No aparece una orden activa. Verifica el movimiento en la terminal y en el historial de ventas.';
+        }
+        return;
+      }
+      if (
+        !isPendingTerminal(pending) ||
+        (local &&
+          (pending.attempt !== local.attempt ||
+            (local.order && pending.order !== local.order) ||
+            pending.amount !== local.amount ||
+            JSON.stringify(basket(pending.lines)) !== JSON.stringify(local.lines) ||
+            (local.state === 'approved' && pending.state !== 'approved')))
+      ) {
+        draft.blocked =
+          'La respuesta no coincide con la orden. Revisa el historial con soporte. No repitas el cobro.';
+        return;
+      }
+      if (pending.order && this.hasPayment(pending.order)) {
+        draft.blocked =
+          'Este cobro ya tiene un ticket en la caja. Sincroniza la venta y revisa el historial.';
+        return;
+      }
+      this.showPending(draft, pending);
+      if (
+        draft.pending?.matches &&
+        this.modal === 'Cobrar venta' &&
+        (!local || local.order !== pending.order || local.state !== pending.state)
+      ) {
+        const intent: TerminalIntent = {
+          branch,
+          box: this.box.name,
+          order: pending.order,
+          attempt: pending.attempt,
+          state: pending.state,
+          created: pending.created,
+          amount: pending.amount,
+          lines: basket(pending.lines),
+        };
+        if (!this.recordIntent(intent))
+          draft.blocked =
+            'No se pudo guardar la orden en esta caja. Revisa el espacio y la sincronización.';
+      }
+    } catch (err) {
+      if (err instanceof SyntaxError || (err instanceof HttpFailure && err.status < 500)) {
+        draft.blocked = 'No se pudo verificar la orden. Revisa la sesión y sincroniza antes de continuar.';
+        if (err instanceof HttpFailure && err.status === 401) void pos.sync();
+      } else if (pos.queue.some((op) => op.branch === branch && op.body['paymentRef']?.startsWith('MP-ORD')))
+        draft.blocked =
+          'Hay un ticket de tarjeta pendiente de envío. Sincroniza la caja antes de continuar.';
+      else draft.unavailable = true;
     } finally {
-      draft.checkingTerminal=false;
+      draft.checkingTerminal = false;
+      this.cd.markForCheck();
+    }
+  }
+  async reconcileTerminal() {
+    const pos = this.pos,
+      draft = this.payment,
+      local = this.terminal;
+    if (!pos || !local || !this.ticketLocked || !draft.noOpenOrder || draft.checkingTerminal) return;
+    if (this.terminalRequest) {
+      this.error = 'Espera a que termine la solicitud anterior y vuelve a consultar la terminal.';
+      return;
+    }
+    if (
+      !confirm(
+        'Revisa ' +
+          money(local.amount) +
+          ' en la terminal y en el historial. Si hay un cargo sin ticket, contacta a soporte. Se vaciará este carrito sin crear una venta ni cancelar un pago. ¿Ya conciliaste el movimiento?',
+      )
+    )
+      return;
+    draft.checkingTerminal = true;
+    try {
+      const pending = await pos.call('terminal/pending', undefined, local.branch);
+      if (draft !== this.payment || local !== this.terminal || this.modal !== 'Cobrar venta') return;
+      if (pending !== null) {
+        draft.checkingTerminal = false;
+        await this.restoreTerminal();
+        return;
+      }
+      if (!this.ticketLocked || !pos.isCurrent) throw Error();
+      logEvent(this.state, 'Conciliación de terminal', local.order ?? local.attempt);
+      if (!this.commit([], true)) throw Error();
+      this.cart.length = 0;
+      this.cartVersion++;
+      this.cartOpen = false;
+      this.resetBuyer();
+      this.payment = new PaymentDraft(0);
+      this.close();
+      this.toast('Aviso retirado. No se registró otro cobro.');
+    } catch {
+      if (draft === this.payment)
+        this.error = 'No se pudo verificar la conciliación. Conservamos el intento.';
+    } finally {
+      draft.checkingTerminal = false;
       this.cd.markForCheck();
     }
   }
@@ -1615,8 +2187,20 @@ export class App {
       this.error = e instanceof Error ? e.message : 'No se pudo registrar la devolución.';
     }
   }
+  generateCode() {
+    this.error = '';
+    this.product.code = generateBarcode(this.shop.products);
+  }
   edit(p?: Product) {
-    this.product = p ? { ...p, cost: p.cost / 100, price: p.price / 100 } : blank();
+    this.product = p
+      ? {
+          ...p,
+          cost: p.cost / 100,
+          price: p.price / 100,
+          stock: fromBase(p, p.stock),
+          min: fromBase(p, p.min),
+        }
+      : blank();
     this.open(p ? 'Editar producto' : 'Nuevo producto');
   }
   adjust(p: Product) {
@@ -1628,8 +2212,12 @@ export class App {
     this.open(box.open ? 'Cerrar caja' : 'Abrir caja');
   }
   assignCategory({ products, category }: { products: Product[]; category: string }) {
-    if (!this.registerCurrent() || !this.can('inventario') || !products.length ||
-        products.some((p) => p.archived || !this.shop.products.includes(p))) {
+    if (
+      !this.registerCurrent() ||
+      !this.can('inventario') ||
+      !products.length ||
+      products.some((p) => p.archived || !this.shop.products.includes(p))
+    ) {
       this.toast('El inventario cambió. Selecciona los productos de nuevo.');
       return;
     }
@@ -1644,7 +2232,24 @@ export class App {
     p.name = p.name.trim();
     p.category = resolveCategory(p.category, this.categories);
     p.code = p.code.trim();
-    if (!p.name || !p.code) throw Error('Completa el nombre y el código del producto.');
+    if (!p.name) throw Error('Escribe el nombre del producto.');
+    if (p.id && this.find(p.id).unit !== p.unit) throw Error('La unidad de venta no se puede cambiar.');
+    if (
+      p.id &&
+      !p.code &&
+      this.find(p.id).code &&
+      (this.find(p.id).pickupHeld ||
+        this.shop.customerOrders?.some(
+          (order) =>
+            order.channel === 'Tienda en línea' &&
+            order.status !== 'Entregado' &&
+            order.status !== 'Cancelado' &&
+            order.lines.some((l) => l.id === p.id),
+        ))
+    )
+      throw Error('Conserva el código hasta entregar los pedidos pendientes.');
+    p.stock = toBase(p, p.stock);
+    p.min = toBase(p, p.min);
     if (
       this.matchCode(
         this.shop.products.filter((other) => other.id !== p.id),
@@ -1654,6 +2259,11 @@ export class App {
       throw Error('Este código ya está registrado. Revisa también los productos archivados.');
     p.cost = cents(p.cost);
     p.price = cents(p.price);
+    if (
+      ![p.price, p.cost].every((v) => Number.isSafeInteger(v) && v >= 0 && v <= 99999999999) ||
+      !p.price
+    )
+      throw Error('Revisa el costo y el precio de venta.');
     if (p.id) {
       Object.assign(this.find(p.id), p);
       for (const [key, cart] of Object.entries(this.carts))
@@ -1669,6 +2279,7 @@ export class App {
           at: Date.now(),
           name: p.name,
           qty: p.stock,
+          ...unitField(p),
           reason: 'Stock inicial',
         });
     }
@@ -1678,28 +2289,45 @@ export class App {
   }
   private move() {
     const p = this.product;
-    const delta =
-      this.mode === 'Conteo' ? this.qty - p.stock : this.mode === 'Entrada' ? this.qty : -this.qty;
+    const qty = toBase(p, this.qty);
+    const delta = this.mode === 'Conteo' ? qty - p.stock : this.mode === 'Entrada' ? qty : -qty;
+    if (p.stock + delta < (p.pickupHeld ?? 0)) throw Error('Hay existencias reservadas para pedidos.');
     if (!delta) throw Error('La cantidad coincide con el stock actual');
     if (delta < 0 && -delta > untracked(this.shop, p))
       throw Error('Solo puedes retirar unidades sin lote. Registra pérdidas en Lotes y mermas.');
     let note = this.mode;
     if (this.mode === 'Traspaso') {
-      if (this.qty > p.stock) throw Error('No hay suficientes unidades');
+      if (!p.code) throw Error('Asigna un código antes de traspasar existencias.');
+      if (qty > p.stock) throw Error('No hay suficientes unidades');
       const target = this.state.branches[this.destination];
-      let other = target.products.find((x) => x.code === p.code);
+      let other = this.matchCode(target.products, p.code);
+      if (other && other.unit !== p.unit)
+        throw Error('La otra sucursal usa una unidad diferente para este código.');
+      if ((other?.stock ?? 0) + qty > 999999)
+        throw Error('La sucursal de destino superaría el stock máximo.');
       if (!other) {
-        other = { ...p, stock: 0, id: target.products.reduce((max, p) => Math.max(max, p.id), 0) + 1 };
+        other = {
+          ...p,
+          stock: 0,
+          pickupHeld: 0,
+          id: target.products.reduce((max, p) => Math.max(max, p.id), 0) + 1,
+        };
         target.products.unshift(other);
       }
       other.archived = false;
-      change(target, other, this.qty, 'Desde ' + this.shop.name);
+      change(target, other, qty, 'Desde ' + this.shop.name);
       note = 'Hacia ' + target.name;
     }
     change(this.shop, p, delta, note + (this.reason.trim() ? ' · ' + this.reason.trim() : ''));
     this.done(
       'Existencias actualizadas',
-      p.name + ' · ' + note + ' · ' + (delta > 0 ? '+' : '') + delta + ' uds.',
+      p.name +
+        ' · ' +
+        note +
+        ' · ' +
+        (delta > 0 ? '+' : '') +
+        displayQty(p, delta) +
+        (p.unit ? '' : ' uds.'),
     );
   }
   submit() {
@@ -1712,6 +2340,9 @@ export class App {
         return;
       }
       switch (this.modal) {
+        case 'Venta a granel':
+          this.confirmMeasure();
+          break;
         case 'Nueva cotización':
           this.issueQuote();
           break;
@@ -1743,8 +2374,8 @@ export class App {
           if (this.discard) this.takePaused(this.discard, true);
           break;
         case 'Vaciar ticket':
-          logEvent(this.state, 'Ticket vaciado', this.units + ' uds. · ' + money(this.total));
-          if (!this.commit()) return;
+          logEvent(this.state, 'Ticket vaciado', this.unitCount + ' · ' + money(this.total));
+          if (!this.commit([])) return;
           this.resetBuyer();
           this.cartVersion++;
           this.choose(false);
@@ -1812,6 +2443,7 @@ export class App {
         case 'Restablecer demo':
           if (this.pos) return;
           localStorage.removeItem(KEY);
+          localStorage.removeItem(cartKey(KEY));
           location.href = location.pathname;
           break;
       }
@@ -1819,20 +2451,29 @@ export class App {
       this.error = (e as Error).message;
     }
   }
-  readonly securityRequest=(path:string, body?:object)=>this.pos!.call(path,body);
-  get profileBranch() {return remoteId(this.shop);}
+  get profileBranch() {
+    return remoteId(this.shop);
+  }
   subscriptionRevision = 0;
   preferredPlan = '';
   openSubscription(preferPlus = false) {
     this.preferredPlan = preferPlus ? 'Plus' : '';
     if (this.pos?.scope?.role === 'owner') this.open('Suscripción');
   }
-  subscriptionChanged({plan, nextPlan, until}: Membership) {
+  subscriptionChanged({ plan, nextPlan, until }: Membership) {
     this.subscriptionRevision++;
     this.close();
-    this.toast(nextPlan && until
-      ? 'Mantienes '+plan+' hasta el '+new Date(until).toLocaleDateString('es-MX')+'. Después usarás '+nextPlan+'.'
-      : 'Plan ' + plan + ' activo · Sin cargos');
+    this.toast(
+      nextPlan && until
+        ? 'Mantienes ' +
+            plan +
+            ' hasta el ' +
+            new Date(until).toLocaleDateString('es-MX') +
+            '. Después usarás ' +
+            nextPlan +
+            '.'
+        : 'Plan ' + plan + ' activo · Sin cargos',
+    );
     void this.pos?.sync(true);
     void this.inventory?.refresh(30);
   }

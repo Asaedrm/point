@@ -24,6 +24,7 @@ const METHODS: [&str; 4] = ["Efectivo", "Tarjeta", "Transferencia", "NFC"];
 
 pub fn routes() -> Router<Database> {
     Router::new()
+        .merge(crate::support::wallet_routes())
         .route("/v1/demo", post(demo))
         .route("/v1/login", post(login))
         .route("/v1/read", post(read))
@@ -44,6 +45,21 @@ fn random() -> String {
 
 fn digest(value: &str) -> [u8; 32] {
     Sha256::digest(value.as_bytes()).into()
+}
+
+// Resolve inside the same database operation as the requested support action.
+// The shared demo profile can never read or write private conversations.
+pub(crate) fn support_account(c: &Connection, session: &str) -> Result<i64, Error> {
+    if session.len() != 64 || !session.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(Error::Unauthorized);
+    }
+    c.prepare_cached(
+        "SELECT a.id FROM wallet_accounts a JOIN wallet_sessions s ON s.account=a.id
+         WHERE s.digest=? AND s.expires>? AND a.pin_hash IS NOT NULL",
+    )?
+    .query_row(params![digest(session), now_ms()], |r| r.get(0))
+    .optional()?
+    .ok_or(Error::Unauthorized)
 }
 
 fn code() -> String {
@@ -515,6 +531,7 @@ struct Line {
     name: String,
     price: i64,
     qty: i64,
+    unit: Option<String>,
     regular_price: Option<i64>,
     active_qty: Option<i64>,
     warranty_days: Option<i64>,
@@ -543,22 +560,30 @@ impl Ticket {
         }
         let mut gross = 0_i64;
         let mut warranty_credit = 0_i64;
+        let mut covered_balance = 0_i64;
         let mut lines = Vec::with_capacity(self.lines.len());
         for l in &self.lines {
             if !text(&l.name, 100) || !amount(l.price) || !(1..=MAX_SAFE).contains(&l.qty) {
                 return Err(Error::Invalid);
             }
-            gross = l
-                .price
-                .checked_mul(l.qty)
-                .and_then(|n| gross.checked_add(n))
+            let unit = l.unit.as_deref();
+            let subtotal = crate::sales::line_amount(l.price, l.qty, unit)?;
+            if unit.is_some() && subtotal == 0 {
+                return Err(Error::Invalid);
+            }
+            gross = gross
+                .checked_add(subtotal)
                 .filter(|n| amount(*n))
                 .ok_or(Error::Invalid)?;
-            let mut line = json!({"name":l.name,"price":l.price,"qty":l.qty});
+            let mut line = crate::sales::with_unit(
+                json!({"name":l.name,"price":l.price,"qty":l.qty}),
+                l.unit.clone(),
+            );
             if let Some(regular) = l.regular_price {
-                if regular <= l.price || !regular.checked_mul(l.qty).is_some_and(amount) {
+                if regular <= l.price || !amount(regular) {
                     return Err(Error::Invalid);
                 }
+                crate::sales::line_amount(regular, l.qty, unit)?;
                 line["regularPrice"] = json!(regular);
             }
             if let Some(days) = l.warranty_days {
@@ -577,11 +602,13 @@ impl Ticket {
                 line["warrantyDays"] = json!(days);
                 line["warrantyTerms"] = json!(terms);
                 line["activeQty"] = json!(active);
-                warranty_credit += (l.qty - active) * l.price;
+                let covered = crate::sales::line_amount(l.price, active, unit)?;
+                warranty_credit += subtotal - covered;
+                covered_balance += covered;
             }
             lines.push(line);
         }
-        if !(warranty_credit..=gross).contains(&self.credited)
+        if !(warranty_credit..=gross - covered_balance).contains(&self.credited)
             || (self.returned && self.credited != gross)
         {
             return Err(Error::Invalid);
@@ -645,13 +672,14 @@ impl Ticket {
     // An offline register can deliver a stale version after a return. Only cumulative
     // refunds and decreases in covered quantities can change an issued receipt.
     fn advances(&self, mut previous: Value, next: &Value) -> Result<bool, Error> {
-        let old_credit = previous["credited"].as_i64().ok_or(Error::Internal)?;
-        if old_credit > self.credited || previous["returned"] == true && !self.returned {
-            return Ok(false);
-        }
         if previous == *next {
             return Ok(false);
         }
+        // A stale delivery is a successful replay only for the same sale.
+        // Check the immutable fields and refund progression in either order.
+        let old_credit = previous["credited"].as_i64().ok_or(Error::Internal)?;
+        let stale = old_credit > self.credited || previous["returned"] == true && !self.returned;
+        let mut refund_delta = old_credit.abs_diff(self.credited);
         previous["credited"] = json!(self.credited);
         previous["returned"] = json!(self.returned);
         for (i, line) in previous["lines"]
@@ -664,16 +692,25 @@ impl Ticket {
                 let active = next["lines"][i]["activeQty"]
                     .as_i64()
                     .ok_or(Error::Conflict)?;
-                if active > old {
+                if (stale && active < old) || (!stale && active > old) {
                     return Err(Error::Conflict);
                 }
+                // One refund cannot first pay for an uncovered item and later
+                // be used again to take away a warranty. Match POS rounding.
+                let price = line["price"].as_i64().ok_or(Error::Internal)?;
+                let unit = line["unit"].as_str();
+                let before = crate::sales::line_amount(price, old, unit)?;
+                let after = crate::sales::line_amount(price, active, unit)?;
+                refund_delta = refund_delta
+                    .checked_sub(before.abs_diff(after))
+                    .ok_or(Error::Conflict)?;
                 line["activeQty"] = json!(active);
             }
         }
         if previous != *next {
             return Err(Error::Conflict);
         }
-        Ok(true)
+        Ok(!stale)
     }
 }
 
@@ -803,9 +840,9 @@ fn spend(
     // Lost replies are replayable even after the short balance window expires.
     let prior: Option<bool> = conn
         .query_row(
-            "SELECT scope=?3 AND points=?4 AND product=?5 AND shop=?6 FROM wallet_redemptions
+            "SELECT scope=?3 AND points=?4 AND product=?5 AND shop=?6 AND link=?7 FROM wallet_redemptions
          WHERE account=?1 AND id=?2",
-            params![link.account, id, link.scope, points, product, shop],
+            params![link.account, id, link.scope, points, product, shop, link.digest],
             |r| r.get(0),
         )
         .optional()?;

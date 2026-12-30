@@ -1,0 +1,70 @@
+<section aria-labelledby="coverage" [class.paused]="!enabled()">
+  <div class="between">
+    <h2 id="coverage">Concentración de negocios</h2>
+    @if (enabled()) {
+      <label class="picker">
+        <span>{{ selection() || 'México' }}</span><pt-icon name="chevron-down" />
+        <select
+          aria-label="Consultar estado"
+          [value]="selected()"
+          (change)="selected.set($any($event.target).value)"
+        >
+          <option value="">México</option>
+          @for (s of states; track s.code) {
+            <option [value]="s.code">
+              {{ s.name }} · {{ areas().get(s.code) || 'Sin datos visibles' }}
+            </option>
+          }
+        </select>
+      </label>
+    }
+  </div>
+  @if (enabled()) {
+    <div class="atlas">
+      <svg viewBox="0 0 800 520" aria-hidden="true" (pointerleave)="hovered.set('')">
+        @for (s of states; track s.code) {
+          <path
+            [attr.d]="s.path"
+            [attr.data-band]="areas().get(s.code)"
+            [class.selected]="current() === s.code"
+            (pointerenter)="hovered.set(s.code)"
+            (pointerleave)="hovered.set('')"
+            (click)="selected.set(selected() === s.code ? '' : s.code)"
+          />
+        }
+        @if (current()) {
+          <path class="border" [attr.d]="paths[current()]" />
+        }
+      </svg>
+      <div class="readout" aria-live="polite">
+        @if (label()) {
+          <b>{{ label() }}</b>
+          @if (areas().get(current()); as range) {
+            {{ range }} negocios
+          } @else {
+            Sin datos visibles
+          }
+        } @else if (!areas().size) {
+          <b>Sin datos visibles</b>Aún no hay estados con 5 negocios participantes.
+        } @else {
+          <b>{{ areas().size }} {{ areas().size === 1 ? 'estado visible' : 'estados visibles' }}</b>
+          Elige un estado para ver su rango.
+        }
+      </div>
+    </div>
+    <div class="legend" aria-label="Rangos de negocios por estado">
+      <span><i></i>Sin datos visibles</span>
+      @for (band of bands; track band) {
+        <span><i [attr.data-band]="band"></i>{{ band }}</span>
+      }
+    </div>
+  } @else {
+    <div class="paused-copy">
+      <b>Mapa en pausa</b>
+      <span>Falta configurar el aviso de privacidad.</span>
+    </div>
+  }
+  <p>
+    <pt-icon name="shield" />Solo se muestran estados con al menos 5 negocios que autorizaron participar.
+  </p>
+</section>

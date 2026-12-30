@@ -189,9 +189,28 @@ async fn existing_v2_databases_get_an_empty_bounded_device_registry() {
     ] {
         db.execute_batch(schema).unwrap();
     }
+    db.execute(
+        "INSERT INTO pos_products(tenant,branch,name,code,barcode,category,image,stock,price,cost,min)
+         VALUES ('legacy','centro','Pan','00123','00123','','',12,390,200,0)",
+        [],
+    )
+    .unwrap();
     db.pragma_update(None, "user_version", 2).unwrap();
     db::backup(&path, &dir.path().join("legacy-backup.sqlite")).unwrap();
     let mut client = Client::new(&path);
+    let legacy: (String, i64, i64, Option<String>) = db
+        .query_row(
+            "SELECT code,stock,price,unit FROM pos_products WHERE tenant='legacy'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(legacy, ("00123".into(), 12, 390, None));
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        3
+    );
     client.register("tienda").await;
     let count = || {
         db.query_row("SELECT count(*) FROM staff_devices", [], |r| {
@@ -247,9 +266,12 @@ async fn roles_revocation_tenant_isolation_and_audit_cursor() {
         )
         .await;
     let mut cashier = owner.with_session(login["session"].as_str().unwrap());
-    for path in ["staff", "audit", "overview", "finance"] {
+    for path in ["staff", "audit", "overview", "finance", "business"] {
         cashier.pos(path, Value::Null, 403).await;
     }
+    cashier
+        .pos("business", json!({"mapConsent":false,"version":1}), 403)
+        .await;
     cashier
         .pos("products", json!({"requestId":"cashier-try"}), 403)
         .await;
@@ -296,6 +318,116 @@ async fn roles_revocation_tenant_isolation_and_audit_cursor() {
     assert_eq!(profile["branches"].as_array().unwrap().len(), 2);
     owner.pos("logout", json!({}), 200).await;
     owner.pos("me", Value::Null, 401).await;
+}
+
+#[tokio::test]
+async fn map_consent_is_explicit_versioned_and_separate_from_gps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("map.sqlite");
+    let mut owner = Client::new(&path);
+    owner.register("papeleria").await;
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    let gps_consent = || {
+        db.query_row("SELECT consent_at FROM business_profiles", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let count = || {
+        db.query_row("SELECT count(*) FROM business_map_consent", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let profile = json!({"businessName":"Papelería","address":"Privada 1","latitude":19.42,
+        "longitude":-99.13,"consent":true});
+    owner.pos("business", profile, 200).await;
+    let original = owner.pos("business", Value::Null, 200).await;
+    let timestamp = gps_consent();
+    assert_eq!(count(), 0);
+    assert_eq!(original["map"]["current"], false);
+    assert!(original["map"]["stateCode"].is_null());
+    let notice = &original["map"]["notice"];
+    let mut grant = json!({"version":1,"mapConsent":true,"stateCode":"09","notice":notice});
+    for invalid in ["", "1", "00", "1a", "33", "99", "090"] {
+        let mut body = grant.clone();
+        body["stateCode"] = json!(invalid);
+        owner.pos("business", body, 400).await;
+    }
+    for key in ["url", "controller"] {
+        let mut body = grant.clone();
+        body["notice"][key] = json!("otro");
+        owner.pos("business", body, 400).await;
+    }
+    owner
+        .pos(
+            "business",
+            json!({"version":1,"mapConsent":true,"stateCode":"09"}),
+            400,
+        )
+        .await;
+    owner
+        .pos(
+            "business",
+            json!({"version":1,"mapConsent":false,"stateCode":"09"}),
+            400,
+        )
+        .await;
+    assert_eq!(count(), 0);
+    assert_eq!(
+        owner.pos("business", grant.clone(), 200).await["version"],
+        2
+    );
+    let active = owner.pos("business", Value::Null, 200).await;
+    assert_eq!(active["map"]["stateCode"], "09");
+    assert_eq!(active["map"]["current"], true);
+    assert_eq!(active["latitude"], original["latitude"]);
+    assert_eq!(active["longitude"], original["longitude"]);
+    assert_eq!(gps_consent(), timestamp);
+    let mut branch = owner.with_session(&owner.session);
+    branch.branch = owner.pos("branches", json!({"name":"Norte"}), 200).await["id"]
+        .as_str()
+        .unwrap()
+        .into();
+    assert!(branch.pos("business", Value::Null, 200).await["map"]["stateCode"].is_null());
+    branch
+        .pos("business", json!({"version":2,"mapConsent":false}), 409)
+        .await;
+
+    // A legacy update can remove the private GPS point without altering the opt-in.
+    owner
+        .mobile(
+            "business",
+            json!({"businessName":"Papelería","address":"Privada 2","version":2}),
+            200,
+        )
+        .await;
+    assert_eq!(
+        owner.pos("business", Value::Null, 200).await["map"],
+        active["map"]
+    );
+    db.execute(
+        "UPDATE business_map_consent SET notice_url='https://example.invalid/old'",
+        [],
+    )
+    .unwrap();
+    let old = owner.pos("business", Value::Null, 200).await;
+    assert_eq!(old["map"]["current"], false);
+    assert_eq!(old["map"]["stateCode"], "09");
+    owner
+        .pos("business", json!({"version":3,"mapConsent":false}), 200)
+        .await;
+    assert_eq!(count(), 0);
+    owner.pos("business", grant.clone(), 409).await;
+    grant["version"] = json!(4);
+    owner.pos("business", grant, 200).await;
+    assert_eq!(count(), 1);
+    db.execute("DELETE FROM business_profiles", []).unwrap();
+    assert_eq!(count(), 0);
+    let audit = owner.pos("audit", Value::Null, 200).await.to_string();
+    assert!(audit.contains("business.map.grant") && audit.contains("business.map.revoke"));
+    assert!(!audit.contains("example.invalid") && !audit.contains("Privada"));
 }
 
 #[tokio::test]
@@ -608,16 +740,17 @@ async fn live_versions_follow_commits_and_enforce_scope() {
     let mut other = ana.with_session("");
     let foreign = other.register("otra").await;
     let watches = json!([
-        {"kind":"admin","session":ana.session},
+        {"kind":"app","session":ana.session},
         {"kind":"pos","session":ana.session,"branch":branch},
         {"kind":"pos","session":other.session},
         {"kind":"pos","session":ana.session,"branch":foreign},
-        {"kind":"wallet","session":ana.session}
+        {"kind":"wallet","session":ana.session},
+        {"kind":"admin","session":ana.session}
     ]);
     let path = "/v1/live/versions";
     let before = ana.call(path, watches.clone(), 200).await;
     assert!(before[0].is_string() && before[1].is_string() && before[2].is_string());
-    assert!(before[3].is_null() && before[4].is_null());
+    assert!(before[3].is_null() && before[4].is_null() && before[5].is_null());
     let cursor = ana.call("/v1/live/wait", json!(0), 200).await;
     ana.pos(
         "settings",

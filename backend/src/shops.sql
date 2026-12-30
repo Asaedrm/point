@@ -96,7 +96,7 @@ END;
 UPDATE branch_settings AS s
 SET settings=json_set(settings,'$.visible',json((
     SELECT json_group_array(id) FROM pos_products
-    WHERE tenant=s.tenant AND branch=s.branch
+    WHERE tenant=s.tenant AND branch=s.branch AND code<>'' AND unit IS NULL
       AND id NOT IN (SELECT value FROM json_each(s.settings,'$.hidden')))))
 WHERE json_type(settings,'$.visible') IS NULL AND
     (settings->>'open' OR EXISTS(SELECT 1 FROM branch_publications b
@@ -127,3 +127,22 @@ WHEN NEW.status IN ('Entregado','Cancelado')
 BEGIN
     DELETE FROM pickup_holds WHERE code=NEW.code AND order_id=NEW.id;
 END;
+
+-- A Point attempt may outlive the gateway. Derive holds from its journal so
+-- rollback, rejection and settlement cannot leave a second ledger out of sync.
+-- Pending inventory has a time limit. The payment attempt itself never expires
+-- into permission to charge again. Approved units await the actual receipt.
+CREATE VIEW IF NOT EXISTS terminal_holds AS
+SELECT p.id AS product, l.value->>'qty' AS qty, a.actor, a.tenant, a.branch
+FROM pos_products p JOIN mp_attempts a ON a.tenant=p.tenant AND a.branch=p.branch,
+     json_each(a.lines) l
+WHERE a.state IN ('pending','approved')
+  AND (a.state='approved' OR a.created>unixepoch('subsec')*1000-900000
+       OR EXISTS(SELECT 1 FROM mp_point_events e WHERE e.provider_id=a.provider_id
+                 AND e.tenant=a.tenant AND e.state='approved'))
+  AND p.id=l.value->>'id';
+
+CREATE VIEW IF NOT EXISTS inventory_holds AS
+SELECT product,qty,expires FROM pickup_holds
+UNION ALL
+SELECT product,qty,NULL FROM terminal_holds;

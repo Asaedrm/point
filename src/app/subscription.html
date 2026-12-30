@@ -17,7 +17,44 @@
   @if (s.sandbox) {
     <div class="sandbox">Prueba sin cargos ni renovación automática</div>
   }
-  @if (cancel) {
+  @if (pending(); as trial) {
+    <p role="status">
+      Activación sin confirmar de {{ trial.plan }} ·
+      {{ trial.months === 1 ? '1 mes' : trial.months + ' meses' }} · {{ money(trial.due) }} MXN. Consulta
+      tu plan antes de continuar. La consulta no activa ni extiende la prueba.
+    </p>
+    <button class="btn" type="button" [disabled]="busy()" (click)="refresh()">
+      Consultar plan vigente
+    </button>
+    @if (s.sandbox) {
+      <p>
+        Al pulsar Activar se enviará la misma solicitud. Si ya se aplicó, conservarás el periodo
+        registrado. Si no llegó, se activará ahora.
+      </p>
+      @if (trial.couponHash) {
+        <label>
+          Cupón de la solicitud original
+          <input
+            name="coupon"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            maxlength="32"
+            [(ngModel)]="code"
+            [disabled]="busy()"
+          />
+        </label>
+      }
+      <button
+        class="primary"
+        type="button"
+        (click)="confirm()"
+        [disabled]="busy() || (!!trial.couponHash && !code.trim())"
+      >
+        Activar {{ trial.plan }} en prueba
+      </button>
+    }
+  } @else if (cancel) {
     <p>
       Conservarás {{ s.plan }} hasta el {{ date(s.until!) }}. Después pasarás a Esencial.
       @if (s.plan === 'Plus') {
@@ -138,7 +175,7 @@
     <point-push [pos]="pos()" />
   }
 } @else if (!busy()) {
-  <button class="btn" type="button" (click)="ngOnInit()">Reintentar</button>
+  <button class="btn" type="button" (click)="refresh()">Reintentar</button>
 }
 @if (busy()) {
   <p role="status">Consultando tu suscripción…</p>

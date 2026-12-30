@@ -48,7 +48,7 @@ function subscribe(data: Data, input: any, release: boolean) {
     )
       return { kind, session, branch };
   } else if (kind === data.client && typeof binding === 'string' && idPattern.test(binding)) {
-    const prefix = 'point_pos_' + binding + '=';
+    const prefix = (kind === 'admin' ? 'point_admin_' : 'point_pos_') + binding + '=';
     const secret = data.cookie
       .split(';')
       .map((c) => c.trim())
@@ -140,6 +140,9 @@ export function liveBridge(port: number, token: string, release = false) {
     }
   }
   return {
+    close() {
+      for (const ws of clients) ws.close(1012);
+    },
     upgrade(req: Request, server: Server<Data>) {
       const origin = req.headers.get('Origin');
       const client = !origin

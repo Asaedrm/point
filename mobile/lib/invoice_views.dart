@@ -142,7 +142,10 @@ class _InvoicePreviewState extends State<_InvoicePreview> {
             _panel([
               Text('Conceptos', style: bold(17)),
               for (final l in rows(details['lines']))
-                _item("${l['qty']} × ${l['name']}", money(l['total'])),
+                _item(
+                  "${displayQty(l, l['qty'])} × ${l['name']}",
+                  money(l['total']),
+                ),
             ]),
           ],
         ),

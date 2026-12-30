@@ -682,6 +682,10 @@ form > small {
   color: var(--warning);
   margin-bottom: 20px;
 }
+.offline button {
+  min-height: 44px;
+  margin: 12px 8px 0;
+}
 .toast {
   position: fixed;
   bottom: 92px;
@@ -954,5 +958,41 @@ form input {
     font-size: 12px;
     max-width: 74px;
     line-height: 1.25;
+  }
+}
+.support-inbox {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--secondary);
+}
+.support-inbox:hover, .support-inbox.current {
+  color: var(--blue);
+  background: var(--pale);
+}
+.support-inbox b {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  min-width: 18px;
+  padding: 2px 4px;
+  color: white;
+  background: var(--action);
+  border-radius: 12px;
+  font-size: 11px;
+  line-height: 14px;
+}
+.benefits-link:has(.unread), .option:has(.unread) {
+  text-align: left;
+}
+.unread {
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--blue);
+}
+@media (max-width: 380px) {
+  .bar .frame:has(.support-inbox) .logo img {
+    display: none;
   }
 }

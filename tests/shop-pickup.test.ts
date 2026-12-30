@@ -11,6 +11,7 @@ test('El subdominio solo acepta una etiqueta HTTPS de tienda y protege los oríg
     'http://laveracruzana.cobrario.com',
     host + '.invalido.com',
     host + ':8101',
+    'https://app.cobrario.com',
     'https://caja.cobrario.com',
     'https://admin.cobrario.com',
     'https://wallet.cobrario.com',

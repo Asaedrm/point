@@ -16,21 +16,57 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+const APPROVAL_MS: i64 = 300_000;
+// One gateway gets time to create and durably bind the order. A lost creator
+// can retry under the same provider key after this lease, never a new one.
+const CREATE_LEASE_MS: i64 = 15_000;
+
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Approval {
+    attempt: String,
+    #[serde(rename = "checkedAt")]
+    checked_at: i64,
     order: String,
     amount: i64,
     lines: Value,
 }
 
-fn basket(lines: &Value) -> Result<Vec<u8>, Error> {
-    let items = lines
+// Preserve the existing digest and external idempotency key for orders
+// already in flight. Compare the canonical lines as well, including units.
+struct Basket {
+    digest: Vec<u8>,
+    lines: String,
+}
+
+fn basket(lines: &Value) -> Result<Basket, Error> {
+    let lines = lines
         .as_array()
-        .ok_or(Error::Invalid)?
-        .iter()
-        .map(|l| json!([l["id"], l["qty"], l["price"]]))
-        .collect::<Vec<_>>();
-    Ok(Sha256::digest(serde_json::to_vec(&items)?).to_vec())
+        .filter(|lines| (1..=500).contains(&lines.len()))
+        .ok_or(Error::Invalid)?;
+    let mut keys = Vec::with_capacity(lines.len());
+    let mut items = Vec::with_capacity(lines.len());
+    for l in lines {
+        if ["id", "qty", "price"]
+            .iter()
+            .any(|k| l[*k].as_i64().is_none_or(|n| n <= 0))
+        {
+            return Err(Error::Invalid);
+        }
+        keys.push(json!([l["id"], l["qty"], l["price"]]));
+        let mut item = json!({"id":l["id"], "qty":l["qty"], "price":l["price"]});
+        if let Some(unit) = l.get("unit") {
+            if !matches!(unit.as_str(), Some("kg" | "L")) {
+                return Err(Error::Invalid);
+            }
+            item["unit"] = unit.clone();
+        }
+        items.push(item);
+    }
+    Ok(Basket {
+        digest: Sha256::digest(serde_json::to_vec(&keys)?).to_vec(),
+        lines: serde_json::to_string(&items)?,
+    })
 }
 
 // In the staging image the verified sandbox seller is limited to the seeded
@@ -59,26 +95,73 @@ pub async fn approve(
     Extension(s): Extension<Scope>,
     Json(data): Json<Approval>,
 ) -> Result<Json<Value>, Error> {
-    if !(crate::wallet::demo_enabled() || pilot(&s))
-        || !data.order.starts_with("ORD")
-        || !data.order.bytes().all(|c| c.is_ascii_alphanumeric())
-        || data.order.len() > 56
-    {
+    if !(crate::wallet::demo_enabled() || pilot(&s)) {
         return Err(Error::Forbidden);
     }
-    db.write.run(move|c|{
-        let total=sales::quote(c,&s,&data.lines)?;
-        if data.amount<=0 || total["total"]!=data.amount {return Err(Error::Conflict);}
-        let digest=basket(&data.lines)?;
-        let changed=c.execute("INSERT INTO mp_test_orders(id,tenant,branch,actor,amount,basket,at) VALUES(?,?,?,?,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET id=excluded.id WHERE used=0 AND tenant=excluded.tenant AND branch=excluded.branch
-            AND actor=excluded.actor AND amount=excluded.amount AND basket=excluded.basket",
-            params![data.order,s.tenant,s.branch,s.user,data.amount,digest,now_ms()])?;
-        if changed!=1 {return Err(Error::Conflict);}
-        c.execute("UPDATE mp_attempts SET state='approved',updated=? WHERE provider_id=? AND tenant=? AND branch=? AND actor=? AND state='pending'",
-            params![now_ms(),data.order,s.tenant,s.branch,s.user])?;
-        Ok(Json(json!({"order":data.order,"state":"approved"})))
-    }).await
+    db.write
+        .run(move |c| confirm(c, &s, &data, now_ms()))
+        .await
+        .map(Json)
+}
+
+// Every state transition is part of the writer savepoint. A stale provider
+// answer cannot resurrect a rejected/settled attempt or mint a new approval.
+fn confirm(c: &Connection, s: &Scope, data: &Approval, now: i64) -> Result<Value, Error> {
+    if !valid_order(&data.order) || !crate::catalog::valid_id(&data.attempt) {
+        return Err(Error::Invalid);
+    }
+    // Compare with the start of the private gateway read. An old response
+    // arriving after a refund observation is not a fresh verification.
+    if data.checked_at <= now - APPROVAL_MS || data.checked_at > now {
+        return Err(Error::Conflict);
+    }
+    let items = basket(&data.lines)?;
+    if data.amount <= 0 || sales::quote(c, s, &data.lines)?["total"] != data.amount {
+        return Err(Error::Conflict);
+    }
+    let matched = c.execute(
+        "UPDATE mp_attempts SET state='approved',updated=? WHERE tenant=? AND branch=? AND actor=?
+         AND attempt=? AND provider_id=? AND amount=? AND basket=? AND lines=?
+         AND state IN ('pending','approved') AND created<=?
+         AND NOT EXISTS (SELECT 1 FROM mp_point_events e
+             WHERE e.provider_id=mp_attempts.provider_id AND e.tenant=mp_attempts.tenant
+               AND e.state='rejected' AND e.at>=?)",
+        params![
+            now,
+            s.tenant,
+            s.branch,
+            s.user,
+            data.attempt,
+            data.order,
+            data.amount,
+            items.digest,
+            items.lines,
+            data.checked_at,
+            data.checked_at
+        ],
+    )?;
+    if matched != 1 {
+        return Err(Error::Conflict);
+    }
+    let changed = c.execute(
+        "INSERT INTO mp_test_orders(id,tenant,branch,actor,amount,basket,at) VALUES(?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET at=max(at,excluded.at)
+         WHERE used=0 AND tenant=excluded.tenant AND branch=excluded.branch
+           AND actor=excluded.actor AND amount=excluded.amount AND basket=excluded.basket",
+        params![
+            data.order,
+            s.tenant,
+            s.branch,
+            s.user,
+            data.amount,
+            items.digest,
+            data.checked_at
+        ],
+    )?;
+    if changed != 1 {
+        return Err(Error::Conflict);
+    }
+    Ok(json!({"order":data.order,"state":"approved"}))
 }
 
 pub fn settle(c: &Connection, s: &Scope, sale: &Value, total: i64) -> Result<(), Error> {
@@ -91,15 +174,60 @@ pub fn settle(c: &Connection, s: &Scope, sale: &Value, total: i64) -> Result<(),
         {
             return Err(Error::Forbidden);
         }
+        // A direct fallback for the same basket while a terminal result is
+        // unknown risks double collection. Offline receipts already have a
+        // folio and may predate this attempt, even for identical products.
+        if sale.get("ref").is_none() && sale.get("orderId").is_none() {
+            let open: Option<String> = c
+                .prepare_cached(
+                    "SELECT lines FROM mp_attempts WHERE tenant=? AND branch=? AND actor=?
+                 AND amount=? AND state IN ('pending','approved')",
+                )?
+                .query_row(params![s.tenant, s.branch, s.user, total], |r| r.get(0))
+                .optional()?;
+            if let Some(lines) = open
+                && lines == basket(&sale["lines"])?.lines
+            {
+                return Err(Error::Conflict);
+            }
+        }
         return Ok(());
     };
-    if sale["payments"]["Tarjeta"]!=total || c.execute(
-        "UPDATE mp_test_orders SET used=1 WHERE id=? AND tenant=? AND branch=? AND actor=? AND amount=? AND basket=? AND used=0 AND at>?",
-        params![order,s.tenant,s.branch,s.user,total,basket(&sale["lines"])?,now_ms()-300_000])?!=1 {
+    let items = basket(&sale["lines"])?;
+    let now = now_ms();
+    if sale["payments"]["Tarjeta"] != total || !valid_order(order) {
         return Err(Error::Conflict);
     }
-    c.execute("UPDATE mp_attempts SET state='settled',updated=? WHERE provider_id=? AND tenant=? AND branch=? AND actor=? AND state='approved'",
-        params![now_ms(),order,s.tenant,s.branch,s.user])?;
+    // A newer verified rejection (including a refund) makes this approval
+    // stale. Only another credited status read can refresh it.
+    let used = c.execute(
+        "UPDATE mp_test_orders SET used=1 WHERE id=? AND tenant=? AND branch=? AND actor=?
+         AND amount=? AND basket=? AND used=0 AND at>? AND at<=?
+         AND NOT EXISTS (SELECT 1 FROM mp_point_events e
+             WHERE e.provider_id=mp_test_orders.id AND e.tenant=mp_test_orders.tenant
+               AND e.state='rejected' AND e.at>=mp_test_orders.at)",
+        params![
+            order,
+            s.tenant,
+            s.branch,
+            s.user,
+            total,
+            items.digest,
+            now - APPROVAL_MS,
+            now
+        ],
+    )?;
+    if used != 1 {
+        return Err(Error::Conflict);
+    }
+    let settled = c.execute(
+        "UPDATE mp_attempts SET state='settled',updated=? WHERE provider_id=? AND tenant=? AND branch=?
+         AND actor=? AND amount=? AND basket=? AND lines=? AND state='approved'",
+        params![now, order, s.tenant, s.branch, s.user, total, items.digest, items.lines],
+    )?;
+    if settled != 1 {
+        return Err(Error::Conflict);
+    }
     Ok(())
 }
 
@@ -124,47 +252,120 @@ pub async fn attempt(
     if !(crate::wallet::demo_enabled() || pilot(&s)) {
         return Err(Error::Forbidden);
     }
+    db.write
+        .metric(move |c| reserve(c, &s, v, now_ms()))
+        .await
+        .map(Json)
+}
+
+fn can_start_charge(c: &Connection, s: &Scope) -> Result<(), Error> {
+    sales::lan::guard(c, &s.tenant, &s.branch)?;
+    if !c
+        .prepare_cached("SELECT 1 FROM pos_tills WHERE tenant=? AND branch=? AND open=1")?
+        .exists(params![s.tenant, s.branch])?
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+
+fn reserve(c: &Connection, s: &Scope, v: Attempt, now: i64) -> Result<Value, Error> {
     if !crate::catalog::valid_id(&v.attempt)
         || v.amount <= 0
         || v.order.as_ref().is_some_and(|o| !valid_order(o))
     {
         return Err(Error::Invalid);
     }
-    let digest = basket(&v.lines)?;
-    db.write.metric(move|c| {
-        let now=now_ms();
-        if let Some(state)=v.state {
-            let order=v.order.ok_or(Error::Invalid)?;
-            if state!="pending" && state!="rejected" {return Err(Error::Invalid);}
-            if c.execute("UPDATE mp_attempts SET provider_id=?1,updated=?2,state=?3
-                WHERE tenant=?4 AND branch=?5 AND actor=?6 AND attempt=?7 AND basket=?8 AND amount=?9
-                AND state='pending' AND (provider_id IS NULL OR provider_id=?1)",
-                params![order,now,state,s.tenant,s.branch,s.user,v.attempt,digest,v.amount])?!=1 {
-                return Err(Error::Conflict);
-            }
-            return Ok(Json(json!({"ok":true})));
+    let items = basket(&v.lines)?;
+    if let Some(state) = v.state {
+        let order = v.order.ok_or(Error::Invalid)?;
+        if !matches!(state.as_str(), "pending" | "rejected") {
+            return Err(Error::Invalid);
         }
-        let open=c.prepare_cached("SELECT attempt,provider_id,basket,amount,created FROM mp_attempts
-            WHERE tenant=? AND branch=? AND actor=? AND state IN ('pending','approved')")?
-            .query_row(params![s.tenant,s.branch,s.user], |r|Ok((
-                r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?
-            ))).optional()?;
-        if let Some((id,order,basket,amount,created))=open {
-            if digest!=basket || v.amount!=amount ||
-               (v.order.is_some() && v.order!=order) ||
-               (order.is_none() && now-created>300_000) {return Err(Error::Conflict);}
-            return Ok(Json(json!({"attempt":id,"order":order})));
-        }
-        if v.order.is_some() || sales::quote(c,&s,&v.lines)?["total"]!=v.amount {return Err(Error::Conflict);}
-        let items:Vec<_>=v.lines.as_array().ok_or(Error::Invalid)?.iter().map(|line|
-             json!({"id":line["id"],"qty":line["qty"],"price":line["price"]})).collect();
-        if c.execute("INSERT OR IGNORE INTO mp_attempts(tenant,branch,actor,attempt,amount,basket,lines,created,updated,state)
-            VALUES(?,?,?,?,?,?,?,?,?,'pending')",
-            params![s.tenant,s.branch,s.user,v.attempt,v.amount,digest,serde_json::to_string(&items)?,now,now])?!=1 {
+        // Bind once. A repeated acknowledgement can return the existing
+        // reference but must never fire the test terminal event twice.
+        // A rejection after an observed credit requires reconciliation.
+        // Keep the attempt open even if no POS approval was recorded yet.
+        let changed = c.execute(
+            "UPDATE OR IGNORE mp_attempts SET provider_id=?1,updated=?2,state=?3
+             WHERE tenant=?4 AND branch=?5 AND actor=?6 AND attempt=?7 AND basket=?8
+               AND amount=?9 AND lines=?10 AND state='pending'
+               AND ((?3='pending' AND provider_id IS NULL)
+                 OR (?3='rejected' AND provider_id=?1 AND NOT EXISTS (
+                     SELECT 1 FROM mp_point_events
+                     WHERE provider_id=?1 AND tenant=?4 AND state='approved')))",
+            params![
+                order,
+                now,
+                state,
+                s.tenant,
+                s.branch,
+                s.user,
+                v.attempt,
+                items.digest,
+                v.amount,
+                items.lines
+            ],
+        )?;
+        if changed != 1 && !c.prepare_cached(
+            "SELECT 1 FROM mp_attempts WHERE tenant=? AND branch=? AND actor=? AND attempt=?
+             AND provider_id=? AND basket=? AND amount=? AND lines=? AND state=?",
+        )?.exists(params![s.tenant, s.branch, s.user, v.attempt, order, items.digest, v.amount, items.lines, state])? {
             return Err(Error::Conflict);
         }
-        Ok(Json(json!({"attempt":v.attempt})))
-    }).await
+        return Ok(json!({"ok":true, "first":changed==1}));
+    }
+    // A delayed retry with an old key must not attach to a later purchase
+    // with exactly the same basket.
+    if c.prepare_cached(
+        "SELECT 1 FROM mp_attempts WHERE tenant=? AND branch=? AND actor=? AND attempt=?
+         AND state IN ('rejected','settled')",
+    )?
+    .exists(params![s.tenant, s.branch, s.user, v.attempt])?
+    {
+        return Err(Error::Conflict);
+    }
+    let open = c.prepare_cached(
+        "SELECT attempt,provider_id,created,updated,basket=? AND amount=? AND lines=? FROM mp_attempts
+         WHERE tenant=? AND branch=? AND actor=? AND state IN ('pending','approved')",
+    )?.query_row(params![items.digest, v.amount, items.lines, s.tenant, s.branch, s.user], |r| Ok((
+        r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?,
+        r.get::<_, i64>(3)?, r.get::<_, bool>(4)?,
+    ))).optional()?;
+    if let Some((id, order, created, updated, matches)) = open {
+        if !matches || (v.order.is_some() && v.order != order) {
+            return Err(Error::Conflict);
+        }
+        if order.is_none() {
+            if created > now || created <= now - APPROVAL_MS {
+                return Err(Error::Conflict);
+            }
+            if updated > now - CREATE_LEASE_MS {
+                return Err(Error::Busy);
+            }
+            can_start_charge(c, s)?;
+            c.execute(
+                "UPDATE mp_attempts SET updated=? WHERE tenant=? AND branch=? AND actor=? AND attempt=?",
+                params![now, s.tenant, s.branch, s.user, id],
+            )?;
+        }
+        return Ok(json!({"attempt":id,"order":order,"checkedAt":now}));
+    }
+    can_start_charge(c, s)?;
+    // Include confirmed pickup holds before initiating the external charge.
+    if v.order.is_some()
+        || sales::quote_request(c, s, &json!({"lines":v.lines}))?["total"] != v.amount
+    {
+        return Err(Error::Conflict);
+    }
+    if c.execute(
+        "INSERT OR IGNORE INTO mp_attempts(tenant,branch,actor,attempt,amount,basket,lines,created,updated,state)
+         VALUES(?,?,?,?,?,?,?,?,?,'pending')",
+        params![s.tenant, s.branch, s.user, v.attempt, v.amount, items.digest, items.lines, now, now],
+    )? != 1 {
+        return Err(Error::Conflict);
+    }
+    Ok(json!({"attempt":v.attempt,"order":null,"checkedAt":now}))
 }
 
 pub async fn pending(
@@ -277,6 +478,10 @@ async fn event(
         Ok(Json(serde_json::from_str(draft.as_deref().unwrap_or("null"))?))
     }).await
 }
+
+#[cfg(test)]
+#[path = "terminal_tests.rs"]
+mod attempt_tests;
 
 #[cfg(test)]
 mod event_tests {

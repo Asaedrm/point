@@ -213,7 +213,7 @@ class ShopAccess extends StatelessWidget {
               'hours': 'Lunes a sábado de 8 a 18 h',
               'color': '#136B58',
             },
-            domain: 'cafedelcentro.cobrario.com',
+            domain: 'cafedelcentro.$shopDomain',
             products: [
               {'name': 'Café de olla', 'price': 3600},
             ],
@@ -341,7 +341,7 @@ class _EditorState extends State<ShopEditor> {
           scrollable: true,
           title: const Text('¿Cambiar dirección?'),
           content: Text(
-            'Tu dirección será $normalized.cobrario.com. Conservas los QR anteriores y podrás volver a cambiarla en 30 días.',
+            'Tu dirección será $normalized.$shopDomain. Conservas los QR anteriores y podrás volver a cambiarla en 30 días.',
           ),
           actions: [
             TextButton(
@@ -387,7 +387,7 @@ class _EditorState extends State<ShopEditor> {
       products: widget.products,
       domain: address.isEmpty
           ? 'Dirección automática'
-          : '$address.cobrario.com',
+          : '$address.$shopDomain',
     );
   }
 
@@ -410,7 +410,7 @@ class _EditorState extends State<ShopEditor> {
           onChanged: check,
           decoration: InputDecoration(
             labelText: 'Nombre de la dirección',
-            suffixText: '.cobrario.com',
+            suffixText: '.$shopDomain',
             errorText: reason,
             errorMaxLines: 4,
             hintText: 'Automático',
@@ -424,7 +424,7 @@ class _EditorState extends State<ShopEditor> {
                 : checking
                 ? 'Comprobando disponibilidad…'
                 : renamed && reason == null
-                ? '$normalized.cobrario.com está disponible para reservar.'
+                ? '$normalized.$shopDomain está disponible para reservar.'
                 : original.isEmpty
                 ? 'Déjalo vacío para generar tu dirección a partir del nombre del negocio.'
                 : 'Se conserva tu dirección mientras no indiques una nueva.',

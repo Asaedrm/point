@@ -3,8 +3,10 @@ mod invoice;
 mod lan;
 mod reader;
 mod ticket;
+mod updates;
 fn main() {
     tauri::Builder::default()
+        .setup(updates::setup)
         .manage(reader::Reader::default())
         .manage(ticket::Tickets::default())
         .invoke_handler(tauri::generate_handler![
@@ -19,7 +21,9 @@ fn main() {
             ticket::hide_ticket,
             reader::start_reader,
             reader::reply_reader,
-            reader::stop_reader
+            reader::stop_reader,
+            updates::check_desktop_update,
+            updates::install_desktop_update
         ])
         .run(tauri::generate_context!())
         .expect("No se pudo iniciar Cobrario");

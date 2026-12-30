@@ -19,6 +19,12 @@ class Till {
   bool get open => local ? pc != null : db.open;
   String get name => pc?.channel.box ?? db.till;
   Map<int, int> get cart => pc?.cart ?? db.cart;
+  bool get hasMeasured => cart.keys.any((id) => measured(find(id)));
+  int get count =>
+      hasMeasured ? cart.length : cart.values.fold<int>(0, (a, b) => a + b);
+  String get countLabel => hasMeasured
+      ? '$count ${count == 1 ? "producto" : "productos"}'
+      : '$count ${count == 1 ? "ud." : "uds."}';
   List<RecordMap> get products => pc?.products.values.toList() ?? db.products;
   RecordMap find(int id) => pc == null ? db.find(id) : pc!.products[id]!;
   int available(RecordMap p) => pc == null ? db.available(p) : p['stock'];

@@ -127,7 +127,12 @@ test('Una referencia creada al guardar se conserva para devoluciones parciales y
   expect(sent.body.ref).toMatch(/^PT1[A-F0-9]{32}$/);
   expect(sale.ref).toBe(sent.body.ref);
   refund(b, sale, till, new Map([[p.id, 1]]));
-  expect(only('refunds').body).toEqual({ ref: sale.ref, box, lines: [{ id: p.id, qty: 1 }] });
+  expect(only('refunds').body).toEqual({
+    ref: sale.ref,
+    expectedCredited: 0,
+    box,
+    lines: [{ id: p.id, qty: 1 }],
+  });
   exchange(b, sale, till, new Map([[p.id, 1]]), [line(p)]);
   const replacement = b.sales[0];
   expect(only('refunds')).toEqual({
@@ -136,6 +141,7 @@ test('Una referencia creada al guardar se conserva para devoluciones parciales y
     creates: { kind: 'sales', local: replacement.id },
     body: {
       ref: sale.ref,
+      expectedCredited: p.price,
       box,
       lines: [{ id: p.id, qty: 1 }],
       replacement: [{ id: p.id, qty: 1, price: p.price }],
@@ -177,20 +183,45 @@ test('Apartados generan una reserva, un abono y una liquidación o cancelación 
     walletToken: token,
   });
   settle(b, till, doc, 500);
-  expect(only('layaways').body).toEqual({ id: doc.id, box, action: 'pay', amount: 500 });
+  expect(only('layaways').body).toEqual({
+    id: doc.id,
+    box,
+    action: 'pay',
+    amount: 500,
+    expectedPaid: 500,
+  });
   const sale = settle(b, till, doc, 1000)!;
   expect(only('layaways')).toEqual({
     branch: 'centro',
     path: 'layaways',
     creates: { kind: 'sales', local: sale.id },
-    body: { id: doc.id, action: 'pay', amount: 1000, box, ref: sale.ref },
+    body: { id: doc.id, action: 'pay', amount: 1000, box, ref: sale.ref, expectedPaid: 1000 },
   });
   expect(version(p)).toBe(8);
   const canceled = reserve(b, till, [line(p)], due, 1000);
   only('layaways');
   settle(b, till, canceled, 1000, true);
-  expect(only('layaways').body).toEqual({ action: 'cancel', box, id: canceled.id });
+  expect(only('layaways').body).toEqual({ action: 'cancel', box, id: canceled.id, expectedPaid: 1000 });
   expect(version(p)).toBe(10);
+});
+
+test('Un apartado recuperado con varios abonos conserva el saldo previo a cada movimiento', () => {
+  const { b, p, till, commit } = register();
+  const doc = reserve(b, till, [line(p)], due, 500);
+  settle(b, till, doc, 250);
+  const sale = settle(b, till, doc, 1250)!;
+  const ops = commit();
+  expect(ops.map((op) => op.path)).toEqual(['layaways', 'layaways', 'layaways']);
+  expect(ops[0].body['deposit']).toBe(500);
+  expect(ops[1].body).toEqual({ id: doc.id, action: 'pay', amount: 250, box, expectedPaid: 500 });
+  expect(ops[2].body).toEqual({
+    id: doc.id,
+    action: 'pay',
+    amount: 1250,
+    box,
+    ref: sale.ref,
+    expectedPaid: 750,
+  });
 });
 
 test('Un pedido manual recibe un identificador estable y se entrega atómicamente con su venta', () => {

@@ -52,6 +52,13 @@ export function resolveShop(port: number, token: string) {
   };
 }
 
+// Some Bun builds lack the native image decoder. Keep existing images
+// available and report a service outage only when a new upload needs it.
+type JpegDecoder = new (bytes: Buffer) => {
+  metadata(): Promise<{ format: string; width: number; height: number }>;
+  jpeg(options: { quality: number }): { toBuffer(): Promise<Buffer> };
+};
+export class DecoderUnavailable extends Error {}
 const prefix = 'data:image/jpeg;base64,';
 export async function cleanImage(value: unknown, kind: 'logo' | 'cover', existing?: string) {
   if (value === '' || value === undefined) return '';
@@ -73,7 +80,9 @@ export async function cleanImage(value: unknown, kind: 'logo' | 'cover', existin
   )
     throw Error();
   if (existing && value === existing) return existing;
-  const input = new Bun.Image(bytes);
+  const { Image } = Bun as typeof Bun & { Image?: JpegDecoder };
+  if (typeof Image !== 'function') throw new DecoderUnavailable();
+  const input = new Image(bytes);
   const info = await input.metadata();
   if (
     info.format !== 'jpeg' ||
@@ -86,7 +95,7 @@ export async function cleanImage(value: unknown, kind: 'logo' | 'cover', existin
   // Force a full decode and a new JPEG. No EXIF, original filename or GPS
   // data goes to the database, even for a hand-crafted client.
   for (const quality of [83, 68, 51, 36, 20]) {
-    const encoded = await new Bun.Image(bytes).jpeg({ quality }).toBuffer();
+    const encoded = await new Image(bytes).jpeg({ quality }).toBuffer();
     if (encoded.length <= max) return prefix + encoded.toString('base64');
   }
   throw Error();

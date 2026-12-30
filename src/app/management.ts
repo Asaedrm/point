@@ -1,3 +1,4 @@
+import { displayQty, fromBase, scale, subtotal, toBase } from './units';
 import { CommonModule } from '@angular/common';
 import { RegisterSync, type Staff, remoteId, roleNames } from './pos-sync';
 import { isTauri, invoke } from '@tauri-apps/api/core';
@@ -13,6 +14,7 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Icon } from './icon';
+import { BusinessOverview } from './business-overview';
 import { Sale, credited, day, money, normalized, remaining, sampleSales } from './model';
 import { localDate } from './operations-model';
 import {
@@ -56,7 +58,7 @@ type PageDialog =
   selector: 'point-management',
   templateUrl: './management.html',
   styleUrl: './management.css',
-  imports: [CommonModule, FormsModule, Icon],
+  imports: [CommonModule, FormsModule, Icon, BusinessOverview],
 })
 export class Management {
   @Input() pos?: RegisterSync;
@@ -71,6 +73,13 @@ export class Management {
   @ViewChild('popup') popup?: ElementRef<HTMLDialogElement>;
   private cd = inject(ChangeDetectorRef);
   money = money;
+  subtotal = subtotal;
+  displayQty = displayQty;
+  fromBase = fromBase;
+  quantity(id: number, qty: number) {
+    const p = this.product(id);
+    return p?.unit ? displayQty(p, qty) : qty + ' uds.';
+  }
   roles = roles;
   credited = credited;
   remaining = remaining;
@@ -267,7 +276,7 @@ export class Management {
   }
   editPromotion(p?: Promotion) {
     this.promotion = p
-      ? { ...p }
+      ? { ...p, min: fromBase(this.product(p.productId) ?? {}, p.min) }
       : {
           id: 0,
           name: '',
@@ -282,7 +291,11 @@ export class Management {
   }
   updatePromo(p: Promotion) {
     this.save('Promoción guardada', () => {
-      savePromotion(this.b, { ...p, name: p.name.trim() });
+      savePromotion(this.b, {
+        ...p,
+        min: p === this.promotion ? toBase(this.product(p.productId) ?? {}, p.min) : p.min,
+        name: p.name.trim(),
+      });
       logEvent(
         this.state,
         p.active ? 'Promoción guardada' : 'Promoción pausada',
@@ -303,7 +316,7 @@ export class Management {
     );
   }
   get losses() {
-    return (this.b.waste ?? []).reduce((a, w) => a + w.qty * w.cost, 0);
+    return (this.b.waste ?? []).reduce((a, w) => a + subtotal(w, w.qty, w.cost), 0);
   }
   get expiring() {
     return this.lots.filter((l) => l.expiry <= this.soon).length;
@@ -322,7 +335,8 @@ export class Management {
   }
   get lossCost() {
     const batch = this.batchOptions.find((l) => l.id === this.lotId);
-    return (batch?.cost ?? this.product(this.productId)?.cost ?? 0) * this.qty;
+    const p = this.product(this.productId);
+    return p ? subtotal(p, Math.round(this.qty * scale(p)), batch?.cost ?? p.cost) : 0;
   }
   pick(id: number) {
     this.productId = id;
@@ -344,12 +358,17 @@ export class Management {
     const p = this.product(this.productId);
     this.save(waste ? 'Merma descontada del inventario' : 'Lote asignado al inventario', () => {
       if (!p) throw Error('Selecciona un producto.');
-      if (waste) writeOff(this.b, this.productId, this.lotId, this.qty, this.reason);
-      else addLot(this.b, this.productId, this.code.trim(), this.expiry, this.qty);
+      const qty = toBase(p, this.qty);
+      if (waste) writeOff(this.b, this.productId, this.lotId, qty, this.reason);
+      else addLot(this.b, this.productId, this.code.trim(), this.expiry, qty);
       logEvent(
         this.state,
         waste ? 'Merma' : 'Lote asignado',
-        p.name + ' · ' + this.qty + ' uds. · ' + (waste ? this.reason : this.code.trim()),
+        p.name +
+          ' · ' +
+          this.quantity(this.productId, qty) +
+          ' · ' +
+          (waste ? this.reason : this.code.trim()),
       );
     });
   }

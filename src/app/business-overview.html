@@ -1,0 +1,143 @@
+@let summary = report();
+@if (pos(); as register) {
+  <div class="status">
+    <span aria-live="polite">
+      @if (updated()) {
+        Ventas netas sincronizadas · {{ updated() | date: 'd MMM, HH:mm' }}
+      } @else {
+        Historial de este dispositivo
+      }
+      @if (register.queue.length || register.pendingReview) {
+        · Hay cambios por sincronizar
+      }
+    </span>
+    <button type="button" class="link" [disabled]="busy()" (click)="refresh()">
+      {{ busy() ? 'Actualizando…' : 'Actualizar resumen' }}
+    </button>
+  </div>
+  @if (error()) {
+    <p class="error" role="status">{{ error() }}</p>
+  }
+}
+<section class="panel overview" aria-label="Totales del negocio">
+  <div>
+    <small>Ventas de hoy</small><strong>{{ money(summary.total) }}</strong>
+    <small>{{ summary.count }} {{ summary.count === 1 ? 'ticket' : 'tickets' }}</small>
+  </div>
+  <div>
+    <small>Esta semana</small><strong>{{ money(summary.week) }}</strong>
+  </div>
+  <div>
+    <small>Este mes</small><strong>{{ money(summary.month) }}</strong>
+  </div>
+  <div>
+    <small>Cajas abiertas</small><strong>{{ summary.open }}</strong>
+    <small
+      >{{ summary.branches.length }}
+      {{ summary.branches.length === 1 ? 'sucursal' : 'sucursales' }}</small
+    >
+  </div>
+</section>
+<div class="owner" [class.plus]="plan() === 'Plus'">
+  <div class="reports">
+    @if (plan() === 'Plus') {
+      <section class="panel comparison">
+        <div class="head">
+          <div class="period">
+            <h2>Comparación de sucursales</h2>
+            <select
+              #days
+              name="comparisonPeriod"
+              aria-label="Periodo de comparación"
+              [disabled]="busy()"
+              (change)="refresh(+days.value)"
+            >
+              @for (n of periods; track n) {
+                <option [value]="n" [selected]="period() === n">Últimos {{ n }} días</option>
+              }
+            </select>
+          </div>
+          <small
+            >Ventas netas hasta ahora, incluido hoy, frente a los {{ period() }} días anteriores
+            completos.</small
+          >
+          <div class="key" aria-hidden="true"><i></i>Actual<i></i>Anterior</div>
+        </div>
+        @for (b of comparison(); track b.id) {
+          <div class="result">
+            <div class="period">
+              <b>{{ b.name }}</b>
+              <b [class.gain]="b.total > b.previous" [class.loss]="b.total < b.previous">
+                {{ b.total > b.previous ? '+' : '' }}{{ money(b.total - b.previous) }}
+              </b>
+            </div>
+            <div class="bar">
+              <i [style.width.%]="(b.total * 100) / comparisonScale()"></i>
+              <span>{{ money(b.total) }}</span>
+            </div>
+            <div class="bar before">
+              <i [style.width.%]="(b.previous * 100) / comparisonScale()"></i>
+              <span>Antes {{ money(b.previous) }}</span>
+            </div>
+            <small>{{ b.tickets }} {{ b.tickets === 1 ? 'ticket' : 'tickets' }}</small>
+          </div>
+        } @empty {
+          @if (busy()) {
+            <p class="empty" role="status">Consultando ventas…</p>
+          }
+        }
+      </section>
+    }
+    <ng-content />
+  </div>
+  <section class="panel stores">
+    <div class="head period">
+      <h2>Ventas por sucursal</h2>
+      <small>Hoy</small>
+    </div>
+    @for (s of summary.branches; track $index) {
+      <article class="entry">
+        <div class="period">
+          <b>{{ s.name }}</b><b>{{ money(s.total) }}</b>
+        </div>
+        <div class="track">
+          <i [style.width.%]="summary.total ? (s.total * 100) / summary.total : 0"></i>
+        </div>
+        <small>
+          {{ s.count }} {{ s.count === 1 ? 'ticket' : 'tickets' }} · {{ s.open }}
+          {{ s.open === 1 ? 'caja abierta' : 'cajas abiertas' }}
+        </small>
+        <dl>
+          <div>
+            <dt>Stock bajo</dt>
+            <dd [class.warn]="s.low">{{ s.low }}</dd>
+          </div>
+          <div>
+            <dt>Compras pendientes</dt>
+            <dd [class.warn]="s.pending">{{ s.pending }}</dd>
+          </div>
+          <div>
+            <dt>Lotes vencidos</dt>
+            <dd [class.loss]="s.expired">{{ s.expired }}</dd>
+          </div>
+          <div>
+            <dt>Por vencer en 7 días</dt>
+            <dd [class.warn]="s.expiring">{{ s.expiring }}</dd>
+          </div>
+          <div>
+            <dt>Apartados con plazo cumplido</dt>
+            <dd [class.warn]="s.due">{{ s.due }}</dd>
+          </div>
+        </dl>
+      </article>
+    }
+    <div class="period entry">
+      <button class="link" (click)="navigate.emit('apartados')">
+        Ver apartados<pt-icon name="arrow-right" />
+      </button>
+      <button class="link" (click)="navigate.emit('auditoria')">
+        Ver auditoría<pt-icon name="arrow-right" />
+      </button>
+    </div>
+  </section>
+</div>

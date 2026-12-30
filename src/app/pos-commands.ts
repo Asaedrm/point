@@ -1,3 +1,4 @@
+import { sameBarcode, unitField } from './units';
 import {
   type Branch,
   type Line,
@@ -30,7 +31,8 @@ function byId<T extends { id: number }>(list: T[] = []) {
     throw Error('Hay folios duplicados. Revisa la sucursal antes de guardar.');
   return map;
 }
-const lines = (items: Line[]) => items.map(({ id, qty, price }) => ({ id, qty, price }));
+const lines = (items: Line[]) =>
+  items.map(({ id, qty, price, unit }) => ({ id, qty, price, ...unitField({ unit }) }));
 const wallet = (doc: { wallet?: { token: string } }) =>
   doc.wallet?.token ? { walletToken: doc.wallet.token } : {};
 const productFields = ['name', 'code', 'category', 'image', 'cost', 'price', 'min'] as const;
@@ -105,8 +107,8 @@ class BranchDiff {
     const source = this.current.products.find(
       (p) => p.name === change.name && p.stock === (this.oldProducts.get(p.id)?.stock ?? 0) + change.qty,
     );
-    const target = destination?.current.products.find((p) => p.code === source?.code);
-    if (!destination || !source || !target)
+    const target = destination?.current.products.find((p) => source && sameBarcode(p.code, source.code));
+    if (!destination || !source?.code || !target || target.unit !== source.unit)
       throw Error('No se pudo vincular el traspaso entre sucursales.');
     this.moved(source.id);
     destination.moved(target.id);
@@ -195,12 +197,14 @@ class BranchDiff {
         continue;
       }
       if (!sale.refunds) continue;
+      let expectedCredited = (before.refunds ?? []).reduce((sum, event) => sum + event.total, 0);
       for (let i = before.refunds?.length ?? 0; i < sale.refunds.length; i++) {
         const event = sale.refunds[i];
         const body: PosCommand['body'] = {
           ref: this.reference(sale),
+          expectedCredited,
           box: event.box,
-          lines: event.lines.map(({ id, qty }) => ({ id, qty })),
+          lines: event.lines.map(({ id, qty, unit }) => ({ id, qty, ...unitField({ unit }) })),
         };
         for (const l of event.lines) this.moved(l.id);
         if (event.replacement) {
@@ -211,6 +215,7 @@ class BranchDiff {
           for (const l of replacement.lines) this.moved(l.id);
         }
         this.send('refunds', body, event.replacement, 'sales');
+        expectedCredited += event.total;
       }
     }
   }
@@ -233,12 +238,13 @@ class BranchDiff {
           id,
         );
         for (const l of doc.lines) this.moved(l.id);
-        continue;
       }
-      for (let i = before.payments.length; i < payments.length; i++) {
+      // A recovered batch can include the deposit and later payments together.
+      let expectedPaid = before?.paid ?? payments[0].amount;
+      for (let i = before?.payments.length ?? 1; i < payments.length; i++) {
         const { box, amount } = payments[i];
         if (amount < 0) {
-          this.send('layaways', { action: 'cancel', box, id });
+          this.send('layaways', { action: 'cancel', box, id, expectedPaid });
           for (const l of doc.lines) this.moved(l.id);
           continue;
         }
@@ -247,10 +253,18 @@ class BranchDiff {
           throw Error('Falta el ticket del apartado.');
         this.send(
           'layaways',
-          { action: 'pay', box, id, amount, ...(sale ? { ref: this.reference(sale) } : {}) },
+          {
+            action: 'pay',
+            box,
+            id,
+            amount,
+            expectedPaid,
+            ...(sale ? { ref: this.reference(sale) } : {}),
+          },
           sale?.id,
           'sales',
         );
+        expectedPaid += amount;
       }
     }
   }
@@ -313,7 +327,10 @@ class BranchDiff {
         if (!supplierId) throw Error('No se encontró el proveedor del pedido.');
         this.send(
           'purchases',
-          { supplierId, lines: lines.map(({ id, qty, cost }) => ({ id, qty, cost })) },
+          {
+            supplierId,
+            lines: lines.map(({ id, qty, cost, unit }) => ({ id, qty, cost, ...unitField({ unit }) })),
+          },
           id,
         );
       } else if (status !== before.status) {
@@ -475,9 +492,14 @@ class BranchDiff {
       if (!this.managed.has(id)) {
         if (!old) {
           const { name, code, category, image, cost, price, min, stock } = p;
-          this.send('products', { name, code, category, image, cost, price, min, stock }, id);
+          this.send(
+            'products',
+            { name, code, category, image, cost, price, min, stock, ...unitField(p) },
+            id,
+          );
           if (stock) this.moved(id);
         } else {
+          if (old.unit !== p.unit) throw Error('La unidad de venta no se puede cambiar.');
           let edit: PosCommand['body'] | undefined;
           for (const key of productFields) if (old[key] !== p[key]) (edit ??= {})[key] = p[key];
           if (!!old.archived !== !!p.archived) (edit ??= {}).archived = !!p.archived;

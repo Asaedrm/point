@@ -93,6 +93,28 @@ class _InventoryViewState extends State<InventoryView> {
     if (loading || data == null) return;
     FocusScope.of(context).unfocus();
     if (data.advanced) {
+      final groups = products.map(baseUnit).toSet();
+      if (groups.length > 1) {
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (ctx) => SimpleDialog(
+            title: const Text('Comparar productos por'),
+            children: [
+              for (final key in groups)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx, key),
+                  child: Text(switch (key) {
+                    'g' => 'Kilogramos',
+                    'ml' => 'Litros',
+                    _ => 'Piezas',
+                  }),
+                ),
+            ],
+          ),
+        );
+        if (!mounted || choice == null) return;
+        products = products.where((p) => baseUnit(p) == choice).toList();
+      }
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
@@ -192,10 +214,14 @@ class _InventoryViewState extends State<InventoryView> {
       if (days == 90 || data?.advanced == true) 90,
       if (days == 365 || data?.plan == 'Plus') 365,
     ];
-    final total = products.fold<int>(
-      0,
-      (sum, p) => sum + (data?.units(p['id']) ?? 0),
-    );
+    final totals = <String, int>{};
+    for (final p in products) {
+      final key = baseUnit(p);
+      totals[key] = (totals[key] ?? 0) + (data?.units(p['id']) ?? 0);
+    }
+    final summary = totals.keys.any((k) => k != 'uds.')
+        ? totals.entries.map((e) => '${e.value} ${e.key}').join(' · ')
+        : '${totals['uds.'] ?? 0} uds. netas';
     return CustomScrollView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
@@ -272,9 +298,7 @@ class _InventoryViewState extends State<InventoryView> {
                 else if (data != null) ...[
                   Row(
                     children: [
-                      Expanded(
-                        child: Text('$total uds. netas', style: bold(14)),
-                      ),
+                      Expanded(child: Text(summary, style: bold(14))),
                       TextButton.icon(
                         onPressed: products.isEmpty || loading
                             ? null
@@ -324,8 +348,8 @@ class _InventoryViewState extends State<InventoryView> {
                 ),
                 subtitle: Text(
                   available < p['stock']
-                      ? "${p['code']} · $available de ${p['stock']} disponibles"
-                      : "${p['code']} · ${p['stock']} uds.",
+                      ? "${p['code'].isEmpty ? 'Sin código' : p['code']} · ${displayQty(p, available)} de ${displayQty(p, p['stock'])} disponibles"
+                      : "${p['code'].isEmpty ? 'Sin código' : p['code']} · ${displayQty(p, p['stock'], pieces: true)}",
                   style: TextStyle(
                     color: available <= p['min']
                         ? context.warning
@@ -351,7 +375,7 @@ class _InventoryViewState extends State<InventoryView> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  '${data.units(p['id'])}',
+                                  displayQty(p, data.units(p['id'])),
                                   style: bold(15, context.accent),
                                 ),
                                 Text('vendidas', style: context.small),
@@ -517,7 +541,7 @@ class _TrendsState extends State<_Trends> {
                   style: bold(22),
                 ),
                 Text(
-                  'Unidades netas · Últimos ${report.days} días · Hora local',
+                  '${widget.products.any(measured) ? 'Ventas en ${baseUnit(widget.products.first)}' : 'Unidades netas'} · Últimos ${report.days} días · Hora local',
                   style: context.note,
                 ),
                 const SizedBox(height: 16),
@@ -545,7 +569,11 @@ class _TrendsState extends State<_Trends> {
                       leading: thumbnail(p),
                       title: Text(p['name']),
                       trailing: Text(
-                        "${filtered.products[p['id']]} uds.",
+                        displayQty(
+                          p,
+                          filtered.products[p['id']]!,
+                          pieces: true,
+                        ),
                         style: bold(15, context.accent),
                       ),
                     ),

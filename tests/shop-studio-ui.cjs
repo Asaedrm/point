@@ -5,7 +5,15 @@ const { chromium } = require('playwright-core');
 const jsQR = require('jsqr');
 
 (async () => {
-  const { credentials, other, point, panel, api, productId } = JSON.parse(readFileSync(0, 'utf8'));
+  const {
+    credentials,
+    admin: operator,
+    otp,
+    point,
+    panel,
+    api,
+    productId,
+  } = JSON.parse(readFileSync(0, 'utf8'));
   for (const origin of [point, panel, api]) assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
   const browser = await chromium.launch({
     channel: 'chrome',
@@ -85,8 +93,12 @@ const jsQR = require('jsqr');
     await page.goto(admin ? panel : point);
     for (const [name, value] of Object.entries(account)) await field(page, name).first().fill(value);
     await button(page, admin ? 'Entrar al panel' : 'Iniciar sesión').click();
+    if (admin) {
+      await field(page, 'otp').fill(otp);
+      await button(page, 'Entrar al panel').click();
+    }
     await page
-      .locator(admin ? (account === other ? 'point-support' : '.metrics') : '[data-pos-sync]')
+      .locator(admin ? 'point-platform-summary .snapshot' : '[data-pos-sync]')
       .first()
       .waitFor();
     return page;
@@ -101,6 +113,7 @@ const jsQR = require('jsqr');
     return res.json();
   };
   try {
+    const a = await signIn(true, operator);
     const p = await signIn(false, credentials);
     const studio = p.locator('point-shop-studio');
     const nav = (route) => p.locator('nav a[href="#' + route + '"]').click();
@@ -231,10 +244,7 @@ const jsQR = require('jsqr');
     await catalog(true);
     assert.equal((await buyer('store', { code })).products.length, 1);
     step('Cambio de nombre y bloqueo, privacidad, QR anterior, pausa y reapertura');
-    const manager = await signIn(true, credentials);
-    assert.equal(await button(manager, 'Tiendas en línea').count(), 0);
-    await manager.close();
-    const a = await signIn(true, other);
+    assert.equal(await button(p, 'Tiendas en línea').count(), 0);
     await button(a, 'Tiendas en línea').click();
     const directory = a.locator('point-shop-directory');
     await directory.getByText('cafeplaza.cobrario.com').waitFor();
@@ -302,7 +312,7 @@ const jsQR = require('jsqr');
           state: 'approved',
           amount: 2400 * qty,
           attempt: 'a'.repeat(32),
-          order: 'fixture',
+          order: 'ORD1234567890FIXTURE',
           created: Date.now(),
           lines: [{ id: productId, price: 2400, qty }],
         },

@@ -4,7 +4,7 @@ export const places = {
   computer: ['Web', 'Escritorio'],
   phone: ['Móvil'],
   pair: ['Escritorio', 'Móvil'],
-  admin: ['Admin web'],
+  business: ['App web'],
   wallet: ['Wallet web'],
   access: ['Web', 'Móvil', 'Wallet web'],
 } as const;
@@ -223,13 +223,13 @@ export const groups = [
       ),
       feature(
         'Panel del propietario',
-        'Abre Admin para revisar ventas de hoy, semana y mes, tickets, cajas abiertas y alertas de cada sucursal. Los avisos de cambios y el botón Actualizar permiten consultar las novedades.',
-        { place: 'admin', keywords: 'dashboard indicadores' },
+        'Abre Mi negocio para revisar ventas de hoy, semana y mes, tickets, cajas abiertas y alertas de cada sucursal. Los avisos de cambios y el botón Actualizar permiten consultar las novedades.',
+        { place: 'business', keywords: 'dashboard indicadores' },
       ),
       feature(
         'Comparar sucursales',
-        'En Admin elige 7, 30, 90 o 365 días. Revisa los tickets de cada sucursal y compara las ventas netas con el importe del periodo anterior.',
-        { place: 'admin', tier: 2, keywords: 'comparativa varias tiendas locales' },
+        'En Mi negocio elige 7, 30, 90 o 365 días. Revisa los tickets de cada sucursal y compara las ventas netas con el importe del periodo anterior.',
+        { place: 'business', tier: 2, keywords: 'comparativa varias tiendas locales' },
       ),
     ],
   },
@@ -357,13 +357,9 @@ export const groups = [
         { keywords: 'suscribirse descuento meses gratis' },
       ),
       feature(
-        'Administración de cupones',
-        'Solo la cuenta autorizada puede crear campañas, fijar fechas y límite total, pausar canjes y consultar usos. Se admite un canje por negocio y código. Hay descuentos en pesos, porcentajes o meses gratis.',
-        {
-          place: 'admin',
-          status: 'Acceso restringido',
-          keywords: 'suscripción vigencia descuento promocional',
-        },
+        'Ayuda y seguimiento',
+        'Entra en Ayuda para abrir un caso y recibir la respuesta de Cobrario en tu cuenta.',
+        { place: 'access', keywords: 'soporte caso contacto solicitar ayuda' },
       ),
     ],
   },

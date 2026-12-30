@@ -145,6 +145,9 @@ fn project(c: &Connection, s: &Scope, cursor: i64) -> Result<Value> {
 fn redact(value: &mut Value, cashier: bool) {
     match value {
         Value::Object(map) => {
+            if map.get("unit").is_some_and(Value::is_null) {
+                map.remove("unit");
+            }
             let token = map.remove("walletToken");
             let wallet = map.remove("wallet");
             if token.is_some() || wallet.is_some() {
@@ -183,14 +186,14 @@ fn inventory(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> R
     }
     b["boxes"] = Value::Array(boxes);
     b["products"]=Value::Array(budget.collect(c,"products",None,
-        "SELECT json_object('id',id,'name',name,'code',code,'category',category,'image',image,
+        "SELECT json_object('id',id,'name',name,'code',code,'category',category,'image',image,'unit',unit,
           'pickupHeld',coalesce((SELECT sum(qty) FROM pickup_holds h WHERE h.product=pos_products.id AND h.expires IS NULL),0),
           'stock',stock,'min',min,'price',price,'cost',cost,'archived',json(iif(archived,'true','false')),'version',version)
          FROM pos_products WHERE tenant=? AND branch=? AND (?=0 OR archived=0) ORDER BY id",
          params![s.tenant,s.branch,cashier])?);
     // Even a lot reduced to zero may identify an allocation in a layaway.
     b["lots"]=Value::Array(budget.collect(c,"lots",None,
-        "SELECT json_object('id',l.id,'productId',l.product,'code',l.code,'expiry',l.expiry,'qty',l.qty,'cost',l.cost)
+        "SELECT json_object('id',l.id,'productId',l.product,'code',l.code,'expiry',l.expiry,'qty',l.qty,'cost',l.cost,'unit',p.unit)
          FROM pos_lots l JOIN pos_products p ON p.tenant=l.tenant AND p.branch=l.branch AND p.id=l.product
          WHERE l.tenant=? AND l.branch=? AND (?=0 OR p.archived=0) ORDER BY l.expiry,l.id",
          params![s.tenant,s.branch,cashier])?);
@@ -209,17 +212,17 @@ fn inventory(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> R
         return Ok(());
     }
     b["stocktake"]=Value::Array(budget.collect(c,"stocktake",None,
-        "SELECT json_object('id',t.product,'version',t.version,'name',p.name,'code',t.code,'qty',t.qty,'expected',t.expected,
+        "SELECT json_object('id',t.product,'version',t.version,'name',p.name,'code',t.code,'qty',t.qty,'expected',t.expected,'unit',p.unit,
             'stale',json(iif(t.version<>p.version OR p.archived,'true','false')))
          FROM pos_counts t JOIN pos_products p ON p.tenant=t.tenant AND p.branch=t.branch AND p.id=t.product
          WHERE t.tenant=? AND t.branch=? ORDER BY t.product",params![s.tenant,s.branch])?);
     b["changes"]=Value::Array(budget.collect(c,"changes",Some(HISTORY),
-        "SELECT json_object('id',m.id,'at',m.at,'name',p.name,'qty',m.qty,'reason',m.reason,'productId',m.product)
+        "SELECT json_object('id',m.id,'at',m.at,'name',p.name,'qty',m.qty,'reason',m.reason,'productId',m.product,'unit',p.unit)
          FROM pos_movements m JOIN pos_products p ON p.tenant=m.tenant AND p.branch=m.branch AND p.id=m.product
          WHERE m.tenant=? AND m.branch=? ORDER BY m.id DESC",params![s.tenant,s.branch])?);
     b["waste"]=Value::Array(budget.collect(c,"waste",Some(HISTORY),
         "SELECT json_object('at',m.at,'name',p.name,'productId',m.product,'lot',coalesce(l.code,''),
-             'qty',-m.qty,'cost',m.cost,'reason',m.reason)
+             'qty',-m.qty,'cost',m.cost,'reason',m.reason,'unit',p.unit)
          FROM pos_movements m JOIN pos_products p ON p.tenant=m.tenant AND p.branch=m.branch AND p.id=m.product
          LEFT JOIN pos_lots l ON l.tenant=m.tenant AND l.branch=m.branch AND l.id=m.lot
          WHERE m.tenant=? AND m.branch=? AND m.waste=1 ORDER BY m.id DESC",params![s.tenant,s.branch])?);
@@ -416,7 +419,8 @@ fn orders(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> Resu
     for live in [true, false] {
         items.extend(budget.collect(c,"customerOrders",(!live).then_some(HISTORY),
             "SELECT json_set(o.body,'$.id',o.seq,'$.externalId',o.id,'$.total',
-             (SELECT sum(json_extract(value,'$.qty')*json_extract(value,'$.price')) FROM json_each(o.body,'$.lines')))
+             (SELECT sum(CASE WHEN value->>'unit' IS NULL THEN (value->>'qty')*(value->>'price')
+                 ELSE ((value->>'qty')*(value->>'price')+500)/1000 END) FROM json_each(o.body,'$.lines')))
              FROM orders o WHERE o.code=(SELECT code FROM branch_publications WHERE tenant=? AND branch=?)
               AND (o.status NOT IN ('Entregado','Cancelado'))=? ORDER BY o.seq DESC",
               params![s.tenant,s.branch,live])?);

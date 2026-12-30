@@ -82,6 +82,11 @@ class _ProductEditorState extends State<ProductEditor> {
     codeKey.currentState?.validate();
   }
 
+  void generate() {
+    barcode.text = internalBarcode(widget.db.allProducts);
+    codeKey.currentState?.validate();
+  }
+
   Widget field(
     String name,
     String label, {
@@ -100,15 +105,24 @@ class _ProductEditorState extends State<ProductEditor> {
             ? ''
             : price
             ? (value / 100).toStringAsFixed(2)
+            : number
+            ? decimalQty(data, value)
             : value.toString(),
         keyboardType: number
-            ? TextInputType.numberWithOptions(decimal: price)
+            ? TextInputType.numberWithOptions(decimal: price || measured(data))
             : TextInputType.text,
         textInputAction: name == 'min'
             ? TextInputAction.done
             : TextInputAction.next,
         decoration: InputDecoration(
           labelText: label,
+          helperText: name == 'code'
+              ? 'Opcional. También puedes buscar por nombre.'
+              : null,
+          helperMaxLines: 2,
+          suffixText: measured(data) && number
+              ? (price ? perUnit(data) : data['unit'])
+              : null,
           prefixText: price ? r'$ ' : null,
           errorMaxLines: 3,
           suffixIcon: name == 'code'
@@ -121,35 +135,47 @@ class _ProductEditorState extends State<ProductEditor> {
         ),
         validator: (text) {
           final v = text?.trim() ?? '';
-          if (v.isEmpty) return 'Campo obligatorio';
+          if (v.isEmpty && name != 'code') return 'Campo obligatorio';
           if (name == 'code' &&
               (v.length > 40 || v.contains(RegExp(r'[\x00-\x1f]')))) {
             return 'Máximo 40 caracteres imprimibles';
           }
           if (name == 'code') {
-            final existing = widget.db.lookup(v);
+            if (v.isEmpty &&
+                widget.product != null &&
+                rows(widget.db.shop['pickups'] ?? []).any(
+                  (order) =>
+                      order['channel'] == 'Tienda en línea' &&
+                      !['Entregado', 'Cancelado'].contains(order['status']) &&
+                      rows(order['lines'])
+                          .any((item) => item['id'] == data['id']),
+                )) {
+              return 'Conserva el código hasta entregar el pedido.';
+            }
+            final existing = lookupProduct(widget.db.allProducts, v);
             if (existing != null && existing['id'] != data['id']) {
               return "Código ya registrado en ${existing['name']}";
             }
           }
           if (number &&
-              !(price
-                      ? RegExp(r'^\d{1,9}([.,]\d{1,2})?$')
-                      : RegExp(r'^\d{1,9}$'))
-                  .hasMatch(v)) {
-            return 'Revisa la cantidad';
+              (price
+                  ? !RegExp(r'^\d{1,9}([.,]\d{1,2})?$').hasMatch(v)
+                  : parseQty(data, v) == null)) {
+            return measured(data) && !price
+                ? 'Máximo 999.999 ${data['unit']}'
+                : 'Revisa la cantidad';
           }
           if (widget.db.pos != null &&
-              ((number && !price && int.parse(v) > 999999) ||
+              ((number && !price && parseQty(data, v)! > 999999) ||
                   (!number && v.length > 100))) {
             return 'Excede el máximo permitido';
           }
           if (name == 'price' && asCents(v) == 0) return 'Precio mayor a cero';
           if (name == 'stock' && widget.product != null) {
             final db = widget.db, p = widget.product!;
-            final count = int.parse(v);
+            final count = parseQty(p, v)!;
             if (count < db.tracked(p)) {
-              return 'Hay ${db.tracked(p)} uds. en lotes. Registra la merma primero.';
+              return 'Hay ${displayQty(p, db.tracked(p), pieces: true)} en lotes. Registra la merma primero.';
             }
             if (count - (p['stock'] - db.available(p)) <
                 (db.cart[p['id']] ?? 0)) {
@@ -159,7 +185,7 @@ class _ProductEditorState extends State<ProductEditor> {
           return null;
         },
         onSaved: (v) => data[name] = number
-            ? (price ? asCents(v!) : int.parse(v!))
+            ? (price ? asCents(v!) : parseQty(data, v!)!)
             : v!.trim(),
       ),
     );
@@ -193,10 +219,13 @@ class _ProductEditorState extends State<ProductEditor> {
                 decoration: const InputDecoration(labelText: 'Destino'),
               ),
               TextField(
-                keyboardType: TextInputType.number,
+                keyboardType: TextInputType.numberWithOptions(
+                  decimal: measured(data),
+                ),
                 onChanged: (v) => amount = v,
-                decoration: const InputDecoration(
-                  labelText: 'Unidades sin lote',
+                decoration: InputDecoration(
+                  labelText: 'Cantidad sin lote',
+                  suffixText: data['unit'],
                 ),
               ),
               if (error.isNotEmpty) Text(error),
@@ -213,7 +242,7 @@ class _ProductEditorState extends State<ProductEditor> {
                   db.transfer(
                     widget.product!,
                     branch,
-                    int.tryParse(amount) ?? 0,
+                    parseQty(data, amount) ?? 0,
                   );
                   Navigator.pop(ctx, true);
                 } on StateError catch (e) {
@@ -250,6 +279,37 @@ class _ProductEditorState extends State<ProductEditor> {
       children: [
         field('name', 'Nombre'),
         field('code', 'Código de barras'),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.qr_code_2),
+            onPressed: generate,
+            label: const Text('Generar código interno'),
+          ),
+        ),
+        if (widget.product == null)
+          DropdownButtonFormField<String>(
+            initialValue: 'piece',
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Unidad de venta'),
+            items: const [
+              DropdownMenuItem(value: 'piece', child: Text('Pieza')),
+              DropdownMenuItem(value: 'kg', child: Text('Kilogramo (kg)')),
+              DropdownMenuItem(value: 'L', child: Text('Litro (L)')),
+            ],
+            onChanged: (value) => setState(() {
+              if (value == 'piece') {
+                data.remove('unit');
+              } else {
+                data['unit'] = value;
+              }
+            }),
+          ),
+        if (measured(data))
+          Text(
+            "Precio y costo por ${data['unit']}. Para existencias usa hasta tres decimales.",
+            style: context.note,
+          ),
         LayoutBuilder(
           builder: (context, bounds) {
             final pair =
@@ -313,60 +373,155 @@ class _PaymentState extends State<Payment> {
       ? 'demo'
       : widget.db.pos!.profile['card'] ?? 'disabled';
 
+  bool blocked = false, noOpenOrder = false;
+
   @override
   void initState() {
     super.initState();
-    if (card == 'sandbox') restoreTerminal();
+    if (card == 'sandbox' ||
+        !widget.till.local && widget.db.pos?.terminalDraft != null) {
+      restoreTerminal();
+    }
   }
 
   Future<void> restoreTerminal() async {
-    final db = widget.db;
-    checkingTerminal = true;
+    if (checkingTerminal) return;
+    final db = widget.db, pos = db.pos!;
+    final local = pos.terminalDraft;
+    setState(() {
+      checkingTerminal = true;
+      blocked = unavailable = noOpenOrder = false;
+      failure = null;
+    });
     try {
-      final pending = await db.pos!.api.request('terminal/pending');
-      if (!mounted || pending.isEmpty) return;
-      if (pending['amount'] is! int ||
-          pending['lines'] is! List ||
-          pending['attempt'] is! String ||
-          pending['created'] is! int) {
-        throw const PosFailure(502);
+      final response = await pos.terminalRequest();
+      if (!mounted) return;
+      if (response.isEmpty) {
+        // An empty result can mean a lost request, a rejection or a sale
+        // completed elsewhere. Never infer which by creating another order.
+        blocked = noOpenOrder = local != null;
+        return;
       }
-      final lines = posLines(rows(pending['lines']));
-      final basket = jsonEncode([pending['amount'], lines]);
+      blocked = true;
+      final pending = terminalRecord(response);
+      final basket = jsonEncode([pending['amount'], pending['lines']]);
+      if (local != null &&
+          (local['attempt'] != pending['attempt'] ||
+              local['order'] != null && local['order'] != pending['order'] ||
+              local['state'] == 'approved' && pending['state'] != 'approved' ||
+              basket != jsonEncode([local['amount'], local['lines']]))) {
+        throw StateError(
+          'La orden de la terminal no coincide con el intento guardado. Revisa ambas referencias con el responsable de caja.',
+        );
+      }
       final alreadySold =
           pending['order'] != null &&
           db.history.any(
             (sale) => sale['paymentRef'] == "MP-${pending['order']}",
           );
+      if (!alreadySold) await pos.rememberTerminal(pending);
+      if (!mounted) return;
       final matches =
-          basket == jsonEncode([total(db.lines), posLines(db.lines)]);
-      recovery = {...pending, 'lines': lines, 'sold': alreadySold};
-      if (matches && !alreadySold) {
+          basket == jsonEncode([total(db.lines), pos.terminalLines]);
+      recovery = {...pending, 'sold': alreadySold};
+      if (matches && !alreadySold && card == 'sandbox') {
         method = 'Tarjeta';
         order = pending['order'];
         terminalAttempt = pending['attempt'];
         terminalBasket = basket;
       }
-    } catch (_) {
+      blocked = card != 'sandbox';
+    } catch (e) {
+      if (e is StateError) failure = e.message;
+      // Keep offline cash available when this device has no unresolved
+      // attempt and the lookup failed only because the network is down.
       unavailable = true;
+      blocked = blocked || local != null || e is! PosFailure || e.status != 503;
     } finally {
       if (mounted) setState(() => checkingTerminal = false);
     }
   }
 
+  Future<void> reconcileTerminal() async {
+    final pos = widget.db.pos!;
+    final draft = pos.terminalDraft;
+    if (!noOpenOrder || confirmed || draft == null) return;
+    final reviewed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('¿Ya conciliaste este cobro?'),
+        content: Text(
+          "Verifica ${money(draft['amount'])} en la terminal y en el historial. Si hay un cargo sin ticket, pide ayuda al responsable. Quitar el aviso no cancela el pago ni registra una venta.",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Volver'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Ya concilié el cobro'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || reviewed != true || draft != pos.terminalDraft) return;
+    setState(() => confirmed = true);
+    try {
+      // Recheck after the dialog in case an earlier request arrived late.
+      final pending = await pos.terminalRequest();
+      if (!mounted) return;
+      if (pending.isNotEmpty || draft != pos.terminalDraft) {
+        await restoreTerminal();
+        return;
+      }
+      await pos.rememberTerminal(null);
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context);
+      }
+    } catch (_) {
+      if (mounted) {
+        failure = 'No se pudo confirmar la conciliación. Vuelve a consultar.';
+      }
+    } finally {
+      if (mounted) setState(() => confirmed = false);
+    }
+  }
+
   Future<String> terminal(PaymentDraft draft) async {
-    final db = widget.db;
-    final items = posLines(db.lines);
-    // Mercado Pago uses the attempt, amount and basket for idempotency.
-    // Reuse all three even if the first response was lost.
+    final db = widget.db, pos = db.pos!;
+    final starting = terminalAttempt == null;
+    if (starting) await pos.prepareTerminal();
+    if (!mounted || !db.open || total(db.lines) != draft.total) {
+      throw StateError('Revisa el ticket antes de enviar el cobro.');
+    }
+    final items = pos.terminalLines;
     final basket = jsonEncode([draft.total, items]);
-    terminalBasket ??= basket;
-    if (terminalBasket != basket) {
+    if (terminalBasket != null && terminalBasket != basket) {
       throw StateError('El ticket cambió. Revisa la orden antes de cobrar.');
     }
-    terminalAttempt ??= newOrderId();
+    final idempotencyKey = terminalAttempt ?? newOrderId();
+    // No request goes out before the attempt and cart share a checkpoint.
+    await pos.rememberTerminal({
+      'attempt': idempotencyKey,
+      'amount': draft.total,
+      'lines': items,
+      'created':
+          pos.terminalDraft?['created'] ??
+          DateTime.now().millisecondsSinceEpoch,
+      'state': pos.terminalDraft?['state'] ?? 'pending',
+      'order': ?order,
+    }, starting: starting);
+    if (!mounted) throw StateError('Revisa el intento pendiente.');
+    setState(() {
+      terminalAttempt = idempotencyKey;
+      terminalBasket = basket;
+    });
+    final elapsed = Stopwatch()..start();
     for (var i = 0; i < terminalPolls && mounted; i++) {
-      final status = await db.pos!.api.request('terminal', {
+      if (elapsed.elapsed >= const Duration(seconds: 90)) break;
+      final status = await pos.terminalRequest({
         'attempt': terminalAttempt,
         'lines': items,
         'amount': draft.total,
@@ -374,12 +529,24 @@ class _PaymentState extends State<Payment> {
       });
       if (!mounted) break;
       final id = status['order'];
-      if (id is! String || id.isEmpty || (order != null && id != order)) {
+      if (id is! String ||
+          !validTerminalOrder(id) ||
+          (order != null && id != order)) {
         throw StateError('La referencia no coincide. Consulta la misma orden.');
       }
-      if (order == null) setState(() => order = id);
+      if (order == null ||
+          status['state'] == 'approved' &&
+              pos.terminalDraft?['state'] != 'approved') {
+        setState(() => order = id);
+        await pos.rememberTerminal({
+          ...pos.terminalDraft!,
+          'order': id,
+          if (status['state'] == 'approved') 'state': 'approved',
+        });
+        if (!mounted) break;
+      }
       if (status['state'] == 'approved') {
-        if (jsonEncode(posLines(db.lines)) != jsonEncode(items)) {
+        if (jsonEncode(pos.terminalLines) != jsonEncode(items)) {
           throw StateError(
             'El ticket cambió. Revisa la orden antes de cobrar.',
           );
@@ -387,6 +554,8 @@ class _PaymentState extends State<Payment> {
         return 'MP-$order';
       }
       if (status['state'] == 'rejected') {
+        if (pos.terminalDraft?['state'] == 'approved') break;
+        await pos.rememberTerminal(null);
         recovery = null;
         terminalAttempt = order = terminalBasket = null;
         throw StateError('La terminal no aprobó la orden de prueba.');
@@ -555,7 +724,13 @@ class _PaymentState extends State<Payment> {
   }
 
   Future<void> submit(PaymentDraft draft) async {
-    if (confirmed || draft.issue != null || widget.till.cart.isEmpty) return;
+    if (confirmed ||
+        checkingTerminal ||
+        blocked ||
+        draft.issue != null ||
+        widget.till.cart.isEmpty) {
+      return;
+    }
     if (widget.till.local) {
       // The host will confirm the sale. The sheet only collects the cash.
       if (draft.method != 'Efectivo' || widget.till.pc == null) return;
@@ -616,7 +791,9 @@ class _PaymentState extends State<Payment> {
         db.cart.addAll(cart);
         db.chooseWallet(wallet);
         throw StateError(
-          'No se pudo guardar. Revisa el espacio del dispositivo.',
+          paymentRef == null
+              ? 'No se pudo guardar. Libera espacio y confirma de nuevo sin recibir más dinero.'
+              : 'La terminal aprobó el pago, pero falta guardar la venta. Libera espacio y consulta la misma orden. No vuelvas a cobrar.',
         );
       }
       if (mounted) {
@@ -753,6 +930,8 @@ class _PaymentState extends State<Payment> {
         .firstOrNull;
     final warning = !till.open
         ? 'Abre la caja para cobrar.'
+        : !till.local && db.pos?.recoveryIssue != null
+        ? db.pos!.recoveryIssue
         : missing != null
         ? "Revisa el stock de ${till.find(missing.key)['name']} antes de cobrar."
         : card != 'demo' &&
@@ -783,7 +962,7 @@ class _PaymentState extends State<Payment> {
         invalidPhone ||
         looking ||
         offline ||
-        (warning != null && (warning != failure || card != 'sandbox')) ||
+        (warning != null && warning != failure) ||
         till.cart.isEmpty;
     final pending = recovery;
     if (checkingTerminal) {
@@ -792,6 +971,58 @@ class _PaymentState extends State<Payment> {
         children: [
           LinearProgressIndicator(),
           Text('Consultando si tienes un cobro de prueba pendiente…'),
+        ],
+      );
+    }
+    if (confirmed &&
+        method == 'Tarjeta' &&
+        terminalAttempt == null &&
+        card == 'sandbox') {
+      return const PopScope(
+        canPop: false,
+        child: PointSheet(
+          title: 'Preparando el cobro',
+          canClose: false,
+          children: [
+            LinearProgressIndicator(),
+            Text('Guardando el ticket y verificando la caja…'),
+          ],
+        ),
+      );
+    }
+    if (blocked) {
+      final saved = db.pos!.terminalDraft;
+      return PointSheet(
+        title: 'Cobro sin confirmar',
+        canClose: !confirmed,
+        footer: FilledButton(
+          onPressed: confirmed ? null : restoreTerminal,
+          child: const Text('Volver a consultar'),
+        ),
+        children: [
+          if (saved != null) ...[
+            Text(money(saved['amount']), style: bold(30, context.accent)),
+            Text(date(saved['created'])),
+            if (saved['order'] != null) Text("Orden ${saved['order']}"),
+            SelectableText("Intento ${saved['attempt']}"),
+            const SizedBox(height: 12),
+          ],
+          Text(
+            failure ??
+                (noOpenOrder
+                    ? 'No aparece una orden activa. Verifica el movimiento en la terminal y busca el ticket en Historial.'
+                    : 'No pudimos verificar la orden. Comprueba la conexión y vuelve a consultar.'),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'No cobres de nuevo ni entregues los productos sin verificar el pago.',
+            style: bold(14, context.warning),
+          ),
+          if (noOpenOrder)
+            OutlinedButton(
+              onPressed: confirmed ? null : reconcileTerminal,
+              child: const Text('Revisar conciliación'),
+            ),
         ],
       );
     }
@@ -815,7 +1046,7 @@ class _PaymentState extends State<Payment> {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  "${line['qty']} × ${names[line['id']] ?? 'Producto #${line['id']}'} · ${money(line['price'])} c/u",
+                  "${displayQty(line, line['qty'])} × ${names[line['id']] ?? 'Producto #${line['id']}'} · ${money(line['price'])}${measured(line) ? perUnit(line) : ' c/u'}",
                 ),
               ),
           ],
@@ -954,6 +1185,7 @@ class _PaymentState extends State<Payment> {
                 TextButton(
                   onPressed:
                       confirmed ||
+                          db.pos?.recoveryIssue != null ||
                           !till.open ||
                           missing != null ||
                           looking ||
@@ -972,6 +1204,11 @@ class _PaymentState extends State<Payment> {
                 color: context.success,
                 fontWeight: FontWeight.w600,
               ),
+            ),
+          if (!till.local && db.pos?.recoveredCart == true)
+            Text(
+              'Ticket recuperado de este dispositivo. Revisa los precios y las existencias. Comprueba si ya recibiste dinero y vuelve a vincular la Wallet si corresponde.',
+              style: bold(14, context.warning),
             ),
           if (!till.local)
             ValueListenableBuilder(
@@ -1000,7 +1237,7 @@ class _PaymentState extends State<Payment> {
           const SizedBox(height: 6),
           if (unavailable)
             Text(
-              'No pudimos verificar la terminal. Revisa tu conexión y vuelve a abrir el cobro antes de repetir un pago con tarjeta.',
+              'Sin conexión con la terminal. Solo cobra en efectivo si este ticket no se envió a otra terminal.',
               style: bold(14, context.warning),
             ),
           TenderPicker(

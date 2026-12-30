@@ -38,6 +38,7 @@ Future<Uint8List> inventoryPdf({
           (data.products[b['id']] ?? 0).compareTo(data.products[a['id']] ?? 0),
     );
   final qty = data.products.values.fold(0, (a, b) => a + b);
+  final units = products.any(measured) ? baseUnit(products.first) : 'unidades';
   final period = [
     day == null ? 'Todos los días' : weekdays[day],
     if (hour != null) clockHour(hour),
@@ -100,7 +101,7 @@ Future<Uint8List> inventoryPdf({
         pw.Text(
           'Últimos ${report.days} días · Hora local · Generado el ${posDate(DateTime.now())}',
         ),
-        heading('$period · $qty unidades vendidas'),
+        heading('$period · $qty $units'),
         table(
           ['Producto', 'Código', 'Unidades'],
           [
@@ -108,13 +109,13 @@ Future<Uint8List> inventoryPdf({
               [
                 clean(p['name']),
                 clean(p['code']),
-                "${data.products[p['id']] ?? 0}",
+                displayQty(p, data.products[p['id']] ?? 0),
               ],
           ],
         ),
         heading('Ventas por día de la semana'),
         table(
-          ['Día', 'Unidades'],
+          ['Día', units],
           [
             for (var i = 0; i < 7; i++) [weekdays[i], '${data.weekdays[i]}'],
           ],
@@ -124,7 +125,7 @@ Future<Uint8List> inventoryPdf({
         ),
         if (data.hours.any((n) => n > 0))
           table(
-            ['Inicio de la hora', 'Unidades'],
+            ['Inicio de la hora', units],
             [
               for (var i = 0; i < 24; i++)
                 if (data.hours[i] > 0) [clockHour(i), '${data.hours[i]}'],

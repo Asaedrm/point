@@ -156,6 +156,9 @@ async fn warranty_and_points_follow_only_cumulative_refunds() {
     update["ticket"]["credited"] = json!(1000);
     update["ticket"]["lines"][0]["activeQty"] = json!(1);
     post(&app, "deliver", update.clone(), 200).await;
+    let mut stale_conflict = original.clone();
+    stale_conflict["ticket"]["id"] = json!(9002);
+    post(&app, "deliver", stale_conflict, 409).await;
     post(&app, "deliver", original, 200).await;
     assert_eq!(post(&app, "balance", next.clone(), 200).await["points"], 10);
     let data = post(&app, "read", json!({"session":account["session"]}), 200).await;
@@ -175,6 +178,96 @@ async fn warranty_and_points_follow_only_cumulative_refunds() {
     update["ticket"]["returned"] = json!(true);
     post(&app, "deliver", update, 200).await;
     assert_eq!(post(&app, "balance", next, 200).await["points"], 0);
+}
+
+#[tokio::test]
+async fn refunded_items_cannot_be_reassigned_to_a_warranty_after_restart() {
+    let (dir, db, app) = service();
+    let account = customer(&app).await;
+    let link = post(
+        &app,
+        "resolve",
+        json!({"merchant":MERCHANT,"value":PHONE}),
+        200,
+    )
+    .await;
+    let mut sale = receipt();
+    sale["lines"][0]["qty"] = json!(1);
+    sale["lines"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"Café","price":1000,"qty":1}));
+    let mut update = json!({"token":link["token"],"ticket":sale});
+    update["ticket"]["credited"] = json!(1000);
+    post(&app, "deliver", update.clone(), 200).await;
+    let session = json!({"session":account["session"]});
+    let snapshot = post(&app, "read", session.clone(), 200).await;
+    drop(app);
+    drop(db);
+    let db = Database::open(&dir.path().join("test.sqlite")).unwrap();
+    let app = routes().with_state(db);
+    post(&app, "deliver", update.clone(), 200).await;
+    update["ticket"]["lines"][0]["activeQty"] = json!(0);
+    post(&app, "deliver", update.clone(), 409).await;
+    update["ticket"]["credited"] = json!(1001);
+    post(&app, "deliver", update.clone(), 409).await;
+    assert_eq!(post(&app, "read", session, 200).await, snapshot);
+    update["ticket"]["credited"] = json!(2000);
+    update["ticket"]["returned"] = json!(true);
+    post(&app, "deliver", update, 200).await;
+    assert_eq!(post(&app, "balance", link, 200).await["points"], 0);
+}
+
+#[tokio::test]
+async fn interrupted_redemption_rolls_back_the_debit_and_retries_once() {
+    let (dir, db, app) = service();
+    let account = customer(&app).await;
+    let link = post(
+        &app,
+        "resolve",
+        json!({"merchant":MERCHANT,"value":PHONE}),
+        200,
+    )
+    .await;
+    post(
+        &app,
+        "deliver",
+        json!({"token":link["token"],"ticket":receipt()}),
+        200,
+    )
+    .await;
+    let session = json!({"session":account["session"]});
+    let before = post(&app, "read", session.clone(), 200).await;
+    // Fail the insert after the debit and revision update. The temporary
+    // trigger belongs only to this test's writer connection.
+    db.write
+        .run(|c| {
+            c.execute_batch(
+                "CREATE TEMP TRIGGER fail_redemption BEFORE INSERT ON wallet_redemptions
+                 BEGIN SELECT RAISE(ABORT, 'test interruption'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let request =
+        json!({"token":link["token"],"id":random(),"points":15,"shop":"Centro","product":"Pan"});
+    post(&app, "redeem", request.clone(), 500).await;
+    drop(app);
+    drop(db);
+    let db = Database::open(&dir.path().join("test.sqlite")).unwrap();
+    let app = routes().with_state(db);
+    assert_eq!(post(&app, "read", session.clone(), 200).await, before);
+    assert_eq!(post(&app, "balance", link, 200).await["points"], 20);
+    for _ in 0..2 {
+        assert_eq!(
+            post(&app, "redeem", request.clone(), 200).await,
+            json!({"ok":true,"points":5})
+        );
+    }
+    let after = post(&app, "read", session, 200).await;
+    assert_eq!(after["redemptions"].as_array().unwrap().len(), 1);
+    assert_eq!(after["revision"], before["revision"].as_i64().unwrap() + 1);
 }
 
 #[tokio::test]
@@ -213,6 +306,16 @@ async fn concurrent_redemptions_do_not_double_spend_or_duplicate_on_retry() {
     }
     assert_eq!(winners.len(), 1);
     let mut retry = winners.remove(0);
+    let new_link = post(
+        &app,
+        "resolve",
+        json!({"merchant":MERCHANT,"value":PHONE}),
+        200,
+    )
+    .await;
+    let mut changed = retry.clone();
+    changed["token"] = new_link["token"].clone();
+    assert_eq!(post(&app, "redeem", changed, 200).await["ok"], false);
     let mut other = retry.clone();
     other["id"] = json!(random());
     other["points"] = json!(1);
@@ -314,6 +417,26 @@ async fn pos_and_legacy_delivery_capabilities_are_disjoint() {
         404,
     )
     .await;
+}
+
+#[test]
+fn measured_warranty_refunds_match_the_remaining_rounded_balance() {
+    let partial = |qty: i64, credited: i64| {
+        let mut value = receipt();
+        value["payments"] = json!({"Efectivo":500,"Tarjeta":501});
+        value["received"] = json!(1001);
+        value["lines"] = json!([{"name":"Producto","price":1001,"qty":1000,"unit":"kg",
+                                "warrantyDays":30,"activeQty":qty}]);
+        value["credited"] = json!(credited);
+        serde_json::from_value::<Ticket>(value).unwrap()
+    };
+    let first = partial(500, 500);
+    let second = partial(250, 751);
+    let (before, _) = first.document("scope").unwrap();
+    let (after, _) = second.document("scope").unwrap();
+    assert!(second.advances(before.clone(), &after).unwrap());
+    assert!(!first.advances(after, &before).unwrap());
+    assert!(partial(500, 501).document("scope").is_err());
 }
 
 #[test]

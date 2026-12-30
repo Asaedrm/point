@@ -15,6 +15,18 @@
   overflow-wrap: anywhere;
 }
 .recover p { margin-top: 4px; }
+.recover .verify-cash {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 12px;
+  color: inherit;
+}
+.verify-cash input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
 .recover ol { margin: 8px 0 0; padding-left: 22px; }
 .methods button {
   height: 62px;

@@ -47,14 +47,15 @@ function privateFile(name: string) {
     throw Error('Revisa el archivo privado de ' + name + ' y sus permisos.');
   }
 }
-assert.equal(pointOrigin, 'https://caja.cobrario.com');
+assert.equal(pointOrigin, 'https://app.cobrario.com');
 assert.deepEqual(releasePointOrigins, [
   pointOrigin,
+  'https://caja.cobrario.com',
   'https://point.asaedrm.com',
   'https://point-staging.asaedrm.com',
 ]);
 assert.equal(adminOrigin, 'https://admin.cobrario.com');
-assert.deepEqual(releaseAdminOrigins, [adminOrigin, 'https://admin-point-staging.asaedrm.com']);
+assert.deepEqual(releaseAdminOrigins, [adminOrigin]);
 assert.equal(walletOrigin, 'https://wallet.cobrario.com');
 type HeadersMap = Record<string, string>;
 const newBinding = () => crypto.randomUUID().replaceAll('-', '');
@@ -152,6 +153,11 @@ async function wallet(pos: HeadersMap) {
     await check('/mock/read', 401, { Origin }, { session });
     const state = await (await check('/mock/read', 200, auth, { session })).json();
     assert.ok(state.session === session && profile.code && state.profile.code === profile.code);
+    await check('/mock/support/cases', 401, { Origin }, { session, countOnly: true });
+    const waiting = await (
+      await check('/mock/support/cases', 200, auth, { session, countOnly: true })
+    ).json();
+    assert.ok(Number.isInteger(waiting.unread) && waiting.unread >= 0 && !waiting.session);
     await live(auth, { kind: 'wallet', session });
 
     if (!pilot) {
@@ -186,6 +192,7 @@ for (const Origin of [
   'https://cobrario.com',
   'http://caja.cobrario.com',
   'https://admin.asaedrm.com',
+  'https://admin-point-staging.asaedrm.com',
   walletOrigin,
 ])
   await check('/api/pos/login', 403, { Origin }, {});
@@ -220,8 +227,7 @@ console.log(
     (pilot ? 'registro por correo con prueba obligatoria' : 'registro cerrado'),
 );
 
-const hasOperator = pilot || existsSync(resolve(root, 'super-admin.json'));
-async function verifyOwner(file: string, kind: 'admin' | 'pos' | 'mobile', Origin: string) {
+async function verifyOwner(file: string, kind: 'pos' | 'mobile', Origin: string) {
   const { tenant, login, password } = privateFile(file);
   assert.ok(
     tenant === (pilot ? file : 'point-staging') &&
@@ -264,23 +270,18 @@ async function verifyOwner(file: string, kind: 'admin' | 'pos' | 'mobile', Origi
     }
     const membership = await (await check('/api/pos/subscription', 200, auth)).json();
     assert.ok(membership.sandbox && !membership.superAdmin);
-    assert.equal(membership.couponAdmin, !hasOperator);
+    assert.equal(membership.couponAdmin, false);
     assert.deepEqual(
       membership.plans.map((p: { price: number }) => p.price),
       [0, 7900, 14900],
     );
-    if (kind === 'admin') {
-      if (hasOperator) {
-        await check('/api/pos/coupons', 403, auth);
-        await check('/api/pos/support/businesses', 403, auth, {});
-        await check('/api/pos/support/inspect', 403, auth, { tenant, reason: 'review' });
-      } else
-        assert.ok(Array.isArray((await (await check('/api/pos/coupons', 200, auth)).json()).coupons));
-      await check('/api/pos/subscription/activate', 403, auth, {});
+    {
+      await check('/api/pos/platform/summary', 403, auth);
+      await check('/api/pos/support/businesses', 403, auth, {});
+      await check('/api/pos/support/inspect', 403, auth, { tenant, reason: 'review' });
       const overview = await (await check('/api/pos/overview', 200, auth)).json();
       assert.ok(overview.branches.some((branch: { id: string }) => branch.id === scope.branch));
-      await check('/api/pos/snapshot', 403, auth);
-    } else {
+      await check('/api/pos/support/cases', 200, auth, { countOnly: true });
       await check('/api/pos/coupons', 403, auth);
       const report = await (
         await check('/api/pos/inventory-insights?days=30&offsetMinutes=-360', 200, auth)
@@ -330,7 +331,7 @@ async function verifyOwner(file: string, kind: 'admin' | 'pos' | 'mobile', Origi
     await check('/api/pos/device-session', 401, mobile, { deviceToken });
     console.log('OK · Acceso de 30 días, renovación de sesión y revocación del dispositivo');
   }
-  const label = kind === 'admin' ? 'Admin y panel' : browser ? 'Caja ' + Origin : 'API móvil';
+  const label = browser ? 'Caja ' + Origin : 'API móvil';
   console.log(
     'OK · ' +
       file +
@@ -342,9 +343,14 @@ async function verifyOwner(file: string, kind: 'admin' | 'pos' | 'mobile', Origi
 }
 
 const account = pilot ? 'la-veracruzana' : 'owner';
-// A business owner can use Admin's own-business views but never gains
-// platform privileges from that origin. Super Admin is tested separately.
-await verifyOwner(account, 'admin', adminOrigin);
+const { tenant, login, password } = privateFile(account);
+await check(
+  '/api/pos/login',
+  403,
+  { Origin: adminOrigin, 'X-Point-Binding': newBinding() },
+  { tenant, login, password },
+);
+console.log('OK · Un propietario de comercio no puede iniciar sesión en Admin.');
 for (const origin of releasePointOrigins) await verifyOwner(account, 'pos', origin);
 await verifyOwner(account, 'mobile', '');
 if (pilot) await verifyOwner('papel-y-tinta', 'pos', pointOrigin);

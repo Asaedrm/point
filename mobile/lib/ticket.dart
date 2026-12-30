@@ -83,7 +83,7 @@ Future<Uint8List> ticketPdf(
     final terms = <String>[
       if (line['warrantyDays'] != null) ...[
         active > 0
-            ? "Garantía · ${warrantyDuration(line)} · Hasta el ${warrantyDate(sale, line)} · $active ${active == 1 ? 'unidad' : 'unidades'}"
+            ? "Garantía · ${warrantyDuration(line)} · Hasta el ${warrantyDate(sale, line)} · ${measured(line) ? displayQty(line, active) : "$active ${active == 1 ? 'unidad' : 'unidades'}"}"
             : 'Garantía · Producto devuelto',
         ...wrap(line['warrantyTerms'], 355),
       ],
@@ -186,7 +186,16 @@ Future<Uint8List> ticketPdf(
       for (var i = 0; i < labels.length; i++) {
         text(labels[i], 26, y + 19 + i * 13, 11, true);
       }
-      text(row['qty'].toString(), 219, y + 19, 10.5, false, muted, true, 33);
+      text(
+        displayQty(row, row['qty']),
+        219,
+        y + 19,
+        10.5,
+        false,
+        muted,
+        true,
+        33,
+      );
       text(money(row['price']), 301, y + 19, 10.5, false, muted, true, 77);
       text(money(row['total']), 394, y + 19, 11, true, navy, true, 88);
       if (row['regularPrice'] != null) {

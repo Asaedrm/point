@@ -24,7 +24,7 @@ class CountLine {
     if (product == null) return 'Producto no disponible. Retíralo del conteo.';
     if (stale) return 'Cambió el inventario. Vuelve a contar.';
     if (quantity < tracked) {
-      return 'Hay $tracked uds. en lotes. Revisa el conteo o registra la merma en el lote.';
+      return 'Hay ${displayQty(entry, tracked, pieces: true)} en lotes. Revisa el conteo o registra la merma en el lote.';
     }
     return null;
   }
@@ -48,6 +48,9 @@ extension Stocktake on Store {
     requireManagement();
     final p = lookup(code.trim());
     if (p == null) throw StateError('El código no está en esta sucursal.');
+    if (measured(p)) {
+      throw StateError('Captura la cantidad de ${p['name']} manualmente.');
+    }
     final last = counted.where((e) => e.id == p['id']).firstOrNull;
     return setCount(p, (last?.quantity ?? 0) + 1);
   }
@@ -77,6 +80,7 @@ extension Stocktake on Store {
     final entry = <String, dynamic>{
       for (final key in ['id', 'stock', 'name', 'code']) key: product[key],
       'qty': qty,
+      'unit': ?product['unit'],
     };
     if (pos != null) {
       entry['version'] = product['version'];
@@ -93,7 +97,10 @@ extension Stocktake on Store {
     }
     list.insert(0, entry);
     if (last != null && last.stale) {
-      logAction('Producto recontado', "${product['name']} · $qty uds.");
+      logAction(
+        'Producto recontado',
+        "${product['name']} · ${displayQty(product, qty, pieces: true)}",
+      );
     }
     return CountLine(entry, product, tracked(product));
   }

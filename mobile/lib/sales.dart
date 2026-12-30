@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'scan_view.dart';
+import 'measured_amount.dart';
 import 'lan_view.dart';
 import 'till.dart';
 import 'quotes.dart';
@@ -67,7 +70,7 @@ class _SaleDeskState extends State<SaleDesk> {
   final search = TextEditingController();
   final focus = FocusNode();
   final scroll = ScrollController();
-  int get units => till.cart.values.fold(0, (a, b) => a + b);
+  int get units => till.count;
   @override
   void dispose() {
     search.dispose();
@@ -83,6 +86,10 @@ class _SaleDeskState extends State<SaleDesk> {
       problem = error;
       missing = code;
     });
+  }
+
+  void saveCart() {
+    if (!till.local) unawaited(db.pos?.saveCart());
   }
 
   Future<void> linkWallet(String code) async {
@@ -141,20 +148,43 @@ class _SaleDeskState extends State<SaleDesk> {
     add(p);
   }
 
-  void add(RecordMap p) {
+  Future<void> add(RecordMap p, {VoidCallback? onChange}) async {
     if (busy) return;
+    final id = p['id'];
     try {
-      till.add(p);
+      if (measured(p)) {
+        if (till.local) {
+          throw StateError('La caja local admite productos por pieza.');
+        }
+        busy = true;
+        focus.unfocus();
+        final initial = till.cart[id] ?? 0;
+        final qty = await measuredAmount(
+          context,
+          p,
+          maximum: till.available(p),
+          initial: initial,
+          amount: (n) => till.quote(p, n)['total'],
+          confirm: initial == 0 ? 'Agregar al ticket' : 'Actualizar cantidad',
+        );
+        if (!mounted || qty == null) return;
+        db.setMeasuredQuantity(p, qty);
+      } else {
+        till.add(p);
+      }
     } on StateError catch (e) {
       tell(e.message, error: true);
       return;
+    } finally {
+      busy = false;
     }
     HapticFeedback.selectionClick();
-    final id = p['id'];
     // Move the most recently scanned item to the top for one-handed correction.
     final n = till.cart.remove(id)!;
     till.cart[id] = n;
-    tell(camera || splitView ? null : "$n × ${p['name']}");
+    saveCart();
+    tell(camera || splitView ? null : "${displayQty(p, n)} × ${p['name']}");
+    onChange?.call();
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
@@ -166,6 +196,7 @@ class _SaleDeskState extends State<SaleDesk> {
       till.cart.remove(id);
     }
     if (!till.local && till.cart.isEmpty) db.chooseWallet(null);
+    saveCart();
     tell(null);
   }
 
@@ -183,6 +214,7 @@ class _SaleDeskState extends State<SaleDesk> {
       }
     }
     if (!till.local && till.cart.isEmpty) db.chooseWallet(null);
+    saveCart();
     tell(null);
     onChange?.call();
   }
@@ -286,7 +318,7 @@ class _SaleDeskState extends State<SaleDesk> {
           }
 
           return PointSheet.custom(
-            title: 'Ticket · $units ${units == 1 ? "ud." : "uds."}',
+            title: 'Ticket · ${till.countLabel}',
             body: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -363,6 +395,7 @@ class _SaleDeskState extends State<SaleDesk> {
           onDismissed: (_) {
             till.cart.remove(id);
             if (!till.local && till.cart.isEmpty) db.chooseWallet(null);
+            saveCart();
             tell(null);
             onChange?.call();
           },
@@ -410,40 +443,47 @@ class _SaleDeskState extends State<SaleDesk> {
                     ],
                   ),
                 ),
-                Container(
-                  decoration: BoxDecoration(
-                    color: context.scheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'Quitar unidad',
-                        icon: Icon(
-                          item['qty'] == 1
-                              ? Icons.delete_outline
-                              : Icons.remove,
-                          size: 19,
+                if (measured(p))
+                  TextButton.icon(
+                    onPressed: () => add(p, onChange: onChange),
+                    label: Text(displayQty(p, item['qty'])),
+                    icon: const Icon(Icons.edit_outlined, size: 17),
+                  )
+                else
+                  Container(
+                    decoration: BoxDecoration(
+                      color: context.scheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Quitar unidad',
+                          icon: Icon(
+                            item['qty'] == 1
+                                ? Icons.delete_outline
+                                : Icons.remove,
+                            size: 19,
+                          ),
+                          onPressed: () {
+                            minus(id);
+                            onChange?.call();
+                          },
                         ),
-                        onPressed: () {
-                          minus(id);
-                          onChange?.call();
-                        },
-                      ),
-                      Text("${item['qty']}", style: _strong),
-                      IconButton(
-                        tooltip: 'Agregar unidad',
-                        icon: const Icon(Icons.add, size: 20),
-                        onPressed: item['qty'] >= till.available(p)
-                            ? null
-                            : () {
-                                add(p);
-                                onChange?.call();
-                              },
-                      ),
-                    ],
+                        Text("${item['qty']}", style: _strong),
+                        IconButton(
+                          tooltip: 'Agregar unidad',
+                          icon: const Icon(Icons.add, size: 20),
+                          onPressed: item['qty'] >= till.available(p)
+                              ? null
+                              : () {
+                                  add(p);
+                                  onChange?.call();
+                                },
+                        ),
+                      ],
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -590,14 +630,14 @@ class _SaleDeskState extends State<SaleDesk> {
                         FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            money(next['price']),
+                            "${money(next['price'])}${perUnit(p)}",
                             style: _strong.copyWith(color: context.accent),
                           ),
                         ),
                         Text(
                           stock == 0
                               ? 'Agotado'
-                              : '$stock uds.${next['promotion'] == null ? '' : " · −${next['percent']}%"}',
+                              : '${displayQty(p, stock, pieces: true)}${next['promotion'] == null ? '' : " · −${next['percent']}%"}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: context.small.copyWith(
@@ -615,7 +655,7 @@ class _SaleDeskState extends State<SaleDesk> {
                     left: 10,
                     top: 10,
                     child: Text(
-                      '×$n',
+                      measured(p) ? displayQty(p, n) : '×$n',
                       style: _strong.copyWith(
                         color: context.accent,
                         fontSize: 14,
@@ -706,7 +746,7 @@ class _SaleDeskState extends State<SaleDesk> {
                         style: _strong.copyWith(fontSize: 15),
                       ),
                       subtitle: Text(
-                        "${money(next['price'])} · ${till.available(p)} uds.${next['promotion'] == null ? '' : " · ${next['promotion']}"}",
+                        "${money(next['price'])}${perUnit(p)} · ${displayQty(p, till.available(p), pieces: true)}${next['promotion'] == null ? '' : " · ${next['promotion']}"}",
                         style: context.small,
                       ),
                       onTap: till.waiting ? null : () => add(p),
@@ -722,7 +762,7 @@ class _SaleDeskState extends State<SaleDesk> {
                                         color: context.accent,
                                       )
                                     : Text(
-                                        '×$n',
+                                        measured(p) ? displayQty(p, n) : '×$n',
                                         style: _strong.copyWith(
                                           color: context.accent,
                                         ),
@@ -786,9 +826,7 @@ class _SaleDeskState extends State<SaleDesk> {
               children: [
                 Expanded(
                   child: Text(
-                    units == 0
-                        ? 'Ticket'
-                        : 'Ticket · $units ${units == 1 ? "ud." : "uds."}',
+                    units == 0 ? 'Ticket' : 'Ticket · ${till.countLabel}',
                     style: _strong,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

@@ -1,3 +1,4 @@
+import { displayQty, lineAmount } from './units';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import type { Quote } from './quotes-model';
 import { money } from './model';
@@ -82,9 +83,9 @@ export async function quotePdf(q: Quote) {
       const baseline = y + (l.promotion ? 15 : 22);
       draw(l.name, 52, baseline, 11, true, ink, 236);
       if (l.promotion) draw(l.promotion, 52, y + 28, 9, false, blue, 236);
-      draw(String(l.qty), 351, baseline, 10, false, ink, 58, true);
+      draw(displayQty(l, l.qty), 351, baseline, 10, false, ink, 58, true);
       draw(money(l.price), 457, baseline, 10, false, ink, 98, true);
-      draw(money(l.price * l.qty), 560, baseline, 10, true, ink, 99, true);
+      draw(money(lineAmount(l)), 560, baseline, 10, true, ink, 99, true);
       y += 34;
       rule(y);
     }

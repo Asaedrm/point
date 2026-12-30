@@ -32,11 +32,7 @@ pub(crate) fn sandbox() -> bool {
 }
 
 fn admin(s: &Scope) -> bool {
-    if std::env::var_os("POINT_SUPER_ADMIN").is_some() || cfg!(test) {
-        return sandbox() && crate::support::platform(s);
-    }
-    let allowed = std::env::var("POINT_COUPON_ADMIN").unwrap_or_default();
-    sandbox() && s.role == "owner" && allowed == format!("{}/{}", s.tenant, s.user)
+    sandbox() && crate::support::platform(s)
 }
 
 fn owner(s: &Scope) -> Result<(), Error> {
@@ -113,7 +109,9 @@ fn status(c: &Connection, s: &Scope) -> Output {
     let plans = ["Esencial", "Pro", "Plus"]
         .map(|name| json!({"name":name,"price":price(name).unwrap_or(0),"days":days(name)}));
     Ok(Json(
-        json!({"plan":plan,"until":until,"cancelAtEnd":next.as_deref()==Some("Esencial"),"nextPlan":next,"sandbox":sandbox(),"plans":plans,"couponAdmin":admin(s),"superAdmin":crate::support::platform(s)}),
+        json!({"plan":plan,"until":until,"cancelAtEnd":next.as_deref()==Some("Esencial"),"nextPlan":next,
+            "sandbox":sandbox(),"plans":plans,"couponAdmin":admin(s),
+            "superAdmin":crate::support::platform(s),"supportAgent":crate::support::can_support(s)}),
     ))
 }
 
@@ -149,6 +147,9 @@ fn normalize(value: &str) -> Result<String, Error> {
 }
 
 fn offer(c: &Connection, s: &Scope, plan: &str, code: &str, now: i64) -> Result<Value, Error> {
+    if !code.trim().is_empty() && crate::support::reserved(&s.tenant, &s.user) {
+        return Err(Error::Forbidden);
+    }
     let price = price(plan)?;
     let mut due = price;
     let mut months = 1;

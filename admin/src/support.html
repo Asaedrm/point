@@ -1,11 +1,13 @@
 <div class="between">
   <div>
-    <h1>{{ global() ? 'Centro de soporte' : 'Ayuda para mi negocio' }}</h1>
+    @if (global()) {
+      <h1>Centro de soporte</h1>
+    }
     <p>
       {{
         global()
-          ? 'Atiende incidentes por sucursal o revisa la actividad de un negocio.'
-          : 'Consulta tus solicitudes y las respuestas de Cobrario.'
+          ? 'Atiende los casos de comercios y compradores desde una sola bandeja.'
+          : 'Busca una solución por tema o consulta las respuestas a tus casos.'
       }}
     </p>
   </div>
@@ -23,23 +25,83 @@
       </button>
     </div>
   } @else {
-    <button class="btn primary" [disabled]="busy() || composing" (click)="compose()">Abrir caso</button>
+    <div class="row">
+      <button class="btn" [disabled]="busy() || reading || composing" (click)="readGuides()">
+        Guías de ayuda
+      </button>
+      <button
+        class="btn primary"
+        [disabled]="busy() || composing || creationDisabled()"
+        (click)="compose()"
+      >
+        Abrir caso
+      </button>
+    </div>
   }
 </div>
 
+@if (creationDisabled()) {
+  <p class="notice">
+    La apertura de casos está en pausa. Puedes consultar tus conversaciones y responderlas.
+  </p>
+}
+@if (global() && mode === 'cases') {
+  <div class="channels switch" role="group" aria-label="Origen de los casos">
+    @for (key of channelNames; track key) {
+      <button [attr.aria-pressed]="key === channel" [disabled]="busy()" (click)="chooseChannel(key)">
+        {{ channels[key] }}
+      </button>
+    }
+  </div>
+}
 @if (error()) {
   <p class="error" role="alert">{{ error() }}</p>
 }
-<div class="desk panel" [class.detail]="active() || composing || inspection()" [attr.aria-busy]="busy()">
-  <aside>
+@if (global() && mode === 'cases' && counts(); as totals) {
+  <nav class="queues" aria-label="Casos por atender" [class.hide-mobile]="active() || inspection()">
+    @for (key of queueNames; track key) {
+      <button
+        [class.late]="key === 'overdue' && totals[key]"
+        [attr.aria-pressed]="filter === key"
+        [disabled]="busy()"
+        (click)="focusQueue(key === filter ? '' : key)"
+      >
+        {{ queues[key] }} <b>{{ totals[key] }}</b>
+      </button>
+    }
+  </nav>
+}
+<div
+  class="desk panel"
+  [class.detail]="active() || composing || inspection() || reading"
+  [attr.aria-busy]="busy()"
+>
+  <div class="case-list">
     @if (mode === 'cases') {
       @if (business) {
         <button class="link" (click)="select('cases')" [disabled]="busy()">
           Quitar filtro de {{ business }}
         </button>
       }
-      <div class="controls">
+      <form class="controls filters" (ngSubmit)="load()">
+        <input
+          name="query"
+          type="search"
+          maxlength="100"
+          aria-label="Buscar casos"
+          [placeholder]="
+            wallet() || channel === 'wallet'
+              ? 'Asunto o folio'
+              : global()
+                ? 'Asunto, negocio, sucursal o folio'
+                : 'Asunto, sucursal o folio'
+          "
+          [disabled]="busy()"
+          [(ngModel)]="query"
+        />
+        <button class="link" [disabled]="busy()">Buscar</button>
         <select
+          name="filter"
           aria-label="Filtrar por estado"
           [(ngModel)]="filter"
           [disabled]="busy()"
@@ -47,23 +109,65 @@
         >
           <option value="">Todos los casos</option>
           <option value="open">Por atender</option>
-          <option value="waiting">En espera del negocio</option>
+          <option value="waiting">En espera de respuesta</option>
           <option value="resolved">Resueltos</option>
+          @if (global()) {
+            @for (key of queueNames; track key) {
+              @if (key !== 'open') {
+                <option [value]="key">{{ queues[key] }}</option>
+              }
+            }
+          }
         </select>
-        <button class="link" [disabled]="busy()" (click)="load()">Actualizar lista</button>
-      </div>
+        <button type="button" class="link" [disabled]="busy()" (click)="load()">Actualizar lista</button>
+        <details>
+          <summary>Filtrar por tema e impacto</summary>
+          <select
+            aria-label="Filtrar por tema"
+            name="filterCategory"
+            [(ngModel)]="category"
+            (ngModelChange)="load()"
+            [disabled]="busy()"
+          >
+            <option value="">Todos los temas</option>
+            @for (topic of topics; track topic) {
+              <option [value]="topic">{{ guides[topic].name }}</option>
+            }
+          </select>
+          <select
+            aria-label="Filtrar por impacto"
+            name="filterPriority"
+            [(ngModel)]="priority"
+            (ngModelChange)="load()"
+            [disabled]="busy()"
+          >
+            <option value="">Todos los impactos</option>
+            <option value="blocked">Operación detenida</option>
+            <option value="normal">Impacto normal</option>
+          </select>
+        </details>
+        @if (query || filter || category || priority) {
+          <button type="button" class="link" [disabled]="busy()" (click)="focusQueue()">
+            Limpiar filtros
+          </button>
+        }
+      </form>
       @for (t of tickets(); track t.id) {
         <button
-          class="item"
+          class="case-item"
+          [class.item]="global()"
           [class.selected]="t.id === active()?.id"
           [disabled]="busy()"
           (click)="open(t)"
         >
           <span class="between"
-            ><span>{{ global() ? t.tenant : t.branch }}</span
-            ><time>{{ stamp(t.updated) }}</time></span
+            ><span [class.channel-label]="global()" [class.buyer]="t.channel === 'wallet'">{{
+              t.channel === 'wallet' ? 'Wallet' : global() ? 'Comercio · ' + t.tenant : t.branch
+            }}</span
+            ><time [title]="stamp(t.created)">{{ global() ? age(t) : stamp(t.updated) }}</time></span
           >
           <strong>{{ t.subject }}</strong>
+          <span class="case-context">{{ guide(t).name }} · #{{ t.id.slice(0, 8) }}</span>
           <span class="row">
             <span
               class="status"
@@ -74,10 +178,24 @@
             @if (t.priority === 'blocked' && t.state !== 'resolved') {
               <b class="urgent">Operación detenida</b>
             }
-            @if (t.id === active()?.id && t.version !== active()?.version) {
-              <b>Nueva respuesta</b>
+            @if (t.unread || (t.id === active()?.id && t.version !== active()?.version)) {
+              <b class="new-message">Nueva respuesta</b>
+            } @else if (t.id === active()?.id && t.routing?.revision !== active()?.routing?.revision) {
+              <b>Cambió la asignación</b>
             }
           </span>
+          @if (global() && t.state !== 'resolved') {
+            <span class="between case-context">
+              @if (t.routing; as route) {
+                <b>{{ routing[route.status] }}</b>
+              }
+              @if (!t.firstReply) {
+                <span [class.urgent]="t.overdue"
+                  >{{ t.overdue ? 'Venció' : 'Responder antes del' }} {{ stamp(t.due) }}</span
+                >
+              }
+            </span>
+          }
         </button>
       } @empty {
         @if (!busy()) {
@@ -119,8 +237,7 @@
       @for (b of directory(); track b.tenant) {
         <div class="shop">
           <div class="between">
-            <strong>{{ b.tenant }}</strong
-            ><span>{{ b.pending }} sin resolver</span>
+            <strong>{{ b.tenant }}</strong><span>{{ b.pending }} sin resolver</span>
           </div>
           <p>
             {{ b.branches }} {{ b.branches === 1 ? 'sucursal' : 'sucursales' }} ·
@@ -146,7 +263,7 @@
         </button>
       }
     }
-  </aside>
+  </div>
   <section>
     @if (inspection(); as d) {
       <button class="link" (click)="inspection.set(null)" [disabled]="busy()">
@@ -154,9 +271,14 @@
       </button>
       <h2>{{ d.tenant }}</h2>
       <p>Diagnóstico de solo lectura · {{ stamp(d.at) }} · Consulta registrada</p>
+      @if (active(); as item) {
+        <p class="case-tip">
+          <b>{{ item.branch }} · {{ guide(item).name }}</b>
+          {{ guide(item).help }}
+        </p>
+      }
       <div class="summary">
-        <b>{{ d.plan }}</b
-        >{{ d.until ? ' hasta ' + stamp(d.until) : '' }} · {{ d.staff }}
+        <b>{{ d.plan }}</b>{{ d.until ? ' hasta ' + stamp(d.until) : '' }} · {{ d.staff }}
         {{ d.staff === 1 ? 'cuenta activa' : 'cuentas activas' }}
       </div>
       @if (d.blocked) {
@@ -168,6 +290,9 @@
         <article>
           <div class="between">
             <h3>{{ b.name }}</h3>
+            @if (b.id === active()?.branchId) {
+              <b class="case-context">Sucursal del caso</b>
+            }
             <span class="status" [class.flat]="!b.published">{{
               b.published ? 'Tienda publicada' : 'Sin publicar'
             }}</span>
@@ -217,23 +342,31 @@
       <h2>Nuevo caso</h2>
       <form ngNativeValidate (ngSubmit)="create()">
         <fieldset [disabled]="busy()">
-          <label
-            >Sucursal<select name="branch" [(ngModel)]="draft.branch" required>
-              @for (b of branches(); track b.id) {
-                <option [value]="b.id">{{ b.name }}</option>
-              }
-            </select></label
-          >
+          @if (!wallet()) {
+            <label
+              >Sucursal<select name="branch" [(ngModel)]="draft.branch" required>
+                @for (b of branches(); track b.id) {
+                  <option [value]="b.id">{{ b.name }}</option>
+                }
+              </select></label
+            >
+          }
           <label
             >Tema<select name="category" [(ngModel)]="draft.category">
-              @for (topic of topics; track topic[0]) {
-                <option [value]="topic[0]">{{ topic[1] }}</option>
+              @for (topic of topics; track topic) {
+                <option [value]="topic">{{ guides[topic].name }}</option>
               }
             </select></label
           >
+          <details class="advice">
+            <summary>{{ guides[draft.category].title }}</summary>
+            <p>{{ guides[draft.category].help }}</p>
+          </details>
           <label
             >Impacto<select name="priority" [(ngModel)]="draft.priority">
-              <option value="normal">Puedo seguir trabajando</option>
+              <option value="normal">
+                {{ wallet() ? 'Puedo seguir usando Wallet' : 'Puedo seguir trabajando' }}
+              </option>
               <option value="blocked">Operación detenida</option>
             </select></label
           >
@@ -253,12 +386,18 @@
               maxlength="1600"
               name="message"
               [(ngModel)]="draft.message"
-              placeholder="Indica cuándo ocurrió, en qué dispositivo y el mensaje de error."
+              [placeholder]="guides[draft.category].ask"
             ></textarea>
           </label>
           <p>
-            Evita contraseñas, códigos de verificación, datos personales o bancarios. Soporte puede
-            consultar indicadores de la sucursal.
+            Omite contraseñas, códigos, datos personales y bancarios, ubicación y comprobantes completos.
+            @if (wallet()) {
+              Solo tú y soporte verán la conversación.
+            } @else if (employee()) {
+              El propietario de tu negocio y soporte verán este caso.
+            } @else {
+              Soporte puede consultar indicadores de la sucursal.
+            }
           </p>
           <button class="btn primary">Enviar caso</button>
         </fieldset>
@@ -270,8 +409,9 @@
       </div>
       <h2>{{ item.subject }}</h2>
       <p>
-        {{ item.tenant }} · {{ item.branch }} · {{ categories[item.category] }} ·
-        {{ stamp(item.created) }}
+        #{{ item.id.slice(0, 8) }} ·
+        {{ item.channel === 'wallet' ? 'Wallet' : 'Comercio · ' + item.tenant + ' · ' + item.branch }} ·
+        {{ guide(item).name }} · {{ stamp(item.created) }}
       </p>
       <div class="between">
         <span
@@ -280,12 +420,61 @@
           [class.flat]="item.state === 'waiting'"
           >{{ states[item.state] }}</span
         >
-        @if (global()) {
+        @if (item.priority === 'blocked' && item.state !== 'resolved') {
+          <b class="urgent">Operación detenida</b>
+        }
+        @if (global() && item.channel === 'merchant') {
           <button class="link" [disabled]="busy()" (click)="inspect(item.tenant)">
             Diagnóstico del negocio
           </button>
         }
       </div>
+      @if (global() && item.routing; as route) {
+        <div class="case-tools">
+          <p [class.late]="item.overdue">
+            @if (item.firstReply) {
+              Primera respuesta el {{ stamp(item.firstReply) }} ·
+              {{ item.firstReply <= item.due ? 'Dentro del objetivo' : 'Fuera del objetivo' }}
+            } @else {
+              {{ item.overdue ? 'Primera respuesta vencida el' : 'Objetivo de primera respuesta' }}
+              {{ stamp(item.due) }}
+            }
+          </p>
+          @if (item.state !== 'resolved') {
+            <div class="between">
+              <b
+                >{{ routing[route.status] }}
+                @if (route.at) {
+                  · {{ stamp(route.at) }}
+                }
+              </b>
+              <div class="row">
+                @if (
+                  route.status === 'unassigned' ||
+                  route.status === 'escalated' ||
+                  (route.status === 'assigned' && superAdmin())
+                ) {
+                  <button class="btn" [disabled]="busy()" (click)="triage(item, 'claim')">
+                    Tomar caso
+                  </button>
+                } @else if (route.status === 'mine' || superAdmin()) {
+                  <button class="link" [disabled]="busy()" (click)="triage(item, 'release')">
+                    Liberar caso
+                  </button>
+                }
+                @if (route.status !== 'escalated' && (route.status !== 'assigned' || superAdmin())) {
+                  <button class="link" [disabled]="busy()" (click)="triage(item, 'escalate')">
+                    Escalar caso
+                  </button>
+                }
+              </div>
+            </div>
+            @if (route.status === 'escalated') {
+              <p>En la bandeja de escalados. Documenta el motivo en una nota interna.</p>
+            }
+          }
+        </div>
+      }
       @if (older) {
         <button [disabled]="busy()" class="link" (click)="previous(item)">
           Cargar mensajes anteriores
@@ -300,9 +489,12 @@
                   ? 'Soporte Cobrario'
                   : m.sender === 'internal'
                     ? 'Nota interna'
-                    : item.tenant
-              }}</b
-              ><time>{{ stamp(m.at) }}</time>
+                    : item.channel === 'wallet'
+                      ? global()
+                        ? 'Comprador de Wallet'
+                        : 'Tú'
+                      : item.tenant
+              }}</b><time>{{ stamp(m.at) }}</time>
             </div>
             <p>{{ m.message }}</p>
             @if (m.sender === 'support') {
@@ -316,14 +508,32 @@
           @if (global()) {
             <label
               >Visibilidad<select name="visibility" [(ngModel)]="internal">
-                <option [ngValue]="false">Respuesta al negocio</option>
+                <option [ngValue]="false">
+                  {{
+                    item.channel === 'wallet'
+                      ? 'Respuesta al comprador de Wallet'
+                      : 'Respuesta al negocio'
+                  }}
+                </option>
                 <option [ngValue]="true">Nota interna de soporte</option>
               </select></label
             >
             @if (!internal) {
+              <details class="advice">
+                <summary>Guía de respuesta · {{ guide(item).name }}</summary>
+                <p>{{ guide(item).help }}</p>
+                <button
+                  type="button"
+                  class="link"
+                  [disabled]="!!publicReply"
+                  (click)="publicReply = guide(item).help"
+                >
+                  Usar como borrador
+                </button>
+              </details>
               <label
                 >Estado al responder<select name="state" [(ngModel)]="outcome">
-                  <option value="waiting">En espera del negocio</option>
+                  <option value="waiting">En espera de respuesta</option>
                   <option value="open">Por atender</option>
                   <option value="resolved">Resuelto</option>
                 </select></label
@@ -343,12 +553,23 @@
             ></textarea>
           </label>
           <p>
-            {{
-              internal ? 'Solo visible para soporte.' : 'El negocio y soporte verán este mensaje.'
-            }}
-            Evita datos personales, contraseñas, códigos y datos bancarios.
+            @if (internal) {
+              Solo visible para soporte.
+            } @else if (item.channel === 'wallet') {
+              {{
+                global()
+                  ? 'Solo recibirá la respuesta el comprador de esta Wallet.'
+                  : 'Solo tú y soporte verán la conversación.'
+              }}
+            } @else {
+              El negocio y soporte verán este mensaje.
+            }
+            Omite contraseñas, códigos, datos personales y bancarios, ubicación y comprobantes completos.
           </p>
-          <button class="btn primary">
+          <button
+            class="btn primary"
+            [disabled]="!internal && item.routing?.status === 'assigned' && !superAdmin()"
+          >
             {{
               internal
                 ? 'Guardar nota interna'
@@ -359,20 +580,46 @@
           </button>
         </fieldset>
       </form>
-    } @else {
+    } @else if (mode === 'businesses') {
       <div class="guide">
         <img src="point.svg" width="42" height="42" alt="" />
-        <h2>{{ mode === 'businesses' ? 'Diagnóstico por sucursal' : 'Conversaciones de soporte' }}</h2>
-        <p>
-          {{
-            mode === 'businesses'
-              ? 'Selecciona el motivo y abre el diagnóstico de un negocio. Cada consulta queda registrada.'
-              : global()
-                ? 'Selecciona un caso para revisar los síntomas, consultar la sucursal y responder al negocio.'
-                : 'Abre un caso con el detalle del problema. Encontrarás las respuestas de soporte en esta sección.'
-          }}
-        </p>
+        <h2>Diagnóstico por sucursal</h2>
+        <p>Selecciona el motivo y abre el diagnóstico de un negocio. Cada consulta queda registrada.</p>
       </div>
+    } @else {
+      @if (reading) {
+        <button class="link" [disabled]="busy()" (click)="clear()">Volver a la lista</button>
+      }
+      <h2>{{ global() ? 'Guías para responder' : '¿Qué necesitas resolver?' }}</h2>
+      @if (global()) {
+        <p>
+          El objetivo de primera respuesta es de una hora si la operación se detuvo y de 24 horas en los
+          demás casos. Las notas internas no cuentan como respuesta.
+        </p>
+      }
+      <input
+        class="guide-search"
+        aria-label="Buscar en guías"
+        type="search"
+        placeholder="Busca por función o problema"
+        [(ngModel)]="guideSearch"
+        maxlength="100"
+      />
+      @for (topic of matches; track topic) {
+        <details class="article">
+          <summary>
+            <span>{{ guides[topic].name }}</span>{{ guides[topic].title }}
+          </summary>
+          <p>{{ guides[topic].help }}</p>
+          @if (!global() && !creationDisabled()) {
+            <button class="link" [disabled]="busy()" (click)="compose(topic)">
+              Abrir caso sobre este tema
+            </button>
+          }
+        </details>
+      } @empty {
+        <p>No encontramos esa guía. Prueba con otro término.</p>
+      }
     }
   </section>
 </div>

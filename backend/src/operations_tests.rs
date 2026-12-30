@@ -145,6 +145,90 @@ async fn purchases_are_atomic_scoped_and_retryable() {
 }
 
 #[tokio::test]
+async fn lan_allows_receipts_for_committed_installments_without_a_second_debit() {
+    let app = App::new().await;
+    let owner = app.router("owner", "1");
+    let cashier = app.router("cashier", "1");
+    app.db
+        .write
+        .run(|c| {
+            c.execute(
+                "INSERT INTO trial_subscriptions VALUES('a','Plus',?)",
+                [now_ms() + 86_400_000],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let order = post(
+        &cashier,
+        "/layaways",
+        json!({"deposit":50,"box":"Caja 1","due":"2099-01-01",
+               "lines":[{"id":1,"qty":3,"price":100}]}),
+    )
+    .await;
+    let payment = json!({"id":order["id"],"box":"Caja 1","action":"pay",
+                         "amount":100,"requestId":"installment-1"});
+    let receipt = post(&cashier, "/layaways", payment.clone()).await;
+    assert_eq!(receipt["paid"], 150);
+    post(
+        &owner,
+        "/lan/open",
+        json!({"session":"a".repeat(32),"secret":"b".repeat(32),"box":"Caja 1"}),
+    )
+    .await;
+    assert_eq!(post(&cashier, "/layaways", payment.clone()).await, receipt);
+    let mut changed = payment.clone();
+    changed["amount"] = json!(50);
+    call(&cashier, "/layaways", changed, 409).await;
+    let mut next = payment;
+    next["requestId"] = json!("installment-2");
+    call(&cashier, "/layaways", next, 409).await;
+    assert_eq!(get(&cashier, "/layaways?id=1").await["paid"], 150);
+    let registers = post(&owner, "/registers", json!({})).await;
+    assert_eq!(registers["boxes"][0]["cash"], 150);
+}
+
+#[tokio::test]
+async fn stale_installments_and_cancellations_cannot_change_the_reviewed_balance() {
+    let app = App::new().await;
+    let first = app.router("cashier", "1");
+    let second = app.router("manager", "1");
+    let order = post(
+        &first,
+        "/layaways",
+        json!({"deposit":50,"box":"Caja 1","due":"2099-01-01",
+               "lines":[{"id":1,"qty":3,"price":100}]}),
+    )
+    .await;
+    // Two registers have both seen the initial deposit. A second partial
+    // payment would now settle the order without a checkout at either till.
+    let pay = json!({"id":order["id"],"action":"pay","amount":125,"box":"Caja 1",
+                     "expectedPaid":50,"requestId":"payment-first"});
+    let mut delayed = json!({"id":order["id"],"action":"pay","amount":125,"box":"Caja 2",
+                             "expectedPaid":50,"requestId":"payment-second"});
+    let applied = post(&first, "/layaways", pay.clone()).await;
+    assert_eq!(applied["paid"], 175);
+    call(&second, "/layaways", delayed.clone(), 409).await;
+    call(
+        &second,
+        "/layaways",
+        json!({"id":order["id"],"box":"Caja 2","action":"cancel","expectedPaid":50}),
+        409,
+    )
+    .await;
+    assert_eq!(get(&second, "/layaways?id=1").await["paid"], 175);
+    assert_eq!(app.stock().await, 1);
+    let boxes = post(&second, "/registers", json!({})).await;
+    assert_eq!(boxes["boxes"][0]["cash"], 175);
+    assert_eq!(boxes["boxes"][1]["cash"], 0);
+    delayed["expectedPaid"] = json!(175);
+    let settled = post(&second, "/layaways", delayed).await;
+    assert_eq!(settled["status"], "Liquidado");
+    assert_eq!(post(&first, "/layaways", pay).await, applied);
+}
+
+#[tokio::test]
 async fn layaway_installments_and_cancel_match_each_till() {
     let app = App::new().await;
     let mgr = app.router("manager", "1");
@@ -465,4 +549,69 @@ async fn invalid_reservation_and_cancelled_purchase_leave_stock_unchanged() {
     post(&owner, "/favorites", json!({"productId":1,"active":true})).await;
     post(&owner, "/favorites", json!({"productId":1,"active":false})).await;
     assert_eq!(get(&owner, "/favorites?id=1").await["active"], false);
+}
+
+#[tokio::test]
+async fn purchases_and_financial_reports_price_measured_lines_per_litre() {
+    let app = App::new().await;
+    let owner = app.router("owner", "1");
+    let sku = post(&owner,"/products",json!({"name":"Aceite","category":"Alimentos","unit":"L","stock":0,"cost":1000,"price":2001})).await;
+    let supplier = post(&owner, "/suppliers", json!({"name":"Cooperativa"})).await;
+    let mut buy =
+        json!({"supplierId":supplier["id"],"lines":[{"id":sku["id"],"qty":1500,"cost":1001}]});
+    call(&owner, "/purchases", buy.clone(), 409).await;
+    buy["lines"][0]["unit"] = json!("L");
+    let doc = post(&owner, "/purchases", buy).await;
+    assert_eq!(doc["total"], 1502);
+    assert_eq!(doc["lines"][0]["unit"], "L");
+    post(
+        &owner,
+        "/purchases",
+        json!({"id":doc["id"],"action":"receive"}),
+    )
+    .await;
+    post(
+        &owner,
+        "/stock",
+        json!({"id":sku["id"],"action":"waste","qty":100,"reason":"Merma"}),
+    )
+    .await;
+    let lines = json!([{"id":sku["id"],"qty":1000,"price":2001,"unit":"L"}]);
+    assert_eq!(
+        post(&owner, "/quotes", json!({"days":7,"lines":lines})).await["lines"][0]["unit"],
+        "L"
+    );
+    let ticket = post(
+        &owner,
+        "/sales",
+        json!({"box":"Caja 1","lines":lines,"received":2001,"payments":{"Efectivo":2001}}),
+    )
+    .await;
+    post(
+        &owner,
+        "/refunds",
+        json!({"ref":ticket["ref"],"box":"Caja 1","lines":[{"id":sku["id"],"qty":500,"unit":"L"}]}),
+    )
+    .await;
+    let report = get(&owner, "/finance").await;
+    assert_eq!(report["revenue"], 1001);
+    assert_eq!(report["cost"], 501);
+    assert_eq!(report["waste"], 100);
+    assert_eq!(report["profit"], 400);
+    assert_eq!(report["top"][0]["unit"], "L");
+    assert_eq!(report["top"][0]["qty"], 500);
+    let dashboard = get(&owner, "/insights?kind=dashboard&days=14").await;
+    assert_eq!(dashboard["total"], 1001);
+    assert_eq!(dashboard["leaders"][0]["value"], 1001);
+    assert_eq!(dashboard["leaders"][0]["unit"], "L");
+    let forecast = get(&owner, "/forecast?days=14").await;
+    let row = forecast["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == sku["id"])
+        .unwrap();
+    assert_eq!(row["unit"], "L");
+    assert_eq!(row["sold"], 500);
+    assert_eq!(row["stock"], 900);
 }

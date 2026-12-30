@@ -2,7 +2,7 @@
   <div class="shop-head">
     <a [href]="home"><img src="/icon-192.png" alt="" />Cobrario</a>
     <point-theme />
-    @if (previous && !ticket) {
+    @if (previous && !ticket && !pending) {
     <button (click)="track()" [disabled]="busy">Mi pedido <wi name="right" /></button>
     } @else {
     <span>{{ release ? 'Recoge en tienda' : 'Catálogo de prueba' }}</span>
@@ -10,10 +10,11 @@
   </div>
   @if (error) {
   <p class="warning" role="alert">
-    {{ error }} <button (click)="ticket ? track() : load()">Reintentar</button>
+    {{ error }}
+    @if (!pending) { <button [disabled]="busy" (click)="ticket ? track() : load()">Reintentar</button> }
   </p>
   }
-  @if (recent.length > 1) {
+  @if (!pending && recent.length > 1) {
   <details class="history">
     <summary>Pedidos recientes en este dispositivo</summary>
     @for (id of recent; track id) {
@@ -21,7 +22,36 @@
     }
   </details>
   }
-  @if (ticket; as t) {
+  @if (pending; as order) {
+  <section class="receipt" aria-live="polite" [attr.aria-busy]="busy">
+    <wi name="basket" />
+    <h1>Pedido {{ orderCode(order.id) }}</h1>
+    @if (busy) {
+      <p role="status">Esperando respuesta de la tienda…</p>
+    } @else if (notFound) {
+      <p>La tienda aún no muestra este pedido. Si decides reenviarlo, usaremos el mismo folio.</p>
+    } @else {
+      <p>El pedido podría haber llegado. Comprueba su estado antes de hacer otro.</p>
+    }
+    @for (l of pendingLines; track l.id) {
+      <div class="sum"><span>{{ l.qty }} × {{ l.name }}</span><b>{{ money(l.qty * l.price) }}</b></div>
+    }
+    <div class="sum"><b>Total estimado</b><strong>{{ money(orderTotal(order.lines)) }}</strong></div>
+    <button class="primary wide" [disabled]="busy" (click)="load()">
+      <wi name="sync" />Comprobar estado
+    </button>
+    @if (notFound && !busy) {
+      @if (store?.open) {
+        <button class="back" (click)="place(true)">Reenviar con el mismo folio</button>
+      }
+      <details class="history">
+        <summary>¿Quieres dejar este pedido?</summary>
+        <p>Confirma primero con la tienda que no lo recibió. Dejar el seguimiento no cancela un pedido enviado.</p>
+        <button (click)="abandon()">La tienda confirmó que no lo recibió</button>
+      </details>
+    }
+  </section>
+  } @else if (ticket; as t) {
   <section class="receipt" aria-live="polite">
     <wi name="basket" />
     <h1>Pedido {{ orderCode(t.id) }}</h1>
@@ -90,6 +120,7 @@
     }
   </header>
   @if (shop.open) {
+  @if (cartNotice) { <p class="warning" role="status">{{ cartNotice }}</p> }
   <div class="pick">
     <label
       ><wi name="search" /><input
@@ -233,6 +264,7 @@
     } }
     <p>Paga en efectivo al recoger. Espera a que la tienda marque tu pedido como listo antes de ir.</p>
     <p>{{ store?.pickup }}</p>
+    @if (cartNotice) { <p class="warning" role="status">{{ cartNotice }}</p> }
     @if (error) {
     <p class="warning" role="alert">{{ error }}</p>
     }

@@ -1,3 +1,4 @@
+import { displayQty, fromBase } from './units';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { money } from './model';
 import {
@@ -52,7 +53,17 @@ export function inventoryDocument(input: ReportInput) {
   const period = date.format(from + offset * 60000) + ' al ' + date.format(to - 1 + offset * 60000);
   const labels = [
     filters.category || 'Todas las categorías',
-    filters.stock === 'low' ? 'Stock bajo' : filters.stock === 'zero' ? 'Agotados' : '',
+    (
+      {
+        low: 'Stock bajo',
+        zero: 'Agotados',
+        uncoded: 'Sin código',
+        bulk: 'A granel',
+        kg: 'Kilogramos',
+        L: 'Litros',
+        piece: 'Piezas',
+      } as Record<string, string>
+    )[filters.stock],
     filters.weekday !== null ? weekdays[filters.weekday] : '',
     filters.hour !== null ? hourLabel(filters.hour) + ' a ' + hourLabel(filters.hour + 1) : '',
     filters.query.trim() ? 'Búsqueda “' + filters.query.trim() + '”' : '',
@@ -69,12 +80,18 @@ export function inventoryDocument(input: ReportInput) {
     time: two(now.getHours()) + ':' + two(now.getMinutes()),
     low,
     inactive: report.items.filter((item) => item.sold === 0).length,
-    available: report.items.reduce((sum, item) => sum + item.available, 0),
+    available: report.mixed
+      ? report.items.filter((i) => i.available > 0).length
+      : fromBase(
+          report,
+          report.items.reduce((sum, item) => sum + item.available, 0),
+        ),
   };
 }
 
 export async function inventoryPdf(input: ReportInput) {
   const r = inventoryDocument(input);
+  const metric = r.mixed ? 'Productos con ventas' : r.unit || 'Unidades';
   const doc = await PDFDocument.create();
   doc.setTitle('Ventas e inventario · ' + r.name);
   doc.setAuthor('Cobrario');
@@ -167,7 +184,14 @@ export async function inventoryPdf(input: ReportInput) {
       );
       draw('Demanda de productos', 40, 237, 17, true);
       draw(
-        number(r.units) + (r.units === 1 ? ' unidad neta' : ' unidades netas'),
+        number(r.units) +
+          (r.mixed
+            ? ' con ventas netas'
+            : r.unit
+              ? ' ' + r.unit
+              : r.units === 1
+                ? ' unidad neta'
+                : ' unidades netas'),
         572,
         236,
         12,
@@ -177,7 +201,7 @@ export async function inventoryPdf(input: ReportInput) {
         'right',
       );
       draw(r.filter, 40, 254, 10, false, muted);
-      draw('Unidades por día de la semana', 40, 284, 11, true);
+      draw(metric + ' por día de la semana', 40, 284, 11, true);
       r.days.forEach((units, i) => {
         const x = 78 + 76 * i,
           height = r.maxDay ? (60 * units) / r.maxDay : 0;
@@ -187,7 +211,7 @@ export async function inventoryPdf(input: ReportInput) {
         draw(weekdays[i], x, 388, 9, peak, peak ? blue : muted, 70, 'center');
       });
       rule(371);
-      draw('Unidades por hora', 40, 421, 11, true);
+      draw(metric + ' por hora', 40, 421, 11, true);
       draw('Hora local · ' + r.zone, 572, 421, 9, false, muted, 220, 'right');
       r.hours.forEach((units, i) => {
         const x = 40 + Math.floor(i / 6) * 137,
@@ -204,7 +228,13 @@ export async function inventoryPdf(input: ReportInput) {
         number(r.items.length) +
           (r.items.length === 1 ? ' producto activo · ' : ' productos activos · ') +
           number(r.available) +
-          (r.available === 1 ? ' unidad disponible' : ' unidades disponibles'),
+          (r.mixed
+            ? ' con existencias'
+            : r.unit
+              ? ' ' + r.unit + ' disponibles'
+              : r.available === 1
+                ? ' unidad disponible'
+                : ' unidades disponibles'),
         40,
         602,
         11,
@@ -227,9 +257,9 @@ export async function inventoryPdf(input: ReportInput) {
         draw('Revisar reposición', 40, 651, 11, true, warning);
         draw(refill.product.name, 40, 671, 12, true, ink, 285);
         draw(
-          number(refill.sold) +
+          displayQty(refill.product, refill.sold) +
             (refill.sold === 1 ? ' vendida · ' : ' vendidas · ') +
-            number(refill.available) +
+            displayQty(refill.product, refill.available) +
             (refill.available === 1 ? ' disponible' : ' disponibles'),
           572,
           671,
@@ -280,11 +310,20 @@ export async function inventoryPdf(input: ReportInput) {
         const y = 165 + 27 * i;
         draw(String(start + i + 1), 48, y + 16, 9, false, muted, 26);
         draw(p.name, 78, y + 11, 9.4, true, ink, 188);
-        draw(p.code, 78, y + 22, 8, false, muted, 188);
+        draw(p.code || 'Sin código', 78, y + 22, 8, false, muted, 188);
         draw(p.category, 275, y + 16, 9, false, muted, 91);
-        draw(number(sold), 435, y + 16, 10, true, blue, 61, 'right');
-        draw(number(available), 512, y + 16, 10, true, available <= p.min ? warning : ink, 70, 'right');
-        draw(number(p.min), 565, y + 16, 9, false, muted, 47, 'right');
+        draw(displayQty(p, sold), 435, y + 16, 10, true, blue, 61, 'right');
+        draw(
+          displayQty(p, available),
+          512,
+          y + 16,
+          10,
+          true,
+          available <= p.min ? warning : ink,
+          70,
+          'right',
+        );
+        draw(displayQty(p, p.min), 565, y + 16, 9, false, muted, 47, 'right');
         rule(y + 27);
       });
       draw(

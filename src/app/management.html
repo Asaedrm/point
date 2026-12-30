@@ -112,75 +112,7 @@
       </section>
     }
     @case ('propietario') {
-      <section class="panel overview">
-        <div>
-          <small>Ventas de hoy</small><strong>{{ money(report.total) }}</strong
-          ><small>{{ report.count }} {{ report.count === 1 ? 'ticket' : 'tickets' }}</small>
-        </div>
-        <div>
-          <small>Esta semana</small><strong>{{ money(report.week) }}</strong>
-        </div>
-        <div>
-          <small>Este mes</small><strong>{{ money(report.month) }}</strong>
-        </div>
-        <div>
-          <small>Cajas abiertas</small><strong>{{ report.open }}</strong
-          ><small
-            >{{ report.branches.length }}
-            {{ report.branches.length === 1 ? 'sucursal' : 'sucursales' }}</small
-          >
-        </div>
-      </section>
-      <div class="columns owner">
-        <section class="panel">
-          <div class="head row">
-            <h2>Ventas por sucursal</h2>
-            <span class="sub">Hoy</span>
-          </div>
-          @for (s of report.branches; track s.name) {
-            <div class="entry">
-              <div class="row">
-                <b>{{ s.name }}</b><b>{{ money(s.total) }}</b>
-              </div>
-              <div class="track">
-                <i [style.width.%]="report.total ? (s.total * 100) / report.total : 0"></i>
-              </div>
-              <small
-                >{{ s.count }} {{ s.count === 1 ? 'ticket' : 'tickets' }} · {{ s.open }}
-                {{ s.open === 1 ? 'caja abierta' : 'cajas abiertas' }} · {{ s.pending }}
-                {{ s.pending === 1 ? 'pedido pendiente' : 'pedidos pendientes' }}</small
-              >
-              <div class="actions flags">
-                @if (s.low) {
-                  <span class="tag warn">{{ s.low }} con stock bajo</span>
-                }
-                @if (s.expired) {
-                  <span class="tag loss"
-                    >{{ s.expired }} {{ s.expired === 1 ? 'lote vencido' : 'lotes vencidos' }}</span
-                  >
-                }
-                @if (s.expiring) {
-                  <span class="tag warn"
-                    >{{ s.expiring }} {{ s.expiring === 1 ? 'lote' : 'lotes' }} por vencer</span
-                  >
-                }
-                @if (s.due) {
-                  <span class="tag warn"
-                    >{{ s.due }} {{ s.due === 1 ? 'apartado' : 'apartados' }} por atender</span
-                  >
-                }
-              </div>
-            </div>
-          }
-          <div class="row entry">
-            <button class="link" (click)="navigate.emit('apartados')">
-              Ver apartados<pt-icon name="arrow-right" />
-            </button>
-            <button class="link" (click)="navigate.emit('auditoria')">
-              Ver auditoría<pt-icon name="arrow-right" />
-            </button>
-          </div>
-        </section>
+      <point-business-overview [pos]="pos" [local]="report" (navigate)="navigate.emit($event)">
         <section class="panel">
           <div class="head">
             <h2>
@@ -204,7 +136,7 @@
             <p class="empty">Sin solicitudes pendientes.</p>
           }
         </section>
-      </div>
+      </point-business-overview>
     }
     @case ('promociones') {
       <div class="toolbar row">
@@ -227,10 +159,7 @@
             <b class="percent">{{ p.percent }} %</b>
             <div>
               <b>{{ p.name }}</b>
-              <p>
-                {{ product(p.productId)?.name }} · Desde {{ p.min }}
-                {{ p.min === 1 ? 'unidad' : 'unidades' }}
-              </p>
+              <p>{{ product(p.productId)?.name }} · Desde {{ quantity(p.productId, p.min) }}</p>
               <small
                 >{{ p.start + 'T00:00' | date: 'd MMM y' }} –
                 {{ p.end + 'T00:00' | date: 'd MMM y' }}</small
@@ -280,7 +209,9 @@
           @for (l of lots; track l.id) {
             <div class="entry batch">
               <div>
-                <b>{{ product(l.productId)?.name }}</b><small>{{ l.code }} · {{ l.qty }} uds.</small>
+                <b>{{ product(l.productId)?.name }}</b><small
+                  >{{ l.code }} · {{ quantity(l.productId, l.qty) }}</small
+                >
               </div>
               <div>
                 @if (l.expiry < today) {
@@ -313,10 +244,10 @@
             <div class="entry row">
               <div>
                 <b>{{ w.name }}</b>
-                <p>{{ w.lot }} · {{ w.qty }} uds.</p>
+                <p>{{ w.lot }} · {{ quantity(w.productId, w.qty) }}</p>
                 <small>{{ w.reason }} · {{ w.at | date: 'd MMM, HH:mm' }}</small>
               </div>
-              <b>{{ money(w.qty * w.cost) }}</b>
+              <b>{{ money(subtotal(w, w.qty, w.cost)) }}</b>
             </div>
           } @empty {
             <p class="empty">Sin mermas en esta sucursal.</p>
@@ -444,8 +375,8 @@
             @let qty = remaining(ticket, l);
             @if (qty > 0) {
               <div class="row">
-                <span>{{ qty }} × {{ l.name }}</span
-                ><b>{{ money(qty * l.price) }}</b>
+                <span>{{ displayQty(l, qty) }} × {{ l.name }}</span
+                ><b>{{ money(subtotal(l, qty, l.price)) }}</b>
               </div>
             }
           }
@@ -499,11 +430,13 @@
                 [(ngModel)]="promotion.percent"
             /></label>
             <label
-              >Mínimo de unidades<input
+              >Mínimo de {{ product(promotion.productId)?.unit || 'unidades'
+              }}<input
                 required
                 name="min"
                 type="number"
-                min="1"
+                [min]="product(promotion.productId)?.unit ? 0.001 : 1"
+                [step]="product(promotion.productId)?.unit ? 0.001 : 1"
                 [(ngModel)]="promotion.min"
             /></label>
           </div>
@@ -551,9 +484,9 @@
           @if (loss) {
             <label
               >Origen<select name="lot" [(ngModel)]="lotId">
-                <option [ngValue]="0">Sin lote · {{ available(productId) }} uds.</option>
+                <option [ngValue]="0">Sin lote · {{ quantity(productId, available(productId)) }}</option>
                 @for (l of batchOptions; track l.id) {
-                  <option [ngValue]="l.id">{{ l.code }} · {{ l.qty }} uds.</option>
+                  <option [ngValue]="l.id">{{ l.code }} · {{ quantity(l.productId, l.qty) }}</option>
                 }
               </select></label
             >
@@ -577,10 +510,18 @@
             <label>Caducidad<input type="date" name="expiry" [(ngModel)]="expiry" required /></label>
           }
           <label
-            >Unidades<input required name="qty" type="number" min="1" [max]="capacity" [(ngModel)]="qty"
+            >{{ product(productId)?.unit || 'Unidades'
+            }}<input
+              required
+              name="qty"
+              type="number"
+              [min]="product(productId)?.unit ? 0.001 : 1"
+              [step]="product(productId)?.unit ? 0.001 : 1"
+              [max]="fromBase(product(productId) ?? {}, capacity)"
+              [(ngModel)]="qty"
           /></label>
           <small
-            >{{ capacity }} unidades {{ loss ? 'disponibles' : 'sin asignar' }}.
+            >{{ quantity(productId, capacity) }} {{ loss ? 'disponibles' : 'sin asignar' }}.
             {{
               loss ? 'Se descontarán del inventario.' : 'Las existencias totales se mantienen.'
             }}</small

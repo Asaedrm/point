@@ -47,3 +47,12 @@ CREATE TABLE IF NOT EXISTS business_profiles (
     CHECK ((latitude IS NULL AND longitude IS NULL AND consent_at IS NULL) OR
     (latitude IS NOT NULL AND longitude IS NOT NULL AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180 AND consent_at IS NOT NULL))
 ) STRICT;
+
+-- A private address or a GPS permission never implies participation in analytics.
+CREATE TABLE IF NOT EXISTS business_map_consent (
+    tenant TEXT NOT NULL, branch TEXT NOT NULL,
+    state_code TEXT NOT NULL CHECK(state_code GLOB '[0-9][0-9]' AND state_code BETWEEN '01' AND '32'),
+    consent_at INTEGER NOT NULL, notice_url TEXT NOT NULL, controller TEXT NOT NULL,
+    PRIMARY KEY (tenant,branch),
+    FOREIGN KEY (tenant,branch) REFERENCES business_profiles(tenant,branch) ON DELETE CASCADE
+) STRICT;

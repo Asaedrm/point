@@ -1,3 +1,4 @@
+import { type Measure, displayQty, fromBase, subtotal } from './units';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import type { Sale } from './model';
 import { savings } from './phase3';
@@ -42,13 +43,16 @@ export function receipt(s: Sale, branch: string) {
     method: s.method,
     ...(s.method === 'Mixto' && s.payments ? { payments: s.payments } : {}),
     received: s.received,
-    items: s.lines.map((l) => [l.name, l.qty, l.price] as const),
+    items: s.lines.map((l): readonly [string, number, number, Measure?] =>
+      l.unit ? [l.name, l.qty, l.price, l.unit] : [l.name, l.qty, l.price],
+    ),
   };
 }
 export type Receipt = ReturnType<typeof receipt> & { printedName?: string };
 const mxn = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 export const price = (cents: number) => mxn.format(cents / 100);
-export const sum = (r: Receipt) => r.items.reduce((n, [, qty, cents]) => n + qty * cents, 0);
+export const sum = (r: Receipt) =>
+  r.items.reduce((n, [, qty, cents, unit]) => n + subtotal({ unit }, qty, cents), 0);
 export async function makePdf(r: Receipt) {
   const doc = await PDFDocument.create();
   doc.setTitle('Cobrario · Ticket #' + r.number);
@@ -97,16 +101,23 @@ export async function makePdf(r: Receipt) {
     }
     return [...parts, line];
   }
-  type Row = { label: string[]; qty: number; unit: number; height: number; notes: string[] };
+  type Row = {
+    label: string[];
+    qty: number;
+    unit: number;
+    measure?: Measure;
+    height: number;
+    notes: string[];
+  };
   const pages: { rows: Row[]; height: number }[] = [{ rows: [], height: 0 }];
-  for (const [idx, [name, qty, unit]] of r.items.entries()) {
-    const label = wrap(name, 155);
+  for (const [idx, [name, qty, unit, measure]] of r.items.entries()) {
+    const label = wrap(name + (measure ? ' · ' + measure : ''), 155);
     const w = r.warranties?.find((g) => g.index === idx);
     const notes = w
       ? [
           'Garantía · ' +
-            w.qty +
-            (w.qty === 1 ? ' ud.' : ' uds.') +
+            displayQty({ unit: measure }, w.qty) +
+            (measure ? '' : w.qty === 1 ? ' ud.' : ' uds.') +
             ' hasta el ' +
             new Date(w.until).toLocaleDateString('es-MX', {
               day: 'numeric',
@@ -118,7 +129,7 @@ export async function makePdf(r: Receipt) {
       : [];
     const height = 18 + label.length * 13 + notes.length * 12;
     if (pages.at(-1)!.height + height > 300) pages.push({ rows: [], height: 0 });
-    pages.at(-1)!.rows.push({ label, qty, unit, height, notes });
+    pages.at(-1)!.rows.push({ label, qty, unit, measure, height, notes });
     pages.at(-1)!.height += height;
   }
   for (const [index, group] of pages.entries()) {
@@ -195,9 +206,18 @@ export async function makePdf(r: Receipt) {
           365,
         ),
       );
-      text(String(row.qty), 219, y + 19, 10.5, normal, muted, true, 33);
+      text(String(fromBase({ unit: row.measure }, row.qty)), 219, y + 19, 10.5, normal, muted, true, 33);
       text(price(row.unit), 301, y + 19, 10.5, normal, muted, true, 77);
-      text(price(row.qty * row.unit), 394, y + 19, 11, bold, navy, true, 88);
+      text(
+        price(subtotal({ unit: row.measure }, row.qty, row.unit)),
+        394,
+        y + 19,
+        11,
+        bold,
+        navy,
+        true,
+        88,
+      );
       y += row.height;
       rule(y);
     }

@@ -22,14 +22,34 @@ class _Terminal extends Server {
   String state = 'pending';
   String reference = order;
   RecordMap pending = {};
+  bool disconnected = false;
   @override
   Future<RecordMap> request(String path, [RecordMap? data]) async {
-    if (path == 'terminal/pending') return pending;
+    if (path == 'terminal/pending') {
+      if (disconnected) throw const PosFailure(503);
+      return pending;
+    }
     if (path != 'terminal') return super.request(path, data);
     requests.add(data!);
     if (state == 'offline') throw const PosFailure(503);
     return {'state': state, 'order': reference};
   }
+}
+
+class _Storage extends Fake implements SharedPreferences {
+  final SharedPreferences prefs;
+  _Storage(this.prefs);
+  bool full = false, failSale = false;
+  @override
+  String? getString(String key) => prefs.getString(key);
+  @override
+  Future<bool> setString(String key, String value) async {
+    if (full || failSale && value.contains('"paymentRef"')) return false;
+    return prefs.setString(key, value);
+  }
+
+  @override
+  Future<void> reload() => prefs.reload();
 }
 
 void main() {
@@ -205,9 +225,36 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  Future<_Terminal> startTerminal(WidgetTester t, {int? recoveredQty}) async {
-    final api = _Terminal();
-    db = await PosSync.open(db.prefs, api, {...profile(), 'card': 'sandbox'});
+  Future<void> openCheckout(WidgetTester t) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showPointSheet<RecordMap>(
+                context,
+                builder: (_) => Payment(Till(db, null)),
+              ),
+              child: const Text('Cobrar'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tap(t, 'Cobrar');
+  }
+
+  Future<_Terminal> startTerminal(
+    WidgetTester t, {
+    int? recoveredQty,
+    _Storage? storage,
+    String state = 'pending',
+  }) async {
+    final api = _Terminal()..state = state;
+    db = await PosSync.open(storage ?? db.prefs, api, {
+      ...profile(),
+      'card': 'sandbox',
+    });
     db.toggleTill(0);
     db.editProduct(null, {
       'name': 'Pan',
@@ -239,22 +286,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
-    await t.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showPointSheet<RecordMap>(
-                context,
-                builder: (_) => Payment(Till(db, null)),
-              ),
-              child: const Text('Cobrar'),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tap(t, 'Cobrar');
+    await openCheckout(t);
     if (recoveredQty != null) return api;
     await tap(t, 'Tarjeta');
     await t.tap(find.text('Enviar a terminal'));
@@ -293,6 +325,96 @@ void main() {
     expect(find.text('Enviar a terminal'), findsNothing);
     expect(find.text('Confirmar cobro'), findsNothing);
     expect(api.requests, isEmpty);
+  });
+
+  testWidgets('Reinicio tras perder la primera respuesta de la terminal', (
+    t,
+  ) async {
+    final api = await startTerminal(t, state: 'offline');
+    await t.pumpAndSettle();
+    final attempt = api.requests.single;
+    final original = Map<int, int>.of(db.cart);
+    // Simulate termination, without calling stop() or saving on exit.
+    await t.pumpWidget(const SizedBox());
+    await db.prefs.reload();
+    api.disconnected = true;
+    db = await PosSync.open(db.prefs, api, {...profile(), 'card': 'sandbox'});
+    expect(db.cart, original);
+    expect(db.pos!.terminalDraft!['attempt'], attempt['attempt']);
+    expect(() => db.sell('Efectivo', 1000), throwsStateError);
+    await openCheckout(t);
+    expect(find.text('Cobro sin confirmar'), findsOneWidget);
+    expect(find.text('Confirmar cobro'), findsNothing);
+    expect(find.text('Apartar'), findsNothing);
+
+    api.disconnected = false;
+    await tap(t, 'Volver a consultar');
+    expect(find.text('Revisar conciliación'), findsOneWidget);
+    expect(api.requests, hasLength(1));
+    api.pending = {
+      ...attempt,
+      'created': 1800000000000,
+      'order': _Terminal.order,
+      'state': 'approved',
+    };
+    // A late approval must win even if the operator already opened review.
+    await tap(t, 'Revisar conciliación');
+    await tap(t, 'Ya concilié el cobro');
+    expect(api.requests, hasLength(1));
+    api.state = 'approved';
+    await tap(t, 'Consultar estado');
+    await db.pos!.sync();
+    expectSingleOrder(api);
+    final stored = jsonDecode(db.prefs.getString(db.pos!.key)!);
+    expect(stored['terminalDraft'], isNull);
+    expect(stored['ticketDraft'], isNull);
+  });
+
+  testWidgets('Sin espacio no se inicia el cobro en la terminal', (t) async {
+    final storage = _Storage(db.prefs)..full = true;
+    final api = await startTerminal(t, storage: storage);
+    await t.pumpAndSettle();
+    expect(api.requests, isEmpty);
+    expect(db.pos!.storageFailed, isTrue);
+    expect(db.history, isEmpty);
+    storage.full = false;
+    api.state = 'approved';
+    await tap(t, 'Enviar a terminal');
+    await db.pos!.sync();
+    expectSingleOrder(api);
+    expect(db.pos!.storageFailed, isFalse);
+  });
+
+  testWidgets('Sin espacio tras aprobación se recupera la misma orden', (
+    t,
+  ) async {
+    final storage = _Storage(db.prefs)..failSale = true;
+    final api = await startTerminal(t, storage: storage, state: 'approved');
+    await t.pumpAndSettle();
+    expect(find.textContaining('La terminal aprobó'), findsOneWidget);
+    expect(db.cart, isNotEmpty);
+    expect(db.history, isEmpty);
+    expect(api.writes.where((entry) => entry['path'] == 'sales'), isEmpty);
+    expect(db.pos!.terminalDraft!['order'], _Terminal.order);
+    storage.failSale = false;
+    await tap(t, 'Consultar estado');
+    await db.pos!.sync();
+    expectSingleOrder(api);
+  });
+
+  testWidgets('Una respuesta ambigua no libera la orden, un rechazo sí', (
+    t,
+  ) async {
+    final api = await startTerminal(t, state: 'unknown');
+    await t.pumpAndSettle();
+    expect(db.pos!.terminalDraft!['order'], _Terminal.order);
+    expect(find.text('Efectivo'), findsNothing);
+    api.state = 'rejected';
+    await tap(t, 'Consultar estado');
+    expect(db.pos!.terminalDraft, isNull);
+    expect(db.history, isEmpty);
+    expect(find.text('Efectivo'), findsOneWidget);
+    expect(db.cart, isNotEmpty);
   });
 
   testWidgets('Mercado Pago acredita después de 48 s sin crear otra orden', (

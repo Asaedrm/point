@@ -349,10 +349,12 @@
                       <img [src]="'products/' + p.image" alt="" />
                     }
                     <span
-                      >{{ p.name }}<small>{{ p.code }}</small></span
+                      >{{ p.name }}<small>{{ p.code || 'Sin código' }}</small></span
                     >
                   </div>
-                  <span class="sub" [class.orange]="p.stock <= p.min">{{ p.stock }} uds.</span>
+                  <span class="sub" [class.orange]="p.stock <= p.min"
+                    >{{ displayQty(p, p.stock) }}{{ p.unit ? '' : ' uds.' }}</span
+                  >
                   <pt-icon name="plus" />
                 </button>
               } @empty {
@@ -364,19 +366,24 @@
             <div class="draft">
               <div>
                 <b>{{ l.product.name }}</b>
-                <small>Stock {{ l.product.stock }} · Mínimo {{ l.product.min }}</small>
+                <small
+                  >Stock {{ displayQty(l.product, l.product.stock) }} · Mínimo
+                  {{ displayQty(l.product, l.product.min) }}</small
+                >
               </div>
               <label
-                >Cantidad<input
+                >Cantidad {{ l.product.unit || ''
+                }}<input
                   type="number"
                   required
-                  min="1"
-                  step="1"
+                  [min]="l.product.unit ? 0.001 : 1"
+                  [step]="l.product.unit ? 0.001 : 1"
                   [name]="'qty' + l.product.id"
                   [(ngModel)]="l.qty"
               /></label>
               <label
-                >Costo unitario<input
+                >Costo{{ perUnit(l.product) || ' unitario'
+                }}<input
                   type="number"
                   required
                   min="0.01"
@@ -422,15 +429,15 @@
         <div class="entry row">
           <div>
             <b>{{ l.name }}</b>
-            <small>{{ l.qty }} × {{ money(l.cost) }}</small>
+            <small>{{ displayQty(l, l.qty) }} × {{ money(l.cost) }}{{ perUnit(l) }}</small>
             @if (selected.status === 'Pendiente' && item) {
               <small [class.orange]="item.cost !== l.cost"
-                >Stock {{ item.stock }} → {{ item.stock + l.qty }} · Costo {{ money(item.cost) }} →
-                {{ money(l.cost) }}</small
+                >Stock {{ displayQty(item, item.stock) }} → {{ displayQty(item, item.stock + l.qty) }} ·
+                Costo {{ money(item.cost) }} → {{ money(l.cost) }}</small
               >
             }
           </div>
-          <b>{{ money(l.cost * l.qty) }}</b>
+          <b>{{ money(subtotal(l, l.qty, l.cost)) }}</b>
         </div>
       }
       <div class="row heading">

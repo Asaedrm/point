@@ -1,12 +1,13 @@
-FROM oven/bun:1 AS runtime
-FROM node:22-bookworm-slim AS build
+FROM oven/bun:1.4.3@sha256:ec06c3b6cea04192ae6770c434f668ca41d343ad19fa6472216c7b48be39c598 AS runtime
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 COPY --from=runtime /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
+RUN bun install --frozen-lockfile --ignore-scripts
 COPY angular.json tsconfig.json ./
 COPY scripts ./scripts
 COPY src ./src
+COPY admin/src ./admin/src
 COPY mobile/assets ./mobile/assets
 COPY wallet ./wallet
 ARG SOURCE_COMMIT

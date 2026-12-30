@@ -1,3 +1,4 @@
+import { lineAmount } from './units';
 import { amount, day, inspectHold, remaining, type Branch, type Line, type Sale } from './model';
 
 export type Quote = {
@@ -28,8 +29,15 @@ export function statusOf(q: Quote, now = Date.now()) {
 }
 
 // Customer-facing documents never inherit the till, customer, costs or lot allocations.
-function snapshot({ id, qty, price, name, promotion, regularPrice }: Line): Line {
-  return { id, qty, price, name, ...(promotion ? { promotion, regularPrice } : {}) };
+function snapshot({ id, qty, price, name, promotion, regularPrice, unit }: Line): Line {
+  return {
+    id,
+    qty,
+    price,
+    name,
+    ...(unit ? { unit } : {}),
+    ...(promotion ? { promotion, regularPrice } : {}),
+  };
 }
 export function saleItems(s: Sale) {
   return s.lines.map((l) => snapshot({ ...l, qty: remaining(s, l) })).filter((l) => l.qty > 0);
@@ -54,7 +62,7 @@ export function createQuote(b: Branch, cart: Line[], days: number, at = Date.now
     throw Error('Elige una vigencia de 1 a 30 días.');
   if (
     !cart.length ||
-    cart.some((l) => !Number.isSafeInteger(l.qty) || l.qty < 1) ||
+    cart.some((l) => !Number.isSafeInteger(l.qty) || l.qty < 1 || lineAmount(l) < 1) ||
     new Set(cart.map((l) => l.id)).size !== cart.length ||
     review(b, cart).changed
   )

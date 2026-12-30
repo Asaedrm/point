@@ -46,7 +46,8 @@ RecordMap purchaseLine(RecordMap product, int qty, int cost) => {
   'name': product['name'],
   'cost': cost,
   'qty': qty,
-  'total': cost * qty,
+  'unit': ?product['unit'],
+  'total': lineAmount(product, qty, cost),
 };
 
 String tillName(int? box) =>
@@ -149,7 +150,12 @@ extension Business on Store {
       )['id'],
       'lines': [
         for (final l in lines)
-          <String, dynamic>{'id': l['id'], 'qty': l['qty'], 'cost': l['cost']},
+          <String, dynamic>{
+            'id': l['id'],
+            'qty': l['qty'],
+            'cost': l['cost'],
+            'unit': ?l['unit'],
+          },
       ],
     }, local: orders.first['id']);
     logAction(
@@ -168,7 +174,9 @@ extension Business on Store {
       // Resolve and validate every line before touching inventory.
       final products = [for (final l in items) find(l['id'])];
       for (final (i, p) in products.indexed) {
-        if (p['stock'] + items[i]['qty'] > 999999999) {
+        if (p['unit'] != items[i]['unit'] ||
+            p['stock'] + items[i]['qty'] >
+                (pos != null || measured(p) ? 999999 : 999999999)) {
           throw StateError('La cantidad excede la capacidad del inventario');
         }
       }
@@ -232,7 +240,7 @@ extension Business on Store {
       for (final l in rows(s['lines'])) {
         // Older demo receipts did not include a cost snapshot.
         final int cost = l['cost'] ?? baseline[l['id']] ?? 0;
-        costs += remaining(s, l) * cost;
+        costs += lineAmount(l, remaining(s, l), cost);
       }
     }
     return Profit(

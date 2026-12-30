@@ -5,19 +5,30 @@ use crate::{
     db::Database,
     market::Error,
 };
-use axum::{Extension, Json, extract::State};
+use axum::{Extension, Json, extract::State, http::HeaderMap};
 use data_encoding::{BASE32_NOPAD, HEXLOWER};
 use rand_core::{OsRng, RngCore};
 use ring::{aead, hmac};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 fn key() -> Option<aead::LessSafeKey> {
+    #[cfg(not(test))]
     let raw = HEXLOWER
         .decode(std::env::var("POINT_TOTP_KEY").ok()?.as_bytes())
         .ok()?;
+    #[cfg(test)]
+    let raw = {
+        static TEMP: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+        *TEMP.get_or_init(|| {
+            let mut key = [0_u8; 32];
+            OsRng.fill_bytes(&mut key);
+            key
+        })
+    };
     aead::UnboundKey::new(&aead::AES_256_GCM, &raw)
         .ok()
         .map(aead::LessSafeKey::new)
@@ -54,6 +65,55 @@ pub fn enabled(c: &Connection, s: &Scope) -> Result<bool, Error> {
         c.prepare_cached("SELECT 1 FROM staff_totp WHERE tenant=? AND user_id=? AND enabled=1")?
             .exists([&s.tenant, &s.user])?,
     )
+}
+
+// A recovery code authorizes only a new enrollment. The previous authenticator
+// remains in force until the owner has proved possession of its replacement.
+pub(crate) fn recover_admin(c: &Connection, s: &Scope, code: &str) -> Result<(), Error> {
+    if !crate::support::platform(s) || !enabled(c, s)? || code.len() > 64 {
+        return Err(Error::Unauthorized);
+    }
+    if !available() {
+        return Err(Error::Busy);
+    }
+    let normalized = code.trim().replace('-', "").to_ascii_lowercase();
+    let raw = HEXLOWER
+        .decode(normalized.as_bytes())
+        .map_err(|_| Error::Unauthorized)?;
+    if raw.len() != 16
+        || c.execute(
+            "DELETE FROM admin_recovery_codes WHERE tenant=? AND user_id=? AND digest=?",
+            params![s.tenant, s.user, &Sha256::digest(raw)[..]],
+        )? != 1
+    {
+        return Err(Error::Unauthorized);
+    }
+    auth::revoke_access(c, &s.tenant, &s.user)?;
+    s.audit(c, "totp.recovery", &s.user)
+}
+
+fn recovery_codes(c: &Connection, s: &Scope) -> Result<Vec<String>, Error> {
+    c.execute(
+        "DELETE FROM admin_recovery_codes WHERE tenant=? AND user_id=?",
+        [&s.tenant, &s.user],
+    )?;
+    let mut codes = Vec::with_capacity(8);
+    let mut insert =
+        c.prepare_cached("INSERT INTO admin_recovery_codes(tenant,user_id,digest) VALUES(?,?,?)")?;
+    for _ in 0..8 {
+        let mut raw = [0u8; 16];
+        OsRng
+            .try_fill_bytes(&mut raw)
+            .map_err(|_| Error::Internal)?;
+        insert.execute(params![s.tenant, s.user, &Sha256::digest(raw)[..]])?;
+        codes.push(
+            raw.chunks_exact(4)
+                .map(|bytes| HEXLOWER.encode(bytes))
+                .collect::<Vec<_>>()
+                .join("-"),
+        );
+    }
+    Ok(codes)
 }
 
 pub fn consume(c: &Connection, s: &Scope, otp: &str, enrolling: bool) -> Result<(), Error> {
@@ -119,14 +179,28 @@ pub struct Action {
 pub async fn change(
     State(db): State<Database>,
     Extension(s): Extension<Scope>,
+    headers: HeaderMap,
     Json(a): Json<Action>,
 ) -> Result<Json<Value>, Error> {
     if !available() {
         return Err(Error::Busy);
     }
-    if !matches!(a.action.as_str(), "begin" | "enable" | "disable") || a.password.len() > 256 {
+    if !matches!(
+        a.action.as_str(),
+        "begin" | "enable" | "disable" | "regenerate"
+    ) || a.password.len() > 256
+    {
         return Err(Error::Invalid);
     }
+    let admin_session = match (
+        crate::support::platform(&s),
+        auth::CURRENT.try_with(|v| v.enrollment).unwrap_or(false),
+        a.action.as_str(),
+    ) {
+        (true, true, "begin" | "enable") => Some(auth::session_key(&headers)?),
+        (true, false, "regenerate") | (false, false, "begin" | "enable" | "disable") => None,
+        _ => return Err(Error::Forbidden),
+    };
     reserve(&db, &s).await?;
     let copy = s.clone();
     let (hash, login): (String, String) = db
@@ -144,23 +218,56 @@ pub async fn change(
     }
     db.write.run(move |c| {
         if !c.prepare_cached("SELECT 1 FROM staff WHERE tenant=? AND id=? AND hash=? AND active=1")?.exists([&s.tenant,&s.user,&hash])?{return Err(Error::Unauthorized);}
+        if a.action=="regenerate" {
+            consume(c,&s,&a.otp.ok_or(Error::Invalid)?,false)?;
+            auth::revoke_access(c,&s.tenant,&s.user)?;
+            s.audit(c,"totp.regenerate",&s.user)?;
+            return Ok(Json(json!({"ok":true,"recoveryCodes":recovery_codes(c,&s)?})));
+        }
         if a.action=="begin" {
-            if enabled(c,&s)? {return Err(Error::Conflict);}
+            if admin_session.is_none() && enabled(c,&s)? {return Err(Error::Conflict);}
             let mut secret=[0u8;20];
             OsRng.try_fill_bytes(&mut secret).map_err(|_|Error::Internal)?;
-            c.execute("INSERT OR REPLACE INTO staff_totp VALUES(?,?,?,0,?,-1)",params![s.tenant,s.user,encrypted(&s,&secret)?,now_ms()])?;
+            let protected = encrypted(&s,&secret)?;
+            if let Some(key) = admin_session {
+                if c.execute("UPDATE staff_admin_sessions SET pending=?,created=? WHERE digest=? AND enrollment=1",
+                    params![protected,now_ms(),key])? != 1 {
+                    return Err(Error::Unauthorized);
+                }
+            } else {
+                c.execute("INSERT OR REPLACE INTO staff_totp VALUES(?,?,?,0,?,-1)",params![s.tenant,s.user,protected,now_ms()])?;
+            }
             let secret=BASE32_NOPAD.encode(&secret);
             let uri=format!("otpauth://totp/Cobrario:{}%20{}?secret={secret}&issuer=Cobrario&digits=6&period=30",s.tenant,login);
             return Ok(Json(json!({"secret":secret,"uri":uri})));
         }
         let enrolling=a.action=="enable";
+        if let Some(key) = admin_session {
+            // If the code below is invalid the write savepoint rolls this back,
+            // preserving the original authenticator and unused recovery codes.
+            if c.execute("INSERT INTO staff_totp(tenant,user_id,encrypted,enabled,created,last_step)
+                SELECT ?1,?2,pending,0,created,-1 FROM staff_admin_sessions
+                WHERE digest=?3 AND enrollment=1 AND pending IS NOT NULL AND created>?4
+                ON CONFLICT(tenant,user_id) DO UPDATE SET encrypted=excluded.encrypted,
+                    enabled=0,created=excluded.created,last_step=-1",
+                params![s.tenant,s.user,key,now_ms()-180_000])? != 1 {
+                return Err(Error::Unauthorized);
+            }
+        }
         consume(c,&s,&a.otp.ok_or(Error::Invalid)?,enrolling)?;
         if !enrolling {c.execute("DELETE FROM staff_totp WHERE tenant=? AND user_id=?",[&s.tenant,&s.user])?;}
         auth::revoke_access(c,&s.tenant,&s.user)?;
         s.audit(c,if enrolling {"totp.enable"} else {"totp.disable"},&s.user)?;
+        if admin_session.is_some() {
+            return Ok(Json(json!({"ok":true, "recoveryCodes":recovery_codes(c,&s)?})));
+        }
         Ok(Json(json!({"ok":true})))
     }).await
 }
+
+#[cfg(test)]
+#[path = "portal_tests.rs"]
+mod portal_tests;
 
 #[cfg(test)]
 #[test]

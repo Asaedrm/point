@@ -92,7 +92,7 @@ class _PausedSalesState extends State<PausedSales> {
       return const SizedBox.shrink();
     }
     String describe(RecordMap line) =>
-        "${line['qty']} × ${money(line['price'])}";
+        "${displayQty(line, line['qty'])} × ${money(line['price'])}";
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Text(
@@ -116,7 +116,7 @@ class _PausedSalesState extends State<PausedSales> {
         final items = db.refreshedLines(draft);
         final changed = db.draftChanged(draft, items);
         final details = rows(draft['lines'])
-            .map((l) => "${l['qty']} × ${l['name']}")
+            .map((l) => "${displayQty(l, l['qty'])} × ${l['name']}")
             .join(', ');
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

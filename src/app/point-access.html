@@ -80,6 +80,9 @@
       <div class="wordmark">
         <img src="point.svg" width="34" height="34" alt="" />Cobrario
         <point-theme />
+        @if (page === 'login' && !busy && !twoFactor && !social && !challenge) {
+          <ng-content />
+        }
       </div>
       <div class="intro">
         @if (page === 'registro' && config?.verification) {

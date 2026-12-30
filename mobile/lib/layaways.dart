@@ -87,7 +87,7 @@ class _LayawaysPageState extends State<LayawaysPage> {
         ),
         const Divider(height: 26),
         for (final l in rows(order['lines']))
-          _pair("${l['qty']} × ${l['name']}", money(l['total'])),
+          _pair("${displayQty(l, l['qty'])} × ${l['name']}", money(l['total'])),
         _pair('Total', money(order['total'])),
         const Divider(height: 26),
         for (final e in db.advances.reversed.where(
@@ -231,7 +231,9 @@ class _LayawaysPageState extends State<LayawaysPage> {
       Text("Entrega ${_day(_at(order['due']))}", style: context.note),
       _gap,
       Text(
-        items.map((l) => "${l['qty']} × ${l['name']}").join(', '),
+        items
+            .map((l) => "${displayQty(l, l['qty'])} × ${l['name']}")
+            .join(', '),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: bold(15),

@@ -47,7 +47,107 @@ export function barcode(code: string) {
 
 export type PrintItem = { p: Product; copies: number };
 
-export function labelPlan(items: PrintItem[]) {
+export type LabelOptions = {
+  format: 'sheet' | 'wide' | 'thermal';
+  header: string;
+  name: boolean;
+  price: boolean;
+  guides: boolean;
+};
+export const defaultLabelOptions: LabelOptions = {
+  format: 'sheet',
+  header: '',
+  name: true,
+  price: true,
+  guides: true,
+};
+
+// SVG and PDF share all coordinates and line breaks, in mm from the top left.
+export type TextRun = {
+  text: string;
+  x: number;
+  y: number;
+  size: number;
+  width: number;
+  bold: boolean;
+  align: 'start' | 'middle' | 'end';
+};
+
+function typography(
+  name: string,
+  price: string,
+  code: string,
+  header: string,
+  width: number,
+  height: number,
+) {
+  const text: TextRun[] = [];
+  const thermal = width === 58;
+  const edge = thermal ? 2.5 : 4;
+  const room = width - edge * 2;
+  let top = 2;
+  if (header) {
+    text.push({
+      text: header,
+      x: width / 2,
+      y: top + 2.7,
+      size: 2.9,
+      width: room,
+      bold: false,
+      align: 'middle',
+    });
+    top += 4;
+  }
+  // On a narrow reel give the price its own row so per-kg pricing stays legible.
+  const priceWidth = price && !thermal && name ? 32 : 0;
+  if (name) {
+    const space = room - (priceWidth ? priceWidth + 2 : 0);
+    const size = thermal ? 3.1 : 3.6;
+    const length = Math.floor(space / (size * 0.57));
+    let split = name.lastIndexOf(' ', length);
+    if (split < length * 0.6) split = length;
+    const lines = name.length <= length ? [name] : [name.slice(0, split), name.slice(split).trim()];
+    for (const [i, value] of lines.entries()) {
+      const printed = value.length > length + 4 ? value.slice(0, length + 1).trim() + '...' : value;
+      text.push({
+        text: printed,
+        x: priceWidth ? edge : width / 2,
+        y: top + (lines.length === 1 ? 4.7 : 2.9 + i * 3.9),
+        width: space,
+        size,
+        bold: true,
+        align: priceWidth ? 'start' : 'middle',
+      });
+    }
+    if (thermal || !price) top += lines.length === 1 ? 6 : 8;
+  }
+  if (price) {
+    text.push({
+      text: price,
+      x: priceWidth ? width - edge : width / 2,
+      y: top + 5.5,
+      size: 5.5,
+      width: priceWidth || room,
+      bold: true,
+      align: priceWidth ? 'end' : 'middle',
+    });
+    top += 8;
+  }
+  text.push({
+    text: code,
+    x: width / 2,
+    y: height - 2.1,
+    size: 3.25,
+    width: room,
+    bold: false,
+    align: 'middle',
+  });
+  const barY = Math.max(6, top + 0.8);
+  return { text, barY, barHeight: height - barY - 7 };
+}
+
+export function labelPlan(items: PrintItem[], overrides: Partial<LabelOptions> = {}) {
+  const options = { ...defaultLabelOptions, ...overrides };
   const count = items.reduce((total, item) => total + item.copies, 0);
   if (
     !count ||
@@ -57,29 +157,46 @@ export function labelPlan(items: PrintItem[]) {
     )
   )
     throw Error('Elige de 1 a 100 copias por producto y hasta 500 etiquetas.');
-  const width = items.some(({ p }) => p.code.length > 22 && !/^\d+$/.test(p.code)) ? 190 : 95;
-  const perPage = width === 190 ? 8 : 16;
+  if (items.some(({ p }) => !validCode(p.code)))
+    throw Error('Asigna un código compatible en Inventario antes de imprimir.');
+  const header = options.header.trim();
+  if (!/^[\x20-\x7e\xa0-\xff]{0,32}$/.test(header))
+    throw Error('Usa hasta 32 letras, números o signos sin emojis en el encabezado.');
+  const thermal = options.format === 'thermal';
+  const wide =
+    options.format === 'wide' || items.some(({ p }) => p.code.length > 22 && !/^\d+$/.test(p.code));
+  const width = thermal ? 58 : wide ? 190 : 95;
+  const height = thermal ? 40 : 34;
+  const columns = width === 95 ? 2 : 1;
+  const perPage = thermal ? 1 : columns * 8;
   const labels = items.flatMap(({ p, copies }) => {
     const { bars, modules } = barcode(p.code);
-    const unit = Math.min(0.5, (width - 4) / modules);
+    // At 203 dpi thermal heads use a whole number of dots per module, minimum two.
+    const dot = 25.4 / 203;
+    const fit = Math.min(0.5, (width - 4) / modules);
+    const unit = thermal ? Math.floor(fit / dot) * dot : fit;
+    if (thermal && unit < 2 * dot)
+      throw Error('El código de ' + p.name + ' es demasiado largo para el rollo. Elige una hoja A4.');
     const offset = (width - modules * unit) / 2;
     const path = bars.map(({ x, w }) => 'M' + x + ' 0h' + w + 'v1h-' + w + 'z').join('');
-    return Array(copies)
-      .fill(null)
-      .map(() => ({
-        name: p.name,
-        code: p.code,
-        price: money(p.price),
-        path,
-        unit,
-        offset,
-        bars,
-      }));
+    const name = options.name ? p.name.replace(/[^\x20-\x7e\xa0-\xff]/gu, ' ').trim() : '';
+    const price = options.price ? money(p.price) + (p.unit ? ' / ' + p.unit : '') : '';
+    const label = {
+      name,
+      code: p.code,
+      price,
+      path,
+      unit,
+      offset,
+      bars,
+      ...typography(name, price, p.code, header, width, height),
+    };
+    return Array<typeof label>(copies).fill(label);
   });
   const sheets = Array.from({ length: Math.ceil(count / perPage) }, (_, i) =>
     labels.slice(i * perPage, (i + 1) * perPage),
   );
-  return { count, width, sheets, perPage };
+  return { count, width, height, columns, sheets, perPage, thermal, guides: !thermal && options.guides };
 }
 export type LabelPlan = ReturnType<typeof labelPlan>;
 
@@ -91,75 +208,44 @@ export async function labelsPdf(plan: LabelPlan) {
   const body = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const guide = rgb(0.73, 0.75, 0.79);
-  const ink = rgb(0.07, 0.1, 0.16);
   const mm = 72 / 25.4;
   const w = plan.width * mm;
-  const h = 34 * mm;
+  const h = plan.height * mm;
+  const margin = plan.thermal ? 0 : 10 * mm;
   for (const sheet of plan.sheets) {
-    const page = doc.addPage([210 * mm, 297 * mm]);
-    const columns = 190 / plan.width;
+    const page = doc.addPage(plan.thermal ? [w, h] : [210 * mm, 297 * mm]);
     for (const [index, label] of sheet.entries()) {
-      const x = 10 * mm + (index % columns) * w;
-      const y = 287 * mm - h * (1 + Math.floor(index / columns));
-      page.drawRectangle({
-        x,
-        y,
-        width: w,
-        height: h,
-        borderColor: guide,
-        borderWidth: 0.4,
-        borderDashArray: [2, 2],
-      });
-      const priceSize = Math.min(16, (30 * mm) / bold.widthOfTextAtSize(label.price, 1));
-      const priceX = x + w - 4 * mm - bold.widthOfTextAtSize(label.price, priceSize);
-      page.drawText(label.price, {
-        x: priceX,
-        y: y + 26.6 * mm,
-        size: priceSize,
-        font: bold,
-        color: ink,
-      });
-      const name = label.name.replace(/[^\x20-\x7e\xa0-\xff]/gu, ' ').trim() || label.code;
-      const room = priceX - x - 7 * mm;
-      const nameSize = Math.min(10.8, room / bold.widthOfTextAtSize(name, 1));
-      if (nameSize >= 8) {
-        page.drawText(name, { x: x + 4 * mm, y: y + 27.2 * mm, size: nameSize, font: bold, color: ink });
-      } else {
-        let cut = 0;
-        while (cut < name.length && bold.widthOfTextAtSize(name.slice(0, cut + 1), 8) <= room) cut++;
-        const split = name.lastIndexOf(' ', cut);
-        if (split > cut * 0.6) cut = split;
-        const remainder = name.slice(cut).trim();
-        page.drawText(name.slice(0, cut), {
-          x: x + 4 * mm,
-          y: y + 29 * mm,
-          size: 8,
-          font: bold,
-          color: ink,
+      const x = margin + (index % plan.columns) * w;
+      const top = page.getHeight() - margin - h * Math.floor(index / plan.columns);
+      if (plan.guides)
+        page.drawRectangle({
+          x,
+          y: top - h,
+          width: w,
+          height: h,
+          borderColor: guide,
+          borderWidth: 0.4,
+          borderDashArray: [2, 2],
         });
-        page.drawText(remainder, {
-          x: x + 4 * mm,
-          y: y + 25.7 * mm,
-          size: Math.min(8, room / bold.widthOfTextAtSize(remainder, 1)),
-          font: bold,
-          color: ink,
+      for (const run of label.text) {
+        const font = run.bold ? bold : body;
+        const size = Math.min(run.size * mm, (run.width * mm) / font.widthOfTextAtSize(run.text, 1));
+        const factor = run.align === 'end' ? 1 : run.align === 'middle' ? 0.5 : 0;
+        page.drawText(run.text, {
+          x: x + run.x * mm - factor * font.widthOfTextAtSize(run.text, size),
+          y: top - run.y * mm,
+          size,
+          font,
         });
       }
       for (const bar of label.bars) {
         page.drawRectangle({
           x: x + (label.offset + bar.x * label.unit) * mm,
-          y: y + 7 * mm,
+          y: top - (label.barY + label.barHeight) * mm,
           width: bar.w * label.unit * mm,
-          height: 16.5 * mm,
+          height: label.barHeight * mm,
         });
       }
-      const size = Math.min(9.5, (w - 8 * mm) / body.widthOfTextAtSize(label.code, 1));
-      page.drawText(label.code, {
-        x: x + (w - body.widthOfTextAtSize(label.code, size)) / 2,
-        y: y + 2.4 * mm,
-        size,
-        font: body,
-      });
     }
   }
   return doc.save();

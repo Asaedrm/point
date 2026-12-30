@@ -87,7 +87,7 @@ class InventoryReport {
   void sort(List<RecordMap> products, InventoryOrder order) {
     if (order == InventoryOrder.catalog) return;
     products.sort((a, b) {
-      final byUnits = units(a['id']).compareTo(units(b['id']));
+      final byUnits = compareQty(a, units(a['id']), b, units(b['id']));
       if (byUnits != 0) {
         return order == InventoryOrder.most ? -byUnits : byUnits;
       }

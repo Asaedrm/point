@@ -24,7 +24,7 @@ assert.ok(
 );
 assert.ok(!pilot || !create, 'El piloto no permite crear campañas durante la verificación.');
 assert.equal(adminOrigin, 'https://admin.cobrario.com');
-assert.equal(pointOrigin, 'https://caja.cobrario.com');
+assert.equal(pointOrigin, 'https://app.cobrario.com');
 assert.ok(process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0', 'Se requiere validación TLS.');
 const root = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -101,7 +101,7 @@ for (const [Origin, who] of [
   const [cookie, ...attrs] = (response.headers.get('Set-Cookie') ?? '').split(/;\s*/);
   const [key, value] = cookie.split('=');
   assert.ok(
-    key === 'point_pos_' + headers['X-Point-Binding'] && /^[a-f0-9]{64}$/.test(value),
+    key === (dedicated ? 'point_admin_' : 'point_pos_') + headers['X-Point-Binding'] && /^[a-f0-9]{64}$/.test(value),
     'No se recibió una sesión de navegador.',
   );
   const auth = { ...headers, Cookie: cookie };
@@ -115,6 +115,11 @@ for (const [Origin, who] of [
       ) && !attrs.some((attr) => /^domain=/i.test(attr)),
       'Se requiere una cookie privada de staging.',
     );
+    if (dedicated && data.enrollmentRequired) {
+      assert.equal((await request('me')).enrollmentRequired, true);
+      console.log('OK · Configuración del autenticador requerida antes del acceso global.');
+      continue;
+    }
     const status = await request('subscription');
     assert.ok(status.sandbox);
     assert.equal(status.couponAdmin, !independent || dedicated);

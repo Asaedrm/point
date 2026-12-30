@@ -1,3 +1,4 @@
+import { displayQty, subtotal, fromBase } from './units';
 import {
   type Sale,
   type initial,
@@ -110,8 +111,8 @@ export function ask(
             ' · ' +
             b.products.find((p) => p.id === l.productId)?.name +
             ' · ' +
-            l.qty +
-            ' uds. · ' +
+            displayQty(b.products.find((p) => p.id === l.productId) ?? {}, l.qty) +
+            ' · ' +
             (l.expiry < today ? 'Vencido' : l.expiry),
         ),
       'lotes',
@@ -160,7 +161,15 @@ export function ask(
         : 'El inventario y las compras pendientes cubren la demanda estimada para ' + days + ' días.',
       rows
         .slice(0, 5)
-        .map((r) => r.p.name + ' · Pedir ' + r.suggested + ' uds. · ' + r.stock + ' disponibles'),
+        .map(
+          (r) =>
+            r.p.name +
+            ' · Pedir ' +
+            displayQty(r.p, r.suggested) +
+            (r.p.unit ? ' · ' : ' uds. · ') +
+            displayQty(r.p, r.stock) +
+            ' disponibles',
+        ),
       'reabastecimiento',
       'Revisar sugerencias',
     );
@@ -187,7 +196,7 @@ export function ask(
         for (const l of s.lines) if (remaining(s, l) > 0) seen.add(l.id);
     const idle = items
       .filter((p) => available(b, p) > 0 && !seen.has(p.id))
-      .sort((a, c) => available(b, c) * c.cost - available(b, a) * a.cost);
+      .sort((a, c) => subtotal(c, available(b, c), c.cost) - subtotal(a, available(b, a), a.cost));
     return answer(
       'Hay ' +
         idle.length +
@@ -200,9 +209,9 @@ export function ask(
           (p) =>
             p.name +
             ' · ' +
-            available(b, p) +
-            ' uds. · ' +
-            money(available(b, p) * p.cost) +
+            displayQty(p, available(b, p)) +
+            (p.unit ? ' · ' : ' uds. · ') +
+            money(subtotal(p, available(b, p), p.cost)) +
             ' al costo',
         ),
       'inventario',
@@ -217,23 +226,33 @@ export function ask(
     );
     const low = items
       .filter((p) => available(b, p) <= p.min)
-      .sort((a, other) => available(b, a) - available(b, other));
+      .sort((a, other) => fromBase(a, available(b, a)) - fromBase(other, available(b, other)));
     return answer(
       list.length
         ? 'Existencias vigentes de los productos que coinciden.'
         : 'Productos con stock bajo o agotado en esta sucursal · ' + low.length + '.',
       (list.length ? list : low)
         .slice(0, 5)
-        .map((p) => p.name + ' · ' + available(b, p) + ' disponibles · Mínimo ' + p.min),
+        .map(
+          (p) =>
+            p.name +
+            ' · ' +
+            displayQty(p, available(b, p)) +
+            ' disponibles · Mínimo ' +
+            displayQty(p, p.min),
+        ),
       'inventario',
       'Ver inventario',
     );
   }
   if (/vend|vent|ingreso|ticket|factur|cobr|rotacion|popular/.test(q)) {
-    const totals = new Map<string, number>();
+    const totals = new Map<number, Sale['lines'][number]>();
     for (const s of sales)
-      for (const l of s.lines) totals.set(l.name, (totals.get(l.name) ?? 0) + remaining(s, l));
-    const top = [...totals].filter(([, qty]) => qty > 0).sort((a, b) => b[1] - a[1]);
+      for (const l of s.lines)
+        totals.set(l.id, { ...l, qty: (totals.get(l.id)?.qty ?? 0) + remaining(s, l) });
+    const top = [...totals.values()]
+      .filter((l) => l.qty > 0)
+      .sort((a, b) => fromBase(b, b.qty) - fromBase(a, a.qty));
     return answer(
       'Ventas netas ' +
         period +
@@ -245,7 +264,7 @@ export function ask(
         (sales.length === 1 ? 'ticket' : 'tickets') +
         '.' +
         (top.length ? ' Estos productos lideran en unidades.' : ''),
-      top.slice(0, 5).map(([name, qty]) => name + ' · ' + qty + ' uds.'),
+      top.slice(0, 5).map((l) => l.name + ' · ' + displayQty(l, l.qty) + (l.unit ? '' : ' uds.')),
       'ventas',
       'Ver ventas',
     );

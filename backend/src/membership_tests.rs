@@ -114,7 +114,8 @@ async fn last_coupon_is_atomic_across_stores_and_retries() {
 async fn windows_prices_and_calendar_months_are_authoritative() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("test.sqlite")).unwrap();
-    let owner = client(&db, "platform", "owner");
+    let admin = client(&db, "platform", "owner");
+    let owner = client(&db, "shop", "owner");
     for (code, kind, value, due) in [
         ("AHORRA", "percent", 25, 5925),
         ("FIJO", "amount", 1999, 5901),
@@ -133,7 +134,7 @@ async fn windows_prices_and_calendar_months_are_authoritative() {
             "PAUSA" => v["active"] = json!(false),
             _ => (),
         }
-        call(&owner, "/coupons/save", v, 200).await;
+        call(&admin, "/coupons/save", v, 200).await;
         let q = call(
             &owner,
             "/subscription/quote",

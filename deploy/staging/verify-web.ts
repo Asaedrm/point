@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { adminOrigin, pointOrigin, walletOrigin } from './origins';
+import { adminOrigin, pointOrigin, legacyPointOrigin, walletOrigin } from './origins';
 
+const pending = process.env.POINT_APP_PENDING === '1';
 const pilot = process.argv.includes('--pilot');
 assert.ok(
   process.argv.slice(2).every((arg) => arg === '--pilot'),
@@ -11,7 +12,8 @@ assert.ok(
 );
 assert.ok(process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0', 'Se requiere validación TLS.');
 assert.equal(adminOrigin, 'https://admin.cobrario.com');
-assert.equal(pointOrigin, 'https://caja.cobrario.com');
+assert.equal(pointOrigin, 'https://app.cobrario.com');
+assert.equal(legacyPointOrigin, 'https://caja.cobrario.com');
 assert.equal(walletOrigin, 'https://wallet.cobrario.com');
 function artifacts(dir: string, prefix = ''): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -26,9 +28,11 @@ function artifacts(dir: string, prefix = ''): string[] {
 
 for (const [app, origin] of [
   ['point', pointOrigin],
+  ['point', legacyPointOrigin],
   ['wallet', walletOrigin],
   ['admin', adminOrigin],
 ]) {
+  if (pending && origin === pointOrigin) continue;
   const root = 'dist/staging/' + app + '/browser/';
   const paths = artifacts(root);
   assert.ok(paths.includes('index.html') && paths.includes('main.js'));
@@ -55,11 +59,16 @@ for (const [app, origin] of [
         const url = origin + '/' + path;
         const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(15000) });
         assert.equal(response.status, 200, url);
+        if (origin === pointOrigin && path === 'manifest.webmanifest') {
+          assert.equal(response.headers.get('access-control-allow-origin'), legacyPointOrigin);
+          assert.equal(response.headers.get('access-control-allow-credentials'), null);
+        }
         assert.match(response.headers.get('x-robots-tag') ?? '', /noindex/);
         const policy = response.headers.get('content-security-policy') ?? '';
         const extra =
           app === 'point' && (pilot || policy.includes('firebaseinstallations.googleapis.com'))
-            ? ' https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com'
+            ? (origin === legacyPointOrigin ? ' ' + pointOrigin : '') +
+              ' https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com'
             : '';
         assert.ok(
           policy.includes(
@@ -117,19 +126,25 @@ for (const file of assets) {
   assert.equal(res.status, 200, url);
   assert.doesNotMatch(res.headers.get('x-robots-tag') ?? '', /noindex/i);
   const bytes = Buffer.from(await res.arrayBuffer());
-  assert.ok(bytes.equals(await readFile('marketing/dist/' + file)), url);
+  const source = await readFile('marketing/dist/' + file);
+  const expected =
+    pending && file === 'index.html'
+      ? Buffer.from(source.toString().replaceAll(pointOrigin + '/', legacyPointOrigin + '/'))
+      : source;
+  assert.ok(bytes.equals(expected), url);
   if (file === 'index.html') {
     const html = bytes.toString();
     assert.ok(html.includes('rel="canonical" href="' + site + '/"'));
     assert.doesNotMatch(html, /noindex/i);
-    for (const target of [pointOrigin, walletOrigin, adminOrigin])
+    assert.ok(!html.includes(adminOrigin));
+    for (const target of [pending ? legacyPointOrigin : pointOrigin, walletOrigin])
       assert.ok(html.includes(target + '/'));
   }
 }
 for (const [from, to] of [
   ['www.cobrario.com', site],
-  ['point.asaedrm.com', pointOrigin],
-  ['point-staging.asaedrm.com', pointOrigin],
+  ['point.asaedrm.com', legacyPointOrigin],
+  ['point-staging.asaedrm.com', legacyPointOrigin],
   ['admin-point-staging.asaedrm.com', adminOrigin],
   ['wallet.asaedrm.com', walletOrigin],
   ['wallet-staging.asaedrm.com', walletOrigin],

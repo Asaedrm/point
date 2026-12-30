@@ -80,7 +80,11 @@ try {
   };
   const before = check();
   process.env.POINT_RELEASE = '1';
-  const { env, api } = await startApi({ database: dbFile, trialAdmin: 'isolated-restore' });
+  const { env, api } = await startApi({
+    database: dbFile,
+    requireExisting: true,
+    trialAdmin: 'isolated-restore',
+  });
   try {
     const res = await fetch('http://127.0.0.1:' + env.POINT_API_PORT + '/health', {
       redirect: 'error',

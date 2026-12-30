@@ -152,12 +152,6 @@ async fn write(
 
 fn execute(conn: &Connection, s: &Scope, kind: &str, data: &Value) -> Result<Json<Value>> {
     access(s, kind, true)?;
-    if matches!(
-        kind,
-        "purchases" | "layaways" | "gifts" | "policies" | "reward-rule"
-    ) {
-        sales::lan::guard(conn, &s.tenant, &s.branch)?;
-    }
     let request = text(data, "requestId", 100)?;
     if request.len() < 8
         || !request
@@ -174,6 +168,14 @@ fn execute(conn: &Connection, s: &Scope, kind: &str, data: &Value) -> Result<Jso
             return Err(Error::Conflict);
         }
         return Ok(Json(public_doc(serde_json::from_str(&result)?, s)));
+    }
+    // LAN fences new writes. A lost receipt for an already committed debit
+    // must remain retrievable even if the branch has since opened a shift.
+    if matches!(
+        kind,
+        "purchases" | "layaways" | "gifts" | "policies" | "reward-rule"
+    ) {
+        sales::lan::guard(conn, &s.tenant, &s.branch)?;
     }
     let doc = match kind {
         "suppliers" => supplier(conn, s, data)?,
@@ -332,8 +334,8 @@ fn midnight(conn: &Connection, date: &str, shift: i64) -> Result<i64> {
     )?
     .ok_or(Error::Invalid)
 }
-fn product(conn: &Connection, s: &Scope, id: i64) -> Result<(String, i64, i64)> {
-    conn.prepare_cached("SELECT name,price,cost FROM pos_products WHERE tenant=? AND branch=? AND id=? AND archived=0")?
+fn product(conn: &Connection, s: &Scope, id: i64) -> Result<(String, i64, Option<String>)> {
+    conn.prepare_cached("SELECT name,cost,unit FROM pos_products WHERE tenant=? AND branch=? AND id=? AND archived=0")?
         .query_row(params![s.tenant,s.branch,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(Error::NotFound)
 }
 fn sale(conn: &Connection, s: &Scope, id: i64) -> Result<Value> {
@@ -417,9 +419,15 @@ fn purchase(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
         if !seen.insert(id) || qty > 999999 || cost > 99_999_999_999 {
             return Err(Error::Invalid);
         }
-        let (name, _, _) = product(conn, s, id)?;
-        total = money(total + money(qty * cost)?)?;
-        items.push(json!({"id":id,"name":name,"qty":qty,"cost":cost}));
+        let (name, _, unit) = product(conn, s, id)?;
+        if line["unit"] != json!(unit) {
+            return Err(Error::Conflict);
+        }
+        total = money(total + sales::line_amount(cost, qty, unit.as_deref())?)?;
+        items.push(sales::with_unit(
+            json!({"id":id,"name":name,"qty":qty,"cost":cost}),
+            unit,
+        ));
     }
     Ok(
         json!({"supplierId":supplier_id,"supplier":supplier["name"],"status":"Pendiente","total":total,"lines":items}),
@@ -451,7 +459,7 @@ fn customer_lines(doc: &mut Value) -> Result<()> {
         item.as_object_mut().ok_or(Error::Internal)?.retain(|k, _| {
             matches!(
                 k.as_str(),
-                "id" | "name" | "qty" | "price" | "promotion" | "regularPrice"
+                "id" | "name" | "qty" | "price" | "promotion" | "regularPrice" | "unit"
             )
         });
     }
@@ -503,6 +511,12 @@ fn layaway(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
             return Err(Error::Conflict);
         }
         let paid = positive(&doc, "paid")?;
+        // A second till can turn a stale partial payment into a settlement
+        // or increase the refund after a cancellation was reviewed offline.
+        // Commands queued before this field was introduced remain replayable.
+        if data.get("expectedPaid").is_some() && positive(data, "expectedPaid")? != paid {
+            return Err(Error::Conflict);
+        }
         match text(data, "action", 8)? {
             "cancel" => {
                 s.require_management()?;
@@ -623,7 +637,10 @@ fn reward_rule(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
     if step > 99999999 || threshold > 999999 {
         return Err(Error::Invalid);
     }
-    product(conn, s, gift)?;
+    if product(conn, s, gift)?.2.is_some() {
+        // Reward redemption currently dispenses exactly one piece.
+        return Err(Error::Invalid);
+    }
     Ok(json!({"id":1,"active":active,"step":step,"threshold":threshold,"gift":gift}))
 }
 fn rule(conn: &Connection, s: &Scope) -> Result<Value> {
@@ -639,7 +656,7 @@ fn gift(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
     }
     let id = positive(&rule, "gift")?;
     let points = positive(&rule, "threshold")?;
-    let (name, _, cost) = product(conn, s, id)?;
+    let (name, cost, _) = product(conn, s, id)?;
     let token = text(data, "token", 64)?;
     let key = uuid::Uuid::new_v4().simple().to_string();
     let balance = crate::wallet::redeem_for_merchant(
@@ -737,7 +754,7 @@ pub fn stamp(conn: &Connection, s: &Scope, sale: &mut Value) -> Result<()> {
             .filter(|c| *c >= 0)
             .ok_or(Error::Internal)?;
         let qty = positive(line, "qty")?;
-        money(cost.checked_mul(qty).ok_or(Error::Invalid)?)?;
+        sales::line_amount(cost, qty, line["unit"].as_str())?;
         insert.execute(params![
             s.tenant,
             s.branch,
@@ -904,8 +921,11 @@ fn finance(conn: &Connection, s: &Scope, from: &str, to: &str) -> Result<Value> 
     }
     let (revenue, cost, count): (i64, i64, i64) = conn
         .prepare_cached(
-            "SELECT coalesce(sum(price*qty),0),coalesce(sum(cost*qty),0),count(DISTINCT ticket)
-        FROM op_net_lines WHERE tenant=? AND branch=? AND at>=? AND at<? AND qty>0",
+            "SELECT coalesce(sum(CASE WHEN p.unit IS NULL THEN n.price*n.qty ELSE (n.price*n.qty+500)/1000 END),0),
+                coalesce(sum(CASE WHEN p.unit IS NULL THEN n.cost*n.qty ELSE (n.cost*n.qty+500)/1000 END),0),
+                count(DISTINCT n.ticket)
+             FROM op_net_lines n JOIN pos_products p ON p.id=n.product AND p.tenant=n.tenant AND p.branch=n.branch
+             WHERE n.tenant=? AND n.branch=? AND n.at>=? AND n.at<? AND n.qty>0",
         )?
         .query_row(params![s.tenant, s.branch, start, end], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -916,17 +936,24 @@ fn finance(conn: &Connection, s: &Scope, from: &str, to: &str) -> Result<Value> 
          FROM op_documents WHERE tenant=? AND branch=? AND kind IN ('expenses','gifts') AND at>=? AND at<?")?
         .query_row(params![s.tenant,s.branch,start,end],|r|Ok((r.get(0)?,r.get(1)?)))?;
     let waste:i64=conn.prepare_cached(
-        "SELECT coalesce(sum(-qty*cost),0) FROM pos_movements WHERE tenant=? AND branch=? AND waste=1 AND at>=? AND at<?")?
+        "SELECT coalesce(sum(CASE WHEN p.unit IS NULL THEN -m.qty*m.cost ELSE (-m.qty*m.cost+500)/1000 END),0)
+         FROM pos_movements m JOIN pos_products p ON p.id=m.product AND p.tenant=m.tenant AND p.branch=m.branch
+         WHERE m.tenant=? AND m.branch=? AND m.waste=1 AND m.at>=? AND m.at<?")?
         .query_row(params![s.tenant,s.branch,start,end],|r|r.get(0))?;
     let profit =
         money(money(revenue)? - money(cost)? - money(spending)? - money(waste)? - money(rewards)?)?;
     let mut stmt=conn.prepare_cached(
-        "SELECT product,max(name),sum(qty) AS sold FROM op_net_lines WHERE tenant=? AND branch=? AND at>=? AND at<? AND qty>0
-         GROUP BY product ORDER BY sold DESC,product LIMIT 20")?;
+        "SELECT n.product,max(n.name),sum(n.qty) AS sold,p.unit
+         FROM op_net_lines n JOIN pos_products p ON p.id=n.product AND p.tenant=n.tenant AND p.branch=n.branch
+         WHERE n.tenant=? AND n.branch=? AND n.at>=? AND n.at<? AND n.qty>0
+         GROUP BY n.product ORDER BY sold / iif(p.unit IS NULL,1,1000.0) DESC,n.product LIMIT 20")?;
     let top = stmt
         .query_map(params![s.tenant, s.branch, start, end], |r| {
-            Ok(json!({"id":r.get::<_,i64>(0)?,
-        "name":r.get::<_,String>(1)?,"qty":r.get::<_,i64>(2)?}))
+            Ok(sales::with_unit(
+                json!({"id":r.get::<_,i64>(0)?,
+        "name":r.get::<_,String>(1)?,"qty":r.get::<_,i64>(2)?}),
+                r.get(3)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let margin = (revenue > 0).then(|| profit as f64 * 100.0 / revenue as f64);
@@ -954,20 +981,23 @@ fn forecast(conn: &Connection, s: &Scope, horizon: i64) -> Result<Value> {
          ), base AS (
            SELECT p.id,p.name,p.cost,coalesce(s.units,0) AS sold,coalesce(o.units,0) AS pending,
              max(0,p.stock - coalesce((SELECT sum(qty) FROM pos_lots WHERE tenant=?1 AND branch=?2 AND product=p.id AND expiry<?5),0)
-             -coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)) AS stock
+             -coalesce((SELECT sum(qty) FROM inventory_holds WHERE product=p.id AND expires IS NULL),0)) AS stock, p.unit
            FROM pos_products p LEFT JOIN sold s ON s.product=p.id LEFT JOIN pending o ON o.product=p.id
            WHERE p.tenant=?1 AND p.branch=?2 AND p.archived=0
          )
          SELECT *,(sold*?6+13)/14 AS demand,max(0,(sold*?6+13)/14-stock-pending) AS suggested
-         FROM base ORDER BY suggested DESC,sold DESC,id LIMIT 500")?;
+         FROM base ORDER BY suggested / iif(unit IS NULL,1,1000.0) DESC,sold / iif(unit IS NULL,1,1000.0) DESC,id LIMIT 500")?;
     let items = stmt
         .query_map(
             params![s.tenant, s.branch, start, end, today, horizon],
             |r| {
-                Ok(json!({
+                Ok(sales::with_unit(
+                    json!({
         "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"cost":r.get::<_,i64>(2)?,
         "sold":r.get::<_,i64>(3)?,"pending":r.get::<_,i64>(4)?,"stock":r.get::<_,i64>(5)?,
-        "demand":r.get::<_,i64>(6)?,"suggested":r.get::<_,i64>(7)?}))
+        "demand":r.get::<_,i64>(7)?,"suggested":r.get::<_,i64>(8)?}),
+                    r.get(6)?,
+                ))
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1003,7 +1033,7 @@ fn overview(conn: &Connection, s: &Scope, today: &str) -> Result<Value> {
              AND json_extract(body,'$.due')<=?6),
           (SELECT count(*) FROM pos_products p WHERE p.tenant=?1 AND p.branch=b.id AND archived=0 AND
             stock-coalesce((SELECT sum(qty) FROM pos_lots WHERE tenant=?1 AND branch=b.id AND product=p.id AND expiry<?6),0)
-            -coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)<=p.min)
+            -coalesce((SELECT sum(qty) FROM inventory_holds WHERE product=p.id AND expires IS NULL),0)<=p.min)
         FROM branches b LEFT JOIN totals t ON t.branch=b.id
         WHERE b.tenant=?1 ORDER BY coalesce(t.day,0) DESC,b.id")?;
     let mut rows = stmt.query(params![s.tenant, start, week, month, end, today, soon])?;
@@ -1072,18 +1102,19 @@ fn insights(conn: &Connection, s: &Scope, q: &Filters, today: &str) -> Result<Va
         "expiring" => {
             let soon = local_date(conn, 7)?;
             let mut stmt=conn.prepare_cached(
-                "SELECT l.id,l.code,l.expiry,l.qty,p.id,p.name
+                "SELECT l.id,l.code,l.expiry,l.qty,p.id,p.name,p.unit
                  FROM pos_lots l JOIN pos_products p ON p.id=l.product AND p.tenant=l.tenant AND p.branch=l.branch
                  WHERE l.tenant=? AND l.branch=? AND l.qty>0 AND l.expiry<=?
                  ORDER BY l.expiry,l.id LIMIT 100")?;
             let items = stmt
                 .query_map(params![s.tenant, s.branch, soon], |r| {
                     let expiry: String = r.get(2)?;
-                    Ok(
+                    Ok(sales::with_unit(
                         json!({"id":r.get::<_,i64>(0)?,"code":r.get::<_,String>(1)?,"expiry":expiry,
                     "expired":expiry.as_str()<today,"qty":r.get::<_,i64>(3)?,
                     "productId":r.get::<_,i64>(4)?,"name":r.get::<_,String>(5)?}),
-                    )
+                        r.get(6)?,
+                    ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!({"items":items,"until":soon}))
@@ -1097,7 +1128,8 @@ fn insights(conn: &Connection, s: &Scope, q: &Filters, today: &str) -> Result<Va
 fn outstanding(conn: &Connection, s: &Scope, kind: &str) -> Result<Value> {
     let sql = if kind == "orders" {
         "SELECT o.id,json_extract(o.body,'$.channel'),
-         (SELECT sum(json_extract(value,'$.qty')*json_extract(value,'$.price')) FROM json_each(o.body,'$.lines'))
+         (SELECT sum(CASE WHEN value->>'unit' IS NULL THEN (value->>'qty')*(value->>'price')
+                 ELSE ((value->>'qty')*(value->>'price')+500)/1000 END) FROM json_each(o.body,'$.lines'))
          FROM orders o JOIN branch_publications b ON b.code=o.code
          WHERE b.tenant=? AND b.branch=? AND o.status NOT IN ('Entregado','Cancelado') ORDER BY o.seq DESC"
     } else {
@@ -1137,7 +1169,7 @@ fn inventory_insights(
         "WITH stock AS (
             SELECT p.id,p.name,p.price,p.cost,p.min,max(0,p.stock-coalesce(
               (SELECT sum(l.qty) FROM pos_lots l WHERE l.tenant=?1 AND l.branch=?2 AND l.product=p.id AND l.expiry<?3),0
-            )-coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)) AS available
+            )-coalesce((SELECT sum(qty) FROM inventory_holds WHERE product=p.id AND expires IS NULL),0)) AS available, p.unit
             FROM pos_products p WHERE p.tenant=?1 AND p.branch=?2 AND p.archived=0
               AND (?4 IS NULL OR p.id=?4)
         )
@@ -1146,12 +1178,13 @@ fn inventory_insights(
           OR (?5='prices' AND price<=cost)
           OR (?5='idle' AND available>0 AND NOT EXISTS (
              SELECT 1 FROM op_net_lines i WHERE i.tenant=?1 AND i.branch=?2 AND i.product=p.id AND i.at>=?6 AND i.qty>0))
-        ORDER BY CASE ?5 WHEN 'prices' THEN price-cost WHEN 'idle' THEN -available*cost ELSE available END,id
+        ORDER BY CASE ?5 WHEN 'prices' THEN price-cost WHEN 'idle' THEN -available*cost / iif(unit IS NULL,1,1000.0)
+            ELSE available / iif(unit IS NULL,1,1000.0) END,id
         LIMIT 100")?;
-    let items=stmt.query_map(params![s.tenant,s.branch,today,product_id,kind,since],|r|Ok(json!({
+    let items=stmt.query_map(params![s.tenant,s.branch,today,product_id,kind,since],|r|Ok(sales::with_unit(json!({
         "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"price":r.get::<_,i64>(2)?,
         "cost":r.get::<_,i64>(3)?,"min":r.get::<_,i64>(4)?,"available":r.get::<_,i64>(5)?
-    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    }),r.get(6)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"items":items}))
 }
 
@@ -1207,14 +1240,15 @@ fn dashboard(conn: &Connection, s: &Scope, today: &str, days: usize) -> Result<V
         .collect::<Vec<_>>();
     let end = midnight(conn, today, 1)?;
     let mut ranked=conn.prepare_cached(
-        "SELECT n.product,p.name,sum(n.qty) AS units,sum(n.price*n.qty)
+        "SELECT n.product,p.name,sum(n.qty) AS units,
+           sum(CASE WHEN p.unit IS NULL THEN n.price*n.qty ELSE (n.price*n.qty+500)/1000 END),p.unit
          FROM op_net_lines n JOIN pos_products p ON p.id=n.product AND p.tenant=n.tenant AND p.branch=n.branch
          WHERE n.tenant=? AND n.branch=? AND n.at>=? AND n.at<? AND n.qty>0
-         GROUP BY n.product ORDER BY units DESC,n.product LIMIT 100")?;
+         GROUP BY n.product ORDER BY units / iif(p.unit IS NULL,1,1000.0) DESC,n.product LIMIT 100")?;
     let mut rows = ranked.query(params![s.tenant, s.branch, daily[days - 1].0, end])?;
     let mut leaders = vec![];
     while let Some(r) = rows.next()? {
-        leaders.push(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"qty":money(r.get(2)?)?,"value":money(r.get(3)?)?}));
+        leaders.push(sales::with_unit(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"qty":money(r.get(2)?)?,"value":money(r.get(3)?)?}),r.get(4)?));
     }
     let payments = net_methods(conn, s, daily[0].0, end, daily[0].1)?;
     Ok(

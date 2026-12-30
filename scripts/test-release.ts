@@ -109,12 +109,21 @@ try {
   assert.ok(!staff.data.session && staff.cookie);
   const headers = { ...binding, Cookie: staff.cookie };
   assert.equal((await send(pos('me'), pointOrigin, undefined, headers)).data.card, 'disabled');
-  await send(pos('overview'), adminOrigin, undefined, headers);
+  await send(pos('overview'), pointOrigin, undefined, headers);
+  await send(pos('overview'), adminOrigin, undefined, headers, 403);
+  await send(pos('login'), adminOrigin, creds, binding, 403);
+  await send(pos('me'), adminOrigin, undefined, headers, 401);
+  await send(pos('platform/summary'), pointOrigin, undefined, headers, 403);
+  await send(pos('support/businesses'), pointOrigin, {}, headers, 403);
+  await send(pos('support/cases'), pointOrigin, {countOnly:true}, headers);
+  await send('/mock/support/cases', walletOrigin, {}, {}, 401);
+  await send('/mock/support/cases', pointOrigin, {}, {}, 403);
+  await send('/mock/support/cases', 'https://tienda.cobrario.com', {}, {}, 403);
   const plan = (await send(pos('subscription'), pointOrigin, undefined, headers)).data;
   assert.equal(plan.sandbox, false);
   assert.equal(plan.couponAdmin, false);
   assert.equal(plan.plan, 'Esencial');
-  await send(pos('coupons'), adminOrigin, undefined, headers, 403);
+  await send(pos('coupons'), adminOrigin, undefined, headers, 401);
   await send(pos('subscription/quote'), pointOrigin, { plan: 'Plus', code: '' }, headers, 403);
   await send(
     pos('subscription/activate'),

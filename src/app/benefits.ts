@@ -1,3 +1,4 @@
+import { displayQty } from './units';
 import { CommonModule } from '@angular/common';
 import { HttpFailure, RegisterSync, remoteId } from './pos-sync';
 import {
@@ -46,6 +47,10 @@ export class Benefits {
   @ViewChild('popup') popup!: ElementRef<HTMLDialogElement>;
   cd = inject(ChangeDetectorRef);
   money = money;
+  displayQty = displayQty;
+  get giftOptions() {
+    return this.products.filter((p) => !p.unit);
+  }
   coverage = coverage;
   reasons = reasons;
   section = 'Coberturas';

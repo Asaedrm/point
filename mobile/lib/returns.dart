@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'scan_view.dart';
+import 'measured_amount.dart';
 import 'stock_tools.dart' show chooseStockProduct;
 import 'store.dart';
 import 'theme.dart';
@@ -34,9 +35,27 @@ class _ReturnsState extends State<Returns> {
   int get newValue =>
       total(next.entries.map((e) => db.quote(db.find(e.key), e.value)));
   int get difference => newValue - value;
-  void addProduct(String code) {
+  Future<void> addProduct(String code, [RecordMap? selectedProduct]) async {
     if (saving || !scanning || completed != null) return;
-    final p = db.lookup(code.trim());
+    final p = selectedProduct ?? db.lookup(code.trim());
+    if (p != null && measured(p)) {
+      if (ModalRoute.isCurrentOf(context) != true) return;
+      final qty = await measuredAmount(
+        context,
+        p,
+        maximum: db.available(p),
+        initial: next[p['id']] ?? 0,
+        amount: (n) => db.quote(p, n)['total'],
+        confirm: 'Confirmar cantidad',
+      );
+      if (mounted && qty != null) {
+        setState(() {
+          warning = null;
+          next[p['id']] = qty;
+        });
+      }
+      return;
+    }
     setState(() {
       if (p == null) {
         warning = 'Código no registrado. Busca el producto por nombre.';
@@ -61,7 +80,7 @@ class _ReturnsState extends State<Returns> {
       replacementPrice: (product) =>
           db.quote(product, (next[product['id']] ?? 0) + 1)['price'],
     );
-    if (mounted && p != null) addProduct(p['code']);
+    if (mounted && p != null) addProduct(p['code'], p);
   }
 
   Widget replacementLink(RecordMap event) {
@@ -85,7 +104,9 @@ class _ReturnsState extends State<Returns> {
               children: [
                 Expanded(
                   child: Text(
-                    "Devuelve · $units ${units == 1 ? 'ud.' : 'uds.'}",
+                    byWeight
+                        ? 'Devuelve · ${picked.length} productos'
+                        : "Devuelve · $units ${units == 1 ? 'ud.' : 'uds.'}",
                     style: _title,
                   ),
                 ),
@@ -147,32 +168,44 @@ class _ReturnsState extends State<Returns> {
                         children: [
                           Expanded(
                             child: Text(
-                              "${money(db.quote(db.find(id), next[id]!)['price'])} c/u",
+                              "${money(db.quote(db.find(id), next[id]!)['price'])}${measured(db.find(id)) ? perUnit(db.find(id)) : ' c/u'}",
                               style: context.small,
                             ),
                           ),
-                          IconButton(
-                            tooltip: 'Restar nuevo',
-                            onPressed: saving
-                                ? null
-                                : () => setState(() {
-                                    if (next[id] == 1) {
-                                      next.remove(id);
-                                    } else {
-                                      next[id] = next[id]! - 1;
-                                    }
-                                    warning = null;
-                                  }),
-                            icon: const Icon(Icons.remove),
-                          ),
-                          Text('${next[id]}', style: _title),
-                          IconButton(
-                            tooltip: 'Sumar nuevo',
-                            onPressed: saving
-                                ? null
-                                : () => addProduct(db.find(id)['code']),
-                            icon: const Icon(Icons.add),
-                          ),
+                          if (measured(db.find(id)))
+                            TextButton(
+                              onPressed: saving
+                                  ? null
+                                  : () => addProduct('', db.find(id)),
+                              child: Text(displayQty(db.find(id), next[id]!)),
+                            )
+                          else ...[
+                            IconButton(
+                              tooltip: 'Restar nuevo',
+                              onPressed: saving
+                                  ? null
+                                  : () => setState(() {
+                                      if (next[id] == 1) {
+                                        next.remove(id);
+                                      } else {
+                                        next[id] = next[id]! - 1;
+                                      }
+                                      warning = null;
+                                    }),
+                              icon: const Icon(Icons.remove),
+                            ),
+                            Text('${next[id]}', style: _title),
+                            IconButton(
+                              tooltip: 'Sumar nuevo',
+                              onPressed: saving
+                                  ? null
+                                  : () => addProduct(
+                                      db.find(id)['code'],
+                                      db.find(id),
+                                    ),
+                              icon: const Icon(Icons.add),
+                            ),
+                          ],
                           IconButton(
                             tooltip: 'Quitar nuevo',
                             onPressed: saving
@@ -276,8 +309,10 @@ class _ReturnsState extends State<Returns> {
   int left(RecordMap l) => db.remaining(sale!, l);
   int get value => lines.fold<int>(
     0,
-    (total, l) => total + (picked[l['id']] ?? 0) * (l['price'] as int),
+    (total, l) => total + refundAmount(l, left(l), picked[l['id']] ?? 0),
   );
+  bool get byWeight =>
+      lines.any((l) => measured(l) && picked.containsKey(l['id']));
   int get units => picked.values.fold(0, (n, q) => n + q);
   void choose(bool everything) {
     setState(() {
@@ -471,6 +506,8 @@ class _ReturnsState extends State<Returns> {
             Text(
               done == null
                   ? 'Todas las unidades ya se devolvieron.'
+                  : byWeight
+                  ? 'Se reintegraron los productos al inventario.'
                   : units == 1
                   ? 'Se reintegró una unidad al inventario.'
                   : 'Se reintegraron $units unidades al inventario.',
@@ -489,7 +526,7 @@ class _ReturnsState extends State<Returns> {
                 ),
               if (delta != null)
                 Text(
-                  "Entrega ${next.entries.map((e) => "${e.value} × ${db.find(e.key)['name']}").join(' · ')}",
+                  "Entrega ${next.entries.map((e) => "${displayQty(db.find(e.key), e.value)} × ${db.find(e.key)['name']}").join(' · ')}",
                   textAlign: TextAlign.center,
                 ),
               Text('Operación simulada · ${db.till}', style: context.small),
@@ -520,7 +557,27 @@ class _ReturnsState extends State<Returns> {
     final p = db.products.where((v) => v['id'] == l['id']).firstOrNull;
     final prev = l['qty'] - max;
     final selected = n > 0;
-    void toggle() => setCount(l, selected ? 0 : 1);
+    Future<void> editAmount() async {
+      final qty = await measuredAmount(
+        context,
+        l,
+        maximum: max,
+        initial: n > 0 ? n : max,
+        amount: (q) => refundAmount(l, max, q),
+        confirm: 'Confirmar devolución parcial',
+        refund: true,
+      );
+      if (mounted && qty != null) setCount(l, qty);
+    }
+
+    void toggle() => setCount(
+      l,
+      selected
+          ? 0
+          : measured(l)
+          ? max
+          : 1,
+    );
     return Material(
       color: selected ? context.pale : context.surface,
       child: InkWell(
@@ -557,14 +614,14 @@ class _ReturnsState extends State<Returns> {
                           ),
                         ),
                         Text(
-                          "${l['qty']} × ${money(l['price'])}",
+                          "${displayQty(l, l['qty'])} × ${money(l['price'])}${perUnit(l)}",
                           style: context.small,
                         ),
                         if (prev > 0)
                           Text(
                             max == 0
                                 ? 'Ya devuelto'
-                                : "Devueltas · $prev de ${l['qty']}",
+                                : "Devueltas · ${displayQty(l, prev)} de ${displayQty(l, l['qty'])}",
                             style: context.small.copyWith(
                               color: context.success,
                             ),
@@ -574,7 +631,7 @@ class _ReturnsState extends State<Returns> {
                   ),
                   const SizedBox(width: 5),
                   Text(
-                    money((selected ? n : max) * l['price']),
+                    money(refundAmount(l, max, selected ? n : max)),
                     style: _title.copyWith(
                       fontSize: 14,
                       color: selected ? context.accent : context.muted,
@@ -582,7 +639,15 @@ class _ReturnsState extends State<Returns> {
                   ),
                 ],
               ),
-              if (max > 1 && selected)
+              if (measured(l) && selected)
+                TextButton.icon(
+                  onPressed: saving ? null : editAmount,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: Text(
+                    'Devolver ${displayQty(l, n)} de ${displayQty(l, max)}',
+                  ),
+                )
+              else if (max > 1 && selected)
                 Padding(
                   padding: const EdgeInsets.only(left: 14, top: 8),
                   child: Row(
@@ -774,6 +839,8 @@ class _ReturnsState extends State<Returns> {
                         ? 'Escanear producto nuevo'
                         : units == 0
                         ? 'Selecciona productos'
+                        : byWeight
+                        ? 'Confirmar devolución'
                         : units == 1
                         ? 'Confirmar devolución · 1 ud.'
                         : 'Confirmar devolución · $units uds.',

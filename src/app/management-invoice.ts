@@ -1,3 +1,4 @@
+import { displayQty, lineAmount } from './units';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { type Sale, money, remaining } from './model';
 import type { Invoice } from './phase3';
@@ -18,7 +19,7 @@ export async function invoicePdf(b: string, s: Sale, inv: Invoice, f?: Fiscal) {
   // Reprints keep the net lines as they stood when the demo invoice was issued.
   const ticket = { ...s, returned: undefined, refunds: s.refunds?.filter((r) => r.at <= inv.at) };
   let rows = s.lines.map((l) => ({ ...l, qty: remaining(ticket, l) })).filter((l) => l.qty > 0);
-  if (rows.reduce((a, l) => a + l.qty * l.price, 0) !== inv.total)
+  if (rows.reduce((a, l) => a + lineAmount(l), 0) !== inv.total)
     rows = [{ id: s.id, qty: 1, name: 'Compra del ticket #' + s.id, price: inv.total }];
   const pages = Math.ceil(rows.length / 14);
   for (let i = 0; i < pages; i++) {
@@ -71,9 +72,9 @@ export async function invoicePdf(b: string, s: Sale, inv: Invoice, f?: Fiscal) {
     let y = 262;
     for (const l of rows.slice(i * 14, (i + 1) * 14)) {
       text(l.name, 40, y + 18, 11, body, ink, 240);
-      text(String(l.qty), 355, y + 18, 11, body, muted, 64, true);
+      text(displayQty(l, l.qty), 355, y + 18, 11, body, muted, 64, true);
       text(money(l.price), 458, y + 18, 11, body, ink, 92, true);
-      text(money(l.price * l.qty), 572, y + 18, 11, bold, ink, 107, true);
+      text(money(lineAmount(l)), 572, y + 18, 11, bold, ink, 107, true);
       y += 27;
       rect(y, 0.7);
     }

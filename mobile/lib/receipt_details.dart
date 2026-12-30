@@ -78,7 +78,7 @@ class ReceiptDetails extends StatelessWidget {
                         child: Text(
                           money(
                             store == null
-                                ? item['price'] * item['qty']
+                                ? lineAmount(item, item['qty'], item['price'])
                                 : item['total'],
                           ),
                           textAlign: TextAlign.end,
@@ -88,7 +88,7 @@ class ReceiptDetails extends StatelessWidget {
                     ],
                   ),
                   Text(
-                    "${item['qty']} × ${money(item['price'])}",
+                    "${displayQty(item, item['qty'])} × ${money(item['price'])}${perUnit(item)}",
                     style: context.note,
                   ),
                   if (store != null && item['warrantyDays'] != null)

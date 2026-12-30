@@ -2,7 +2,7 @@
 // production origin lists here are process-local, never written to the build.
 import { lstatSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { startApi } from './point-api';
+import { apiReady, serveUntilShutdown, startApi } from './point-api';
 import { liveBridge } from './live';
 import { rustBridge } from './rust-bridge';
 import { brevoConfig } from './identity-codes';
@@ -94,10 +94,14 @@ const allowed = async (app: 'point' | 'wallet' | 'admin') => {
   return { app, assets };
 };
 const builds = await Promise.all([allowed('point'), allowed('wallet'), allowed('admin')]);
-const { api, env } = await startApi({ database, trialAdmin: cfg.POINT_SUPER_ADMIN });
+const { api, env } = await startApi({
+  database,
+  requireExisting: true,
+  trialAdmin: cfg.POINT_SUPER_ADMIN,
+});
 const bridge = rustBridge(Number(env.POINT_API_PORT), env.POINT_API_TOKEN, true);
 const live = liveBridge(Number(env.POINT_API_PORT), env.POINT_API_TOKEN, true);
-const shutdown: (() => void)[] = [];
+const servers = [];
 const denied = () => new Response(null, { status: 403 });
 try {
   const service = Bun.serve({
@@ -105,19 +109,27 @@ try {
     port: ports.api,
     maxRequestBodySize: 256 * 1024,
     websocket: live.websocket,
-    fetch(req, server) {
+    async fetch(req, server) {
       const { pathname } = new URL(req.url);
       if (req.headers.get('host') !== host + ':' + ports.api) return denied();
       const origin = req.headers.get('Origin');
       if (origin && !origins.includes(origin)) return denied();
-      if (pathname === '/readyz')
-        return Response.json({ environment: 'local-staging', ready: api.exitCode === null });
+      if (pathname === '/readyz' && ['GET', 'HEAD'].includes(req.method)) {
+        const ready = await apiReady(env);
+        return Response.json(
+          { environment: 'local-staging', ready },
+          {
+            status: ready ? 200 : 503,
+            headers: { 'Cache-Control': 'no-store' },
+          },
+        );
+      }
       if (pathname === '/api/pos/live') return live.upgrade(req, server);
       if (pathname.startsWith('/api/pos/') || pathname.startsWith('/mock/')) return bridge(req);
       return new Response(null, { status: 404 });
     },
   });
-  shutdown.push(() => service.stop(true));
+  servers.push(service);
   for (const { app, assets } of builds) {
     const port = ports[app];
     const client = Bun.serve({
@@ -152,7 +164,7 @@ try {
         return result;
       },
     });
-    shutdown.push(() => client.stop(true));
+    servers.push(client);
     console.log(app, local(port) + '/');
   }
   console.log(
@@ -161,11 +173,9 @@ try {
       '. Correo de prueba ' +
       (brevoConfig(process.env) ? 'configurado.' : 'desactivado.'),
   );
-  process.on('SIGINT', () => api.kill());
-  process.on('SIGTERM', () => api.kill());
-  await api.exited;
+  process.exitCode = await serveUntilShutdown(api, servers, live);
 } finally {
-  for (const close of shutdown) close();
+  for (const server of servers) void server.stop(true);
   if (api.exitCode === null) {
     api.kill();
     await api.exited;
