@@ -1,17 +1,23 @@
 # CI/CD y actualizaciones de Cobrario
 
-El [flujo de GitHub Actions](../../.github/workflows/point.yml) está preparado para dos entornos. **La publicación queda apagada hasta configurar los destinos y sus permisos.** No cambia el VPS del piloto ni activa cobros reales. Las [condiciones para operar con clientes](../../PRODUCCION.md) siguen vigentes.
+El [flujo de GitHub Actions](../../.github/workflows/point.yml) está preparado para dos entornos. Cada destino requiere activación explícita. No cambia el VPS del piloto ni activa cobros reales. Las [condiciones para operar con clientes](../../PRODUCCION.md) siguen vigentes.
 
 ## Publicar desde Actions
 
-En **Actions → Cobrario → Run workflow**, selecciona `main`. Usa el campo `target` para escoger el destino.
+Para staging selecciona la rama `staging` y el destino `staging`. Si la rama predeterminada aún muestra el flujo antiguo, usa GitHub CLI con el archivo de la rama de pruebas. Para publicar solo escritorio en la revisión que ya sirve la API, ejecuta el siguiente comando con una versión nueva.
+
+```sh
+gh workflow run point.yml --repo Asaedrm/point --ref staging -f target=staging -f desktop_version=0.4.2
+```
+
+Omite `desktop_version` para repetir el despliegue de servicios. La ruta de producción exige promoción de la misma revisión a `main` y una activación independiente.
 
 | Acción | Resultado |
 | --- | --- |
 | Pull request o ejecución con `check` | Ejecuta las pruebas y compila ambos perfiles sin secretos de publicación. Los demás pushes de ramas pasan por Gitleaks. |
-| Push a `main` con `STAGING_ENABLED=true` | Publica automáticamente los servicios de staging después de las pruebas. |
+| Push a `staging` con `STAGING_ENABLED=true` | Publica automáticamente los servicios de staging después de las pruebas. |
 | `staging` o `production` con versión vacía | Publica API, Caja, Wallet, Admin y portada. Producción exige una rama protegida y la misma revisión en staging. |
-| `staging` o `production` con versión como `0.4.0` | Publica solo el escritorio macOS. Los servicios del destino deben tener el SHA de `main`. Producción exige que esa misma versión y SHA ya se hayan publicado en el canal de escritorio de staging. |
+| `staging` o `production` con versión como `0.4.0` | Publica solo el escritorio macOS. Los servicios del destino deben tener el SHA de la rama del destino. Producción exige que esa misma versión y SHA ya se hayan publicado en el canal de escritorio de staging. |
 
 Para publicar todo, sigue el orden **servicios de staging → escritorio de staging → probar → servicios de producción → escritorio de producción**. Cada nueva entrega de escritorio requiere una versión superior a la anterior, comenzando por una mayor que `0.3.0`. Deja vacío el campo para cambios exclusivos del servidor. La distribución en tiendas de Flutter queda fuera de este flujo. Sí se ejecutan su análisis y pruebas.
 
@@ -35,7 +41,7 @@ Para [Flutter](../../mobile/README.md), `bun run mobile:pilot` conserva el acces
 
 ## 2. Preparar los hosts
 
-Usa Linux x86_64 con Docker Engine, Compose con `env_file.format: raw`, OpenSSH, sudo, Python 3.10 o posterior, OpenSSL 3 y minisign. Se recomienda un host por entorno. La configuración también separa directorios, redes, usuarios y puertos en un mismo servidor. El servidor necesita acceso de lectura a los paquetes privados `ghcr.io/asaedrm/point-<entorno>-api` y `-web`. Configura el acceso de Docker para root con una identidad de solo lectura. No guardes credenciales del registro en Compose.
+Usa Linux x86_64 con Docker Engine, Compose con `env_file.format: raw`, OpenSSH, sudo, Python 3.9 o posterior, OpenSSL 3 y minisign. Se recomienda un host por entorno. La configuración también separa directorios, redes, usuarios y puertos en un mismo servidor. El servidor necesita acceso de lectura a los paquetes privados `ghcr.io/asaedrm/point-<entorno>-api` y `-web`. El trabajo de despliegue transmite su token efímero de lectura por la entrada estándar del comando SSH. Docker lo usa en un directorio privado temporal que se elimina antes de iniciar los contenedores. No guardes credenciales del registro en Compose.
 
 1. Para cada destino, genera dos pares Ed25519 exclusivos de automatización. Conserva las privadas en los secretos de ese entorno de GitHub. En el servidor reúne las públicas OpenSSH en `services.pub` y `desktop.pub`, y el certificado público de cifrado de respaldos en `recipient.pem`. Guarda la llave de descifrado fuera del host.
 2. Revisa los archivos de este directorio. Desde una copia de confianza del repositorio, ejecuta en el host de staging los comandos siguientes. Repite con `production` y sus propios archivos al preparar ese destino. El instalador crea usuarios del sistema con comando fijo, permisos limitados de sudo y sin acceso general al socket de Docker. Se detiene si el directorio ya existe.
@@ -48,21 +54,21 @@ python3 -B deploy/ci/proxy.py "$channel" > "/tmp/cobrario-$channel.yaml"
 ```
 
 3. Configura el proxy. En Coolify, conecta el contenedor de Traefik a la red externa `cobrario-<entorno>-proxy` de forma persistente. Revisa la salida de [proxy.py](proxy.py) y los certificados antes de añadir ese archivo al proveedor dinámico. Requiere el punto de entrada `https`. Evita routers duplicados con el piloto. Como alternativa, un proxy del host puede usar los puertos locales de la tabla. Conserva `Host`, `Origin`, cookies y WebSocket. Excluye la API y `latest.json` de la caché. Comprueba que la URL de la API responda por TLS incluso antes del primer despliegue. Durante el corte inicial se admite un origen aún sin servicio con HTTP 404, 502 o 503.
-4. Completa `/etc/cobrario/<entorno>/runtime.env` con permisos 0600. En producción el instalador crea una clave TOTP nueva para una base vacía. Resguárdala antes del primer arranque. Define los demás parámetros privados de [identidad](../../ACCESO.md) y del operador. La API de producción rechaza el directorio `pilot`, los indicadores de demo y las credenciales de prueba de Mercado Pago. En staging usa el [perfil del piloto](../staging/README.md) en `/srv/cobrario/staging/sqlite/pilot`, UID 10001, directorio 0700 y archivos 0600. Configura solo destinatarios autorizados para ensayos. No copies el perfil a producción.
+4. Completa `/etc/cobrario/<entorno>/runtime.env` con permisos 0600. El instalador crea una clave TOTP nueva para una base vacía. Resguárdala antes del primer arranque. Define los demás parámetros privados de [identidad](../../ACCESO.md) y del operador. La API de producción rechaza el directorio `pilot`, los indicadores de demo y las credenciales de prueba de Mercado Pago. El staging vacío puede arrancar sin proveedores. Para integrar servicios de ensayo crea un [perfil independiente](../staging/README.md) en `/srv/cobrario/staging/sqlite/pilot`, UID 10001, directorio 0700 y archivos 0600. Configura solo destinatarios autorizados para ensayos. No copies el perfil a producción.
 5. Verifica que SELinux, si está activo, permita los montajes de la base y de las actualizaciones para esos contenedores. Mantén los directorios de despliegue y los comandos SSH bajo control de root. Las nuevas versiones de `receive.py` y `compose.yaml` se instalan tras revisión administrativa en `/etc/cobrario/<entorno>/`. La CI carece de permiso para sustituirlos.
 
 Al aprovisionar un entorno **nuevo**, `install.sh` deja una autorización de un solo uso en `/etc/cobrario/<entorno>/allow-init`. El receptor la consume antes de ejecutar `point-api init` en un contenedor sin red. Exige que no haya historial, copias ni archivos de SQLite. Solo admite el directorio de configuración `pilot` de staging. Si falla el primer arranque, averigua qué se llegó a escribir antes de intervenir. La ausencia de una base después de un reinicio detiene el arranque. **Nunca crees la autorización para reparar un host con datos**. Conserva las evidencias y recupera una copia en un entorno separado.
 
 ## 3. Configurar GitHub
 
-Protege `main`, exige revisión de cambios, especialmente de workflows y scripts de despliegue, y marca **Pruebas y compilación** como control obligatorio. Crea previamente dos [GitHub Environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) llamados exactamente `staging` y `production`. Limita ambos a la rama `main`. Exige revisión independiente para `production`, impide la autoaprobación y el bypass. Comprueba que el plan de GitHub permita esas protecciones antes de activar producción. La aprobación la controla GitHub. Usa [permisos mínimos para Actions](https://docs.github.com/en/actions/reference/security/secure-use).
+Protege `main`, exige revisión de cambios, especialmente de workflows y scripts de despliegue, y marca **Pruebas y compilación** como control obligatorio. Crea previamente dos [GitHub Environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) llamados exactamente `staging` y `production`. Limita `staging` a su rama homónima y `production` a la rama protegida `main`. Evita forzar actualizaciones o eliminar la rama de staging. Exige revisión independiente para `production`, impide la autoaprobación y el bypass. Comprueba que el plan de GitHub permita esas protecciones antes de activar producción. La aprobación la controla GitHub. Usa [permisos mínimos para Actions](https://docs.github.com/en/actions/reference/security/secure-use).
 
 | Dónde | Configuración |
 | --- | --- |
 | Variables de repositorio | Activa `STAGING_ENABLED=true` tras preparar staging. Activa `PRODUCTION_ENABLED=true` solo tras separar el piloto y ensayar restauración. Para detener publicaciones, desactiva los indicadores y revisa ejecuciones que ya estén en curso. |
-| Variables de cada Environment | `DEPLOY_HOST` es el nombre DNS o IPv4 SSH sin usuario ni puerto. Para escritorio añade `TAURI_UPDATER_PUBLIC_KEY`, `APPLE_TEAM_ID` y `APPLE_SIGNING_IDENTITY`. |
+| Variables de cada Environment | `DEPLOY_HOST` es el nombre DNS o IPv4 SSH sin usuario ni puerto. Para escritorio añade `TAURI_UPDATER_PUBLIC_KEY`. En producción también se requieren `APPLE_TEAM_ID` y `APPLE_SIGNING_IDENTITY`. |
 | Secretos de cada Environment | `SERVICES_SSH_KEY`, `DESKTOP_SSH_KEY` y `SSH_KNOWN_HOSTS`. Verifica la huella por un canal independiente y guarda la línea completa de known_hosts para `DEPLOY_HOST` en el puerto 22. |
-| Secretos de escritorio de cada Environment | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`. |
+| Secretos de escritorio de cada Environment | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Solo producción requiere `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`. |
 
 ## 4. Firmar y probar el escritorio
 
@@ -76,7 +82,7 @@ openssl base64 -d -A -in /ruta/privada/staging.key.pub -out /ruta/privada/update
 
 Usa el contenido original de `.key.pub` como variable pública de GitHub y el de `.key` como secreto privado. Instala **solo** el archivo público decodificado `updater.pub` para minisign en `/etc/cobrario/<entorno>/updater.pub`. Comprueba que empiece por `untrusted comment: minisign public key`. Para [firma y notarización de macOS](https://v2.tauri.app/distribute/sign/macos/), usa el certificado Developer ID Application exportado como P12 en base64, su contraseña, el nombre completo de la identidad, Team ID, Apple ID y una contraseña específica de aplicación.
 
-La compilación reutiliza Caja del artefacto probado e incluye la clave pública y el canal. El trabajo de firma verifica el equipo, el identificador, la versión, el sello de notarización y ambas arquitecturas. El servidor comprueba el paquete con minisign y publica al final el manifiesto `https://app.<dominio>/desktop/<entorno>/latest.json`. La aplicación rechaza redirecciones, versiones anteriores, cambios de canal y descargas mayores de 128 MiB.
+La compilación reutiliza Caja del artefacto probado e incluye la clave pública y el canal. El trabajo comprueba la firma, el identificador, la versión y ambas arquitecturas. Staging usa firma ad hoc de macOS y una firma Tauri obligatoria para cada actualización. Gatekeeper puede advertir sobre la instalación inicial. Producción exige además Developer ID, equipo y notarización de Apple. El servidor comprueba el paquete con minisign y publica al final el manifiesto `https://app.<dominio>/desktop/<entorno>/latest.json`. La aplicación rechaza redirecciones, versiones anteriores, cambios de canal y descargas mayores de 128 MiB.
 
 **La primera instalación es manual.** Descarga el archivo del enlace de Actions, descomprímelo y mueve la aplicación a Aplicaciones. El empaquetado local de demostración sigue sin consultar actualizaciones. Ensaya en staging con dos versiones consecutivas. Al abrir Cobrario, al reconectar y de forma periódica se buscan versiones nuevas. Pulsa el icono de descarga en el acceso o la barra superior. Con ventas activas o cambios pendientes, primero termina o sincroniza la operación. Con la caja libre se muestra el avance, se comprueba la firma y la versión, se instala y se reinicia. Confirma los datos locales y el nuevo número de versión.
 
@@ -123,3 +129,13 @@ node tests/desktop-update.cjs
 ```
 
 Para reproducir el empaquetado desde un checkout limpio usa `bun --no-env-file deploy/ci/profile.ts staging work`, entra en `work`, instala con el lockfile y ejecuta `bash deploy/ci/package.sh staging`. El directorio debe ser nuevo. La opción local `--working-tree` incluye fuentes aún sin seguimiento. Las pruebas del receptor usan datos temporales. Instala minisign para ejecutar también la prueba de firma real.
+
+
+## Pruebas del actualizador en macOS
+
+En una sesión con escritorio, con Bun y las dependencias de Cargo disponibles localmente, ejecuta ambas variantes. Compilan dos aplicaciones temporales con identidad propia, un servidor HTTPS local y llaves desechables. La segunda altera la descarga inicial y exige que la aplicación rechace la firma antes de permitir el reintento.
+
+```sh
+python3 -B tests/desktop-e2e.py --clean
+python3 -B tests/desktop-e2e.py
+```
