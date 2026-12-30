@@ -22,12 +22,24 @@ class _Terminal extends Server {
   String state = 'pending';
   String reference = order;
   RecordMap pending = {};
-  bool disconnected = false;
+  bool disconnected = false, approvalExpired = false;
+  String? firstSale;
   @override
   Future<RecordMap> request(String path, [RecordMap? data]) async {
     if (path == 'terminal/pending') {
       if (disconnected) throw const PosFailure(503);
       return pending;
+    }
+    if (path == 'sales' && approvalExpired) {
+      approvalExpired = false;
+      firstSale = data!['requestId'];
+      pending = {
+        ...requests.single,
+        'order': order,
+        'created': 1800000000000,
+        'state': 'approved',
+      };
+      throw const PosFailure(409);
     }
     if (path != 'terminal') return super.request(path, data);
     requests.add(data!);
@@ -247,6 +259,7 @@ void main() {
   Future<_Terminal> startTerminal(
     WidgetTester t, {
     int? recoveredQty,
+    bool choose = false,
     _Storage? storage,
     String state = 'pending',
   }) async {
@@ -287,7 +300,7 @@ void main() {
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
     await openCheckout(t);
-    if (recoveredQty != null) return api;
+    if (recoveredQty != null || choose) return api;
     await tap(t, 'Tarjeta');
     await t.tap(find.text('Enviar a terminal'));
     await t.pump();
@@ -306,6 +319,38 @@ void main() {
     expect(db.history.single['paymentRef'], 'MP-${_Terminal.order}');
     expect(db.cart, isEmpty);
   }
+
+  testWidgets(
+    'Point conserva la división y envía solo el resto a tarjeta a 320 px',
+    (t) async {
+      final api = await startTerminal(t, state: 'approved', choose: true);
+      await t.enterText(find.byKey(const ValueKey('Efectivo-Efectivo')), '4');
+      await t.pumpAndSettle();
+      await tap(t, 'Resto en tarjeta');
+      await tap(t, r'Cobrar $6.00 con tarjeta');
+      expect(api.requests.single['card'], 600);
+      expect(api.requests.single['amount'], 1000);
+      expect(api.requests.single['shiftId'], isNotEmpty);
+      expect(db.history.single['payments'], {'Efectivo': 400, 'Tarjeta': 600});
+      expectSingleOrder(api);
+    },
+  );
+
+  testWidgets(
+    'Confirma una aprobación vencida con el mismo importe, orden y folio',
+    (t) async {
+      final api = await startTerminal(t, state: 'approved', choose: true);
+      api.approvalExpired = true;
+      await t.enterText(find.byKey(const ValueKey('Efectivo-Efectivo')), '4');
+      await t.pumpAndSettle();
+      await tap(t, 'Resto en tarjeta');
+      await tap(t, r'Cobrar $6.00 con tarjeta');
+      expect(api.requests, hasLength(2));
+      expectSingleOrder(api);
+      expect(api.firstSale, isNotEmpty);
+      expect(api.writes.last['data']['requestId'], api.firstSale);
+    },
+  );
 
   testWidgets('Retoma la orden aprobada sin iniciar otro cobro', (t) async {
     final api = await startTerminal(t, recoveredQty: 1);

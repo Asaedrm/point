@@ -250,7 +250,12 @@ async function verify() {
     id: undefined,
     requestId: installationId(),
   });
-  await pos('tills', { requestId: installationId(), action: 'open', box: 'Caja', amount: 0 });
+  const { shiftId } = await pos('tills', {
+    requestId: installationId(),
+    action: 'open',
+    box: 'Caja',
+    amount: 0,
+  });
   await pos('reward-rule', {
     requestId: installationId(),
     active: true,
@@ -262,6 +267,7 @@ async function verify() {
     requestId: installationId(),
     walletToken: token,
     box: 'Caja',
+    shiftId,
     lines: [{ id: product.id, qty: 1, price: item.price }],
     payments: { Efectivo: item.price },
     received: item.price,
@@ -423,7 +429,7 @@ async function bench() {
     assert.equal((await api('store', live)).products.length, store.products.length);
   for (let i = 0; i < 100; i++) await readLive();
   await measure('store-live', 20000, 16, readLive);
-  await api(
+  const { shiftId } = await api(
     'pos/tills',
     { box: 'Caja', amount: 0, action: 'open', requestId: installationId() },
     session,
@@ -433,6 +439,7 @@ async function bench() {
       'pos/sales',
       {
         box: 'Caja',
+        shiftId,
         requestId: installationId(),
         lines: [{ id: product.id, qty: 1, price: item.price }],
         payments: { Efectivo: item.price },

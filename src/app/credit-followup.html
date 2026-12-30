@@ -1,0 +1,251 @@
+@if (account.disputed) {
+  <p class="warning">Hay una aclaración abierta. Los recordatorios están en pausa.</p>
+}
+<details>
+  <summary>Aclaraciones{{ account.disputed ? ' · Pendiente' : '' }}</summary>
+  @for (c of detail.cases; track c.id) {
+    <div class="case">
+      <b>Folio {{ c.id }} · {{ source(c.ticket) }}</b>
+      <small>{{ c.at | date: 'dd/MM/yyyy, HH:mm' }}</small>
+      <small>{{
+        c.visibleInWallet
+          ? 'Visible en la Wallet del cliente'
+          : 'Responder en mostrador · sin acceso desde Wallet'
+      }}</small>
+      <p>{{ c.question }}</p>
+      @if (c.answer) {
+        <b>Resuelta · {{ c.closedAt | date: 'dd/MM/yyyy, HH:mm' }}</b>
+        <p>{{ c.answer }}</p>
+      } @else if (answering === c.id) {
+        <label
+          >Respuesta para el cliente<textarea
+            name="answer"
+            rows="3"
+            maxlength="300"
+            [(ngModel)]="answer"
+          ></textarea>
+        </label>
+        <small>La respuesta cierra la aclaración. Si corresponde un ajuste, regístralo aparte.</small>
+        <button
+          type="button"
+          class="primary"
+          [disabled]="!!blocked || !answer.trim()"
+          (click)="
+            action.emit({
+              action: 'resolve',
+              id: c.id,
+              account: account.id,
+              version: account.version,
+              answer: answer.trim(),
+            })
+          "
+        >
+          Responder y cerrar
+        </button>
+      } @else {
+        <button class="link" type="button" (click)="answering = c.id; answer = ''">
+          Responder aclaración
+        </button>
+      }
+    </div>
+  } @empty {
+    <p>Sin aclaraciones.</p>
+  }
+  @if (tickets.length) {
+    <label
+      >Movimiento a revisar<select name="caseTicket" [(ngModel)]="ticket">
+        @for (id of tickets; track id) {
+          <option [ngValue]="id">{{ source(id) }}</option>
+        }
+      </select></label
+    >
+    <label
+      >Pregunta del cliente<textarea
+        name="question"
+        maxlength="300"
+        rows="2"
+        [(ngModel)]="question"
+        placeholder="Describe la duda sin incluir datos privados."
+      ></textarea>
+    </label>
+    <small>{{
+      account.linked
+        ? 'El cliente podrá consultar la aclaración en su Wallet vinculada.'
+        : 'Dale el folio al cliente para que pregunte en la tienda.'
+    }}</small>
+    <button
+      class="btn"
+      type="button"
+      [disabled]="!!blocked || !ticket || !question.trim()"
+      (click)="
+        action.emit({
+          action: 'dispute',
+          account: account.id,
+          version: account.version,
+          ticket,
+          question: question.trim(),
+        })
+      "
+    >
+      Abrir aclaración
+    </button>
+  }
+</details>
+<details>
+  <summary>Recordar pago</summary>
+  @if (account.lastNotice) {
+    <small>Último aviso preparado el {{ account.lastNotice | date: 'dd/MM/yyyy, HH:mm' }}</small>
+  }
+  @if (account.consent) {
+    <p>
+      Autorizado de {{ detail.startHour }}:00 a {{ detail.endHour }}:00 según el horario de la tienda.
+      Máximo un aviso al día.
+    </p>
+    @if (detail.canRemind && !account.disputed && account.balance) {
+      <label
+        >Revisa el mensaje<textarea
+          name="reminder"
+          rows="5"
+          maxlength="500"
+          [(ngModel)]="message"
+        ></textarea>
+      </label>
+      @if (account.linked) {
+        <small
+          >Al compartir se incluye el acceso privado a Wallet. Solo el cliente vinculado puede consultar
+          su cuenta.</small
+        >
+      }
+      <small>Se registra la preparación del aviso. Tú eliges si lo compartes y con quién.</small>
+      <button type="button" class="primary" [disabled]="!!blocked || !message.trim()" (click)="remind()">
+        Preparar para compartir
+      </button>
+    } @else {
+      <p>{{ detail.reminderReason || 'No hay un aviso disponible en este momento.' }}</p>
+    }
+    <div class="actions">
+      <button type="button" class="link" (click)="editing = !editing; consent = false">
+        {{ editing ? 'Cancelar cambio' : 'Cambiar horario' }}
+      </button>
+      <button type="button" class="link danger" [disabled]="!!blocked" (click)="setConsent(false)">
+        Retirar autorización
+      </button>
+    </div>
+  }
+  @if (!account.consent || editing) {
+    <p>Acuerda con el cliente si desea recibir avisos individuales y en qué horario.</p>
+    <div class="hours">
+      <label
+        >Desde (0–23 h)<input
+          type="number"
+          min="0"
+          max="23"
+          name="startHour"
+          [(ngModel)]="start"
+          (ngModelChange)="consent = false"
+      /></label>
+      <label
+        >Hasta (1–24 h)<input
+          type="number"
+          min="1"
+          max="24"
+          name="endHour"
+          [(ngModel)]="end"
+          (ngModelChange)="consent = false"
+      /></label>
+    </div>
+    <label class="check"
+      ><input type="checkbox" name="consent" [(ngModel)]="consent" />El cliente autorizó los avisos en
+      este horario.</label
+    >
+    <button
+      type="button"
+      class="btn"
+      [disabled]="!!blocked || !consent || !validHour"
+      (click)="setConsent(true)"
+    >
+      Guardar autorización
+    </button>
+  }
+</details>
+<details>
+  <summary>{{ reserve ? 'Cupo reservado en este equipo' : 'Reservar cupo sin conexión' }}</summary>
+  @if (reserve; as r) {
+    <p>
+      {{ r.box }} · {{ money(r.remaining) }} disponibles de {{ money(r.amount) }}. Vigencia hasta
+      {{ expiry(r) | date: 'dd/MM, HH:mm' }}. Pago el {{ r.due }}.
+    </p>
+    <small
+      >Después de sincronizar todos los folios libera el cupo, incluso si ya venció, para poder cerrar la
+      caja.</small
+    >
+    @if (!releasing) {
+      <button class="btn" type="button" [disabled]="!!blocked" (click)="releasing = true">
+        Liberar cupo
+      </button>
+    } @else {
+      <p>Se devolverá el cupo restante al saldo disponible para ventas en línea.</p>
+      <div class="actions">
+        <button
+          type="button"
+          class="primary"
+          [disabled]="!!blocked"
+          (click)="action.emit({ action: 'release', id: r.id, next: r.next })"
+        >
+          Confirmar liberación
+        </button>
+        <button type="button" class="link" (click)="releasing = false">Cancelar</button>
+      </div>
+    }
+  } @else if (account.reserved) {
+    <p>
+      Esta cuenta tiene un cupo en otro equipo. Sincroniza y libera el cupo desde la caja que lo reservó.
+    </p>
+  } @else if (canReserve) {
+    <p>
+      Solo este equipo y este turno de {{ till.name }} podrán usar el cupo durante cuatro horas.
+      Disponible {{ money(available) }}.
+    </p>
+    <label
+      >Reservar en pesos<input
+        type="number"
+        inputmode="decimal"
+        step=".01"
+        min=".01"
+        [max]="available / 100"
+        name="reserveAmount"
+        [(ngModel)]="amount"
+    /></label>
+    <label
+      >Fecha de pago para estas compras<input
+        type="date"
+        name="reserveDue"
+        [(ngModel)]="due"
+        [min]="today"
+        [max]="date(today, 365)"
+    /></label>
+    <small
+      >Identifica al cliente con su cuenta #{{ account.id }}. Sin red, el ticket completo va a fiado.
+      Sincroniza y libera el cupo antes del corte. Conserva los datos de este equipo.</small
+    >
+    <button
+      type="button"
+      class="primary"
+      [disabled]="
+        !!blocked ||
+        cents(amount) < 1 ||
+        cents(amount) > available ||
+        !due ||
+        due < today ||
+        due > date(today, 365)
+      "
+      (click)="reserveNow()"
+    >
+      Confirmar reserva
+    </button>
+  } @else {
+    <p>
+      Necesitas una caja abierta, fiado activo y saldo disponible sin bloqueo, atraso ni aclaraciones.
+    </p>
+  }
+</details>

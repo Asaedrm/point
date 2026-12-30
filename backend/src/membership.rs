@@ -1,4 +1,5 @@
-//! Sandbox only. No card data, implicit renewal or client-supplied entitlements.
+//! Trial and manually verified plans use separate ledgers. A client cannot
+//! choose its own rights, expiration or renewal.
 use crate::{
     auth::{Scope, now_ms},
     db::Database,
@@ -13,6 +14,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+#[path = "rates.rs"]
+pub(crate) mod rates;
+pub(crate) use rates::validate_rates;
 
 type Output = Result<Json<Value>, Error>;
 
@@ -29,6 +34,27 @@ pub fn routes() -> Router<Database> {
 
 pub(crate) fn sandbox() -> bool {
     cfg!(test) || std::env::var("POINT_TRIALS").as_deref() == Ok("1")
+}
+
+// A local process without explicit trials or a release profile cannot read
+// or import commercial accounting data. Unknown flags fail closed.
+pub(crate) fn commercial_environment() -> bool {
+    let off = |name: &str| {
+        matches!(
+            std::env::var(name).as_deref(),
+            Ok("0") | Err(std::env::VarError::NotPresent)
+        )
+    };
+    !sandbox()
+        && std::env::var("POINT_RELEASE").as_deref() == Ok("1")
+        && off("POINT_TRIALS")
+        && off("POINT_WALLET_DEMO")
+}
+
+pub(crate) fn settlements_enabled() -> bool {
+    commercial_environment()
+        && std::env::var("POINT_MEMBERSHIP_SETTLEMENTS").as_deref() == Ok("1")
+        && crate::support::platform_identity().is_some()
 }
 
 fn admin(s: &Scope) -> bool {
@@ -52,6 +78,9 @@ pub(crate) fn tenant_plan(
     tenant: &str,
     now: i64,
 ) -> Result<(String, Option<i64>), Error> {
+    if settlements_enabled() {
+        return paid_plan(c, tenant, now);
+    }
     if sandbox()
         && let Some(row) = c
             .prepare_cached(
@@ -68,7 +97,40 @@ pub(crate) fn tenant_plan(
     Ok(("Esencial".into(), None))
 }
 
+// Adjacent renewals extend the displayed validity. A refunded month breaks
+// the chain without deleting or shifting any later, independently paid term.
+pub(crate) fn paid_plan(
+    c: &Connection,
+    tenant: &str,
+    now: i64,
+) -> Result<(String, Option<i64>), Error> {
+    let mut stmt = c.prepare_cached(
+        "SELECT plan,starts_ms,until_ms FROM membership_terms
+         WHERE tenant=? AND until_ms>? ORDER BY plan='Plus' DESC,starts_ms",
+    )?;
+    let mut rows = stmt.query(params![tenant, now])?;
+    let mut plan = "Esencial".to_owned();
+    let mut until = None;
+    while let Some(row) = rows.next()? {
+        let tier: String = row.get(0)?;
+        let start: i64 = row.get(1)?;
+        if until.is_some() && tier != plan {
+            break;
+        }
+        if start <= until.unwrap_or(now) {
+            plan = tier;
+            until = Some(row.get(2)?);
+        }
+    }
+    Ok((plan, until))
+}
+
 pub(crate) fn plus_until(c: &Connection, tenant: &str) -> Result<Option<i64>, Error> {
+    if settlements_enabled() {
+        return Ok(c
+            .prepare_cached("SELECT max(until_ms) FROM membership_terms WHERE tenant=? AND plan='Plus' AND starts_ms<=?")?
+            .query_row(params![tenant,now_ms()], |r| r.get(0))?);
+    }
     if !sandbox() {
         return Ok(None);
     }
@@ -85,38 +147,48 @@ pub fn days(plan: &str) -> i64 {
         _ => 30,
     }
 }
-fn price(plan: &str) -> Result<i64, Error> {
-    match plan {
-        "Plus" => Ok(14900),
-        "Pro" => Ok(7900),
-        _ => Err(Error::Invalid),
-    }
-}
-
 fn status(c: &Connection, s: &Scope) -> Output {
     let now = now_ms();
     let (plan, until) = current(c, s, now)?;
-    let next: Option<String> = if until.is_some() {
+    let commercial = settlements_enabled();
+    let mut next: Option<String> = if sandbox() && until.is_some() {
         c.prepare_cached(
             "SELECT q.plan FROM trial_schedule q JOIN trial_subscriptions p USING(tenant)
              WHERE q.tenant=? AND p.until_ms>?",
         )?
         .query_row(params![s.tenant, now], |r| r.get(0))
         .optional()?
+    } else if commercial && let Some(end) = until {
+        let following = paid_plan(c, &s.tenant, end)?.0;
+        (following != "Esencial" && following != plan).then_some(following)
     } else {
         None
     };
-    let plans = ["Esencial", "Pro", "Plus"]
-        .map(|name| json!({"name":name,"price":price(name).unwrap_or(0),"days":days(name)}));
-    Ok(Json(
-        json!({"plan":plan,"until":until,"cancelAtEnd":next.as_deref()==Some("Esencial"),"nextPlan":next,
-            "sandbox":sandbox(),"plans":plans,"couponAdmin":admin(s),
-            "superAdmin":crate::support::platform(s),"supportAgent":crate::support::can_support(s)}),
-    ))
+    let mut cancelled = next.as_deref() == Some("Esencial");
+    let mut result = json!({"plan":plan,"until":until,"commercial":commercial,
+        "sandbox":sandbox(),"plans":rates::plans(c, sandbox(), now)?,"couponAdmin":admin(s),
+        "superAdmin":crate::support::platform(s),"supportAgent":crate::support::can_support(s)});
+    if commercial {
+        cancelled = rates::paid_status(c, &s.tenant, now, &mut result)?;
+        if cancelled && until.is_some() && next.is_none() {
+            next = Some("Esencial".into());
+        }
+    }
+    result["cancelAtEnd"] = json!(cancelled);
+    result["nextPlan"] = json!(next);
+    Ok(Json(result))
 }
 
 async fn subscription(State(db): State<Database>, Extension(s): Extension<Scope>) -> Output {
-    db.read.run(move |c| status(c, &s)).await
+    s.require_owner()?;
+    db.read
+        .run(move |c| {
+            let tx = c.unchecked_transaction()?;
+            let result = status(&tx, &s)?;
+            tx.commit()?;
+            Ok(result)
+        })
+        .await
 }
 
 #[derive(Deserialize)]
@@ -134,6 +206,7 @@ struct Activation {
     months: i64,
     due: i64,
     request_id: Uuid,
+    rate_version: Option<i64>,
 }
 
 fn normalize(value: &str) -> Result<String, Error> {
@@ -150,7 +223,7 @@ fn offer(c: &Connection, s: &Scope, plan: &str, code: &str, now: i64) -> Result<
     if !code.trim().is_empty() && crate::support::reserved(&s.tenant, &s.user) {
         return Err(Error::Forbidden);
     }
-    let price = price(plan)?;
+    let (price, version) = rates::current_price(c, true, plan, now)?;
     let mut due = price;
     let mut months = 1;
     let code = if code.trim().is_empty() {
@@ -194,15 +267,19 @@ fn offer(c: &Connection, s: &Scope, plan: &str, code: &str, now: i64) -> Result<
             .optional()?
             .unwrap_or(start);
     }
-    // Clamp e.g. Jan 31 + one month to the last day in February, UTC.
-    let until: i64 = c.query_row(
+    let until = term_end(c, start, months)?;
+    Ok(
+        json!({"plan":plan,"price":price,"rateVersion":version,"due":due,"months":months,"starts":start,"until":until,"code":code}),
+    )
+}
+
+// Clamp e.g. Jan 31 + one month to the last day in February, UTC.
+pub(crate) fn term_end(c: &Connection, start: i64, months: i64) -> Result<i64, Error> {
+    Ok(c.query_row(
         "SELECT unixepoch(?1/1000,'unixepoch','+'||?2||' months','floor')*1000+?1%1000",
         params![start, months],
         |r| r.get(0),
-    )?;
-    Ok(
-        json!({"plan":plan,"price":price,"due":due,"months":months,"starts":start,"until":until,"code":code}),
-    )
+    )?)
 }
 
 async fn quote(
@@ -228,14 +305,15 @@ async fn activate(
         let request=v.request_id.simple().to_string();
         let code=v.code.trim().to_ascii_uppercase();
         if let Some(same)=c.prepare_cached(
-            "SELECT actor=?3 AND plan=?4 AND coalesce(code,'')=?5 AND months=?6 AND due=?7
-             FROM trial_activations WHERE tenant=?1 AND request_id=?2")?
-            .query_row(params![s.tenant,request,s.user,v.plan,code,v.months,v.due],|r|r.get::<_,bool>(0)).optional()? {
+            "SELECT actor=?3 AND a.plan=?4 AND coalesce(code,'')=?5 AND months=?6 AND due=?7 AND r.version=?8
+             FROM trial_activations a JOIN membership_trial_rates r USING(tenant,request_id)
+             WHERE tenant=?1 AND request_id=?2")?
+            .query_row(params![s.tenant,request,s.user,v.plan,code,v.months,v.due,v.rate_version.unwrap_or(1)],|r|r.get::<_,bool>(0)).optional()? {
             return if same {status(c,&s)}else{Err(Error::Conflict)}
         }
         let now=now_ms();
         let result=offer(c,&s,&v.plan,&code,now)?;
-        if result["due"]!=v.due || result["months"]!=v.months {return Err(Error::Conflict)}
+        if result["due"]!=v.due || result["months"]!=v.months || result["rateVersion"]!=v.rate_version.unwrap_or(1) {return Err(Error::Conflict)}
         let until=result["until"].as_i64().ok_or(Error::Internal)?;
         c.execute("INSERT INTO trial_activations VALUES(?,?,?,?,nullif(?,''),?,?,?,?)",
             params![s.tenant,request,s.user,v.plan,code,v.due,v.months,now,until])?;
@@ -259,8 +337,28 @@ async fn activate(
     }).await
 }
 
-async fn cancel(State(db): State<Database>, Extension(s): Extension<Scope>) -> Output {
-    owner(&s)?;
+async fn cancel(
+    State(db): State<Database>,
+    Extension(s): Extension<Scope>,
+    Json(input): Json<rates::Cancellation>,
+) -> Output {
+    s.require_owner()?;
+    if !sandbox() {
+        if !settlements_enabled() {
+            return Err(Error::Forbidden);
+        }
+        return db
+            .write
+            .run(move |c| {
+                rates::cancel(c, &s, input, now_ms())?;
+                status(c, &s)
+            })
+            .await;
+    }
+    // Commercial and trial messages cannot be replayed on each other's channel.
+    if !input.empty() {
+        return Err(Error::Invalid);
+    }
     db.write
         .run(move |c| {
             let now = now_ms();

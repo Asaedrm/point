@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'store.dart';
@@ -24,6 +27,50 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
   RecordMap? account;
   RecordMap? quote;
   String? requestId;
+  String? cancelId;
+  String? savedTrial;
+  String get trialKey => 'point.trial.v1/${widget.db.pos!.key}';
+
+  String couponHash(String id, String value) =>
+      value.isEmpty ? '' : sha256.convert(utf8.encode('$id/$value')).toString();
+
+  // Store only the intent and salted coupon digest, outside the offline queue.
+  void recoverTrial() {
+    if (account?['sandbox'] != true) return;
+    final raw = widget.db.pos!.prefs.getString(trialKey);
+    if (raw == null) return;
+    final pending = jsonDecode(raw) as RecordMap;
+    if (!['Pro', 'Plus'].contains(pending['plan']) ||
+        pending['months'] is! int ||
+        pending['months'] < 1 ||
+        pending['months'] > 12 ||
+        pending['due'] is! int ||
+        pending['due'] < 0 ||
+        pending['rateVersion'] is! int ||
+        pending['rateVersion'] < 1 ||
+        pending['requestId'] is! String ||
+        pending['couponHash'] is! String ||
+        !RegExp(r'^[0-9a-f-]{36}$').hasMatch(pending['requestId']) ||
+        !RegExp(r'^(?:[0-9a-f]{64})?$').hasMatch(pending['couponHash'])) {
+      throw const FormatException();
+    }
+    requestId = pending['requestId'];
+    selected = pending['plan'];
+    quote = pending;
+    savedTrial = raw;
+  }
+
+  Future<void> clearTrial() async {
+    final prefs = widget.db.pos!.prefs;
+    if (savedTrial != null && prefs.getString(trialKey) == savedTrial) {
+      if (!await prefs.remove(trialKey)) {
+        throw StateError(
+          'Revisa tu suscripción y el almacenamiento del dispositivo.',
+        );
+      }
+    }
+    savedTrial = null;
+  }
 
   @override
   void initState() {
@@ -42,6 +89,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     error = null;
     quote = null;
     requestId = null;
+    savedTrial = null;
   }
 
   Future<void> run([String? action, RecordMap? payload]) async {
@@ -54,6 +102,30 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       final db = widget.db;
       db.requireOwner();
       if (db.pos == null) throw const PosFailure(403);
+      if (action == 'activate') {
+        final prefs = db.pos!.prefs;
+        if (prefs.getString(trialKey) != savedTrial) {
+          throw StateError('Otra activación está pendiente. Consulta tu plan.');
+        }
+        final attempt = jsonEncode({
+          'requestId': requestId,
+          'plan': payload!['plan'],
+          'due': payload['due'],
+          'months': payload['months'],
+          'rateVersion': payload['rateVersion'],
+          'couponHash': couponHash(requestId!, payload['code']),
+        });
+        if (savedTrial != null && savedTrial != attempt) {
+          throw StateError('Escribe el mismo cupón de la solicitud original.');
+        }
+        if (savedTrial == null && !await prefs.setString(trialKey, attempt)) {
+          await prefs.reload();
+          throw StateError(
+            'No se envió la solicitud. Revisa el almacenamiento.',
+          );
+        }
+        savedTrial = attempt;
+      }
       final result = await db.pos!.api.request(
         action == null ? 'subscription' : 'subscription/$action',
         payload,
@@ -63,15 +135,24 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
         quote = result;
         requestId = subscriptionRequestId();
       } else {
+        if (result['plan'] is! String || result['plans'] is! List) {
+          throw const PosFailure(502);
+        }
+        if (action == 'activate') await clearTrial();
+        if (!mounted) return;
         account = result;
+        cancelId = null;
         selected = null;
         code.clear();
         invalidate();
+        recoverTrial();
         if (action != null) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                result['nextPlan'] == null
+                result['commercial'] == true
+                    ? 'Consulta la vigencia actualizada de tu plan.'
+                    : result['nextPlan'] == null
                     ? "Plan ${result['plan']} activo. Sin cargos reales."
                     : "Conservas ${result['plan']} hasta el fin del periodo. Después sigue ${result['nextPlan']}.",
               ),
@@ -81,8 +162,23 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
         }
       }
     } on PosFailure catch (e) {
-      if (e.status == 409 || e.status == 403 || e.status == 422) invalidate();
+      if (action == 'activate' && [400, 409, 422].contains(e.status)) {
+        try {
+          await clearTrial();
+        } catch (_) {
+          error = 'Revisa el almacenamiento y consulta tu plan.';
+          return;
+        }
+      }
+      if (e.status == 409 ||
+          e.status == 403 ||
+          e.status == 422 ||
+          e.status == 400) {
+        invalidate();
+      }
       error = switch (e.status) {
+        409 when action == 'cancel' =>
+          'La vigencia cambió. Consulta el plan antes de confirmar.',
         409 => 'El cupón ya no está disponible o el precio cambió. Vuelve a calcular el total.',
         403 => 'La cuenta o el servidor no permiten esta operación.',
         400 || 422 => 'Revisa el plan y el código del cupón.',
@@ -90,19 +186,27 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       };
     } on StateError catch (e) {
       error = e.message;
+    } catch (_) {
+      error = 'No se pudo comprobar la suscripción. Revisa el almacenamiento e inténtalo de nuevo.';
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
   Future<void> cancel() async {
+    final commercial = account?['commercial'] == true;
+    final until = account?['paidThrough'];
+    final through = account?['throughId'];
+    if (commercial && (until is! int || through is! int)) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
         title: const Text('¿Volver a Esencial?'),
-        content: const Text(
-          'Conservas el periodo actual en todas las sucursales. Al vencer Plus se pausan el catálogo público y los pedidos nuevos. Conservas el inventario, el diseño y los pedidos anteriores.',
+        content: Text(
+          commercial
+              ? 'Conservas todos los periodos pagados hasta el ${date(until)}. Después pasarás a Esencial. El cambio no solicita un reembolso ni cancela cargos contratados fuera de Cobrario.'
+              : 'Conservas el periodo actual en todas las sucursales. Al vencer Plus se pausan el catálogo público y los pedidos nuevos. Conservas el inventario, el diseño y los pedidos anteriores.',
         ),
         actions: [
           TextButton(
@@ -116,7 +220,15 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
         ],
       ),
     );
-    if (ok == true && mounted) await run('cancel', {});
+    if (ok == true && mounted) {
+      await run('cancel', {
+        if (commercial) ...{
+          'requestId': cancelId ??= subscriptionRequestId(),
+          'throughId': through,
+          'untilMs': until,
+        },
+      });
+    }
   }
 
   Future<void> review() async {
@@ -135,6 +247,8 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
           children: [
             if ((offer['code'] ?? '') != '') Text("Cupón · ${offer['code']}"),
             Text("Precio mensual · ${money(offer['price'])} MXN"),
+            if (offer['rateVersion'] is int)
+              Text("Tarifa ${offer['plan']} v${offer['rateVersion']}"),
             if (offer['starts'] is int)
               Text("Inicio · ${date(offer['starts'])}"),
             Text(
@@ -177,7 +291,8 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     final offer = quote!;
     await run('activate', {
       'plan': offer['plan'],
-      'code': offer['code'] ?? '',
+      'code': offer['code'] ?? code.text.trim().toUpperCase(),
+      'rateVersion': offer['rateVersion'] ?? 1,
       'due': offer['due'],
       'months': offer['months'],
       'requestId': requestId,
@@ -228,15 +343,23 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                 if (chosen) ...[
                   TextField(
                     controller: code,
-                    enabled: !busy && quote == null,
+                    enabled:
+                        !busy &&
+                        (quote == null ||
+                            (quote?['couponHash'] as String? ?? '').isNotEmpty),
                     autocorrect: false,
                     enableSuggestions: false,
                     textCapitalization: TextCapitalization.characters,
-                    decoration: const InputDecoration(
-                      labelText: 'Cupón (opcional)',
-                      prefixIcon: Icon(Icons.local_offer_outlined),
+                    decoration: InputDecoration(
+                      labelText:
+                          (quote?['couponHash'] as String? ?? '').isNotEmpty
+                          ? 'Cupón de la solicitud original'
+                          : 'Cupón (opcional)',
+                      prefixIcon: const Icon(Icons.local_offer_outlined),
                     ),
-                    onChanged: (_) => setState(invalidate),
+                    onChanged: (_) {
+                      if (quote == null) setState(invalidate);
+                    },
                   ),
                   if (error != null) Text(error!, style: context.errorText),
                   const SizedBox(height: 8),
@@ -269,7 +392,10 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                           }),
                     child: Text(current ? 'Ampliar periodo' : 'Elegir $name'),
                   ),
-              ] else if (allow && !current && account!['cancelAtEnd'] != true)
+              ] else if (allow &&
+                  !current &&
+                  account!['cancelAtEnd'] != true &&
+                  account!['nextPlan'] == null)
                 TextButton(
                   onPressed: busy || quote != null ? null : cancel,
                   child: const Text('Volver a Esencial'),
@@ -277,6 +403,42 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget movement(RecordMap payment) {
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: context.pale,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Último movimiento de tu plan', style: bold(15, context.accent)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              Text("${payment['plan']} · Tarifa v${payment['rateVersion']}"),
+              Text("${money(payment['gross'])} MXN", style: bold(15)),
+            ],
+          ),
+          Text("Cobro del ${payment['day']} UTC", style: context.note),
+          if (payment['refunded'] > 0)
+            Text(
+              "Reembolso acumulado de ${money(payment['refunded'])} MXN. Este pago dejó de dar acceso al plan.",
+            )
+          else if (payment['starts'] is int && payment['until'] is int)
+            Text(
+              "Del ${date(payment['starts'])} al ${date(payment['until'])} en tu horario local.",
+              style: context.note,
+            ),
+        ],
       ),
     );
   }
@@ -307,13 +469,39 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                   Text(
                     data['sandbox'] == true
                         ? 'Simulación sin cargos ni renovación automática. Precios en MXN por negocio.'
+                        : data['commercial'] == true
+                        ? 'Precios en MXN por negocio. Cobrario verifica cada pago por separado y no hace cargos automáticos.'
                         : 'Precios en MXN por negocio. La activación está deshabilitada en este servidor.',
                     style: context.note,
                   ),
                   Text(
-                    'Todos los planes conservan el historial y seguimiento de pedidos anteriores.',
+                    'Al vencer conservas tus pedidos anteriores y el acceso a fiado para consultar saldos y registrar abonos.',
                     style: context.note,
                   ),
+                  if (data['commercial'] == true) ...[
+                    if (data['lastPayment'] is RecordMap)
+                      movement(data['lastPayment']),
+                    if (data['scheduled'] is RecordMap &&
+                        data['nextPlan'] == null)
+                      Text(
+                        "El siguiente periodo de ${data['scheduled']['plan']} comienza el ${date(data['scheduled']['starts'])}.",
+                      ),
+                    if (data['paidThrough'] is int && data['throughId'] is int)
+                      if (data['cancelAtEnd'] == true)
+                        Text(
+                          "Cambio a Esencial registrado para el ${date(data['paidThrough'])}.",
+                          style: bold(14, context.accent),
+                        )
+                      else
+                        TextButton(
+                          onPressed: busy ? null : cancel,
+                          child: const Text('Volver a Esencial'),
+                        ),
+                    OutlinedButton(
+                      onPressed: busy ? null : () => run(),
+                      child: const Text('Consultar plan vigente'),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                 ],
                 if (busy) const LinearProgressIndicator(),

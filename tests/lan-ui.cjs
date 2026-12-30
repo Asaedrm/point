@@ -9,8 +9,14 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { chromium } = require('playwright-core');
 const key = () => randomBytes(16).toString('hex');
 const token = key() + key();
+const build = resolve(process.env.POINT_BUILD || 'dist/staging/point/browser');
+const binary = resolve(process.env.POINT_BINARY || 'backend/target/release/point-api');
+assert.ok(
+  existsSync(join(build, 'index.html')) && existsSync(binary),
+  'Faltan el cliente o la API local.',
+);
 const dir = mkdtempSync(join(tmpdir(), 'point-lan-test-'));
-const child = spawn('backend/target/release/point-api', [], {
+const child = spawn(binary, [], {
   env: {
     POINT_API_TOKEN: token,
     POINT_TRIALS: '1',
@@ -39,7 +45,24 @@ async function test() {
   const account = { tenant: 'prueba-lan', login: 'owner', password: key() };
   const owner = await api('register', { ...account, name: 'Luz', branchName: 'Centro' });
   headers['X-Point-Session'] = owner.session;
-  await api('tills', { box: 'Caja 01', amount: 0, action: 'open', requestId: key() });
+  const open = () =>
+    api('tills', {
+      box: 'Caja 01',
+      amount: 0,
+      action: 'open',
+      requestId: key(),
+    });
+  const { shiftId: previous } = await open();
+  await api('tills', {
+    box: 'Caja 01',
+    amount: 0,
+    action: 'close',
+    requestId: key(),
+    shiftId: previous,
+  });
+  const { shiftId } = await open();
+  assert.ok(shiftId);
+  assert.notEqual(shiftId, previous);
   await api('products', {
     name: 'Café de olla',
     code: '1234',
@@ -64,18 +87,18 @@ async function test() {
   });
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
-  page.setDefaultTimeout(6500);
+  page.setDefaultTimeout(15000);
   let offline = false,
     loseAck = true,
+    recovered = false,
     requests = 0;
   await page.routeWebSocket('**/*', (ws) => ws.close());
   await page.route('**/*', async (route) => {
     const req = route.request(),
       url = new URL(req.url());
     if (url.origin === 'https://tauri.localhost') {
-      const root = resolve('dist/staging/point/browser');
-      const file = resolve(root, url.pathname.slice(1) || 'index.html');
-      return file.startsWith(root + '/') && existsSync(file)
+      const file = resolve(build, url.pathname.slice(1) || 'index.html');
+      return file.startsWith(build + '/') && existsSync(file)
         ? route.fulfill({ path: file })
         : route.abort();
     }
@@ -83,11 +106,16 @@ async function test() {
       return route.abort();
     const cors = {
       'Access-Control-Allow-Origin': 'https://tauri.localhost',
-      'Access-Control-Allow-Headers': 'Content-Type, X-Point-Session, X-Point-Branch',
+      'Access-Control-Allow-Headers':
+        'Content-Type, X-Point-Environment, X-Point-Session, X-Point-Branch',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const action = url.pathname.slice('/api/pos/'.length);
+    if (action === 'lan/open') {
+      assert.equal(req.headers()['x-point-environment'], 'staging');
+      assert.equal(req.postDataJSON().shiftId, recovered ? shiftId : previous);
+    }
     const auth = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
     for (const name of ['x-point-session', 'x-point-branch'])
       if (req.headers()[name]) auth[name] = req.headers()[name];
@@ -130,6 +158,23 @@ async function test() {
         .first()
         .fill(value);
     await click('Iniciar sesión');
+    // The computer lost power after saving its preparation. Another till
+    // closed and reopened the same register while this host was offline.
+    await page.evaluate(
+      (shiftId) =>
+        window.invokeLocal({
+          context: { box: 'Caja 01', branchName: 'Centro', shiftId },
+          op: 'prepare',
+          data: {},
+        }),
+      previous,
+    );
+    await click('Caja local · Plus');
+    await click('Recuperar apertura');
+    await page.getByText(/Cambió la apertura de caja/).waitFor();
+    assert.ok(!(await api('snapshot')).branch.lanActive);
+    recovered = true;
+    await click('Volver a la caja');
     await click('Caja local · Plus');
     await click('Abrir turno compartido');
     await page.getByText('Café de olla').first().click();
@@ -139,7 +184,8 @@ async function test() {
     await page.locator('.success').waitFor();
     await page.getByText('1 por enviar', { exact: false }).waitFor();
     assert.equal((await api('summary', {})).count, 0);
-    await page.screenshot({ path: '.tools/lan-ui.png', fullPage: true });
+    if (!process.env.POINT_BUILD) await page.screenshot({ path: '.tools/lan-ui.png', fullPage: true });
+
     offline = false;
     await page.getByRole('button', { name: /por enviar/ }).click();
     await page.getByRole('button', { name: /por enviar/ }).waitFor();
@@ -148,6 +194,21 @@ async function test() {
     await page.locator('[data-pos-sync]').waitFor();
     const summary = await api('summary', {});
     assert.deepEqual([requests, summary.count, summary.units, summary.total], [2, 1, 0, 1500]);
+    const snapshot = await api('snapshot');
+    assert.equal(snapshot.branch.boxes[0].shiftId, shiftId);
+    assert.equal(snapshot.branch.boxes[0].cash, 1500);
+    assert.ok(!snapshot.branch.lanActive);
+    const ticket = snapshot.branch.sales[0];
+    assert.match(ticket.ref, /^PT1[0-9A-F]{32}$/);
+    assert.equal((await api('history', { ref: ticket.ref })).id, ticket.id);
+    const cut = await api('tills', {
+      requestId: key(),
+      action: 'close',
+      box: 'Caja 01',
+      shiftId,
+      amount: 1500,
+    });
+    assert.equal(cut.difference, 0);
     assert.deepEqual(errors, []);
     console.error('LAN_UI_OK', requests, 'intentos, una venta de $15.00 y stock cero');
   } catch (e) {

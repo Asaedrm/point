@@ -179,6 +179,57 @@ async fn login_audiences_cannot_cross_http_live_or_alternate_identity_flows() {
 }
 
 #[tokio::test]
+async fn recovery_key_requires_a_fresh_factor_and_preserves_it_after_reset() {
+    let (_dir, db, admin) = setup().await;
+    let app = admin.as_portal("app");
+    let login = json!({"tenant":"shop","login":"titular","password":PASS});
+    let owner = app.session(&app.request("login", login.clone(), 200).await);
+    let secret = owner.begin().await;
+    owner
+        .request(
+            "two-factor",
+            json!({"action":"enable","password":PASS,
+        "otp":code(&secret,now_ms()/30_000)}),
+            200,
+        )
+        .await;
+    // Simulate the next time windows without sleeping.
+    let advance = || {
+        db.write.run(|c| {
+            c.execute("UPDATE staff_totp SET last_step=last_step-2", [])?;
+            Ok(())
+        })
+    };
+    advance().await.unwrap();
+    let mut auth = login.clone();
+    auth["otp"] = json!(code(&secret, now_ms() / 30_000));
+    let owner = app.session(&app.request("login", auth.clone(), 200).await);
+    let mut manage = json!({"action":"generate","password":PASS});
+    owner.request("recovery-key", manage.clone(), 401).await;
+    manage["otp"] = auth["otp"].clone();
+    owner.request("recovery-key", manage.clone(), 401).await;
+    advance().await.unwrap();
+    manage["otp"] = json!(code(&secret, now_ms() / 30_000));
+    let key = owner.request("recovery-key", manage.clone(), 200).await;
+    manage["action"] = json!("revoke");
+    owner.request("recovery-key", manage, 401).await;
+    let new_password = "una contraseña nueva para el negocio";
+    app.request(
+        "/v1/identity/reset-key",
+        json!({"tenant":"shop","login":"titular",
+        "password":new_password,"recoveryKey":key["recoveryKey"]}),
+        200,
+    )
+    .await;
+    owner.request("me", Value::Null, 401).await;
+    let next = json!({"tenant":"shop","login":"titular","password":new_password});
+    assert_eq!(
+        app.request("login", next, 200).await,
+        json!({"twoFactorRequired":true})
+    );
+}
+
+#[tokio::test]
 async fn enrollment_and_recovery_require_fresh_proofs_and_revoke_old_sessions() {
     let (dir, db, admin) = setup().await;
     let start = admin.request("login", credentials(), 200).await;
@@ -186,6 +237,14 @@ async fn enrollment_and_recovery_require_fresh_proofs_and_revoke_old_sessions() 
     let setup = admin.session(&start);
     let me = setup.request("me", Value::Null, 200).await;
     assert!(me["enrollmentRequired"] == true && me["twoFactor"] == false);
+    assert!(me.get("recoveryKey").is_none());
+    setup
+        .request(
+            "recovery-key",
+            json!({"action":"generate","password":PASS}),
+            403,
+        )
+        .await;
     for path in [
         "subscription",
         "platform/summary",
@@ -197,6 +256,15 @@ async fn enrollment_and_recovery_require_fresh_proofs_and_revoke_old_sessions() 
     assert_eq!(setup.versions().await, json!([null, null, null]));
     let key = setup.begin().await;
     let codes = setup.finish(&key).await;
+    admin
+        .as_portal("app")
+        .request(
+            "/v1/identity/reset-key",
+            json!({"tenant":"platform",
+        "login":"titular","password":PASS,"recoveryKey":codes[0]}),
+            401,
+        )
+        .await;
     setup.request("me", Value::Null, 401).await;
     assert_eq!(
         admin.request("login", credentials(), 200).await,

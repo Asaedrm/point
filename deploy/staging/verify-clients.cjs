@@ -182,9 +182,12 @@ async function exercise(browser, origin, account, inspect, transfer = false) {
         )
         .first()
         .waitFor();
-      await inspect(p);
+      await inspect(p, response);
       ready = true;
     } finally {
+      if (!ready && await p.locator('dialog[open] .employee-form').isVisible()) {
+        await p.keyboard.press('Escape');
+      }
       await signOut(ready && transfer);
     }
     assert.deepEqual(errors, []);
@@ -195,7 +198,8 @@ async function exercise(browser, origin, account, inspect, transfer = false) {
 }
 (async () => {
   const summaryOnly = process.argv[3] === '--summary';
-  assert(process.argv.length === (summaryOnly ? 4 : 3) && process.argv[2] === '--pilot');
+  const permissionsOnly = process.argv[3] === '--permissions';
+  assert(process.argv.length === (summaryOnly || permissionsOnly ? 4 : 3) && process.argv[2] === '--pilot');
   assert(process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0');
   const state = await (
     await fetch(api + '/readyz', { redirect: 'error', signal: AbortSignal.timeout(7000) })
@@ -203,6 +207,45 @@ async function exercise(browser, origin, account, inspect, transfer = false) {
   assert(state.environment === 'staging' && state.ready && state.service === 'point-api');
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
+    if (permissionsOnly) {
+      for (const origin of [appOrigin, legacy]) {
+        await exercise(browser, origin, 'la-veracruzana', async (p, response) => {
+          phase = 'permisos del propietario en ' + origin;
+          const { scope } = await response.json();
+          assert(scope.role === 'owner' && scope.permissions.includes('branchSales'));
+          phase = 'menú Equipo en ' + origin;
+          await p.locator('nav a[href="#equipo"]').click();
+          phase = 'apertura del formulario en ' + origin;
+          await btn(p, 'Nuevo empleado').click();
+          const form = p.locator('dialog[open]');
+          phase = 'permisos predeterminados de cajero en ' + origin;
+          await form.locator('fieldset.access').waitFor();
+          const grant = (key) => form.locator('[data-permission="' + key + '"]');
+          assert.equal(await form.locator('[data-permission]').count(), 12);
+          assert.equal(await grant('branchSales').count(), 0);
+          assert(await grant('sell').isChecked());
+          assert(await grant('orders').isChecked());
+          assert(!(await grant('discounts').isChecked()));
+          await grant('discounts').check();
+          phase = 'restablecer permisos en ' + origin;
+          await btn(form, 'Restablecer permisos del rol').click();
+          await form.locator('[data-permission=discounts]:not(:checked)').waitFor();
+          phase = 'permisos de encargado en ' + origin;
+          await form.locator('select[name=role]').selectOption({ label: 'Encargado' });
+          await grant('branchSales').waitFor();
+          assert(await grant('branchSales').isChecked());
+          await grant('branchSales').uncheck();
+          phase = 'aviso de historial limitado en ' + origin;
+          await form.getByText(/Solo verá sus propias ventas/).waitFor();
+          // No staff writes are permitted by the network allow-list.
+          phase = 'cierre del formulario en ' + origin;
+          await btn(form, 'Cerrar').click();
+          await form.waitFor({ state: 'hidden' });
+          console.log('OK · ' + origin + ' · permisos de cajero y encargado sin guardar cambios.');
+        });
+      }
+      return;
+    }
     await exercise(browser, owner, 'super-admin', async (p) => {
       phase = 'resumen de plataforma';
       const view = p.locator('point-platform-summary');
@@ -295,5 +338,9 @@ async function exercise(browser, origin, account, inspect, transfer = false) {
   }
 })().catch((e) => {
   console.error('Revisar ' + phase + ' · ' + e.name);
+  if (process.argv.includes('--permissions')) {
+    const line = e.stack?.match(/verify-clients\.cjs:\d+:\d+/);
+    if (line) console.error(line[0]);
+  }
   process.exitCode = 1;
 });

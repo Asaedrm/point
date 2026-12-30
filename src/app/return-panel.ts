@@ -1,6 +1,8 @@
+import {packText} from './retail-model';
 import { lineAmount, displayQty, perUnit, fromBase, toBase, scale, refundValue } from './units';
 import { priced, available } from './phase3';
 import { allocate, netPayments } from './payments';
+import { maxTicketLines, lineLimitMessage } from './ticket-limits';
 import {
   Component,
   ElementRef,
@@ -76,7 +78,7 @@ import {
           @if (success.replacement) {
             <p>Entrega {{ newSummary }}</p>
           }
-          <small>{{ box.name }} · Operación simulada</small>
+          <small>{{ box.name }} · {{sale.paymentRef?.startsWith('MP-')?'Devolución con Point':sale.external?'Registro de devolución externa. Reembolsa desde tu banco o terminal.':'Operación simulada'}}</small>
           @if (!sale.returned) {
             <p>Saldo de la compra · {{ money(sale.total - credited(sale)) }}</p>
           }
@@ -112,12 +114,14 @@ import {
             </button>
           }
         }
+        @if (!sale.credit && !sale.external && !specialSale) {
         <div class="choices mode">
           <button type="button" [attr.aria-pressed]="!swapping" (click)="swapping = false">
             Devolución
           </button>
           <button type="button" [attr.aria-pressed]="swapping" (click)="swapping = true">Cambio</button>
         </div>
+        }
         <h3>{{ swapping ? '¿Qué productos trae el cliente?' : '¿Qué quiere devolver?' }}</h3>
         <div class="choices">
           <button type="button" [attr.aria-pressed]="all" (click)="choose(true)">
@@ -140,7 +144,7 @@ import {
                 }
                 <span class="name"
                   ><b>{{ l.name }}</b
-                  ><small>{{ displayQty(l, l.qty) }} × {{ money(l.price) }}{{ perUnit(l) }}</small>
+                  ><small>{{ l.pack ? packText(l) : displayQty(l,l.qty)+" × "+money(l.price)+perUnit(l) }}</small>
                   @if (left(sale, l) !== l.qty) {
                     <small class="prior">{{
                       left(sale, l)
@@ -317,10 +321,23 @@ import {
             Escanear producto nuevo
           </button>
         } @else {
+          @if (sale.credit; as credit) {
+            <div class="row"><span>Reducir deuda</span><b>{{ money(debtReduction) }}</b></div>
+            @if (total - cashRefund > debtReduction) {
+              <div class="row"><span>Descontar de lo condonado</span><b>{{ money(total - cashRefund - debtReduction) }}</b></div>
+            }
+            <div class="row"><span>Devolver en efectivo</span><strong>{{ money(cashRefund) }}</strong></div>
+
+          } @else {
           <div class="row">
             <span>Reembolso · {{ sale.method }}</span
             ><strong>{{ money(total) }}</strong>
           </div>
+          }
+          @if(sale.containers?.length){<p>El depósito se devuelve al recibir los envases. Esta devolución solo cubre los productos.</p>}
+          @if(hasPack){<p>Se devuelven primero las piezas sueltas. Después se prorratea el precio del paquete.</p>}
+          @if(sale.paymentRef?.startsWith('MP-')){<p>Al confirmar, la parte de tarjeta quedará pendiente. En Cajas → Cobros con Point elige el ticket y confirma el reembolso. Devuelve en efectivo solo la parte indicada como efectivo.</p>}
+          @if(sale.external){<p>Caja registra la devolución. Devuelve el importe desde el banco o la terminal. El dinero no se envía automáticamente.</p>}
           @if (sale.method === 'Mixto' && total) {
             <p class="return-parts">{{ breakdown(total) }}</p>
           }
@@ -622,6 +639,10 @@ export class ReturnPanel {
   }
   addProduct(p?: Product) {
     const existing = this.next.find((l) => l.id === p?.id);
+    if (!existing && this.next.length >= maxTicketLines) {
+      this.warning = lineLimitMessage;
+      return { ok: false, message: this.warning };
+    }
     this.query = '';
     if (this.reader) this.reader.nativeElement.value = '';
     this.reader?.nativeElement.focus();
@@ -716,6 +737,15 @@ export class ReturnPanel {
       (a, l) => a + refundValue(l, remaining(this.sale, l), this.count(l)),
       0,
     );
+  }
+  readonly packText=packText;
+  get hasPack(){return this.sale.lines.some(l=>l.pack);}
+  get specialSale(){return this.sale.paymentRef?.startsWith('MP-')||!!this.sale.containers?.length||this.sale.lines.some(l=>l.retail||l.pack);}
+  get cashRefund() {
+    return Math.max(0, this.total - this.debtReduction - (this.sale.credit?.waived ?? 0));
+  }
+  get debtReduction() {
+    return Math.min(this.total, this.sale.credit?.outstanding ?? 0);
   }
   get measured() {
     return this.sale.lines.some((l) => l.unit && this.count(l));

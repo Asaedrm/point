@@ -28,7 +28,7 @@
     <key>NSLocationDefaultAccuracyReduced</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Envía los códigos de barras a la caja de Cobrario que vinculaste en tu red local.</string>
+    <string>Conecta la caja y el lector de Cobrario y envía tickets a la impresora que configures en tu red local.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

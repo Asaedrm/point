@@ -5,6 +5,7 @@ const OTHER: &str = "ORD0987654321";
 
 fn scope() -> Scope {
     Scope {
+        permissions: None,
         tenant: "shop".into(),
         branch: "a".into(),
         user: "owner".into(),
@@ -48,6 +49,7 @@ async fn setup() -> (tempfile::TempDir, Database) {
         c.execute_batch(
             "INSERT INTO branches(tenant,id,name) VALUES('shop','a','Centro');
              INSERT INTO pos_tills VALUES('shop','a','Caja',1,0,0);
+             INSERT INTO pos_shifts VALUES('shop','a','Caja','shift-001',NULL);
              INSERT INTO pos_products(tenant,branch,name,code,barcode,category,image,stock,price,cost,min)
              VALUES('shop','a','Pan','1','1','Panadería','',5,100,40,0);"
         )?;

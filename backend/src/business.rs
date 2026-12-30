@@ -226,12 +226,12 @@ fn map_collection_requires_a_complete_https_notice() {
 }
 
 #[tokio::test]
-async fn v3_upgrade_never_enrolls_profiles_and_disabled_maps_still_allow_revocation() {
+async fn upgrade_never_enrolls_profiles_and_disabled_maps_still_allow_revocation() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v3.sqlite");
     drop(Database::open(&path).unwrap());
     let c = Connection::open(&path).unwrap();
-    // Reproduce the prior v3 layout and a saved GPS permission in this disposable DB.
+    // Reproduce the prior map layout and a saved GPS permission in this disposable DB.
     c.execute_batch(
         "DROP TABLE business_map_consent;
          INSERT INTO branches(tenant,id,name) VALUES ('legacy','north','Norte');
@@ -241,10 +241,11 @@ async fn v3_upgrade_never_enrolls_profiles_and_disabled_maps_still_allow_revocat
     assert_eq!(
         c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        3
+        11
     );
     let db = Database::open(&path).unwrap();
     let s = Scope {
+        permissions: None,
         tenant: "legacy".into(),
         branch: "north".into(),
         user: "owner".into(),

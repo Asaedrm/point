@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:point/biometrics.dart';
+import 'package:point/categories.dart';
 import 'package:point/inventory.dart';
 import 'package:point/inventory_pdf.dart';
 import 'package:point/main.dart';
@@ -56,6 +57,7 @@ class _Membership extends Server {
           },
       ];
       result['branch']['boxes'][0]['open'] = true;
+      result['branch']['boxes'][0]['shiftId'] = 'shift-0001';
       return result;
     }
     if (path.startsWith('inventory-insights?')) {
@@ -190,7 +192,122 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  testWidgets('Alta y edición sin pedir ni sobrescribir categorías', (t) async {
+  test('Sugerencias de la sucursal y categorías equivalentes', () {
+    final items = <RecordMap>[
+      {'id': 1, 'name': 'Café premium', 'category': '  Granos   y té '},
+      {'id': 2, 'name': 'Cafe solo', 'category': 'granos y te'},
+      {
+        'id': 3,
+        'name': 'Café de olla',
+        'category': 'Bebidas',
+        'archived': true,
+      },
+    ];
+    final catalog = CategoryCatalog(items);
+    expect(catalog.options, ['Granos y té']);
+    expect(catalog.suggestion(' Café tostado'), 'Granos y té');
+    expect(catalog.suggestion('Cerveza oscura'), 'Bebidas');
+    expect(catalog.suggestion('Té de limón'), 'Bebidas');
+    expect(catalog.suggestion('Desconocido'), isNull);
+    expect(catalog.resolve('   '), uncategorized);
+    expect(catalog.resolve('GrAnOs Y TE'), 'Granos y té');
+    expect(() => catalog.resolve('Á' * 101), throwsStateError);
+    expect(() => catalog.resolve('A\u0000B'), throwsStateError);
+    items.last['archived'] = false;
+    expect(CategoryCatalog(items).suggestion('Café'), isNull);
+    expect(
+      CategoryCatalog(items, ignoreId: 3).suggestion('Café'),
+      'Granos y té',
+    );
+  });
+
+  test(
+    'Una selección obsoleta o sin permiso no cambia ningún producto',
+    () async {
+      final db = await PosSync.open(prefs, server, profile());
+      final selected = [
+        CategorySelection(db.find(1)),
+        CategorySelection(db.find(2)),
+      ];
+      expect(() => db.assignCategory(selected, '   '), throwsStateError);
+      expect(
+        () => db.assignCategory([selected.first, selected.first], 'Nueva'),
+        throwsStateError,
+      );
+      db.find(2)['version'] = 2;
+      expect(() => db.assignCategory(selected, 'Nueva'), throwsStateError);
+      expect(db.find(1)['category'], 'Bebidas');
+      expect(db.pos!.pending, 0);
+      final inventory = profile('cashier');
+      inventory['scope'] = <String, dynamic>{
+        ...inventory['scope'],
+        'permissions': ['inventory'],
+      };
+      final cashier = await PosSync.open(prefs, server, inventory);
+      expect(
+        () => cashier.assignCategory([
+          CategorySelection(cashier.find(1)),
+        ], 'Nueva'),
+        throwsStateError,
+      );
+      expect(cashier.pos!.pending, 0);
+      final prices = profile('manager');
+      prices['scope'] = <String, dynamic>{
+        ...prices['scope'],
+        'permissions': ['prices'],
+      };
+      final manager = await PosSync.open(prefs, server, prices);
+      expect(
+        manager.assignCategory([CategorySelection(manager.find(2))], 'nueva'),
+        1,
+      );
+      expect(
+        manager.pos!.queue.single['body'].keys,
+        unorderedEquals(['id', 'version', 'category', 'requestId']),
+      );
+    },
+  );
+
+  test(
+    'Lote sin red conserva versiones e identificadores y respeta conflictos',
+    () async {
+      final db = await PosSync.open(prefs, server, profile());
+      server.offline = true;
+      final chosen = [
+        for (final id in [1, 2, 3]) CategorySelection(db.find(id)),
+      ];
+      expect(db.assignCategory(chosen, ' bebidas '), 2);
+      expect(db.find(1)['version'], 1);
+      expect(db.find(2)['version'], 2);
+      expect(await db.save(), isTrue);
+      await db.pos!.sync();
+      final refs = db.pos!.queue.map((e) => e['body']['requestId']).toList();
+      expect(refs.toSet(), hasLength(2));
+      await db.pos!.stop();
+      server.offline = false;
+      server.fail = 409;
+      final recovered = await PosSync.open(prefs, server, profile());
+      await recovered.pos!.sync();
+      expect(recovered.pos!.failure, 409);
+      expect(recovered.find(3)['category'], 'Bebidas');
+      expect(recovered.pos!.queue.map((e) => e['body']['requestId']), refs);
+      for (final e in recovered.pos!.queue) {
+        expect(e['path'], 'products');
+        expect(
+          e['body'].keys,
+          unorderedEquals(['id', 'version', 'category', 'requestId']),
+        );
+        expect(e['body']['version'], 1);
+      }
+      server.fail = null;
+      await recovered.pos!.sync();
+      expect(recovered.pos!.pending, 0);
+    },
+  );
+
+  testWidgets('Alta y edición con sugerencia opcional y cambios mínimos', (
+    t,
+  ) async {
     t.view.physicalSize = const Size(375, 812);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -199,8 +316,8 @@ void main() {
     await t.pumpAndSettle();
     await tap(t, 'Inventario');
     await tap(t, 'Leche entera 1 L');
-    expect(find.textContaining('Categoría'), findsNothing);
-    expect(find.text('Lácteos'), findsNothing);
+    expect(find.text('Categoría'), findsOneWidget);
+    expect(find.text('Lácteos'), findsOneWidget);
     await t.enterText(find.widgetWithText(TextFormField, 'Precio'), '31');
     await tap(t, 'Guardar producto');
     expect(db.find(2)['category'], 'Lácteos');
@@ -221,11 +338,47 @@ void main() {
         entry.value,
       );
     }
-    expect(find.textContaining('Categoría'), findsNothing);
-    expect(find.text('Usar Bebidas'), findsNothing);
+    await t.pumpAndSettle();
+    await tap(t, 'Usar Bebidas');
     await tap(t, 'Guardar producto');
-    expect(server.writes.last['data']['category'], 'Sin categoría');
-    expect(db.lookup('00009')?['category'], 'Sin categoría');
+    expect(server.writes.last['data']['category'], 'Bebidas');
+    expect(db.lookup('00009')?['category'], 'Bebidas');
+    await tap(t, 'Leche entera 1 L');
+    await t.enterText(
+      find.widgetWithText(TextFormField, 'Categoría'),
+      '  Alimentos  fríos ',
+    );
+    await tap(t, 'Guardar producto');
+    expect(db.find(2)['category'], 'Alimentos fríos');
+    expect(server.writes.last['data']['category'], 'Alimentos fríos');
+  });
+
+  testWidgets('La asignación se limita al filtro y necesita confirmación', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(360, 780);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final db = await PosSync.open(prefs, server, profile());
+    await t.pumpWidget(Point(db));
+    await t.pumpAndSettle();
+    await tap(t, 'Inventario');
+    await tap(t, 'Todas las categorías');
+    await tap(t, 'Bebidas');
+    await tap(t, 'Categorías');
+    await tap(t, 'Seleccionar visibles');
+    await tap(t, 'Asignar (2)');
+    await tap(t, 'Aplicar');
+    expect(find.text('Escribe o elige una categoría.'), findsOneWidget);
+    expect(server.writes, isEmpty);
+    await t.enterText(find.widgetWithText(TextFormField, 'Categoría'), 'Frías');
+    await tap(t, 'Aplicar');
+    expect(db.find(1)['category'], 'Frías');
+    expect(db.find(2)['category'], 'Lácteos');
+    expect(db.find(3)['category'], 'Botanas');
+    expect(db.find(4)['category'], 'Frías');
+    expect(server.writes, hasLength(2));
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('Búsqueda, orden y plan activado desde inventario', (t) async {
@@ -236,8 +389,8 @@ void main() {
     await t.pumpWidget(Point(db));
     await t.pumpAndSettle();
     await tap(t, 'Inventario');
-    expect(find.text('Categorías'), findsNothing);
-    expect(find.byTooltip('Categoría'), findsNothing);
+    expect(find.text('Categorías'), findsOneWidget);
+    expect(find.byTooltip('Categoría'), findsOneWidget);
     await t.enterText(find.byType(TextField), '00001');
     await t.pumpAndSettle();
     expect(find.text('Refresco Cola 600 ml'), findsOneWidget);
@@ -249,6 +402,9 @@ void main() {
     await tap(t, 'Menos vendidos');
     expect(find.text('Leche entera 1 L'), findsOneWidget);
     expect(find.text('9 uds. netas'), findsOneWidget);
+    // On narrow screens the fourth result is outside the lazy list's viewport.
+    await t.drag(find.text('Leche entera 1 L'), const Offset(0, -140));
+    await t.pumpAndSettle();
     expect(
       t.getTopLeft(find.text('Agua natural 1 L')).dy,
       lessThan(t.getTopLeft(find.text('Refresco Cola 600 ml')).dy),

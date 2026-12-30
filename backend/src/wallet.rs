@@ -22,12 +22,20 @@ const MAX_SAFE: i64 = (1 << 53) - 1;
 const DAY: i64 = 86_400_000;
 const METHODS: [&str; 4] = ["Efectivo", "Tarjeta", "Transferencia", "NFC"];
 
+#[path = "wallet_credit.rs"]
+mod credit;
+#[path = "loyalty.rs"]
+mod loyalty;
+
 pub fn routes() -> Router<Database> {
     Router::new()
         .merge(crate::support::wallet_routes())
         .route("/v1/demo", post(demo))
         .route("/v1/login", post(login))
         .route("/v1/read", post(read))
+        .route("/v1/credit", post(credit::handle))
+        .route("/v1/loyalty", post(loyalty::handle))
+        .route("/v1/share-cart", post(loyalty::share_cart))
         .route("/v1/logout", post(logout))
         .route("/v1/resolve", post(resolve))
         .route("/v1/deliver", post(deliver))
@@ -47,8 +55,8 @@ fn digest(value: &str) -> [u8; 32] {
     Sha256::digest(value.as_bytes()).into()
 }
 
-// Resolve inside the same database operation as the requested support action.
-// The shared demo profile can never read or write private conversations.
+// Resolve inside the same database operation as the requested private action.
+// Shared demo accounts cannot access conversations or merchant credit.
 pub(crate) fn support_account(c: &Connection, session: &str) -> Result<i64, Error> {
     if session.len() != 64 || !session.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(Error::Unauthorized);
@@ -418,6 +426,44 @@ pub(crate) fn resolve_for_merchant(
     issue_link(conn, merchant, value, false)
 }
 
+// A short-lived delegated pass cannot be saved for a later settlement.
+pub(crate) fn require_personal_link(
+    conn: &Connection,
+    merchant: &str,
+    token: &str,
+) -> Result<(), Error> {
+    let link = binding(conn, token, Some(merchant))?;
+    if conn
+        .prepare_cached("SELECT 1 FROM wallet_passes WHERE link=?")?
+        .exists([link.digest])?
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+
+// Only a paid, verified pickup may deliver a Wallet ticket and earn points.
+pub(crate) fn pickup_token(
+    conn: &Connection,
+    merchant: &str,
+    order: &str,
+) -> Result<Option<String>, Error> {
+    let buyer: Option<String> = conn
+        .query_row(
+            "SELECT a.code FROM wallet_baskets b JOIN stores s ON s.code=b.code
+         JOIN wallet_accounts a ON a.id=b.buyer JOIN orders o ON o.code=b.code AND o.id=b.order_id
+         WHERE b.order_id=? AND s.merchant=? AND a.pin_hash IS NOT NULL AND o.status='Entregado'",
+            params![order, crate::market::merchant_key(merchant)?],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(code) = buyer else { return Ok(None) };
+    let link = issue_link(conn, merchant, &code, false)?;
+    Ok(Some(
+        link["token"].as_str().ok_or(Error::Internal)?.to_owned(),
+    ))
+}
+
 fn issue_link(
     conn: &Connection,
     merchant: &str,
@@ -442,6 +488,9 @@ fn issue_link(
         )
         .optional()?;
     let Some(id) = id else {
+        if !legacy && value.starts_with("PW1") {
+            return loyalty::resolve(conn, &merchant, &value);
+        }
         return Ok(Value::Null);
     };
     conn.execute(
@@ -536,6 +585,8 @@ struct Line {
     active_qty: Option<i64>,
     warranty_days: Option<i64>,
     warranty_terms: Option<String>,
+    warranty_until: Option<i64>,
+    warranty_date: Option<String>,
 }
 
 fn amount(n: i64) -> bool {
@@ -602,6 +653,16 @@ impl Ticket {
                 line["warrantyDays"] = json!(days);
                 line["warrantyTerms"] = json!(terms);
                 line["activeQty"] = json!(active);
+                // An older receipt has neither field. Do not change its
+                // immutable projection on a later refund or replay.
+                match (l.warranty_until, &l.warranty_date) {
+                    (Some(until), Some(date)) => {
+                        line["warrantyUntil"] = json!(until);
+                        line["warrantyDate"] = json!(date);
+                    }
+                    (None, None) => {}
+                    _ => return Err(Error::Invalid),
+                }
                 let covered = crate::sales::line_amount(l.price, active, unit)?;
                 warranty_credit += subtotal - covered;
                 covered_balance += covered;
@@ -755,6 +816,7 @@ pub(crate) fn deliver_for_merchant(
     ticket: Value,
 ) -> Result<Value, Error> {
     let link = binding(conn, token, Some(merchant))?;
+    loyalty::purchase(conn, &link, &ticket)?;
     deliver_ticket(
         conn,
         link,
@@ -772,6 +834,15 @@ async fn deliver(
     State(db): State<Database>,
     Json(data): Json<Delivery>,
 ) -> Result<Json<Value>, Error> {
+    // Only the POS savepoint can certify a business-calendar deadline.
+    if data
+        .ticket
+        .lines
+        .iter()
+        .any(|l| l.warranty_until.is_some() || l.warranty_date.is_some())
+    {
+        return Err(Error::Invalid);
+    }
     db.write
         .run(move |conn| {
             let link = binding(conn, &data.token, None)?;
@@ -803,7 +874,11 @@ pub(crate) fn balance_for_merchant(
     merchant: &str,
     token: &str,
 ) -> Result<Value, Error> {
-    link_balance(conn, binding(conn, token, Some(merchant))?)
+    let link = binding(conn, token, Some(merchant))?;
+    if let Some(points) = loyalty::balance(conn, &link)? {
+        return Ok(json!({"points":points}));
+    }
+    link_balance(conn, link)
 }
 
 async fn balance(
@@ -887,7 +962,13 @@ pub(crate) fn redeem_for_merchant(
     shop: &str,
 ) -> Result<Option<i64>, Error> {
     let link = binding(conn, token, Some(merchant))?;
-    spend(conn, &link, id, points, product, shop)
+    let remaining = loyalty::gift(conn, &link, id, points)?;
+    let result = spend(conn, &link, id, points, product, shop)?;
+    match (remaining, result) {
+        (Some(_), None) => Err(Error::Conflict),
+        (Some(cap), Some(actual)) => Ok(Some(cap.min(actual))),
+        _ => Ok(result),
+    }
 }
 
 async fn redeem(

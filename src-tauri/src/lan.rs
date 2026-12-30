@@ -132,7 +132,11 @@ impl Host {
             };
         }
         if op == "prepare" && s.is_null() {
-            s = json!({"session":random(),"secret":random(),"box":self.context["box"],"phase":"preparing",
+            let shift_id = self.context["shiftId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or(INVALID)?;
+            s = json!({"session":random(),"secret":random(),"box":self.context["box"],"shiftId":shift_id,"phase":"preparing",
                 "branchName":self.context["branchName"]});
         } else if s.is_null() || v["session"] != s["session"] {
             return Err(INVALID.into());
@@ -143,6 +147,9 @@ impl Host {
                 s = Value::Null;
             }
             "install" if s["phase"] == "preparing" && v["box"] == s["box"] => {
+                if !s["shiftId"].is_null() && s["shiftId"] != v["shiftId"] {
+                    return Err(INVALID.into());
+                }
                 for item in v["products"].as_array().ok_or(INVALID)? {
                     tx.execute(
                         "INSERT INTO stock VALUES(?,?,?)",
@@ -364,6 +371,28 @@ mod tests {
     fn payment() -> Value {
         json!({"type":"sale","requestId":random(),"received":1200,"lines":[{"id":1,"qty":1,"price":1000}]})
     }
+    #[test]
+    fn recovered_preparation_cannot_install_a_later_opening_of_the_same_box() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = Host {
+            path: temp.path().join("host.sqlite"),
+            context: json!({"tenant":"t","branch":"b","user":"u","box":"Caja 01","branchName":"Centro"}),
+        };
+        assert!(host.command("prepare", &json!({})).is_err());
+        host.context["shiftId"] = json!("opening-a");
+        let preparation = host.command("prepare", &json!({})).unwrap();
+        host.context["shiftId"] = json!("opening-b");
+        let recovered = host.command("inspect", &json!({})).unwrap();
+        assert_eq!(recovered["shift"]["shiftId"], "opening-a");
+        let mut offer = json!({"box":"Caja 01","session":preparation["session"],"shiftId":"opening-b",
+            "opened":now(),"now":now(),"deadline":now()+60000,"products":[]});
+        assert!(host.command("install", &offer).is_err());
+        offer["shiftId"] = json!("opening-a");
+        let installed = host.command("install", &offer).unwrap();
+        assert_eq!(installed["shiftId"], "opening-a");
+        assert!(host.hello().unwrap().get("secret").is_none());
+    }
+
     #[test]
     fn concurrent_final_unit_replay_and_recovery() {
         let (host, session) = fixture();

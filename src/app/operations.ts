@@ -6,11 +6,15 @@ import {
   ElementRef,
   EventEmitter,
   Input,
+  HostListener,
   Output,
   SimpleChanges,
+  signal,
   ViewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RegisterSync, remoteId } from './pos-sync';
+import { LedgerDay, serverBalance, serverFinance } from './period-reports';
 import { Icon } from './icon';
 import { Branch, Product, Sale, cents, methods, money, normalized } from './model';
 import {
@@ -56,6 +60,8 @@ export class Operations {
   @Input({ required: true }) branch!: Branch;
   @Input({ required: true }) history!: Sale[];
   @Input({ required: true }) page!: 'Compras' | 'Finanzas' | 'Conciliación';
+  @Input() pos?: RegisterSync;
+  @Input() ready = true;
   @Input() current = () => true;
   @Output() saved = new EventEmitter<{ message: string; detail: string }>();
   @ViewChild('popup') popup?: ElementRef<HTMLDialogElement>;
@@ -95,16 +101,52 @@ export class Operations {
   focused!: Review;
   statement?: Report;
 
+  readonly status = signal('');
+  private request = 0;
+  private useToday = true;
+  private draftAmounts?: {
+    date: string;
+    box: string;
+    expected: Record<string, number>;
+    copied: Set<string>;
+  };
+  get canReview() {
+    return (
+      !this.pos ||
+      (this.ready && !this.status() && this.pos.isCurrent && !this.pos.pendingReview && this.pos.online)
+    );
+  }
+  private readonly ledgerDay = new LedgerDay(() => this.refresh());
+  @HostListener('window:focus')
+  checkDay() {
+    this.ledgerDay.resume();
+  }
+  ngOnDestroy() {
+    this.ledgerDay.clear();
+    this.request++;
+  }
   ngOnChanges(changes: SimpleChanges) {
+    this.request++;
+    this.status.set('');
     if (changes['branch'] || changes['page']) {
       this.dismiss();
-      this.filter = this.box = '';
-      this.date = this.today = localDate();
+      this.filter = '';
+      if (
+        changes['page'] ||
+        !changes['branch']?.previousValue ||
+        remoteId(changes['branch'].previousValue) !== remoteId(this.branch)
+      ) {
+        this.useToday = true;
+        this.draftAmounts = undefined;
+        this.box = '';
+        this.date = this.today = localDate();
+      }
       this.data = ledger(this.branch, this.history.find((s) => s.id === 9000)?.at ?? Date.now());
     }
     this.refresh();
   }
-  private refresh() {
+  refresh() {
+    this.ledgerDay.clear();
     if (this.page === 'Finanzas') this.period(this.month);
     if (this.page === 'Conciliación') this.loadReview();
     if (this.page === 'Compras') {
@@ -230,6 +272,28 @@ export class Operations {
   period(month: boolean) {
     this.month = month;
     this.report = financials(this.branch, this.history, this.data, month);
+    void this.readTotals('insights?kind=finance&period=' + (month ? 'month' : 'today'), (raw) => {
+      this.report = serverFinance(this.data, raw);
+    });
+  }
+  private async readTotals(path: string, consume: (raw: any) => void) {
+    const id = ++this.request;
+    if (!this.pos) return;
+    if (!this.ready || this.pos.pendingReview) {
+      this.status.set('Totales locales parciales. Sincroniza la caja para verificar el periodo.');
+      return;
+    }
+    this.status.set('Totales provisionales. Consultando el periodo completo…');
+    try {
+      const raw = await this.pos.call(path, undefined, remoteId(this.branch));
+      if (id !== this.request) return;
+      consume(raw);
+      this.ledgerDay.watch(raw.todayEnd ?? raw.end);
+      this.status.set('');
+    } catch {
+      if (id === this.request)
+        this.status.set('Totales locales parciales. No se pudo verificar el periodo completo.');
+    }
   }
   saveExpense() {
     this.save('Gasto registrado', () => {
@@ -239,16 +303,58 @@ export class Operations {
     });
   }
 
+  selectDate(date: string) {
+    this.date = date;
+    this.useToday = false;
+    this.loadReview();
+  }
   loadReview() {
     this.error = '';
     this.balance = reconcile(this.history, this.date, this.box, this.branch.layaways);
+    this.loadActual();
+    const day = this.useToday ? '' : this.date;
+    if (!this.useToday && !day) {
+      this.request++;
+      this.status.set('Selecciona un día para consultar los importes.');
+      return;
+    }
+    const filter = new URLSearchParams({ box: this.box });
+    if (day) filter.set('date', day);
+    void this.readTotals('reconcile?' + filter, (raw) => {
+      this.balance = serverBalance(raw, day, this.box);
+      this.today = raw.today;
+      this.date = raw.date;
+      this.loadActual(true);
+    });
+  }
+  private loadActual(confirmed = false) {
     this.latest = this.data.reviews.find((r) => r.box === this.box && r.date === this.date);
+    const draft = this.draftAmounts;
+    if (draft && draft.date === this.date && draft.box === this.box) {
+      // Keep cash counts typed by the operator through a live snapshot, but
+      // never carry copied amounts over to an updated ledger.
+      if (confirmed) {
+        for (const method of methods) {
+          if (draft.expected[method] === this.balance.expected[method]) continue;
+          if (draft.copied.has(method)) this.actual[method] = null;
+          this.error =
+            'Hubo movimientos durante el conteo. Revisa los importes y completa los campos pendientes.';
+        }
+        draft.expected = this.balance.expected;
+      }
+      return;
+    }
+    this.draftAmounts = undefined;
     this.statement = this.latest?.report && { ...this.latest.report };
     this.actual = Object.fromEntries(
-      this.methods.map((m) => [m, this.latest ? this.latest.actual[m] / 100 : null]),
+      this.methods.map((m) => [
+        m,
+        this.latest && !(this.pos && this.changed) ? this.latest.actual[m] / 100 : null,
+      ]),
     );
   }
   importReport() {
+    if (!this.canReview) return;
     const { receipts, report } = providerReport(
       this.history,
       this.data,
@@ -267,7 +373,18 @@ export class Operations {
     this.actual.Tarjeta = (applied + this.statement.ticket.amount) / 100;
     this.statement.settled = true;
   }
+  private startCount(copied: boolean) {
+    if (!this.pos) return;
+    this.draftAmounts = {
+      date: this.date,
+      box: this.box,
+      expected: this.balance.expected,
+      copied: new Set(copied ? methods : []),
+    };
+  }
   updateAmount(method: string, amount: number | null) {
+    if (!this.draftAmounts) this.startCount(false);
+    this.draftAmounts?.copied.delete(method);
     this.actual[method] = amount;
     if (
       method === 'Tarjeta' &&
@@ -278,7 +395,10 @@ export class Operations {
       this.statement.settled = true;
   }
   copyExpected() {
+    if (!this.canReview) return;
     this.statement = undefined;
+    this.startCount(true);
+    this.error = '';
     for (const method of methods) this.actual[method] = this.balance.expected[method] / 100;
   }
   get changed() {
@@ -298,13 +418,23 @@ export class Operations {
     return Object.values(values).reduce((a, n) => a + n, 0);
   }
   saveReview() {
-    this.save('Conciliación guardada', () => {
+    if (!this.canReview) return;
+    this.save(this.pos ? 'Conciliación pendiente de confirmación' : 'Conciliación guardada', () => {
       const actual: Record<string, number> = {};
       for (const m of methods) {
         const n = this.actual[m];
         if (n != null) actual[m] = cents(n);
       }
-      recordReview(this.data, this.date, this.box, this.balance.expected, actual, this.statement);
+      recordReview(
+        this.data,
+        this.date,
+        this.box,
+        this.balance.expected,
+        actual,
+        this.statement,
+        this.today,
+      );
+      this.draftAmounts = undefined;
       const difference = methods.reduce((sum, m) => sum + actual[m] - this.balance.expected[m], 0);
       return this.date + ' · ' + (this.box || 'Todas las cajas') + ' · Diferencia ' + money(difference);
     });

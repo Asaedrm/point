@@ -36,8 +36,7 @@ class _PausedSalesState extends State<PausedSales> {
       ),
     );
     if (remove != true || !mounted) return;
-    db.send('paused', {'action': 'discard', 'id': draft['id']});
-    setState(() => db.paused.remove(draft));
+    setState(() => db.discardPaused(draft));
     widget.save();
     if (db.paused.isEmpty) Navigator.pop(context);
   }

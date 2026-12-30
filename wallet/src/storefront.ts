@@ -50,6 +50,33 @@ export class StorefrontPage {
   readonly release = release;
   readonly brandText = brandText;
   readonly home = release ? walletOrigin + '/' : '/';
+  readonly canShare = connectedWallet;
+  sharedUrl = '';
+  copied = false;
+  async transfer(order?:string) {
+    if(this.busy||this.pending||!this.store?.open||(!order&&(!this.count||this.changed)))return;
+    this.busy=true;
+    this.error='';
+    try {
+      const result=await this.api('share-cart',order ? {order} :
+        {lines:this.lines.map(({id,qty,price})=>({id,qty,price}))});
+      if(!/^[a-f0-9]{32}$/.test(result?.key))throw Error();
+      const target=new URL(this.home+'#carrito-'+result.key, location.origin).href;
+      if(order){location.assign(target);return;}
+      this.sharedUrl=target;
+      this.copied=false;
+      this.qty={};
+      this.saveBasket();
+      this.requestId=installationId();
+    } catch {
+      this.error='No se pudo preparar el carrito. Comprueba la conexión y actualiza el catálogo.';
+    } finally { this.busy=false;this.cd.markForCheck(); }
+  }
+  async copyShare(){
+    try{await navigator.clipboard.writeText(this.sharedUrl);this.copied=true;}
+    catch{this.error='Selecciona el enlace y cópialo manualmente.';}
+    this.cd.markForCheck();
+  }
   @ViewChild('basket') basket!: ElementRef<HTMLDialogElement>;
   @ViewChild('detail') detail!: ElementRef<HTMLDialogElement>;
   selected?: Listing;
@@ -192,6 +219,7 @@ export class StorefrontPage {
   }
   adjust(p: Listing, delta: number) {
     if (this.busy || this.pending || this.changed || !this.store?.open) return;
+    this.sharedUrl='';
     this.qty[p.id] = Math.max(0, Math.min(p.stock, (this.qty[p.id] ?? 0) + delta));
     this.requestId = installationId();
     this.saveBasket();

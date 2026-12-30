@@ -6,6 +6,10 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+#[cfg(target_os = "macos")]
+#[path = "signed_marker.rs"]
+mod signed_marker;
+
 fn run(test: impl Future<Output = ()>) {
     tauri::async_runtime::block_on(async {
         tokio::time::timeout(Duration::from_secs(12), test)
@@ -58,7 +62,10 @@ impl Origin {
             assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
         }
         let headers = headers.to_ascii_lowercase();
-        assert!(headers.starts_with("get /bundle http/1.1\r\n"));
+        assert!(headers.starts_with(&format!(
+            "get {} http/1.1\r\n",
+            self.url.path().to_ascii_lowercase()
+        )));
         assert!(headers.contains("\r\naccept-encoding: identity\r\n"));
         let (start, end) = headers
             .lines()

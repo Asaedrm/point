@@ -63,7 +63,11 @@ class Server extends PosApi {
             'name': 'Norte',
             'remoteId': 'north',
             'boxes': [
-              {'name': 'Caja A', 'open': availableProducts != null},
+              {
+                'name': 'Caja A',
+                'open': availableProducts != null,
+                if (availableProducts != null) 'shiftId': 'shift-0001',
+              },
             ],
             'sales': [],
             'products': availableProducts ?? [],
@@ -75,11 +79,21 @@ class Server extends PosApi {
         }),
       );
     }
+    if (path.startsWith('insights?')) throw const PosFailure(503);
     writes.add({'path': path, 'data': data});
     if (fail != null) throw PosFailure(fail!);
     final key = data!['requestId'];
     final answer = posted.putIfAbsent(key, () {
       final id = 40 + posted.length;
+      if (path == 'tills') {
+        final opening = data['action'] == 'open';
+        return {
+          'name': data['box'],
+          'open': opening,
+          'shiftId': data['shiftId'],
+          if (opening) 'float': data['amount'] else 'count': data['amount'],
+        };
+      }
       if (path == 'sales') {
         final payments = Map<String, int>.from(data['payments']);
         return {
@@ -434,12 +448,13 @@ void main() {
     final db = await PosSync.open(prefs, server, profile());
     db.toggleTill(0);
     db.editProduct(null, product);
+    db.add(db.products.single);
     server.fail = 401;
     await db.save();
     await db.pos!.sync();
     expect(db.pos!.locked, isTrue);
     expect(db.pos!.pending, 2);
-    db.add(db.products.single);
+    expect(() => db.add(db.products.single), throwsStateError);
     expect(() => db.sell('Efectivo', 1000), throwsStateError);
     expect(db.history, isEmpty);
     expect(db.products.single['stock'], 5);

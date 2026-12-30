@@ -1,0 +1,582 @@
+@if (list; as data) {
+  @if (view === 'main') {
+    @if (page === 'inicio') {
+      <div class="total-count">
+        <h2>Por revisar hoy</h2>
+        <button type="button" class="link" [disabled]="busy" (click)="load()">Actualizar pendientes</button>
+      </div>
+      <div class="highlights">
+        @for (a of alerts; track a.kind + a.id) {
+          <button type="button" (click)="follow.emit(a)">
+            @switch (a.kind) {
+              @case ('cut') {
+                <small>Diferencia de caja · {{ a.name }}</small
+                ><b class="danger">{{ money(a.amount) }}</b
+                ><span>Revisar corte #{{ a.id }} ›</span>
+              }
+              @case ('pay') {
+                <small>{{ a.date < data.today ? 'Vencido' : 'Pago a proveedor' }} · {{ a.name }}</small
+                ><b>{{ money(a.amount) }}</b
+                ><span>Ver pedido #{{ a.id }} ›</span>
+              }
+              @case ('expiry') {
+                <small>Lote {{ a.code }} · {{ a.name }}</small
+                ><b>{{ a.date < data.today ? 'Venció' : 'Vence' }} {{ a.date }}</b
+                ><span>Revisar {{ qty(a, a.qty) }} ›</span>
+              }
+              @case ('stock') {
+                <small>{{ a.name }} · Mínimo {{ qty(a, a.min ?? 0) }}</small
+                ><b>{{ a.qty ? qty(a, a.qty) + ' disponibles' : 'Agotado' }}</b
+                ><span>{{ a.pending ? qty(a, a.pending) + ' en camino · ' : '' }}Resurtir ›</span>
+              }
+            }
+          </button>
+        } @empty {
+          <small>Sin diferencias de caja recientes, vencimientos próximos ni faltantes de stock.</small>
+        }
+      </div>
+      @if ((data.actions?.length ?? 0) > 3) {
+        <button type="button" class="link" (click)="more = !more">
+          {{ more ? 'Ver solo tres' : 'Ver más pendientes (' + ((data.actions?.length ?? 0) - 3) + ')' }}
+        </button>
+      }
+    } @else if (page === 'reabastecimiento') {
+      <div class="total-count">
+        <h2>Resurtir con presupuesto</h2>
+        <button type="button" class="link" (click)="go.emit('compras')">Ver compras ›</button>
+      </div>
+      <small
+        >Proyectamos las ventas netas de los últimos 14 días. Descontamos lo disponible y lo que ya
+        pediste. Priorizamos productos agotados, días sin stock, cobertura y margen.</small
+      >
+      <form class="filters-grid" (ngSubmit)="calculate()">
+        <label
+          >Presupuesto en pesos<input
+            name="budget"
+            type="number"
+            inputmode="decimal"
+            min=".01"
+            step=".01"
+            required
+            [(ngModel)]="budget"
+            (ngModelChange)="plan = undefined"
+        /></label>
+        <label
+          >Días por cubrir<input
+            name="days"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            max="90"
+            required
+            [(ngModel)]="days"
+            (ngModelChange)="plan = undefined"
+        /></label>
+        <button type="submit" [disabled]="busy" class="primary">Calcular resurtido</button>
+      </form>
+      @if (plan; as p) {
+        <dl>
+          <div>
+            <dt>Presupuesto</dt>
+            <dd>{{ money(p.budget) }}</dd>
+          </div>
+          <div>
+            <dt>Compra sugerida</dt>
+            <dd>{{ money(p.spent) }}</dd>
+          </div>
+          <div>
+            <dt>Disponible</dt>
+            <dd>{{ money(p.remaining) }}</dd>
+          </div>
+        </dl>
+        @for (g of p.groups; track g.supplierId) {
+          <div class="set">
+            <div class="total-count">
+              <h3>{{ g.supplier || 'Proveedor por asignar' }}</h3>
+              <strong>{{ money(g.total) }}</strong>
+            </div>
+            @for (l of g.lines; track l.id) {
+              <div class="record">
+                <div>
+                  <b>{{ l.name }}</b>
+                  <small
+                    >Disponible {{ qty(l, l.stock) }} · En camino {{ qty(l, l.pending) }} · Margen
+                    {{ l.margin }} %</small
+                  >
+                  <small
+                    >{{
+                      l.coverage === null ? 'Sin ventas recientes' : l.coverage + ' días de cobertura'
+                    }}
+                    · {{ l.daysOut }} días sin stock · Sugerido {{ qty(l, l.suggested) }}</small
+                  >
+                </div>
+                <b>Comprar {{ qty(l, l.qty) }} · {{ money(l.total) }}</b>
+              </div>
+            }
+            <div class="buttons">
+              @if (inventory) {
+                <button
+                  class="primary"
+                  type="button"
+                  (click)="create(g)"
+                  [disabled]="!data.suppliers.length"
+                >
+                  Revisar pedido
+                </button>
+              }
+              <button class="btn" type="button" (click)="share(g)">Compartir lista</button>
+            </div>
+          </div>
+        } @empty {
+          <p>
+            {{
+              p.items.length
+                ? 'Revisa el presupuesto y los costos de compra.'
+                : 'El stock y los pedidos cubren la demanda estimada.'
+            }}
+          </p>
+        }
+        @for (l of p.items; track l.id) {
+          @if (!l.qty) {
+            <div class="record">
+              <b>{{ l.name }} · Faltan {{ qty(l, l.suggested) }}</b
+              ><small>{{
+                l.needsCost ? 'Falta definir el costo en Inventario' : 'Fuera de presupuesto'
+              }}</small>
+            </div>
+          }
+        }
+        @if (!data.suppliers.length && inventory) {
+          <button class="link" type="button" (click)="view = 'supplier'">Agregar proveedor</button>
+        }
+        @if (p.truncated) {
+          <small>Se muestran los 500 productos prioritarios.</small>
+        }
+        <button type="button" class="link" (click)="plan=undefined">Volver a la previsión general</button>
+      }@else{
+        <h3>Previsión sin límite de presupuesto</h3>
+        <ng-content/>
+      }
+    } @else {
+      <div class="total-count">
+        <h2>Pedidos y cuentas por pagar</h2>
+        <div class="buttons">
+          <button class="btn" type="button" (click)="view = 'supplier'">Nuevo proveedor</button>
+          @if (inventory) {
+            <button class="primary" type="button" (click)="create()" [disabled]="!data.suppliers.length">
+              Nueva orden
+            </button>
+          }
+        </div>
+      </div>
+      <dl>
+        <div>
+          <dt>Por pagar</dt>
+          <dd>{{ money(data.payable) }}</dd>
+        </div>
+        <div>
+          <dt>Vencido</dt>
+          <dd [class.danger]="data.overdue">{{ money(data.overdue) }}</dd>
+        </div>
+        <div>
+          <dt>Proveedores</dt>
+          <dd>{{ data.suppliers.length }}</dd>
+        </div>
+      </dl>
+      @if (data.suppliers.length) {
+        <details>
+          <summary>Directorio de proveedores</summary>
+          @for (s of data.suppliers; track s.id) {
+            <div class="record">
+              <b>{{ s.name }}</b
+              ><span>{{ s.phone }}</span>
+            </div>
+          }
+        </details>
+      } @else {
+        <p>Agrega el primer proveedor para preparar una orden.</p>
+      }
+      <div class="buttons">
+        <input
+          type="search"
+          name="orderQuery"
+          aria-label="Buscar órdenes"
+          placeholder="Proveedor, producto o número"
+          [(ngModel)]="query"
+        />
+        <button type="button" class="btn" [disabled]="busy" (click)="load()">Actualizar compras</button>
+        @if (mayPlan) {
+          <button class="link" type="button" (click)="go.emit('reabastecimiento')">
+            Planear resurtido ›
+          </button>
+        }
+      </div>
+      @for (o of orders; track o.id) {
+        <button type="button" class="record" (click)="detail(o.id)" [disabled]="busy">
+          <div>
+            <b>#{{ o.id }} · {{ o.supplier }}</b>
+            <small
+              >{{ o.at | date: 'dd/MM/yyyy' }} ·
+              {{ o.status === 'Pendiente' && o.received ? 'Recepción parcial' : o.status }} · Orden
+              {{ money(o.total) }}</small
+            >
+          </div>
+          <div>
+            <b [class.danger]="o.due && o.due < data.today"
+              >{{ o.balance ? 'Por pagar ' + money(o.balance) : 'Recibido ' + money(o.received) }} ›</b
+            >
+            @if (o.due) {
+              <small>Vence {{ o.due }}</small>
+            }
+          </div>
+        </button>
+      } @empty {
+        <p>{{ query ? 'Sin coincidencias.' : 'Aún no hay órdenes de compra.' }}</p>
+      }
+      @if (data.next) {
+        <button type="button" class="link" [disabled]="busy" (click)="load(true)">
+          Ver más órdenes
+        </button>
+      }
+    }
+  } @else {
+    <button type="button" class="link" [disabled]="saving || busy" (click)="back()">‹ Volver</button>
+    @if (view === 'supplier') {
+      <form class="editor" (ngSubmit)="supplier()">
+        <h2>Nuevo proveedor</h2>
+        <label
+          >Nombre<input name="supplierName" maxlength="80" required [(ngModel)]="supplierName"
+        /></label>
+        <label
+          >Teléfono (opcional)<input name="supplierPhone" type="tel" maxlength="40" [(ngModel)]="phone"
+        /></label>
+        <button class="primary" [disabled]="!!blocked || busy">Guardar proveedor</button>
+      </form>
+    } @else if (view === 'detail' && details) {
+      @let o = details.order;
+      <div class="total-count">
+        <h2>Orden #{{ o.id }} · {{ o.supplier }}</h2>
+        <b>{{ o.status }}</b>
+      </div>
+      <dl>
+        <div>
+          <dt>Orden inicial</dt>
+          <dd>{{ money(o.total) }}</dd>
+        </div>
+        <div>
+          <dt>Recibido</dt>
+          <dd>{{ money(o.received) }}</dd>
+        </div>
+        @if (!o.legacy) {
+          <div>
+            <dt>Pagado</dt>
+            <dd>{{ money(o.paid) }}</dd>
+          </div>
+          <div>
+            <dt>Por pagar</dt>
+            <dd>{{ money(o.balance) }}</dd>
+          </div>
+        }
+      </dl>
+      @if(remainingBudget&&selected===o.id){
+        <div class="total-count"><strong>Presupuesto restante {{money(remainingBudget.budget)}}</strong>
+         @if(remainingBudget.budget>0&&mayPlan){<button type="button" class="link" (click)="continuePlan.emit()">Continuar resurtido ›</button>}
+        </div>
+      }
+      @if (o.legacy && o.status !== 'Pendiente') {
+        <small
+          >Orden anterior al registro de pagos. Consulta tus comprobantes para verificar el saldo.</small
+        >
+      }
+      <div class="buttons">
+        @if (o.status === 'Pendiente') {
+          @if (inventory) {
+            <button class="primary" (click)="receive()">Recibir mercancía</button>
+          }
+          <button type="button" class="btn" (click)="share()">Compartir pedido</button>
+        }
+        @if (o.balance) {
+          <button class="btn" type="button" (click)="pay()">Registrar pago</button>
+        }
+        @if (o.status === 'Pendiente') {
+          <button type="button" class="link danger" (click)="cancel()">Cancelar faltante</button>
+        }
+      </div>
+      @for (d of details.debts; track d.id) {
+        <div class="record">
+          <span>Recepción #{{ d.id }} {{ d.invoice }} · Vence {{ d.due }}</span
+          ><b [class.danger]="d.due < today">{{ money(d.balance) }}</b>
+        </div>
+      }
+      <h3>Productos</h3>
+      @for (l of o.lines; track l.id) {
+        <div class="record">
+          <div>
+            <b>{{ l.name }}</b
+            ><small
+              >Pedido {{ qty(l, l.qty) }} · Recibido {{ qty(l, l.received) }} · Costo
+              {{ money(l.cost) }}</small
+            >
+            @if (l.cancelled) {
+              <small>Cancelado {{ qty(l, l.cancelled) }}</small>
+            }
+            @if (l.marginDown) {
+              <small class="danger">{{
+                l.belowMargin
+                  ? 'Precios por debajo del margen mínimo'
+                  : 'El costo subió o iguala el precio.'
+              }}</small>
+              @if (configure) {
+                <button class="link" (click)="reviewPrice.emit(l.id)">Revisar precios</button>
+              }
+            }
+          </div>
+          <b>Pendiente {{ qty(l, l.pending) }}</b>
+        </div>
+      }
+      <h3>Historial</h3>
+      @for (e of details.events; track e.id) {
+        <div class="record">
+          <div>
+            <b
+              >#{{ e.id }} ·
+              {{
+                e.action === 'receive'
+                  ? 'Recepción ' + e.invoice + ' · ' + money(e.amount)
+                  : e.action === 'pay'
+                    ? 'Pago'
+                    : 'Cancelación'
+              }}</b
+            >
+            <small>{{ e.at | date: 'dd/MM/yyyy HH:mm' }} · {{ e.actor }} {{ e.note }}</small>
+            @if (e.paid) {
+              <small>Pagado {{ money(e.paid) }} · {{ e.method }} {{ e.box }}</small>
+            }
+            @for (l of e.lines; track l.id) {
+              <small
+                >{{ qty(l, l.qty) }} × {{ l.name }} · Costo {{ money(l.oldCost) }} →
+                {{ money(l.cost) }}</small
+              >
+              @if (l.belowMargin.length) {
+                <small class="danger"
+                  >Margen inferior al {{ l.minMargin }} % en {{ l.belowMargin.join(', ') }}</small
+                >
+              }
+            }
+          </div>
+          <b>Saldo {{ money(e.balance) }}</b>
+        </div>
+      } @empty {
+        <small>Sin movimientos en esta orden.</small>
+      }
+      @if (details.next) {
+        <button type="button" class="link" (click)="detail(o.id, details.next)" [disabled]="busy">
+          Ver movimientos anteriores
+        </button>
+      }
+    } @else {
+      <form class="editor" (ngSubmit)="save()">
+        @if (view === 'create') {
+          <h2>Nueva orden</h2>
+          <label
+            >Proveedor<select name="supplier" [(ngModel)]="supplierId">
+              <option [ngValue]="0" disabled>Elige un proveedor</option>
+              @for (s of data.suppliers; track s.id) {
+                <option [ngValue]="s.id">{{ s.name }}</option>
+              }
+            </select></label
+          >
+          <label
+            >Agregar productos<input
+              type="search"
+              name="supplyProduct"
+              [(ngModel)]="query"
+              placeholder="Nombre o código"
+              (keydown.enter)="$event.preventDefault(); products.length === 1 && add(products[0])"
+          /></label>
+          @if (query || !rows.length) {
+            <div class="scroll">
+              @for (p of products; track p.id) {
+                <button class="record" type="button" (click)="add(p)">
+                  <b>{{ p.name }}</b
+                  ><span>{{ money(p.cost) }} · Agregar +</span>
+                </button>
+              } @empty {
+                <small>Sin más productos. Ajusta la búsqueda o crea un producto en Inventario.</small>
+              }
+            </div>
+          }
+          @if (planLimit !== undefined) {
+            <small>Máximo para este pedido {{ money(planLimit) }} con el presupuesto actual.</small>
+          }
+        } @else if (details) {
+          <h2>
+            {{
+              view === 'receive'
+                ? 'Recibir mercancía'
+                : view === 'pay'
+                  ? 'Registrar pago'
+                  : 'Cancelar faltante'
+            }}
+            · Orden #{{ details.order.id }}
+          </h2>
+          <b>{{ details.order.supplier }} · Por pagar {{ money(details.order.balance) }}</b>
+          @if (view === 'receive') {
+            <p>
+              Captura solo lo que llegó. Deja en cero lo pendiente. Se actualizan el costo y las
+              existencias al confirmar.
+            </p>
+            <label
+              >Factura o folio (opcional)<input name="invoice" maxlength="80" [(ngModel)]="invoice"
+            /></label>
+          }
+          @if (view === 'cancel') {
+            <p>
+              Se cancelará solo lo pendiente de recibir. Las entregas y los saldos ya registrados se
+              conservan.
+            </p>
+            <label>Motivo<input name="cancelNote" maxlength="200" required [(ngModel)]="note" /></label>
+          }
+        }
+        @if (view === 'receive' || view === 'create') {
+          @for (l of rows; track l.id; let i = $index) {
+            <div class="set">
+              <div class="total-count">
+                <h3>{{ l.name }}</h3>
+                @if (l.limit) {
+                  <span>Por recibir {{ qty(l, l.limit) }}</span>
+                } @else {
+                  <button type="button" class="link danger" (click)="rows.splice(i, 1)">Quitar</button>
+                }
+              </div>
+              <div class="two">
+                <label
+                  >Cantidad {{ l.unit || 'pzas'
+                  }}<input
+                    type="number"
+                    class="supply-qty"
+                    [attr.name]="'qty' + i"
+                    [(ngModel)]="l.qty"
+                    [ngModelOptions]="{ standalone: true }"
+                    [step]="l.unit ? 0.001 : 1"
+                    min="0"
+                    [max]="fromBase(l, l.limit ?? 999999)"
+                    required
+                /></label>
+                <label
+                  >Costo por {{ l.unit || 'pieza'
+                  }}<input
+                    type="number"
+                    class="supply-cost"
+                    [attr.name]="'cost' + i"
+                    [(ngModel)]="l.cost"
+                    [ngModelOptions]="{ standalone: true }"
+                    min=".01"
+                    step=".01"
+                    required
+                /></label>
+              </div>
+              <div class="total-count">
+                <small>Venta {{ money(l.price) }} · Costo anterior {{ money(l.previousCost) }}</small
+                ><strong>{{ money(subtotal(l)) }}</strong>
+              </div>
+              @if (
+                l.qty &&
+                cents(l.cost) > 0 &&
+                (cents(l.cost) > l.previousCost || cents(l.cost) >= l.price)
+              ) {
+                <p class="warning">
+                  Revisa el margen de venta. Pasa de {{ margin(l.price, l.previousCost) }} a
+                  {{ margin(l.price, cents(l.cost)) }}. El precio no cambiará.
+                </p>
+              }
+            </div>
+          }
+          <div class="total-count">
+            <span>{{ view === 'receive' ? 'Importe recibido' : 'Total del pedido' }}</span
+            ><b>{{ money(total) }}</b>
+          </div>
+        }
+        @if (view === 'receive' || view === 'pay') {
+          <div class="buttons">
+            <label
+              >Pago en pesos<input
+                name="supplyPaid"
+                type="number"
+                inputmode="decimal"
+                min="0"
+                step=".01"
+                required
+                [(ngModel)]="paid"
+            /></label>
+            @if (view === 'receive') {
+              <button type="button" class="btn" (click)="paid = total / 100">Pagar todo</button>
+            }
+          </div>
+          @if (cents(paid) > 0) {
+            <label
+              >Origen del pago<select name="supplySource" [(ngModel)]="source" required>
+                <option value="" disabled>Elige el origen</option>
+                <option value="Externo">Fuera de caja</option>
+                @if (cash) {
+                  <option value="Caja">Efectivo de {{ till.name }}</option>
+                }
+              </select></label
+            >
+            <small>{{
+              source === 'Caja'
+                ? 'Se registrará un retiro en el turno actual.'
+                : 'Para descontar efectivo necesitas una caja abierta y permiso de caja.'
+            }}</small>
+          }
+          @if (view === 'receive' && total > cents(paid)) {
+            <label
+              >Vencimiento del saldo de {{ money(total - cents(paid))
+              }}<input
+                name="supplyDue"
+                type="date"
+                required
+                [(ngModel)]="due"
+                [min]="today"
+                [max]="date(today, 365)"
+            /></label>
+          }
+          @if (view === 'pay') {
+            <small>El pago se aplicará primero al vencimiento más cercano.</small>
+          }
+        }
+        <button class="primary" [disabled]="!!blocked || busy || saving">
+          {{
+            view === 'create'
+              ? 'Crear orden'
+              : view === 'receive'
+                ? 'Confirmar recepción'
+                : view === 'pay'
+                  ? 'Confirmar pago'
+                  : 'Confirmar cancelación'
+          }}
+        </button>
+      </form>
+    }
+    @if (blocked) {
+      <small>{{ blocked }}</small>
+    }
+  }
+}
+@if (status) {
+  <p role="status">{{ status }}</p>
+}
+@if (shareText) {
+  <label
+    >Copia el texto para tu proveedor<textarea rows="6" readonly [value]="shareText"></textarea>
+  </label>
+}
+@if (busy || saving) {
+  <p role="status">{{ saving ? 'Guardando…' : 'Consultando…' }}</p>
+}
+@if (problem || error) {
+  <p class="error" role="alert">{{ problem || error }}</p>
+}
+@if (!list && problem) {
+  <button type="button" class="btn" (click)="load()">Volver a consultar</button>
+}

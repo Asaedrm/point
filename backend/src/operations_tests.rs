@@ -17,6 +17,7 @@ impl App {
             conn.execute_batch(
                 "INSERT INTO branches(tenant,id,name) VALUES('a','1','Centro'),('a','2','Norte'),('b','1','Ajena');
                  INSERT INTO pos_tills VALUES('a','1','Caja 1',1,0,0),('a','1','Caja 2',1,0,0);
+                 INSERT INTO pos_shifts VALUES('a','1','Caja 1','shift-001',NULL),('a','1','Caja 2','shift-002',NULL);
                  INSERT INTO pos_products(tenant,branch,name,code,barcode,category,image,stock,price,cost,min)
                     VALUES('a','1','Pan','1','1','Alimentos','',4,100,40,1),('a','1','Agua','2','2','Bebidas','',1,150,70,1);"
             )?;
@@ -26,6 +27,7 @@ impl App {
     }
     fn router(&self, role: &str, branch: &str) -> Router {
         let scope = Scope {
+            permissions: None,
             tenant: "a".into(),
             branch: branch.into(),
             role: role.into(),
@@ -57,6 +59,15 @@ async fn call(app: &Router, path: &str, mut data: Value, expected: u16) -> Value
     } else {
         if data["requestId"].is_null() {
             data["requestId"] = json!(uuid::Uuid::new_v4().simple().to_string());
+        }
+        if matches!(path, "/sales" | "/layaways" | "/refunds" | "/approvals")
+            && data.get("shiftId").is_none()
+        {
+            data["shiftId"] = match data["box"].as_str() {
+                Some("Caja 1") => json!("shift-001"),
+                Some("Caja 2") => json!("shift-002"),
+                _ => Value::Null,
+            };
         }
         Request::post(path)
             .header("content-type", "application/json")
@@ -174,7 +185,7 @@ async fn lan_allows_receipts_for_committed_installments_without_a_second_debit()
     post(
         &owner,
         "/lan/open",
-        json!({"session":"a".repeat(32),"secret":"b".repeat(32),"box":"Caja 1"}),
+        json!({"session":"a".repeat(32),"secret":"b".repeat(32),"box":"Caja 1","shiftId":"shift-001"}),
     )
     .await;
     assert_eq!(post(&cashier, "/layaways", payment.clone()).await, receipt);
@@ -219,7 +230,9 @@ async fn stale_installments_and_cancellations_cannot_change_the_reviewed_balance
     .await;
     assert_eq!(get(&second, "/layaways?id=1").await["paid"], 175);
     assert_eq!(app.stock().await, 1);
-    let boxes = post(&second, "/registers", json!({})).await;
+    let blind = post(&second, "/registers", json!({})).await;
+    assert!(blind["boxes"][0].get("cash").is_none());
+    let boxes = post(&app.router("owner", "1"), "/registers", json!({})).await;
     assert_eq!(boxes["boxes"][0]["cash"], 175);
     assert_eq!(boxes["boxes"][1]["cash"], 0);
     delayed["expectedPaid"] = json!(175);
@@ -296,17 +309,21 @@ async fn net_sales_claims_ledger_and_forecast_follow_partial_returns() {
     )
     .await;
     let ticket = post(
-        &owner,
+        &cashier,
         "/sales",
         json!({"box":"Caja 1","lines":[{"id":1,"qty":4,"price":100}],
         "received":400,"payments":{"Efectivo":100,"Tarjeta":300}}),
     )
     .await;
     let id = &ticket["id"];
+    let line = &ticket["lines"][0];
+    assert!(line["warrantyUntil"].as_i64().unwrap() > now_ms());
+    assert_eq!(line["warrantyDate"].as_str().unwrap().len(), 10);
     post(&owner, "/policies", json!({"productId":1,"days":0})).await;
     assert_eq!(get(&owner, "/policies").await["items"], json!([]));
     let data = json!({"ticket":id,"productId":1,"reason":"Producto dañado"});
-    post(&cashier, "/claims", data.clone()).await;
+    let claim = post(&cashier, "/claims", data.clone()).await;
+    assert_eq!(claim["expires"], line["warrantyUntil"]);
     call(&cashier, "/claims", data, 409).await;
     post(
         &owner,
@@ -340,7 +357,7 @@ async fn net_sales_claims_ledger_and_forecast_follow_partial_returns() {
     assert_eq!(overview["total"], 300);
     assert_eq!(overview["branches"].as_array().unwrap().len(), 2);
     let ledger = get(&owner, "/reconcile").await;
-    let report=post(&owner,"/reviews",json!({"date":ledger["date"],"actual":{"Efectivo":0,"Tarjeta":280,"Transferencia":0,"NFC":0}})).await;
+    let report=post(&owner,"/reviews",json!({"date":ledger["date"],"expected":ledger["expected"],"actual":{"Efectivo":0,"Tarjeta":280,"Transferencia":0,"NFC":0}})).await;
     assert_eq!(report["difference"]["Tarjeta"], -20);
     call(&owner, "/reconcile?date=2025-02-29", Value::Null, 400).await;
     post(
@@ -391,7 +408,7 @@ async fn wallet_points_and_gift_stock_commit_together() {
         crate::wallet::resolve_for_merchant(c,&merchant,"5500001111")
     }).await.unwrap();
     let token = &link["token"];
-    post(
+    let rule = post(
         &owner,
         "/reward-rule",
         json!({"active":true,"threshold":2,"step":100,"gift":2}),
@@ -404,8 +421,33 @@ async fn wallet_points_and_gift_stock_commit_together() {
         "received":400,"walletToken":token}),
     )
     .await;
-    let request = json!({"token":token,"requestId":"gift-retry"});
+    let mut request = json!({"token":token,"requestId":"gift-retry","productId":2,"points":2,"ruleVersion":rule["version"]});
+    for (field, wrong) in [
+        ("productId", json!(1)),
+        ("points", json!(4)),
+        ("ruleVersion", json!("old")),
+    ] {
+        let mut stale = request.clone();
+        stale[field] = wrong;
+        call(&owner, "/gifts", stale, 409).await;
+    }
+    call(&owner, "/gifts", json!({"token":token}), 409).await;
+    let changed = json!({"active":true,"threshold":4,"step":100,"gift":2});
+    post(&owner, "/reward-rule", changed.clone()).await;
+    call(&owner, "/gifts", request.clone(), 409).await;
+    let restored = post(
+        &owner,
+        "/reward-rule",
+        json!({"active":true,"threshold":2,"step":100,"gift":2}),
+    )
+    .await;
+    assert_ne!(restored["version"], rule["version"]);
+    call(&owner, "/gifts", request.clone(), 409).await;
+    request["ruleVersion"] = restored["version"].clone();
     let gift = post(&owner, "/gifts", request.clone()).await;
+    assert_eq!(gift["productId"], 2);
+    assert_eq!(gift["points"], 2);
+    post(&owner, "/reward-rule", changed).await;
     assert_eq!(gift["balance"], 2);
     assert_eq!(post(&owner, "/gifts", request).await, gift);
     call(&owner, "/gifts", json!({"token":token}), 409).await;
@@ -456,7 +498,7 @@ async fn dashboard_compares_equivalent_periods_and_nets_payments() {
         for (date,amount) in [("2026-02-01",150),("2026-02-03",100),("2026-02-23",200),("2026-02-24",80),("2026-03-01",250),("2026-03-02",500)]{
             c.execute("INSERT INTO pos_sales(tenant,branch,ref,at,body,total) VALUES('a','1',?1,unixepoch(?1,'utc')*1000,'{}',?2)",params![date,amount])?;
         }
-        let scope=Scope{tenant:"a".into(),branch:"1".into(),role:"owner".into(),user:"x".into()};
+        let scope=Scope{permissions:None,tenant:"a".into(),branch:"1".into(),role:"owner".into(),user:"x".into()};
         dashboard(c,&scope,"2026-03-02",7)
     }).await.unwrap();
     assert_eq!(history["stats"]["today"]["pct"], 100.0);
@@ -614,4 +656,140 @@ async fn purchases_and_financial_reports_price_measured_lines_per_litre() {
     assert_eq!(row["unit"], "L");
     assert_eq!(row["sold"], 500);
     assert_eq!(row["stock"], 900);
+}
+
+#[tokio::test]
+async fn restored_ledger_supports_sales_returns_reconciliation_and_close() {
+    let mut app = App::new().await;
+    let dir = app._dir.path();
+    let restored = dir.join("restored.sqlite");
+    crate::db::backup(&dir.join("point.sqlite"), &restored).unwrap();
+    crate::db::verify(&restored).unwrap();
+    app.db = Database::open_existing(&restored).unwrap();
+    let owner = app.router("owner", "1");
+    let before = get(&owner, "/reconcile").await;
+    call(
+        &owner,
+        "/reviews",
+        json!({"date":before["date"], "actual":before["expected"]}),
+        409,
+    )
+    .await;
+    let sale = post(&owner, "/sales", json!({"box":"Caja 1","shiftId":"shift-001","lines":[{"id":1,"qty":2,"price":100}],"received":200,"payments":{"Efectivo":200}})).await;
+    assert_eq!(app.stock().await, 2);
+    call(
+        &owner,
+        "/reviews",
+        json!({"date":before["date"],"expected":before["expected"],"actual":before["expected"]}),
+        409,
+    )
+    .await;
+    assert_eq!(get(&owner, "/reviews").await["items"], json!([]));
+    let page = post(&owner, "/history", json!({"export":true})).await;
+    assert!(page["version"].is_number());
+    post(
+        &owner,
+        "/refunds",
+        json!({"box":"Caja 1","shiftId":"shift-001","ref":sale["ref"],"lines":[{"id":1,"qty":1}]}),
+    )
+    .await;
+    call(
+        &owner,
+        "/history",
+        json!({"export":true,"before":page["before"],"version":page["version"]}),
+        409,
+    )
+    .await;
+    assert_eq!(app.stock().await, 3);
+    let ledger = get(&owner, "/reconcile").await;
+    assert_eq!(ledger["expected"]["Efectivo"], 100);
+    let saved = post(
+        &owner,
+        "/reviews",
+        json!({"date":ledger["date"],"expected":ledger["expected"],"actual":ledger["expected"]}),
+    )
+    .await;
+    assert_eq!(saved["difference"]["Efectivo"], 0);
+    let cut = post(
+        &owner,
+        "/tills",
+        json!({"box":"Caja 1","shiftId":"shift-001","action":"close","amount":100}),
+    )
+    .await;
+    assert_eq!(cut["difference"], 0);
+}
+
+#[tokio::test]
+async fn layaway_installments_and_cancellations_cannot_cross_openings() {
+    let app = App::new().await;
+    let owner = app.router("owner", "1");
+    let deposit = json!({"deposit":50,"box":"Caja 1","shiftId":"shift-001","due":"2099-01-01","lines":[{"id":1,"qty":2,"price":100}]});
+    let hold = post(&owner, "/layaways", deposit.clone()).await;
+    post(
+        &owner,
+        "/tills",
+        json!({"action":"close","box":"Caja 1","shiftId":"shift-001","amount":50}),
+    )
+    .await;
+    post(
+        &owner,
+        "/tills",
+        json!({"action":"open","box":"Caja 1","shiftId":"shift-003","amount":100}),
+    )
+    .await;
+    call(&owner, "/layaways", deposit, 409).await;
+    for (action, amount) in [("pay", 50), ("pay", 150), ("cancel", 0)] {
+        let draft = json!({"id":hold["id"],"action":action,"amount":amount,"box":"Caja 1","shiftId":"shift-001","expectedPaid":50});
+        call(&owner, "/layaways", draft, 409).await;
+    }
+    assert_eq!(get(&owner, "/layaways?id=1").await, hold);
+    assert_eq!(app.stock().await, 2);
+    assert_eq!(get(&owner, "/finance").await["count"], 0);
+    assert_eq!(
+        post(&owner, "/registers", json!({})).await["boxes"][0]["cash"],
+        0
+    );
+    assert_eq!(get(&owner, "/reconcile").await["expected"]["Efectivo"], 50);
+}
+
+#[tokio::test]
+async fn terminal_holds_block_quote_creation_and_loading_until_expiry_or_release() {
+    let app = App::new().await;
+    let owner = app.router("owner", "1");
+    let draft = json!({"days":7,"lines":[{"id":2,"qty":1}]});
+    let quoted = post(&owner, "/quotes", draft.clone()).await;
+    let load = json!({"id":quoted["id"],"action":"load"});
+    app.db.write.run(|c|{
+        c.execute("INSERT INTO mp_attempts(tenant,branch,actor,attempt,amount,basket,lines,created,updated,state)
+           VALUES ('a','1','owner',?1,150,x'00',?2,?3,?3,'pending')",
+            params!["a".repeat(32),json!([{"id":2,"qty":1,"price":150}]).to_string(), now_ms()])?;
+        Ok(())
+    }).await.unwrap();
+    for (state, held) in [
+        ("pending", true),
+        ("expired", false),
+        ("approved", true),
+        ("settled", false),
+    ] {
+        app.db
+            .write
+            .run(move |c| {
+                if state == "expired" {
+                    c.execute("UPDATE mp_attempts SET created=1", [])?;
+                } else {
+                    c.execute("UPDATE mp_attempts SET state=?", [state])?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let status = if held { 409 } else { 200 };
+        call(&owner, "/quotes", draft.clone(), status).await;
+        call(&owner, "/quotes", load.clone(), status).await;
+        call(&owner, "/quote", draft.clone(), status).await;
+        assert_eq!(
+            post(&owner, "/catalog", json!({})).await["products"][1]["available"],
+            i64::from(!held)
+        );
+    }
 }

@@ -29,6 +29,25 @@ import CoreLocation
           else { result(FlutterError(code: "browser", message: nil, details: nil)); return }
           UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
         }
+      FlutterMethodChannel(name: "point/share", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler { call, result in
+          guard call.method == "text" else { result(FlutterMethodNotImplemented); return }
+          guard let text = call.arguments as? String, !text.isEmpty, text.utf16.count <= 60000,
+                let scene = UIApplication.shared.connectedScenes
+                  .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+                var owner = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+          else { result(false); return }
+          while let presented = owner.presentedViewController { owner = presented }
+          let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+          if let popover = sheet.popoverPresentationController {
+            popover.sourceView = owner.view
+            popover.sourceRect = CGRect(x: owner.view.bounds.midX, y: owner.view.bounds.midY,
+                                        width: 1, height: 1)
+            popover.permittedArrowDirections = []
+          }
+          owner.present(sheet, animated: true)
+          result(true)
+        }
       FlutterMethodChannel(name: "point/biometrics", binaryMessenger: registrar.messenger())
         .setMethodCallHandler(PointBiometrics.handle)
     }

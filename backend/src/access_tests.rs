@@ -8,6 +8,9 @@ use tower::ServiceExt;
 
 const KEY: &str = "service-test";
 const PASSWORD: &str = "un ejemplo largo para la prueba";
+
+#[path = "counter_access_tests.rs"]
+mod counter_access_tests;
 struct Client {
     router: Router,
     session: String,
@@ -209,7 +212,7 @@ async fn existing_v2_databases_get_an_empty_bounded_device_registry() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        3
+        11
     );
     client.register("tienda").await;
     let count = || {
@@ -276,6 +279,13 @@ async fn roles_revocation_tenant_isolation_and_audit_cursor() {
         .pos("products", json!({"requestId":"cashier-try"}), 403)
         .await;
     cashier.pos("catalog", json!({}), 200).await;
+    let recovery = cashier
+        .pos(
+            "recovery-key",
+            json!({"action":"generate","password":PASSWORD}),
+            200,
+        )
+        .await;
     cashier.branch = branch["id"].as_str().unwrap().to_owned();
     cashier.pos("catalog", json!({}), 403).await;
     cashier.branch.clear();
@@ -295,9 +305,20 @@ async fn roles_revocation_tenant_isolation_and_audit_cursor() {
     input["version"] = json!(2);
     input["active"] = json!(false);
     owner.pos("staff", input.clone(), 200).await;
-    owner.pos("staff", input, 409).await;
+    owner.pos("staff", input.clone(), 409).await;
     owner.resume(&promoted, 401).await;
     cashier.pos("catalog", json!({}), 401).await;
+    input["version"] = json!(3);
+    input["active"] = json!(true);
+    owner.pos("staff", input, 200).await;
+    owner
+        .call(
+            "/v1/identity/reset-key",
+            json!({"tenant":"centro","login":"leo","password":PASSWORD,
+                "recoveryKey":recovery["recoveryKey"]}),
+            401,
+        )
+        .await;
     let audit = owner.pos("audit", Value::Null, 200).await;
     assert!(
         audit["events"]
@@ -538,7 +559,7 @@ async fn orders_require_atomic_checkout_and_concurrent_tills_share_inventory() {
         pos.pos("order-status", json!({"id":folio,"status":status}), 200)
             .await;
     }
-    let sale = json!({"box":"Caja","requestId":"order-001","orderId":folio,"lines":lines,"payments":{"Efectivo":3500},"received":3500});
+    let sale = json!({"box":"Caja","shiftId":"open-001","requestId":"order-001","orderId":folio,"lines":lines,"payments":{"Efectivo":3500},"received":3500});
     pos.pos("sales", sale.clone(), 409).await;
     assert_eq!(
         pos.call("/v1/track", order.clone(), 200).await["status"],
@@ -568,7 +589,7 @@ async fn orders_require_atomic_checkout_and_concurrent_tills_share_inventory() {
         )
         .await;
     let second = pos.with_session(other["session"].as_str().unwrap());
-    let purchase = |key: &str| json!({"box":"Caja","requestId":key,"lines":lines,"payments":{"Efectivo":3500},"received":3500});
+    let purchase = |key: &str| json!({"box":"Caja","shiftId":"open-001","requestId":key,"lines":lines,"payments":{"Efectivo":3500},"received":3500});
     let (r1, r2) = tokio::join!(
         pos.pos_status(purchase("order-002")),
         second.pos_status(purchase("order-003"))
@@ -769,6 +790,125 @@ async fn live_versions_follow_commits_and_enforce_scope() {
 }
 
 #[tokio::test]
+async fn recovery_key_is_private_single_use_and_independent_of_email_and_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("keys.sqlite");
+    let mut client = Client::new(&path);
+    client.register("tienda").await;
+    let credentials = json!({"tenant":"tienda","login":"ana","password":PASSWORD});
+    let saved = client.mobile("login", credentials.clone(), 200).await;
+    let generate = json!({"action":"generate","password":PASSWORD});
+    let key = "recovery-key";
+    let reset = "/v1/identity/reset-key";
+    let new_password = "otra contraseña de prueba segura";
+    let request = |secret: &Value| {
+        json!({"tenant":"tienda","login":"ana",
+        "password":new_password,"recoveryKey":secret})
+    };
+    client
+        .with_session("")
+        .pos(key, generate.clone(), 401)
+        .await;
+    client
+        .pos(
+            key,
+            json!({"action":"generate","password":"incorrecta"}),
+            401,
+        )
+        .await;
+    assert_eq!(
+        client.pos("me", Value::Null, 200).await["recoveryKey"],
+        false
+    );
+    let first = client.pos(key, generate.clone(), 200).await;
+    let secret = client.pos(key, generate, 200).await["recoveryKey"].clone();
+    assert_eq!(secret.as_str().unwrap().len(), 35);
+    let profile = client.pos("me", Value::Null, 200).await;
+    assert_eq!(profile["recoveryKey"], true);
+    assert_eq!(profile["verified"], false);
+    let audit = client.pos("audit", Value::Null, 200).await.to_string();
+    assert!(!audit.contains(secret.as_str().unwrap()));
+    let backup = dir.path().join("copy.sqlite");
+    db::backup(&path, &backup).unwrap();
+    let copy = rusqlite::Connection::open(&backup).unwrap();
+    assert!(
+        !copy
+            .prepare("SELECT 1 FROM staff_recovery_keys")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let digest: Vec<u8> = db
+        .query_row("SELECT digest FROM staff_recovery_keys", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        digest,
+        security::recovery_digest(secret.as_str().unwrap()).unwrap()
+    );
+    client
+        .call(reset, request(&first["recoveryKey"]), 401)
+        .await;
+    let mut invalid = request(&secret);
+    invalid["password"] = json!("corta");
+    client.call(reset, invalid, 400).await;
+    let mut other = Client::new(&path);
+    other.register("otra").await;
+    let mut wrong = request(&secret);
+    wrong["tenant"] = json!("otra");
+    other.call(reset, wrong, 401).await;
+
+    let formatted = json!(secret.as_str().unwrap().replace('-', "").to_uppercase());
+    let success = other.call(reset, request(&formatted), 200).await;
+    assert!(success["notificationEmail"].is_null() && success["session"].is_null());
+    other.call(reset, request(&secret), 401).await;
+    client.pos("me", Value::Null, 401).await;
+    client.resume(&saved, 401).await;
+    client.pos("login", credentials, 401).await;
+    let login = client
+        .pos(
+            "login",
+            json!({"tenant":"tienda","login":"ana","password":new_password}),
+            200,
+        )
+        .await;
+    let restored = client.with_session(login["session"].as_str().unwrap());
+    assert_eq!(
+        restored.pos("me", Value::Null, 200).await["recoveryKey"],
+        false
+    );
+    other.pos("me", Value::Null, 200).await;
+}
+
+#[tokio::test]
+async fn recovery_key_revocation_and_password_change_are_final() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::new(&dir.path().join("revoke.sqlite"));
+    client.register("centro").await;
+    let manage = |action| json!({"action":action,"password":PASSWORD});
+    let request = |value: Value| {
+        json!({"tenant":"centro","login":"ana",
+        "password":"otra contraseña de prueba","recoveryKey":value["recoveryKey"]})
+    };
+    let first = client.pos("recovery-key", manage("generate"), 200).await;
+    client.pos("recovery-key", manage("revoke"), 200).await;
+    client
+        .call("/v1/identity/reset-key", request(first), 401)
+        .await;
+    let second = client.pos("recovery-key", manage("generate"), 200).await;
+    client
+        .pos(
+            "password",
+            json!({"oldPassword":PASSWORD,"password":"contraseña nueva de ana"}),
+            200,
+        )
+        .await;
+    client
+        .call("/v1/identity/reset-key", request(second), 401)
+        .await;
+}
+
+#[tokio::test]
 async fn recovery_requires_both_verified_contacts_and_same_provider_subject() {
     let dir = tempfile::tempdir().unwrap();
     let mut client = Client::new(&dir.path().join("identity.sqlite"));
@@ -783,6 +923,13 @@ async fn recovery_requires_both_verified_contacts_and_same_provider_subject() {
     let link = json!({"action":"link","target":target,"contact":contact,"secret":PASSWORD});
     client.call(contacts, link.clone(), 200).await;
     client.call(contacts, link, 409).await;
+    let recovery = client
+        .pos(
+            "recovery-key",
+            json!({"action":"generate","password":PASSWORD}),
+            200,
+        )
+        .await;
     let login = client.call(social, proof.clone(), 200).await;
     assert!(login.get("deviceToken").is_none());
     let device = client
@@ -801,6 +948,14 @@ async fn recovery_requires_both_verified_contacts_and_same_provider_subject() {
     client.pos("me", Value::Null, 200).await;
     reset["contact"] = contact;
     client.call(contacts, reset, 200).await;
+    client
+        .call(
+            "/v1/identity/reset-key",
+            json!({"tenant":"tienda","login":"ana",
+        "password":PASSWORD,"recoveryKey":recovery["recoveryKey"]}),
+            401,
+        )
+        .await;
     client.pos("me", Value::Null, 401).await;
     client.resume(&device, 401).await;
     client
@@ -923,7 +1078,7 @@ async fn storefront_domains_holds_and_scanned_pickups_are_branch_scoped() {
         200,
     )
     .await;
-    let mut sale = json!({"box":"Caja","requestId":"pickup001","lines":lines,"payments":{"Efectivo":9500},"received":9500});
+    let mut sale = json!({"box":"Caja","shiftId":"till0001","requestId":"pickup001","lines":lines,"payments":{"Efectivo":9500},"received":9500});
     pos.pos("sales", sale.clone(), 409).await; // Cannot sell a confirmed pickup to another shopper.
     sale["orderId"] = id;
     pos.pos("sales", sale.clone(), 409).await;
@@ -1114,3 +1269,6 @@ async fn settings_without_plus_allow_receipt_note_but_cannot_start_store() {
     owner.plus().await;
     owner.pos("settings", settings, 200).await;
 }
+
+#[path = "permission_tests.rs"]
+mod permission_tests;

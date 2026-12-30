@@ -1,0 +1,152 @@
+:host {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:host.panel {
+  margin-top: 16px;
+  padding: clamp(14px, 2vw, 24px);
+}
+h3,
+p {
+  margin: 0;
+}
+.record,
+.buttons {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.record {
+  justify-content: space-between;
+  padding-block: 10px;
+  border-top: 1px solid var(--border);
+}
+.record > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.record > div button {
+  justify-self: start;
+}
+label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+input,
+select {
+  min-width: 0;
+  width: 100%;
+}
+input[type='file'] {
+  height: auto;
+  padding: 10px;
+  max-width: 100%;
+}
+small {
+  color: var(--secondary);
+  line-height: 1.5;
+}
+.scroll {
+  max-height: 260px;
+  overflow: auto;
+  min-width: 0;
+}
+.scroll p {
+  padding-block: 5px;
+}
+th {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+}
+td,
+th {
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+.record button,
+.buttons button {
+  min-width: 0;
+  white-space: normal;
+}
+.filters-grid,
+dl {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  margin: 0;
+}
+dl {
+  grid-template-columns: repeat(auto-fit, minmax(min(156px, 100%), 1fr));
+  padding: 16px;
+  background: var(--bg);
+  border-radius: 10px;
+}
+dt {
+  color: var(--secondary);
+  font-size: 13px;
+}
+dd {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0;
+}
+summary {
+  cursor: pointer;
+  color: var(--blue);
+  font-weight: 600;
+}
+details[open] summary {
+  margin-bottom: 12px;
+}
+.coins {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+.coins label {
+  grid-template-columns: minmax(42px, auto) minmax(48px, 1fr);
+  align-items: center;
+}
+.coins input {
+  padding: 6px 8px;
+  height: 36px;
+  text-align: right;
+}
+.total-count {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.total-count b {
+  font-size: 26px;
+}
+@media (max-width: 480px) {
+  dl {
+    grid-template-columns: 1fr 1fr;
+    padding: 10px;
+  }
+  dd {
+    font-size: 17px;
+  }
+  .coins {
+    gap: 8px;
+  }
+  .coins label {
+    grid-template-columns: minmax(39px, auto) minmax(44px, 1fr);
+    gap: 4px;
+    font-size: 13px;
+  }
+  .coins input {
+    text-align: right;
+    font-size: 16px;
+    padding-inline: 4px;
+  }
+}

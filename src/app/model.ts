@@ -4,10 +4,12 @@ import {
   lineAmount,
   displayQty,
   refundValue,
+  remainingAmount,
   subtotal,
   fromBase,
 } from './units';
 import type { StocktakeFields } from './stocktake-model';
+import { checkTicketLines } from './ticket-limits';
 import type { Layaway } from './layaways';
 import type { SalesTools } from './quotes-model';
 import type { GrowthFields } from './growth-model';
@@ -21,7 +23,7 @@ import {
   type Allocation,
   type StockFields,
 } from './phase3';
-import type { WalletLink } from '../../wallet/src/types';
+import type { WalletLink, Warranty } from '../../wallet/src/types';
 import catalog from '../../mobile/assets/catalog.json';
 
 import type { OperationsData } from './operations-model';
@@ -35,16 +37,24 @@ import {
   type Payments,
 } from './payments';
 export { methods, paymentsOf, netPayments } from './payments';
-export type Product = (typeof catalog)[number] & Measured & { archived?: boolean; pickupHeld?: number };
-export type Line = Pick<Product, 'id' | 'price' | 'name' | 'unit'> & {
+export type Product = (typeof catalog)[number] & Measured & {
+  retail?: import('./retail-model').Retail;
+  version?: number;
+  archived?: boolean;
+  pickupHeld?: number; // Total reserved, including terminalHeld.
+  terminalHeld?: number;
+  ownTerminalHeld?: number;
+};
+export type Line = Pick<Product, 'id' | 'price' | 'name' | 'unit'> & Warranty & {
+  pack?:import('./units').PackLine;
+  retail?:boolean;
   total?: number; // Exact credit for a partially returned measured line.
   qty: number;
   cost?: number;
+  manualDiscount?: number;
   regularPrice?: number;
   promotion?: string;
   allocations?: Allocation[];
-  warrantyDays?: number;
-  warrantyTerms?: string;
 };
 export const installationId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(
@@ -63,6 +73,8 @@ export function phoneKey(raw: string) {
 export const settlement = (difference: number) =>
   difference > 0 ? 'A cobrar' : difference < 0 ? 'A devolver' : 'Sin diferencia';
 export type Refund = {
+  creditReduction?: number;
+  waivedReduction?: number;
   payments?: Payments;
   replacement?: number;
   difference?: number;
@@ -81,6 +93,13 @@ export function assignReference(b: Branch, s: Sale) {
       .toUpperCase());
 }
 export type Sale = {
+  containers?:import('./retail-model').ContainerSale[];
+  depositTotal?:number;
+  external?: import('./external-model').ExternalDraft;
+  credit?: { id: number; due: string; original: number; outstanding: number; waived?: number; provisional?:string };
+  // Local timestamp on the ledger, e.g. 2026-12-30T23:30:00.
+  localAt?: string;
+  sellerId?: string;
   walletLinked?: boolean;
   rewardStep?: number;
   layawayId?: number;
@@ -104,8 +123,9 @@ export type Sale = {
   refunds?: Refund[];
 };
 export type Change = Measured & { at: number; name: string; qty: number; reason: string };
-export type Till = { name: string; open: boolean; float: number; cash: number };
+export type Till = { name: string; open: boolean; float: number; cash: number; shiftId?: string };
 export type Paused = {
+  sellerId?: string;
   walletLinked?: boolean;
   id: number;
   box: string;
@@ -119,6 +139,13 @@ export type Branch = OperationsData &
   GrowthFields &
   BenefitsFields &
   StockFields & {
+    providers?: boolean;
+    retail?:boolean;
+    continuity?: boolean;
+    shared?: boolean;
+    localMovements?: import('./counter-model').CashMove[];
+    localBatches?: (import('./counter-catalog').CatalogBatch & {products:Product[]})[];
+    localRequests?: import('./counter-catalog').CatalogRequest[];
     lanActive?: boolean;
     layaways?: Layaway[];
     paused?: Paused[];
@@ -226,6 +253,7 @@ export function sampleSales(b: Branch, anchor: number): Sale[] {
       const at = Math.round(end - ((end - start) * 0.62 * (i + 1)) / count);
       history.push({
         id,
+        sellerId: String(3 - (id % 3)),
         at,
         lines,
         total,
@@ -248,6 +276,7 @@ export function change(b: Branch, p: Product, qty: number, reason: string, at = 
   b.changes.unshift({ at, name: p.name, qty, reason, ...unitField(p) });
 }
 export function hold(b: Branch, box: Till, cart: Line[], wallet?: WalletLink) {
+  checkTicketLines(cart);
   if (!cart.length) throw Error('Agrega productos antes de pausar.');
   const id = (b.lastPause = (b.lastPause ?? 0) + 1);
   const ticket: Paused = { id, at: Date.now(), box: box.name, lines: structuredClone(cart) };
@@ -256,7 +285,7 @@ export function hold(b: Branch, box: Till, cart: Line[], wallet?: WalletLink) {
   return ticket;
 }
 
-export function inspectHold(b: Branch, paused: Paused) {
+export function inspectHold(b: Branch, paused: Paused, discounts = true) {
   const lines: Line[] = [];
   const problems: string[] = [];
   let updated = false;
@@ -268,7 +297,7 @@ export function inspectHold(b: Branch, paused: Paused) {
         l.name + ' · ' + displayQty(l, stock) + ' de ' + displayQty(l, l.qty) + ' disponibles',
       );
     if (product && stock > 0) {
-      const current = priced(b, product, Math.min(l.qty, stock));
+      const current = priced(b, product, Math.min(l.qty, stock), discounts ? l.manualDiscount : undefined);
       if (current.price !== l.price) updated = true;
       lines.push(current);
     }
@@ -283,7 +312,9 @@ export function checkout(
   method: string,
   received: number,
   parts?: Payments,
+  approvedTerminal = false,
 ) {
+  checkTicketLines(cart);
   const total = amount(cart);
   if (!box.open || !b.boxes.includes(box)) throw Error('Abre la caja antes de cobrar');
   if (!cart.length || !Number.isSafeInteger(received) || received < total)
@@ -303,8 +334,8 @@ export function checkout(
         !products[i] ||
         l.unit !== products[i]!.unit ||
         lineAmount(l) < 1 ||
-        l.price !== priced(b, products[i]!, l.qty).price ||
-        l.qty > available(b, products[i]!) ||
+        l.price !== priced(b, products[i]!, l.qty, l.manualDiscount).price ||
+        l.qty > available(b, products[i]!) + (approvedTerminal ? products[i]!.ownTerminalHeld ?? 0 : 0) ||
         !Number.isInteger(l.qty) ||
         l.qty <= 0,
     )
@@ -315,7 +346,7 @@ export function checkout(
     at: Date.now(),
     box: box.name,
 
-    lines: cart.map((l, i) => priced(b, products[i]!, l.qty)),
+    lines: cart.map((l, i) => priced(b, products[i]!, l.qty, l.manualDiscount)),
     payments: { ...payments },
     method,
     total,
@@ -324,7 +355,16 @@ export function checkout(
   stamp(b, sale);
   assignReference(b, sale);
   sale.lines.forEach((l, i) => {
-    const lots = pickLots(b, products[i]!, l.qty);
+    const product = products[i]!;
+    if (approvedTerminal && product.ownTerminalHeld) {
+      // The provider confirmed this exact basket. Consume its reservation
+      // without freeing any other cashier's or pickup order's units.
+      const used = Math.min(l.qty, product.ownTerminalHeld);
+      product.pickupHeld = Math.max(0, (product.pickupHeld ?? 0) - used);
+      product.terminalHeld = Math.max(0, (product.terminalHeld ?? 0) - used);
+      product.ownTerminalHeld -= used;
+    }
+    const lots = pickLots(b, product, l.qty);
     if (lots.length) l.allocations = lots;
     change(b, products[i]!, -l.qty, 'Venta #' + sale.id, sale.at);
   });
@@ -334,8 +374,17 @@ export function checkout(
 }
 export const credited = (s: Sale) =>
   s.returned ? s.total : (s.refunds ?? []).reduce((v, r) => v + r.total, 0);
+export const rewardPoints = (s: Sale) =>
+  !s.credit && (s.wallet || s.walletLinked) && s.rewardStep
+    ? Math.max(0, Math.floor((s.total - credited(s)) / s.rewardStep))
+    : 0;
+export const creditShare = (sale: Sale) =>
+  sale.credit ? sale.credit.outstanding + (sale.credit.waived ?? 0) : 0;
+export const creditBand = {method: 'Fiado', color: '#9b52bd', value: 0, pct: 0, offset: 0};
 export const saleStatus = (s: Sale) =>
-  s.refunds?.some((r) => r.replacement)
+  s.credit && !s.returned
+    ? s.credit.outstanding ? 'Por cobrar' : s.credit.waived ? 'Con ajuste' : 'Liquidado'
+    : s.refunds?.some((r) => r.replacement)
     ? s.returned
       ? 'Con cambio'
       : 'Cambio parcial'
@@ -352,6 +401,7 @@ export function remaining(s: Sale, l: Line) {
     : l.qty - (s.refunds ?? []).reduce((v, r) => v + (r.lines.find((x) => x.id === l.id)?.qty ?? 0), 0);
 }
 export function refund(b: Branch, s: Sale, box: Till, requested?: Map<number, number>) {
+  if (s.credit) throw Error('Para devolver una venta fiada necesitas conexión.');
   if (s.returned || b.returns[s.id]) throw Error('El ticket ya fue devuelto');
   if (!box.open || !b.boxes.includes(box)) throw Error('Abre la caja para devolver productos.');
   if (s.ref && b.references?.[s.id] !== s.ref) throw Error('Este ticket pertenece a otra sucursal.');
@@ -375,9 +425,9 @@ export function refund(b: Branch, s: Sale, box: Till, requested?: Map<number, nu
     )
       throw Error('Revisa los productos y las unidades disponibles para devolver.');
     const credit = refundValue(l, left, qty);
-    if (credit <= 0 || (left > qty && subtotal(l, left - qty, l.price) === 0))
+    if (credit <= 0 || (left > qty && remainingAmount(l,left-qty) === 0))
       throw Error('El importe es menor a un centavo. Cambia la cantidad o devuelve toda la línea.');
-    lines.push({ ...l, qty, ...(l.unit ? { total: credit } : {}) });
+    lines.push({ ...l, qty, ...(l.unit || l.pack ? { total: credit } : {}) });
   }
   if (!lines.length || (requested && lines.length !== requested.size))
     throw Error('Elige productos de este ticket.');
@@ -415,6 +465,7 @@ export function refund(b: Branch, s: Sale, box: Till, requested?: Map<number, nu
 // Validate the entire replacement before returning any units. The two movements
 // are persisted together and leave the live POS cart untouched.
 export function exchange(b: Branch, s: Sale, box: Till, picked: Map<number, number>, next: Line[]) {
+  checkTicketLines(next);
   const lines = next.map((l) => {
     const p = b.products.find((p) => !p.archived && p.id === l.id);
     if (
@@ -440,6 +491,7 @@ export function exchange(b: Branch, s: Sale, box: Till, picked: Map<number, numb
   const ticket = checkout(b, box, lines, paymentLabel(replacement), amount(lines), replacement);
 
   if (s.wallet) ticket.wallet = s.wallet;
+  if (s.walletLinked) ticket.walletLinked = true;
 
   ticket.exchangeOf = s.id;
   ticket.allowance = event.total;
@@ -493,6 +545,48 @@ export function overview(history: Sale[], products: Product[], days: number, tod
     const value = (d: number) => sum(range(day(d, today), day(d + 1, today)));
     return { at: day(offset, today), now: value(offset), previous: value(offset - days) };
   });
+  const total = sum(current);
+  let offset = 0;
+  const payments = methods.map((method, i) => {
+    const value = current.reduce(
+      (v, s) => v + (s.payments?.[method] ?? (s.method === method ? s.total : 0)),
+      0,
+    );
+    const pct = total ? (value / total) * 100 : 0;
+    const entry = { method, value, pct, offset, color: ['#3564f5', '#20b8a3', '#ffb553', '#53647c'][i] };
+    offset += pct;
+    return entry;
+  });
+  const deferred = current.reduce((sum, sale) => sum + creditShare(sale), 0);
+  if (deferred) payments.push({...creditBand, value: deferred, pct: total ? 100 * deferred / total : 0, offset});
+  const recent = range(points[0].at);
+  const leaders = products
+    .map((p) => {
+      let qty = 0,
+        value = 0;
+      for (const s of recent)
+        for (const l of s.lines)
+          if (l.id === p.id) {
+            qty += l.qty;
+            value += lineAmount(l);
+          }
+      return { p, qty, value };
+    })
+    .filter((r) => r.qty)
+    .sort((a, b) => fromBase(b.p, b.qty) - fromBase(a.p, a.qty));
+  return {
+    stats,
+    points,
+    ...salesChart(points),
+    payments,
+    count: current.length,
+    leaders,
+    total,
+  };
+}
+
+export function salesChart(points: { now: number; previous: number }[]) {
+  const days = points.length;
   const maximum = Math.max(100, ...points.flatMap((p) => [p.now, p.previous]));
   const scale = 10 ** Math.floor(Math.log10(maximum / 4));
   const top = Math.ceil(maximum / 4 / scale) * scale * 4;
@@ -529,42 +623,5 @@ export function overview(history: Sale[], products: Product[], days: number, tod
       })
       .join(' ');
   }
-  const total = sum(current);
-  let offset = 0;
-  const payments = methods.map((method, i) => {
-    const value = current.reduce(
-      (v, s) => v + (s.payments?.[method] ?? (s.method === method ? s.total : 0)),
-      0,
-    );
-    const pct = total ? (value / total) * 100 : 0;
-    const entry = { method, value, pct, offset, color: ['#3564f5', '#20b8a3', '#ffb553', '#53647c'][i] };
-    offset += pct;
-    return entry;
-  });
-  const recent = range(points[0].at);
-  const leaders = products
-    .map((p) => {
-      let qty = 0,
-        value = 0;
-      for (const s of recent)
-        for (const l of s.lines)
-          if (l.id === p.id) {
-            qty += l.qty;
-            value += lineAmount(l);
-          }
-      return { p, qty, value };
-    })
-    .filter((r) => r.qty)
-    .sort((a, b) => fromBase(b.p, b.qty) - fromBase(a.p, a.qty));
-  return {
-    stats,
-    points,
-    top,
-    current: curve('now'),
-    previous: curve('previous'),
-    payments,
-    count: current.length,
-    leaders,
-    total,
-  };
+  return { top, current: curve('now'), previous: curve('previous') };
 }

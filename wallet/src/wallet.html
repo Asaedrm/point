@@ -16,7 +16,7 @@
         }
       </nav>
       <div class="user">
-        @if (canRequestHelp) {
+        @if (privateWallet) {
           <button
             class="support-inbox"
             [class.current]="tab === 'soporte'"
@@ -50,7 +50,9 @@
   @if (offline && !resumePending) {
     <p class="offline" role="status">
       {{
-        profile
+        tab === 'fiado'
+          ? 'Conéctate para consultar tus fiados. Tus saldos no se guardan en este equipo.'
+          : profile
           ? 'Sin conexión · Estás viendo tus últimos tickets disponibles.'
           : 'Sin conexión · Conéctate para acceder a Wallet.'
       }}
@@ -79,7 +81,45 @@
       (linked)="linked()"
     />
   } @else if (profile; as user) {
-    @if (tab === 'soporte' && canRequestHelp) {
+    @if ((tab === 'pedidos' || tab === 'delegados') && privateWallet) {
+      <div class="heading">
+        <h1>{{tab === 'pedidos' ? 'Mis pedidos' : 'Autorizaciones'}}</h1>
+        <button aria-label="Volver a Inicio" (click)="go('inicio')"><wi name="left" /></button>
+      </div>
+      @if (!offline) {
+        @for (account of [data?.session]; track account) {
+          @if (tab === 'delegados') {
+            @defer (on immediate) {
+              <wallet-delegates [request]="loyaltyRequest" [personal]="user.code" />
+            } @error { <p role="alert">Vuelve a cargar la página para abrir tus autorizaciones.</p> }
+          } @else {
+            @defer (on immediate) {
+              <wallet-reorder [request]="loyaltyRequest" [tickets]="tickets" [start]="orderStart" />
+            } @error { <p role="alert">Vuelve a cargar la página para abrir tus pedidos.</p> }
+          }
+        }
+      } @else { <p role="status">Conéctate a internet para continuar.</p> }
+    }
+    @if (tab === 'fiado' && privateWallet) {
+      <div class="heading">
+        <h1>Mis fiados</h1>
+        <button aria-label="Volver a Inicio" (click)="go('inicio')"><wi name="left" /></button>
+      </div>
+      @if (!offline) {
+        @for (account of [data?.session]; track account) {
+          @defer (on immediate) {
+            <wallet-credit [request]="creditRequest" [revision]="data?.revision" />
+          } @loading (after 150ms) {
+            <p role="status">Consultando tus fiados…</p>
+          } @error {
+            <p role="alert">No pudimos abrir tus fiados. Revisa la conexión y vuelve a entrar.</p>
+          }
+        }
+      } @else {
+        <button class="link" (click)="refresh()">Volver a conectar</button>
+      }
+    }
+    @if (tab === 'soporte' && privateWallet) {
       <div class="heading">
         <h1>Ayuda y mis casos</h1>
         <button aria-label="Volver a Inicio" (click)="go('inicio')"><wi name="left" /></button>
@@ -139,7 +179,16 @@
           <button class="paper benefits-link" (click)="show('benefits')">
             <wi name="gift" /><span>Puntos y garantías</span><wi name="right" />
           </button>
-          @if (canRequestHelp) {
+          @if (privateWallet) {
+            <button class="paper benefits-link" (click)="go('fiado')">
+              <wi name="shop" /><span>Mis fiados</span><wi name="right" />
+            </button>
+            <button class="paper benefits-link" (click)="go('pedidos')">
+              <wi name="basket" /><span>Mis pedidos y recompras</span><wi name="right" />
+            </button>
+            <button class="paper benefits-link" (click)="go('delegados')">
+              <wi name="shield" /><span>Compras autorizadas</span><wi name="right" />
+            </button>
             <button class="paper benefits-link" (click)="go('soporte')">
               <wi name="headset" /><span>Ayuda y mis casos</span>
               @if (notices.unread()) { <b class="unread">{{ notices.unread() }} sin leer</b> }
@@ -273,7 +322,16 @@
         <button class="option" (click)="show('benefits')">
           <wi name="gift" />Puntos y garantías<wi name="right" />
         </button>
-        @if (canRequestHelp) {
+        @if (privateWallet) {
+          <button class="option" (click)="go('fiado')">
+            <wi name="shop" />Mis fiados<wi name="right" />
+          </button>
+          <button class="option" (click)="go('delegados')">
+            <wi name="shield" />Compras autorizadas<wi name="right" />
+          </button>
+          <button class="option" (click)="go('pedidos')">
+            <wi name="basket" />Mis pedidos y recompras<wi name="right" />
+          </button>
           <button class="option" (click)="go('soporte')">
             <wi name="headset" />Ayuda y mis casos
             @if (notices.unread()) { <b class="unread">{{ notices.unread() }} sin leer</b> }
@@ -393,12 +451,13 @@
                 ><b>{{ money(lineAmount(l)) }}</b>
               </div>
               @if (l.warrantyDays && l.activeQty && !t.returned) {
+                @let period = warrantyPeriod(t.at, l);
                 <div class="warranty-note">
                   <b
                     >{{
-                      active(expires(t.at, l.warrantyDays)) ? 'Garantía hasta el' : 'Garantía vencida el'
+                      active(period.end) ? 'Garantía hasta el' : 'Garantía vencida el'
                     }}
-                    {{ date(expires(t.at, l.warrantyDays)) }}</b
+                    {{ date(period.calendar) }}</b
                   >
                   <small
                     >{{ displayQty(l, l.activeQty) }}
@@ -459,6 +518,9 @@
           @if (t.sample) {
             <small>Ticket de ejemplo · Sin devolución en caja</small>
           }
+          @if (privateWallet && !t.sample && !t.returned) {
+            <button class="primary wide" (click)="reorder(t)"><wi name="basket" />Repetir compra</button>
+          }
           <button class="primary wide" [disabled]="busy" (click)="download(t)">
             <wi name="download" />Descargar PDF
           </button>
@@ -495,7 +557,7 @@
         @for (w of warranties; track $index) {
           <button class="option" (click)="detail(w.ticket)">
             <wi name="shield" /><span
-              >{{ w.name }}<small>{{ w.ticket.shop }} · Hasta el {{ date(w.end) }}</small></span
+              >{{ w.name }}<small>{{ w.ticket.shop }} · Hasta el {{ date(w.calendar) }}</small></span
             ><wi name="right" />
           </button>
         } @empty {

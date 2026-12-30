@@ -1,3 +1,9 @@
+@if (status()) {
+  <p class="recovery-message" role="status">
+    <span>{{ status() }}</span>
+    @if (ready) { <button type="button" class="link" (click)="refresh()">Actualizar</button> }
+  </p>
+}
 @switch (page) {
   @case ('Compras') {
     <div class="toolbar row">
@@ -137,6 +143,9 @@
           <h2>Gastos</h2>
           <b>{{ money(report.spending) }}</b>
         </div>
+        @if (pos?.hasMore(branch, 'operations.expenses')) {
+          <p class="sub note">Solo se muestran los gastos recientes. El total verificado incluye todo el periodo.</p>
+        }
         @for (e of report.expenses; track e) {
           <div class="entry row">
             <div>
@@ -145,7 +154,7 @@
             <b>{{ money(e.amount) }}</b>
           </div>
         } @empty {
-          <p class="empty">Sin gastos registrados en este periodo.</p>
+          <p class="empty">{{ pos?.hasMore(branch, 'operations.expenses') ? 'Sin detalles disponibles en la copia local.' : 'Sin gastos registrados en este periodo.' }}</p>
         }
       </section>
     </div>
@@ -158,7 +167,7 @@
         required
         [max]="today"
         [ngModel]="date"
-        (ngModelChange)="date = $event; loadReview()"
+        (ngModelChange)="selectDate($event)"
       />
       <select aria-label="Caja a conciliar" [ngModel]="box" (ngModelChange)="box = $event; loadReview()">
         <option value="">Todas las cajas</option>
@@ -166,11 +175,11 @@
           <option [value]="t.name">{{ t.name }}</option>
         }
       </select>
-      @if (!release) {
+      @if (!release && !pos) {
       <button
         type="button"
         class="btn import"
-        [disabled]="!date || date > today"
+        [disabled]="!canReview || !date || date > today"
         (click)="importReport()"
       >
         <pt-icon name="download" />Importar reporte demo
@@ -185,7 +194,7 @@
             <small>{{ balance.charges }} cobros · {{ balance.credits }} devoluciones</small>
           </div>
           @if (!statement) {
-            <button class="link" type="button" (click)="copyExpected()">Copiar esperados</button>
+            <button class="link" type="button" [disabled]="!canReview" (click)="copyExpected()">Copiar esperados</button>
           }
         </div>
         @if (latest) {
@@ -231,7 +240,7 @@
                 [name]="m"
                 placeholder="0.00"
                 [attr.aria-label]="m + ' recibido'"
-                [ngModel]="actual[m]"
+                [disabled]="!canReview" [ngModel]="actual[m]"
                 (ngModelChange)="updateAmount(m, $event)"
               />
             </label>
@@ -241,7 +250,7 @@
           </div>
         }
         <p class="sub note">
-          Incluye abonos de apartados y descuenta las devoluciones del día. Excluye el fondo de caja, los
+          Incluye abonos de apartados y descuenta las devoluciones del día. Los abonos de fiado requieren conexión para verificar el periodo. Excluye el fondo de caja, los
           gastos y las comisiones.
         </p>
         @if (error && !modal) {
@@ -251,7 +260,7 @@
           <div>
             <small>Total esperado</small><b class="total">{{ money(totalOf(balance.expected)) }}</b>
           </div>
-          <button class="primary" [disabled]="!date || date > today">Guardar conciliación</button>
+          <button class="primary" [disabled]="!canReview || !date || date > today">Guardar conciliación</button>
         </div>
       </form>
       <section class="panel">
@@ -259,6 +268,9 @@
           <h2>Revisiones guardadas</h2>
           <small>{{ branch.name }}</small>
         </div>
+        @if (pos?.hasMore(branch, 'operations.reviews')) {
+          <p class="sub note">Solo se muestran las revisiones recientes.</p>
+        }
         @for (r of data.reviews; track r) {
           <button class="entry row" (click)="focused = r; show('Detalle de conciliación')">
             <div>
@@ -491,7 +503,7 @@
             placeholder="0.00"
             [(ngModel)]="amount"
         /></label>
-        <small>Este gasto se descuenta de la utilidad. El efectivo de la caja se mantiene igual.</small>
+        <small>Este gasto se descuenta de la utilidad. El efectivo de la caja se mantiene igual. Para descontar efectivo de una caja, entra en Cajas y elige Mover efectivo y Gasto pagado con esta caja.</small>
         <button class="primary">Guardar gasto</button>
       </form>
     }

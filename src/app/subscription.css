@@ -80,3 +80,21 @@ input {
   font-size: 16px;
   white-space: nowrap;
 }
+
+.validity {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--pale);
+  font-variant-numeric: tabular-nums;
+}
+.validity div {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.validity > b {
+  color: var(--blue);
+}

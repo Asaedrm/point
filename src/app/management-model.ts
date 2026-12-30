@@ -1,3 +1,4 @@
+import { effectivePermissions } from './permissions';
 import { type Sale, credited, day, initial, normalized, overview, sampleSales } from './model';
 import { localDate, ledger } from './operations-model';
 import { type Employee, type Invoice, type Role, available, logEvent, operator } from './phase3';
@@ -21,6 +22,7 @@ export function saveEmployee(state: Register, input: Employee) {
     id: input.id || Math.max(0, ...state.team.map((e) => e.id)) + 1,
     name,
     role: input.role,
+    permissions: effectivePermissions(input),
     active: input.active,
   };
   const action = !previous

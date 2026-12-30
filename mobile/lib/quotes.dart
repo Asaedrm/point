@@ -62,6 +62,7 @@ class CartReview {
 extension SalesTools on Store {
   List<int> get favorites => (shop['favorites'] ??= <int>[]).cast<int>();
   void toggleFavorite(RecordMap product) {
+    requirePermission('favorites');
     if (!products.contains(product)) {
       throw StateError('Producto no disponible en esta sucursal.');
     }
@@ -77,9 +78,15 @@ extension SalesTools on Store {
   List<RecordMap> get quoteItems => lines.map(_snapshot).toList();
 
   RecordMap issueQuote({int days = 7, List<RecordMap>? reviewed}) {
+    requirePermission('sell');
+    checkBasicTicket();
+    if (discounts.isNotEmpty) {
+      throw StateError('Quita los descuentos manuales para cotizar.');
+    }
     if (days < 1 || days > 30) {
       throw StateError('La vigencia debe ser de 1 a 30 días.');
     }
+    checkLineCount(cart.length);
     final items = quoteItems;
     if (items.isEmpty ||
         items.any(
@@ -147,6 +154,7 @@ extension SalesTools on Store {
     bool asTemplate = false,
     bool pauseActive = false,
   }) {
+    requirePermission('sell');
     final fresh = reviewCart(review.source, repeat: review.repeat);
     if (review._applied ||
         !mapEquals(review._active, cart) ||
@@ -157,6 +165,7 @@ extension SalesTools on Store {
       throw StateError('El ticket cambió. Vuelve a revisar los productos.');
     }
     if (fresh.current.isEmpty) throw StateError('Sin productos disponibles.');
+    checkLineCount(fresh.current.length);
     if (fresh.template && !asTemplate) {
       throw StateError('Confirma el uso como plantilla.');
     }

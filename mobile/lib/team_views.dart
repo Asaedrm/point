@@ -44,6 +44,87 @@ Future<void> _chooseOperator(
   }
 }
 
+class _Grants extends StatelessWidget {
+  final String role;
+  final Set<String> grants;
+  final ValueChanged<Set<String>> onChanged;
+  final bool connected;
+  const _Grants(
+    this.role,
+    this.grants,
+    this.onChanged, {
+    this.connected = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (role == 'owner') {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          'El propietario tiene acceso completo a todas las sucursales y al equipo.',
+          style: context.alertText,
+        ),
+      );
+    }
+    final defaults = staffPermissions(role);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(height: 28),
+        Text('Permisos de esta cuenta', style: bold(18)),
+        const SizedBox(height: 4),
+        Text(
+          role == 'cashier' ? 'El cajero siempre ve solo sus propias ventas.' : 'Los informes de la sucursal requieren acceso a costos y a ventas de otros empleados.',
+          style: context.note,
+        ),
+        for (final entry in permissionNames.entries)
+          if ((entry.key != 'branchSales' || role == 'manager') &&
+              (entry.key != 'credit' || connected)) ...[
+            if (entry.key == 'prices' ||
+                (role == 'manager'
+                    ? entry.key == 'branchSales'
+                    : entry.key == 'finance'))
+              const Divider(),
+            CheckboxListTile(
+              key: ValueKey(entry.key),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: grants.contains(entry.key),
+              title: Text(entry.value),
+              subtitle: entry.key == 'credit'
+                  ? Text(
+                      grants.contains('sell')
+                          ? 'Permite consultar las cuentas de esta sucursal.'
+                          : 'Solo consulta. Para fiar y abonar también necesita vender.',
+                    )
+                  : !grants.contains('sell') &&
+                        const {'discounts', 'refunds'}.contains(entry.key)
+                  ? const Text('Requiere permiso de venta')
+                  : null,
+              onChanged: (checked) {
+                final updated = {...grants};
+                if (checked == true) {
+                  updated.add(entry.key);
+                } else {
+                  updated.remove(entry.key);
+                }
+                onChanged(updated);
+              },
+            ),
+          ],
+        TextButton(
+          onPressed:
+              grants.length == defaults.length && grants.containsAll(defaults)
+              ? null
+              : () => onChanged(defaults),
+          child: const Text('Restablecer permisos del rol'),
+        ),
+      ],
+    );
+  }
+}
+
 class _TeamPage extends StatefulWidget {
   final Store db;
   final VoidCallback save;
@@ -60,6 +141,7 @@ class _TeamPageState extends State<_TeamPage> {
     String name = employee?['name'] ?? '',
         role = employee?['role'] ?? cashierRole;
     bool active = employee?['active'] ?? true;
+    var grants = staffPermissions(roleId(role), employee?['permissions']);
     String? error;
     final saved = await showSheetForm<bool>(
       context,
@@ -88,16 +170,19 @@ class _TeamPageState extends State<_TeamPage> {
                   for (final r in staffRoles)
                     DropdownMenuItem(value: r, child: Text(r)),
                 ],
-                onChanged: (v) => refresh(() => role = v!),
+                onChanged: (v) {
+                  if (v == null || v == role) return;
+                  refresh(() {
+                    role = v;
+                    grants = staffPermissions(roleId(v));
+                  });
+                },
               ),
-              const SizedBox(height: 8),
-              Text(switch (role) {
-                ownerRole =>
-                  'Todas las sucursales, equipo, auditoría y autorizaciones.',
-                managerRole =>
-                  'Operaciones de tienda, inventario, devoluciones y finanzas.',
-                _ => 'Ventas, historial, apartados y facturación. Requiere autorización para devoluciones y cambios.',
-              }, style: context.note),
+              _Grants(
+                roleId(role),
+                grants,
+                (permissions) => refresh(() => grants = permissions),
+              ),
               if (employee != null)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -117,6 +202,7 @@ class _TeamPageState extends State<_TeamPage> {
                       role,
                       employee: employee,
                       active: active,
+                      permissions: grants.toList(),
                     );
                     Navigator.pop(ctx, true);
                   } on StateError catch (e) {
@@ -310,8 +396,14 @@ class _OwnerPageState extends State<_OwnerPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final shops = db.ownerOverview();
+  Widget build(BuildContext context) => BranchReport<List<RecordMap>>(
+    db,
+    'overview',
+    db.fullOwnerOverview,
+    (shops, notice) => overview(shops, notice),
+  );
+  Widget overview(List<RecordMap>? confirmed, String? notice) {
+    final shops = confirmed ?? db.ownerOverview();
     final pending = db.approvals
         .where((r) => r['status'] == 'Pendiente')
         .toList();
@@ -324,8 +416,10 @@ class _OwnerPageState extends State<_OwnerPage> {
           padding: const EdgeInsets.all(16),
           children: [
             _panel([
+              if (notice != null)
+                Text(notice, style: bold(14, context.warning)),
               Text(
-                widget.db.pos == null
+                widget.db.pos == null || confirmed != null
                     ? 'Ventas de hoy · Todas las sucursales'
                     : 'Ventas de hoy · ${widget.db.shop['name']}',
                 style: context.note,
@@ -400,15 +494,21 @@ class _OwnerPageState extends State<_OwnerPage> {
                   ),
                 if (b['overdue'] > 0)
                   Text(
-                    "Apartados vencidos · ${b['overdue']}",
+                    confirmed != null
+                        ? "Apartados por vencer hoy o vencidos · ${b['overdue']}"
+                        : "Apartados vencidos · ${b['overdue']}",
                     style: bold(14, context.warning),
                   ),
-                if (b['losses'] > 0)
+                if (confirmed != null) ...[
+                  _item('Esta semana', money(b['week'])),
+                  _item('Este mes', money(b['month'])),
+                ],
+                if ((b['losses'] ?? 0) > 0)
                   Text(
                     "Mermas de hoy · ${money(b['losses'])}",
                     style: bold(14, context.warning),
                   ),
-                if (b['differences'])
+                if (b['differences'] == true)
                   Text(
                     'Diferencias en la última conciliación',
                     style: bold(14, context.warning),
@@ -492,6 +592,7 @@ class _AccountsState extends State<_Accounts> {
     String role = item?['role'] ?? 'cashier',
         site = item?['branch'] ?? pos.api.branch!;
     bool active = item?['active'] ?? true;
+    var grants = staffPermissions(role, item?['permissions']);
     final key = GlobalKey<FormState>();
     final result = await showSheetForm<bool>(
       context,
@@ -551,7 +652,13 @@ class _AccountsState extends State<_Accounts> {
                         child: Text(entry.value),
                       ),
                   ],
-                  onChanged: (v) => role = v!,
+                  onChanged: (v) {
+                    if (v == null || v == role) return;
+                    update(() {
+                      role = v;
+                      grants = staffPermissions(v);
+                    });
+                  },
                 ),
                 _gap,
                 DropdownButtonFormField<String>(
@@ -572,6 +679,12 @@ class _AccountsState extends State<_Accounts> {
                   title: const Text('Cuenta activa'),
                   value: active,
                   onChanged: (v) => update(() => active = v),
+                ),
+                _Grants(
+                  role,
+                  grants,
+                  (permissions) => update(() => grants = permissions),
+                  connected: true,
                 ),
                 if (item != null)
                   Text(
@@ -600,6 +713,7 @@ class _AccountsState extends State<_Accounts> {
         if (!branch) ...{
           'login': user.trim(),
           'role': role,
+          if (role != 'owner') 'permissions': grants.toList(),
           'branch': site,
           'active': active,
           if (pw.isNotEmpty) 'password': pw,

@@ -29,6 +29,16 @@ pub fn platform(s: &Scope) -> bool {
     s.role == "owner" && platform_account(&s.tenant, &s.user)
 }
 
+pub(crate) fn platform_identity() -> Option<(String, String)> {
+    let assigned = if cfg!(test) {
+        "platform/admin".to_owned()
+    } else {
+        std::env::var("POINT_SUPER_ADMIN").ok()?
+    };
+    let (tenant, user) = assigned.split_once('/')?;
+    platform_account(tenant, user).then(|| (tenant.to_owned(), user.to_owned()))
+}
+
 fn listed_agent(list: &str, tenant: &str, user: &str) -> bool {
     (3..=64).contains(&tenant.len())
         && tenant
@@ -152,19 +162,10 @@ fn category(key: &str) -> bool {
 // Retiring support agents must not strand a conversation. Retain all previous
 // routing events, append an audited claim and never change the public version.
 pub(crate) fn recover_assignments(c: &Connection) -> rusqlite::Result<()> {
-    let assigned = if cfg!(test) {
-        "platform/admin".to_owned()
-    } else if let Ok(value) = std::env::var("POINT_SUPER_ADMIN") {
-        value
-    } else {
+    let Some((tenant, user)) = platform_identity() else {
         return Ok(());
     };
-    let Some((tenant, user)) = assigned.split_once('/') else {
-        return Ok(());
-    };
-    if !platform_account(tenant, user) {
-        return Ok(());
-    }
+    let (tenant, user) = (tenant.as_str(), user.as_str());
     let Some(branch) = c
         .query_row(
             "SELECT branch FROM staff WHERE tenant=? AND id=? AND active=1 AND role='owner'",

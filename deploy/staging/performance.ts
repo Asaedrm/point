@@ -293,6 +293,7 @@ async function salesTest() {
   const products: number[] = [];
   const tickets = new Set<number>();
   const stock = Array(24).fill(100);
+  let shiftId = '';
   let opened = false,
     count = 0;
   const before = await api('snapshot', auth);
@@ -306,6 +307,7 @@ async function salesTest() {
       requestId: prefix + 'sale-' + index,
       lines,
       box,
+      shiftId,
       payments: { Efectivo: 2000 },
       received: 2000,
     });
@@ -349,6 +351,8 @@ async function salesTest() {
         'Inventario sin conciliar',
       );
       console.log(JSON.stringify({ verified: count, stock: stock.reduce((a, b) => a + b, 0) }));
+      shiftId = till.shiftId;
+      check(!!shiftId, 'Turno sin identificar');
       opened = true;
       await phase('batch-16', () => group(Array.from({ length: 16 }, sell)));
       await Bun.sleep(1200);
@@ -373,7 +377,8 @@ async function salesTest() {
           action: 'open',
           amount: 0,
         });
-        opened = till.open;
+        shiftId = till.shiftId;
+        opened = till.open && !!shiftId;
         check(opened, 'Caja cerrada');
       });
       for (const n of [1, 4, 8, 16]) {
@@ -402,13 +407,14 @@ async function salesTest() {
       check(
         own.length === tickets.size &&
           own.every((sale: { id: number }) => tickets.has(sale.id)) &&
-          till?.cash === tickets.size * 2000,
+          till?.shiftId === shiftId &&
+          till.cash === tickets.size * 2000,
         'Revisar caja antes del corte',
       );
       const cut = await api(
         'tills',
         auth,
-        { requestId: prefix + 'close', box, action: 'close', amount: till.cash },
+        { requestId: prefix + 'close', box, shiftId, action: 'close', amount: till.cash },
         undefined,
         true,
       );

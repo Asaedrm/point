@@ -1,0 +1,90 @@
+:host.panel {
+  margin: 0 0 18px;
+  scroll-margin-top: 92px;
+}
+h2 {
+  font-size: 19px;
+  margin: 0;
+}
+.highlights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 10px;
+}
+.highlights button {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  text-align: left;
+  min-width: 0;
+  background: var(--bg);
+  color: inherit;
+  border: 1px solid var(--border);
+  padding: 14px 16px;
+  border-radius: 12px;
+  white-space: normal;
+  height: auto;
+}
+.highlights b {
+  font-size: 18px;
+}
+.highlights span {
+  color: var(--blue);
+  font-weight: 600;
+}
+.highlights button:hover {
+  border-color: var(--blue);
+}
+.editor {
+  display: grid;
+  gap: 16px;
+  width: min(620px, 100%);
+  min-width: 0;
+}
+.filters-grid,
+.buttons {
+  align-items: end;
+}
+.buttons input[type='search'] {
+  flex: 1 1 230px;
+}
+.warning {
+  background: var(--surface);
+  padding: 10px;
+  border-left: 3px solid #e79425;
+  line-height: 1.45;
+}
+.scroll {
+  max-height: 208px;
+}
+.record small {
+  display: block;
+}
+textarea {
+  max-width: 100%;
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .total-count b {
+    font-size: 20px;
+  }
+  .record {
+    gap: 6px;
+  }
+  .buttons > * {
+    width: 100%;
+  }
+  .filters-grid {
+    grid-template-columns: 1fr;
+  }
+  .set {
+    padding: 10px;
+  }
+  .highlights button {
+    gap: 4px;
+    padding: 10px;
+  }
+  h2 {
+    font-size: 17px;
+  }
+}

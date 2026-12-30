@@ -29,4 +29,16 @@ done
 request "api.$domain" /mock/info -f -d '{}' -H "Origin: https://app.$domain" |
   jq -e --arg url "https://wallet.$domain/" '.url == $url' >/dev/null
 [[ $(request "api.$domain" /mock/info -d '{}' -H "Origin: https://app.$other" -o /dev/null -w '%{http_code}') == 403 ]]
+# Check the channel before exercising credentials or creating any business data.
+identity_status() {
+  request "api.$domain" /api/pos/identity -H "Origin: https://app.$domain" \
+    -H 'Content-Type: application/json' -d '{"action":"config"}' -o /dev/null -w '%{http_code}' "$@"
+}
+[[ $(identity_status -H "X-Point-Environment: $1") == 200 ]]
+if [[ $1 == production ]]; then
+  [[ $(identity_status) == 412 ]]
+  [[ $(identity_status -H 'X-Point-Environment: staging') == 412 ]]
+else
+  [[ $(identity_status -H 'X-Point-Environment: production') == 412 ]]
+fi
 echo "$1 · $GITHUB_SHA · API, cinco destinos web y aislamiento de orígenes verificados"

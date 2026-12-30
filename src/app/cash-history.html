@@ -1,0 +1,148 @@
+<div class="record">
+  <h2>{{ owner ? 'Cierre y cartera' : 'Cierres y movimientos' }}</h2>
+  <button class="link" type="button" (click)="from = to = ''; load()">Hoy</button>
+</div>
+<form (ngSubmit)="load()" class="filters-grid" ngNativeValidate>
+  @if (owner && branches.length > 1) {
+    <label
+      >Sucursal<select name="branch" [(ngModel)]="branch" (ngModelChange)="box = actor = ''; load()">
+        @for (b of branches; track id(b)) {
+          <option [value]="id(b)">{{ b.name }}</option>
+        }
+      </select></label
+    >
+  }
+  <label
+    >Caja<select name="box" [(ngModel)]="box" (ngModelChange)="load()">
+      <option value="">Todas las cajas</option>
+      @for (b of selected.boxes; track b.name) {
+        <option>{{ b.name }}</option>
+      }
+    </select></label
+  >
+  <label
+    >Desde<input type="date" name="from" [(ngModel)]="from" (ngModelChange)="data = undefined"
+  /></label>
+  <label>Hasta<input type="date" name="to" [(ngModel)]="to" (ngModelChange)="data = undefined" /></label>
+  @if (owner) {
+    <label
+      >Operador<select name="actor" [(ngModel)]="actor" (ngModelChange)="load()">
+        <option value="">Todo el equipo</option>
+        @for (a of actors; track a.id) {
+          <option [value]="a.id">{{ a.name }}</option>
+        }
+      </select></label
+    >
+    <label
+      >Antigüedad del saldo<select name="age" [(ngModel)]="age" (ngModelChange)="load()">
+        <option value="">Todos los saldos</option>
+        <option value="current">En plazo</option>
+        <option value="week">Atraso de 1 a 7 días</option>
+        <option value="month">Atraso de 8 a 30 días</option>
+        <option value="older">Más de 30 días</option>
+      </select></label
+    >
+  }
+  <button type="submit" class="btn" [disabled]="loading">Consultar cierre</button>
+</form>
+@if (problem) {
+  <p role="alert" class="error">{{ problem }}</p>
+}
+@if (loading) {
+  <p role="status">Consultando movimientos…</p>
+}
+@if (data; as d) {
+  @if (owner && actor && d.partialAttribution) {
+    <p class="error" role="status">
+      Hay cobros o devoluciones anteriores sin operador. Selecciona Todo el equipo para ver los totales.
+    </p>
+  }
+  @if (owner && d.summary; as s) {
+    <dl>
+      <div>
+        <dt>Vendido</dt>
+        <dd>{{ money(s.sold) }}</dd>
+      </div>
+      <div>
+        <dt>Cobrado</dt>
+        <dd>{{ money(s.collected) }}</dd>
+      </div>
+      <div>
+        <dt>Efectivo cobrado</dt>
+        <dd>{{ money(s.cash) }}</dd>
+      </div>
+      <div>
+        <dt>Fiado nuevo</dt>
+        <dd>{{ money(s.charged) }}</dd>
+      </div>
+      <div>
+        <dt>Abonos recuperados</dt>
+        <dd>{{ money(s.paid) }}</dd>
+      </div>
+      <div>
+        <dt>Entradas</dt>
+        <dd>{{ money(s.incoming) }}</dd>
+      </div>
+      <div>
+        <dt>Retiros</dt>
+        <dd>{{ money(s.outgoing) }}</dd>
+      </div>
+      <div>
+        <dt>Gastos de caja</dt>
+        <dd>{{ money(s.expenses) }}</dd>
+      </div>
+      <div>
+        <dt>Diferencia del corte</dt>
+        <dd [class.danger]="s.difference !== 0">{{ money(s.difference) }}</dd>
+      </div>
+      <div>
+        <dt>Por cobrar</dt>
+        <dd>{{ money(s.balance) }}</dd>
+      </div>
+      <div>
+        <dt>Vencido</dt>
+        <dd [class.danger]="s.overdue > 0">{{ money(s.overdue) }}</dd>
+      </div>
+    </dl>
+    <small>La antigüedad filtra solo el saldo por cobrar y el vencido.</small>
+    @if (branch === id(shop)) {
+      <button type="button" class="link" (click)="collect.emit()">Ver cuentas de fiado</button>
+    }
+  }
+  @if (d.truncated) {
+    <p class="error" role="alert">
+      Hay más de 500 registros. Acota las fechas o los filtros para ver todo el detalle. Los totales
+      incluyen todo el periodo.
+    </p>
+  }
+  <h3>Cierres de caja</h3>
+  @for (c of d.cuts; track c.id) {
+    <div class="record">
+      <div>
+        <b>{{ c.name }} · {{ c.actor }}</b
+        ><small>{{ c.at | date: 'dd/MM/yyyy, HH:mm' }} · Folio {{ c.id }}</small>
+        <small>Esperado {{ money(c.expected) }} · Contado {{ money(c.count) }}</small>
+        @if (c.firstCount != null) {
+          <small>Primer conteo {{ money(c.firstCount) }}</small>
+        }
+      </div>
+      <b [class.danger]="!!c.difference">Diferencia {{ money(c.difference) }}</b>
+      <button type="button" class="link" (click)="receipt(c)">Ver corte</button>
+    </div>
+  } @empty {
+    <small>Sin cierres en este periodo.</small>
+  }
+  <h3>Entradas, retiros y gastos</h3>
+  @for (m of d.movements; track m.id) {
+    <div class="record">
+      <div>
+        <b>{{ labels[m.kind] }} · {{ m.concept }}</b
+        ><small>{{ m.at | date: 'dd/MM/yyyy, HH:mm' }} · {{ m.box }} · {{ m.actor }}</small>
+      </div>
+      <b>{{ m.kind === 'in' ? '+' : '−' }}{{ money(m.amount) }}</b
+      ><button type="button" class="link" (click)="receipt(m)">Comprobante</button>
+    </div>
+  } @empty {
+    <small>Sin movimientos en este periodo.</small>
+  }
+}

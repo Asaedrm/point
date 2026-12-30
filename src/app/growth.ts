@@ -18,7 +18,8 @@ import { PhoneReader, type ScanResult } from './phone-reader';
 import { Icon } from './icon';
 import { ShopStudio } from './shop-studio';
 import { type Product, type Sale, type Line, type initial, amount, money, normalized } from './model';
-import { allowed, operator, logEvent, available, priced, savings, offer } from './phase3';
+import { canVisit, permits, type Permission } from './permissions';
+import { operator, logEvent, available, priced, savings, offer } from './phase3';
 import { type Ledger, ledger } from './operations-model';
 import { orderCode } from '../../wallet/src/market';
 import { publishShop, fetchOrders, markOrder } from './storefront-bridge';
@@ -33,6 +34,7 @@ import {
   excludedProducts,
   finished,
   forecast,
+  confirmedForecast,
   importOrders,
   move,
   publicCatalog,
@@ -63,9 +65,17 @@ type Modal =
 export class Growth {
   readonly release = release;
   @Input() pos?: RegisterSync;
+  @Input() ready = true;
+  private forecastRequest = 0;
+  forecastNotice = '';
+  get canPropose() {
+    return !this.pos || ((!this.b.retail || this.has('inventory')) && this.ready && !this.forecastNotice && !this.pos.pendingReview && this.current());
+  }
+
   @Input() subscriptionRevision = 0;
   catalogRevision = 0;
   @Output() upgrade = new EventEmitter<void>();
+  @Output() reviewOrder=new EventEmitter<Recommendation[]>();
   readonly remoteId = remoteId;
   @Input({ required: true }) state!: ReturnType<typeof initial>;
   @Input({ required: true }) history!: Sale[];
@@ -144,11 +154,11 @@ export class Growth {
   get till() {
     return this.b.boxes[this.state.till];
   }
-  get meRole() {
-    return operator(this.state).role;
+  has(permission: Permission) {
+    return permits(operator(this.state), permission);
   }
   get authorized() {
-    return allowed(this.meRole, this.page);
+    return canVisit(operator(this.state), this.page);
   }
   get lowCount() {
     return this.products.filter((p) => available(this.b, p) <= p.min).length;
@@ -157,7 +167,10 @@ export class Growth {
     return settings(this.b);
   }
   get orders() {
-    return this.b.customerOrders ?? [];
+    const orders = this.b.customerOrders ?? [];
+    if (this.has('branchSales')) return orders;
+    const tickets = new Set(this.history.map((sale) => sale.id));
+    return orders.filter((order) => !order.ticket || tickets.has(order.ticket));
   }
   get activeOrders() {
     return this.orders.filter((o) => !finished(o));
@@ -185,6 +198,9 @@ export class Growth {
             this.code(o) + ' ' + o.channel + ' ' + o.lines.map((l) => l.name).join(' '),
           ).includes(q)),
     );
+  }
+  get repeatedInView() {
+    return this.filteredOrders.filter(o => o.repeated && o.status !== 'Cancelado').length;
   }
   filtered(products: Product[], query: string) {
     const q = normalized(query);
@@ -226,10 +242,12 @@ export class Growth {
     this.refresh();
   }
   ngOnDestroy() {
+    this.forecastRequest++;
     this.version++;
     this.dismiss();
   }
   refresh() {
+    this.forecastRequest++;
     if (!this.authorized) return;
     if (this.page === 'tienda') {
       this.online = catalog(this.b);
@@ -239,6 +257,28 @@ export class Growth {
     if (['reabastecimiento', 'asistente'].includes(this.page)) {
       this.data = ledger(this.b, this.history.find((s) => s.id === 9000)?.at ?? this.state.anchor);
       this.rows = forecast(this.b, this.history, this.data, this.horizon);
+      if (this.page === 'reabastecimiento' && this.pos) void this.loadForecast(this.pos);
+
+    }
+  }
+  private async loadForecast(pos: RegisterSync) {
+    const request = this.forecastRequest, branch = this.b, horizon = this.horizon;
+    if (!this.ready || pos.pendingReview) {
+      this.forecastNotice = 'Pronóstico parcial. Sincroniza los movimientos antes de preparar la compra.';
+      return;
+    }
+    this.forecastNotice = 'Pronóstico provisional. Consultando 14 días completos…';
+    try {
+      const report = await pos.call('forecast?days=' + horizon, undefined, remoteId(branch));
+      if (request !== this.forecastRequest || branch !== this.b || pos !== this.pos) return;
+      if (!this.current() || pos.pendingReview) throw Error();
+      this.rows = confirmedForecast(branch, horizon, report);
+      this.forecastNotice = '';
+    } catch {
+      if (request === this.forecastRequest)
+        this.forecastNotice = 'Pronóstico parcial. Revisa la conexión y actualiza la sucursal antes de pedir.';
+    } finally {
+      if (request === this.forecastRequest) this.cd.markForCheck();
     }
   }
   show(modal: Modal) {
@@ -402,10 +442,12 @@ export class Growth {
     });
   }
   advance(stage: Stage) {
+    if (stage === 'Entregado' && !this.has('sell')) return;
     let receipt: Sale | undefined;
     const o = this.selected;
     const ok = this.save('Pedido ' + stage.toLowerCase(), () => {
       receipt = move(this.b, this.till, o, stage, this.counter);
+      if (receipt && !this.pos) receipt.sellerId = String(this.state.operator);
       return (
         this.code(o) +
         ' · ' +
@@ -516,11 +558,15 @@ export class Growth {
     this.busy = true;
     try {
       if (this.pos) {
+        const previous = this.pos.snapshotRevision;
         await this.pos.sync(true);
+        if (v !== this.version) return;
         this.notice =
-          this.pos.online && !this.pos.queue.length
-            ? 'Bandeja actualizada.'
-            : 'No se pudieron actualizar los pedidos. Revisa la conexión y los cambios pendientes.';
+          !this.pos.online || this.pos.queue.length || this.pos.conflict || this.pos.issue
+            ? 'No se pudieron actualizar los pedidos. Revisa la conexión y los cambios pendientes.'
+            : this.pos.snapshotRevision !== previous
+              ? 'Bandeja actualizada.'
+              : 'Actualización pendiente. Termina o pausa el ticket y vuelve a actualizar la bandeja.';
         return;
       }
       const incoming = await fetchOrders(this.active);
@@ -559,7 +605,14 @@ export class Growth {
     }
   }
 
+  private proposalSource?: Recommendation[];
   propose(single?: Recommendation) {
+    if (!this.canPropose) return;
+    if(this.pos&&this.b.retail){
+      if(this.has('inventory'))this.reviewOrder.emit(single?[single]:this.suggestions);
+      return;
+    }
+    this.proposalSource = this.rows;
     this.supplier = this.data.suppliers[0]?.name ?? '';
     this.proposal = (single ? [single] : this.suggestions).map((r) => ({
       ...r,
@@ -569,6 +622,8 @@ export class Growth {
   }
   purchase() {
     const ok = this.save('Pedido creado en Compras', () => {
+      if (!this.canPropose || (this.pos && this.proposalSource !== this.rows))
+        throw Error('Cambió el pronóstico. Cierra el pedido y vuelve a revisar las cantidades.');
       const record = replenish(
         this.b,
         this.data,
@@ -585,7 +640,28 @@ export class Growth {
   send(input: string) {
     const question = input.trim();
     if (!question || !this.authorized) return;
-    this.chat.push({ question, answer: ask(this.state, this.history, question) });
+    const answer = ask(this.state, this.history, question);
+    const query = normalized(question);
+    if (this.pos && this.has('credit') && !/apartad/.test(query) &&
+        /fiad|deben|por cobrar|deuda|abono/.test(query)) {
+      // A bounded ticket snapshot cannot stand in for the branch receivables.
+      // Only the owner receives totals; never put account names in chat.
+      answer.text = 'Consulta la libreta de fiado para ver los saldos actualizados.';
+      answer.details = [];
+      answer.link = 'fiado';
+      answer.action = 'Ver fiado';
+      if (this.pos.scope?.role === 'owner' && this.ready && navigator.onLine) {
+        const version = this.version;
+        void this.pos.call('credit-list', {}, remoteId(this.b)).then(book => {
+          if (version !== this.version || !this.has('credit') ||
+              !Number.isSafeInteger(book?.balance) || !Number.isSafeInteger(book?.overdue)) return;
+          answer.text = 'Por cobrar en fiado · ' + money(book.balance);
+          answer.details = ['Vencido · ' + money(book.overdue), 'Los apartados se consultan por separado.'];
+          this.cd.markForCheck();
+        }).catch(() => {});
+      }
+    }
+    this.chat.push({ question, answer });
     this.question = '';
     setTimeout(() => {
       const node = this.thread?.nativeElement;

@@ -36,7 +36,7 @@ extension Stocktake on Store {
   // Snapshot the physical stock (including expired lots) at the first
   // observation of each item. Uncounted products are never written.
   List<CountLine> get counted {
-    requireManagement();
+    requirePermission('inventory');
     final catalog = {for (final p in products) p['id']: p};
     return [
       for (final e in rows(stocktake?['lines'] ?? []))
@@ -45,7 +45,7 @@ extension Stocktake on Store {
   }
 
   CountLine scanCount(String code) {
-    requireManagement();
+    requirePermission('inventory');
     final p = lookup(code.trim());
     if (p == null) throw StateError('El código no está en esta sucursal.');
     if (measured(p)) {
@@ -56,7 +56,7 @@ extension Stocktake on Store {
   }
 
   CountLine setCount(RecordMap product, int qty, {bool recount = false}) {
-    requireManagement();
+    requirePermission('inventory');
     if (!products.contains(product) || qty < 0 || qty > maxCount) {
       throw StateError('Revisa el producto y la cantidad.');
     }
@@ -106,7 +106,7 @@ extension Stocktake on Store {
   }
 
   void removeCount(int id) {
-    requireManagement();
+    requirePermission('inventory');
     if (stocktake == null) return;
     final list = rows(stocktake!['lines']);
     list.removeWhere((e) => e['id'] == id);
@@ -118,7 +118,7 @@ extension Stocktake on Store {
   }
 
   void discardCount() {
-    requireManagement();
+    requirePermission('inventory');
     final draft = stocktake;
     if (draft == null) return;
     send('counts', {'action': 'discard'});
@@ -127,7 +127,7 @@ extension Stocktake on Store {
   }
 
   void applyCount() {
-    requireManagement();
+    requirePermission('inventory');
     final draft = stocktake;
     final lines = counted;
     if (draft == null || lines.isEmpty) {

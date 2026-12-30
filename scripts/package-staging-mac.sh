@@ -3,8 +3,8 @@
 set -eu
 bun run tauri build --config src-tauri/tauri.staging.conf.json --bundles app
 out="src-tauri/target/release/bundle/macos"
-app="Cobrario Staging.app"
-zip="$out/Cobrario-Staging-macOS.zip"
+app="Cobrario Piloto.app"
+zip="$out/Cobrario-Piloto-macOS.zip"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 test "$(plutil -extract CFBundleIdentifier raw "$out/$app/Contents/Info.plist")" = com.cobrario.staging.pos

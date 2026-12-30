@@ -40,6 +40,20 @@ CREATE TABLE IF NOT EXISTS security_attempts (
     tenant TEXT NOT NULL, user_id TEXT NOT NULL, started INTEGER NOT NULL, attempts INTEGER NOT NULL,
     PRIMARY KEY (tenant,user_id), FOREIGN KEY(tenant,user_id) REFERENCES staff(tenant,id)
 ) STRICT;
+
+-- One emergency password reset per enrollment. Separate from the platform
+-- owner's authenticator recovery codes, including for staff without TOTP.
+CREATE TABLE IF NOT EXISTS staff_recovery_keys (
+    tenant TEXT NOT NULL, user_id TEXT NOT NULL, digest BLOB NOT NULL CHECK(length(digest)=32),
+    PRIMARY KEY (tenant,user_id), FOREIGN KEY(tenant,user_id) REFERENCES staff(tenant,id) ON DELETE CASCADE
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS invalidate_staff_recovery_key
+AFTER UPDATE OF hash, login, active ON staff
+WHEN NEW.hash <> OLD.hash OR NEW.login <> OLD.login OR NEW.active=0
+BEGIN
+    DELETE FROM staff_recovery_keys WHERE tenant=OLD.tenant AND user_id=OLD.id;
+END;
+
 CREATE TABLE IF NOT EXISTS business_profiles (
     tenant TEXT NOT NULL, branch TEXT NOT NULL, business_name TEXT NOT NULL, address TEXT NOT NULL,
     latitude REAL, longitude REAL, consent_at INTEGER, version INTEGER NOT NULL DEFAULT 1,

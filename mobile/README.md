@@ -2,6 +2,22 @@
 
 Cliente Flutter para Android e iOS. En desarrollo, sin `POINT_POS_URL` abre la demostración con catálogo y perfiles locales. Para operar sobre los datos de Rust usa el modo conectado.
 
+## Integraciones y recompra
+
+En **Cobrar**, ingresa el efectivo y pulsa **Resto en tarjeta** cuando la sucursal tenga Point. **Más** reúne los cobros de Point, canales y las herramientas de prueba habilitadas. Consulta la [guía de la fase 5](../INTEGRACIONES.md) para distinguir las operaciones de prueba, las pendientes y las confirmadas. El cliente usa [Wallet](../RECOMPRA.md) en el navegador móvil.
+
+## Mostrador y corte
+
+La [guía de mostrador](../MOSTRADOR.md) incluye alta desde el escáner, vista rápida, plantilla CSV, retiros, gastos de caja, conteo por denominación y equipo compartido. Para probar con la API de Rust y datos temporales ejecuta `bun run test:counter:mobile` desde la raíz. En Flutter se prueban las pantallas con `flutter test --no-pub test/counter_test.dart test/thermal_test.dart`.
+
+## Inventario y resurtido
+
+En **Más → Operación** abre **Presentaciones** para configurar una pieza, sus paquetes o el PLU de un artículo a granel. Usa **Envases** para recibir vacíos y devolver depósitos con el folio de la compra. En **Compras y proveedores** revisa faltantes y pagos. Consulta [inventario y báscula](../INVENTARIO.md) y [compras](../COMPRAS.md).
+
+## Cobro y continuidad
+
+Entra en **Cobrar → Transferencia o terminal externa** para anotar un pago ya verificado. El dueño puede reservar un cupo en Fiado y revisar avisos o aclaraciones desde la cuenta del cliente. Consulta la [guía](../COBRO.md) y el [extracto de ejemplo](../outputs/cobro-fase-3/extracto-ejemplo.csv). Ejecuta `bun run test:continuity:mobile` en la raíz para la integración local.
+
 ## Apariencia
 
 En teléfono y tablet, abre **Más** y pulsa la luna junto a **Mi negocio** para usar el tema oscuro. El sol vuelve al tema claro. En modo conectado también puedes hacerlo antes de entrar. La preferencia se guarda en este dispositivo.
@@ -10,7 +26,9 @@ En teléfono y tablet, abre **Más** y pulsa la luna junto a **Mi negocio** para
 
 ### Pruebas con el VPS
 
-Ejecuta `bun run mobile:staging` desde la raíz. La app instalada usa `https://api.cobrario.com` por Wi-Fi o datos móviles. Puedes desconectar el cable y apagar la Mac. El negocio `point-staging` aparece precargado. Usa únicamente [cuentas y datos de prueba](../deploy/staging/README.md). Tras cambiar de servidor, inicia sesión con la contraseña del nuevo entorno antes de activar la biometría.
+Ejecuta `bun run mobile:pilot` desde la raíz para el piloto anterior. La app instalada usa `https://api.cobrario.com` por Wi-Fi o datos móviles. Puedes desconectar el cable y apagar la Mac. El negocio `point-staging` aparece precargado. Usa únicamente [cuentas y datos de prueba](../deploy/staging/README.md). Tras cambiar de servidor, inicia sesión con la contraseña del nuevo entorno antes de activar la biometría.
+
+Para los [entornos de CI/CD](../deploy/ci/README.md) usa `bun run mobile:staging` o `bun run mobile:production`. El lanzador comprueba el entorno declarado en `/readyz` antes de instalar. En los dominios de Cobrario, la app vuelve a comprobarlo antes de enviar credenciales o pendientes e identifica el entorno de cada solicitud con `X-Point-Environment`. Staging aislado usa `api.staging.cobrario.com`. La nueva compilación de producción define `POINT_ENVIRONMENT=production` además de `POINT_POS_URL=https://api.cobrario.com`, con una clave local distinta a la del piloto para la sesión y la cola de ventas. Sincroniza todas las operaciones antes de cambiar de entorno. Utiliza dispositivos de prueba separados.
 
 ### Servidor local
 
@@ -26,12 +44,44 @@ Puedes abreviar el segundo comando con `bun run mobile:rust`. En otro entorno in
 1. Pulsa **Registrar un negocio** o inicia sesión con tu identificador de negocio, usuario y contraseña. La contraseña nueva necesita al menos 15 caracteres. Selecciona una sucursal si hay varias.
 2. La sucursal nueva comienza sin catálogo y con una caja cerrada. Toca la cabecera para crear o seleccionar cajas, abrir con un fondo, cerrar con el efectivo contado, cambiar de sucursal o cambiar de contraseña.
 3. Usa **Inventario → Producto** para registrar un artículo con código, precio, costo y unidades. Toca un producto para editarlo. El propietario puede traspasar unidades sin lote a otra sucursal. En **Más → Equipo y permisos** puede crear sucursales y administrar las cuentas. Los cambios de cuenta y contraseña requieren conexión y cierran las sesiones afectadas.
-4. Registra una venta en **Vender**. Para devolver productos como cajero, solicita autorización en **Historial**. El propietario actualiza la misma sucursal y decide desde **Más → Modo propietario**. Actualiza la caja original para recoger la aprobación.
+4. Registra una venta en **Vender**. Si no tienes permiso de devolución directa, solicita autorización en el historial de tus ventas. El propietario actualiza la misma sucursal y decide desde **Más → Modo propietario**. Actualiza la caja original para recoger la aprobación.
 5. El WebSocket avisa de cambios de otras cajas. La flecha circular también permite actualizar manualmente. Pausa o termina el carrito y desvincula la Wallet antes de reemplazar los datos. Usa el icono de salida para cerrar sesión.
+
+### Permisos por empleado
+
+En **Más → Equipo y permisos**, el propietario puede crear o editar una cuenta y marcar las acciones que necesita cada empleado. Los permisos del negocio, el equipo, las sucursales, el plan, la auditoría y la aprobación de devoluciones quedan reservados al propietario. Los cambios requieren conexión y cierran las sesiones de la cuenta afectada. Al volver a entrar se renueva la vista local si los permisos cambiaron y se conservan los identificadores de las operaciones pendientes.
+
+Un cajero empieza con permisos de venta y pedidos. En **Mis ventas** solo puede consultar sus tickets y devoluciones, incluso al compartir caja. Las ventas en pausa también se separan por vendedor. En un encargado se puede desactivar **Ver ventas de otros empleados de la sucursal**. Los tickets antiguos sin vendedor solo aparecen con acceso a todas las ventas de la sucursal. Los informes financieros requieren ese acceso y el permiso de finanzas.
+
+Con permiso de descuentos, toca **Descuento** en una línea del ticket para aplicar entre 1 y 99 % sobre el precio vigente con promociones. Se conserva al pausar la venta. Para cotizar o apartar, quita el descuento manual.
+
+### Casos de soporte
+
+Con la sesión de caja conectada, abre **Más → Ayuda → Casos de soporte**. El propietario puede consultar los casos del negocio y elegir la sucursal al abrir uno nuevo. Los encargados y cajeros solo ven los casos que abrieron en su sucursal actual. El propietario y el equipo de soporte también pueden leerlos. Esta bandeja requiere conexión y no está disponible en la demo ni durante un turno local con la PC.
+
+En **Nuevo caso**, elige el tema y describe el paso donde ocurrió el problema. Marca **La operación está bloqueada** si no puedes continuar trabajando. Omite datos personales o bancarios, contraseñas, códigos y comprobantes completos.
+
+Busca por asunto o filtra por estado. Al abrir una conversación, sus respuestas se marcan como leídas para tu cuenta. Toca **Actualizar** para consultar nuevos mensajes. Responder a un caso resuelto vuelve a abrirlo.
+
+Si se pierde la confirmación, reintenta con el mismo texto sin salir de la pantalla. Si el caso cambió, actualiza antes de responder. Los borradores se mantienen en memoria mientras la conversación siga abierta. Si ya se confirmó el envío, vuelve a cargar la conversación para revisarla. Ningún mensaje se añade a la cola de ventas.
+
+Desde `mobile`, ejecuta `flutter test --no-pub -j 1 test/support_test.dart` para probar la bandeja con cuentas y conversaciones ficticias. Con la API Rust compilada en modo release, ejecuta `bun --no-env-file tests/bulk-e2e.ts --mobile` desde la raíz para comprobar el aislamiento entre propietario y cajero, así como los conflictos de versión. Esta prueba usa una base temporal y una pasarela local.
+
+### Informes y reabastecimiento
+
+En **Mi negocio**, el propietario puede consultar las ventas de hoy de todas las sucursales y el desglose por establecimiento de esta semana y este mes. Si el servidor no confirma el resumen, revisa el aviso y el nombre de la sucursal que aparece en pantalla antes de usar la cifra.
+
+En **Reabastecimiento**, elige los días de cobertura. El cálculo del servidor incluye las ventas del periodo, aunque el historial descargado solo muestre los tickets más recientes. Descuenta existencias y pedidos pendientes. El listado muestra hasta 500 productos prioritarios. Si aparece **Pronóstico parcial**, sincroniza los cambios y pulsa **Actualizar pronóstico** antes de generar un pedido.
+
+Los comprobantes nuevos llevan la fecha de vencimiento de cada garantía según el calendario del servidor de la tienda. La cobertura incluye el último día indicado. Los recibos anteriores y las ventas pendientes de sincronizar pueden usar la fecha local del dispositivo hasta que exista un vencimiento confirmado.
 
 ### Inventario y suscripción en staging
 
-En **Inventario**, busca por nombre o código y filtra por stock bajo. Cambia **Catálogo** a **Más vendidos** o **Menos vendidos**. Las cifras cuentan unidades vendidas en la sucursal, descontando devoluciones en la fecha de la venta original e incluyendo productos sin ventas. Toca el nombre para editar o el número de unidades vendidas para ver un solo artículo. Al editar un producto, el celular conserva su categoría sin pedirla. Las altas se guardan como **Sin categoría**. Puedes clasificar los artículos después desde web o escritorio.
+En **Inventario**, busca por nombre, código o categoría y filtra por categoría o stock bajo. Cambia **Catálogo** a **Más vendidos** o **Menos vendidos**. Las cifras cuentan unidades vendidas en la sucursal, descontando devoluciones en la fecha de la venta original e incluyendo productos sin ventas. Toca el nombre para editar o el número de unidades vendidas para ver un solo artículo.
+
+Con permiso para editar precios puedes escribir o elegir la **Categoría** al crear o editar un producto. Las sugerencias dan prioridad a las clasificaciones de tu sucursal y solo se aplican si las tocas. Deja el campo vacío para indicar **Sin categoría**.
+
+Para clasificar varios artículos, aplica primero los filtros, toca **Categorías**, marca los productos o elige **Seleccionar visibles** y toca **Asignar**. Revisa la selección, indica la categoría y confirma con **Aplicar**. Cambiar la búsqueda o el filtro borra la selección. El teléfono conserva los cambios sin conexión y los sincroniza por producto con su versión. Si otra caja modificó un artículo, revisa el conflicto y los cambios ya confirmados antes de reintentar.
 
 - **Esencial** incluye periodos de 7 y 30 días, escaneo, ventas sin red durante la sesión y el lector para PC.
 - **Pro** permite consultar 90 días y abrir **Días y horas**. Elige un día y después una hora para ver los cinco productos con más unidades en ese tramo. Usa el botón de PDF para compartir el ranking del filtro y sus totales por día y hora. La API usa el desplazamiento UTC actual del teléfono para todo el periodo.
@@ -48,7 +98,8 @@ Cuando Cobrario valida el usuario y la contraseña, el gestor de contraseñas de
 En una caja conectada, **Registrar un negocio** abre una página con tres pasos. Cuando el servidor usa verificación por correo, elige el identificador, escribe el nombre del negocio y la dirección, y nombra tu primera sucursal. Introduce los datos de la persona propietaria con su correo y termina con la contraseña y el código de seis dígitos. El propietario da de alta a sus empleados desde **Equipo y permisos**.
 
 - **Verificar correo** vincula por primera vez una cuenta existente. Necesitas la contraseña actual y el código del correo. Los servidores configurados con dos canales piden también el teléfono y el código SMS.
-- **Olvidé mi contraseña** pide el identificador del negocio, el usuario y los contactos verificados. Usa el código de cada canal antes de que pasen diez minutos. Tras cambiar la contraseña, vuelve a entrar. Se invalidan las sesiones anteriores.
+- En **Más → Mi cuenta → Clave de recuperación** genera una clave de un solo uso antes de perder el acceso. Confirma tu contraseña y, si está activo, el autenticador. Guárdala fuera del teléfono. Se oculta a los tres minutos o al salir de la aplicación.
+- **Olvidé mi contraseña** permite usar los contactos verificados o elegir **Usar clave de recuperación** sin pedir correo. Si elegiste el correo, usa el código de cada canal antes de que pasen diez minutos. Tras cambiar la contraseña, vuelve a entrar y genera otra clave. Se invalidan la clave anterior, las sesiones y el acceso por dispositivo. El autenticador sigue activo.
 - **Continuar con Google** o **Continuar con Apple** abre el navegador del sistema para autorizar la cuenta con el correo verificado. Vuelve a Cobrario y escribe el código de ocho dígitos antes de que pasen dos minutos. La app solo admite los dominios HTTPS de esos proveedores. Las credenciales de integración se configuran en el servidor.
 - El servidor comunica qué opciones están habilitadas. En HTTPS el registro público requiere la verificación configurada. El modo local sin verificación permite el registro de desarrollo solo en loopback. Si falla la carga de opciones puedes reintentar sin perder el acceso por contraseña o biometría.
 
@@ -91,7 +142,26 @@ Si solo necesitas el lector de escritorio, pulsa **Vincular con PC** en la panta
 
 Durante una sesión válida, la aplicación registra los cambios en el dispositivo. Guarda la vista local, las operaciones en orden, sus identificadores de reintento y las correspondencias con los ID del servidor bajo una clave por origen, negocio, usuario, rol y sucursal. Una venta, cambio o liquidación conserva su referencia QR al sincronizar. Los folios numéricos locales son provisionales hasta actualizar. Las acciones dependientes esperan la confirmación de las anteriores. La barra superior muestra los pendientes y los errores. Tócala para consultar el detalle.
 
-Ante un corte de red, la aplicación reintenta los envíos cada 30 segundos con la caja abierta en la aplicación o al pulsar **Actualizar y reintentar**. Tras reiniciar es necesario entrar en línea con la misma cuenta, rol y sucursal. Sin biometría, la sesión permanece en memoria. El servidor determina su vencimiento en todos los casos. Sin conexión, los cambios remotos de permisos se detectan al reconectar. Al salir se conservan los cambios pendientes, pero un carrito en curso requiere pausa para conservarse.
+Ante un corte de red, la aplicación reintenta los envíos cada 30 segundos con la caja abierta en la aplicación o al pulsar **Actualizar y reintentar**. Tras reiniciar es necesario entrar en línea con la misma cuenta, rol y sucursal. Sin biometría, la sesión permanece en memoria. El servidor determina su vencimiento en todos los casos. Sin conexión, los cambios remotos de permisos se detectan al reconectar.
+
+### Turnos y conciliación
+
+Cada apertura de caja genera un identificador de turno. Las ventas, devoluciones, solicitudes de aprobación, apartados y cierres conservan el turno original al sincronizar. Una operación de un turno anterior queda **en revisión**. Toca la barra de sincronización para consultar la referencia, el importe y el turno. Verifica los movimientos físicos con el propietario antes de registrar una corrección. Las operaciones dependientes conservan sus datos y sus identificadores en este equipo. La cola de una caja vinculada a PC se mantiene separada.
+
+Si el servidor rechaza una operación por falta de permiso, las funciones autorizadas siguen disponibles. El propietario debe revisar los permisos. Al recuperarlos, entra con la misma cuenta y sucursal para reintentar con el identificador original. Una venta independiente admite hasta 500 productos distintos y 256 KiB por solicitud. Divide las ventas mayores antes de cobrar.
+
+**Resumen**, **Gastos y rentabilidad** y **Conciliación de pagos** consultan los totales de la sucursal con las fechas del servidor, incluso cuando el teléfono solo conserva los tickets o gastos recientes. Sin conexión o con operaciones por sincronizar, los importes locales se indican como parciales. La conciliación requiere una consulta completa antes de copiar o guardar importes. Si otra caja cambia el total mientras se captura el conteo, revisa la comparación y vuelve a confirmar.
+
+Para canjear puntos, comprueba el producto y la cantidad antes de confirmar. Si la regla cambia, vuelve a consultar el saldo y revisa el regalo. Ante una respuesta perdida, consulta el intento original antes de entregar mercancía.
+
+### Recuperación de una venta interrumpida
+
+En la caja conectada, el teléfono guarda el orden y las cantidades de los productos al modificar el carrito. La venta, la pausa o la cotización actualizan el borrador en la misma escritura que la cola. Un apagón puede interrumpir la última escritura. El modo de demostración y la caja vinculada a una PC siguen sus propios flujos.
+
+- Si ves **Ticket recuperado**, revisa la caja, los precios, las cantidades y el dinero recibido antes de cobrar. La app intenta actualizar los datos de los productos al entrar. Con una orden de terminal pendiente conserva el ticket original. Vuelve a vincular la Wallet si corresponde. El borrador del carrito no incluye teléfonos ni credenciales de Wallet.
+- Si ya hay un ticket en **Historial** o una venta pendiente de sincronizar, verifica su referencia y pulsa **Actualizar y reintentar**. Evita registrar la venta por segunda vez.
+- Si aparece **El ticket recibido no coincide** o **Falta confirmar la devolución**, la app conserva la solicitud original y detiene las operaciones siguientes. Sincroniza sin volver a cobrar ni devolver dinero. Si el aviso persiste, conserva la referencia del ticket para que el responsable pueda verificarlo.
+- Si ves **Cambios sin guardar**, mantén abierta la aplicación, libera espacio sin borrar sus datos y pulsa **Actualizar y reintentar**. Si la terminal ya aprobó el pago, consulta la orden original tras liberar espacio.
 
 Un rechazo de validación o conflicto detiene los envíos siguientes. Revisa los movimientos y corrige la causa antes de reintentar. **Resolver conflicto → Descartar pendientes** solicita confirmación y recupera los datos del servidor antes de sustituir todo el trabajo local pendiente. Comprueba primero los cobros y entregas que necesites registrar de nuevo. Esta opción no revierte movimientos ya aceptados por el servidor.
 
@@ -101,7 +171,9 @@ El almacenamiento local usa las preferencias privadas de la aplicación, sin cif
 
 Desde `mobile`, ejecuta `flutter test --no-pub test/inventory_test.dart` para comprobar filtros, permisos, devoluciones, modo local y canje tras una respuesta perdida. Para regenerar capturas utiliza `flutter test --no-pub tool/marketing_test.dart`. Las imágenes quedan en `build/marketing/`. La app usa un catálogo ficticio y la cámara de prueba muestra un código de barras generado.
 
-Desde `mobile`, `flutter test --no-pub test/pos_test.dart` cubre aislamiento de roles, una respuesta perdida tras una venta, reinicio, conflicto y navegación. Con un servidor temporal en el puerto 4303, `flutter test --no-pub --dart-define=POINT_POS_E2E=true test/pos_live_test.dart` crea un negocio de prueba con dos sucursales y ejercita la API de Rust. Ejecuta esta última prueba solo en una base de desarrollo, pues conserva sus datos.
+Desde `mobile`, `flutter test --no-pub test/pos_test.dart test/staff_permissions_test.dart test/team_test.dart test/payments_test.dart` cubre aislamiento de roles, respuestas perdidas, reinicio, revalidación del carrito, almacenamiento lleno antes y después de una aprobación, conflicto y navegación.
+
+Desde la raíz, con las dependencias de Flutter instaladas y la API de Rust compilada en modo release, ejecuta `bun run test:permissions:mobile`. La prueba abre el puente local en un puerto libre y crea un negocio con dos sucursales en una base temporal. Comprueba el historial por vendedor, las devoluciones, los descuentos y la revocación de acceso. Al terminar elimina esa base. Para comprobar la interfaz compartida de web y escritorio, compila Caja y ejecuta `bun run test:permissions:connected`.
 
 Las siguientes secciones describen las funciones de la demostración local.
 
@@ -145,7 +217,9 @@ En **Más** puedes cambiar de operador, revisar **Modo propietario**, configurar
 
 En **Más** encontrarás **Compras y proveedores**, **Gastos y rentabilidad** y **Conciliación de pagos**. Las instrucciones de la [prueba completa](../README.md#fase-2--operación-comercial) incluyen ejemplos y criterios para los reembolsos. Todos los cobros son simulados.
 
-En la cuenta piloto de staging con terminal virtual de Mercado Pago, al abrir **Cobrar** se comprueba si el mismo operador dejó un cargo pendiente en esta sucursal. Si el ticket coincide, usa **Consultar estado** para concluir el cobro con el intento original. Si cambió, vuelve a armar los productos en el orden, cantidades y precios mostrados. Si ya se guardó la venta en este teléfono, sincroniza antes de volver a cobrar.
+En la cuenta piloto de staging con terminal virtual de Mercado Pago, al abrir **Cobrar** se comprueba si el mismo operador dejó un cargo pendiente en esta sucursal. El teléfono guarda el intento antes de enviarlo. Si el ticket coincide, usa **Consultar estado** para concluir el cobro con el intento original. Si cambió, vuelve a armar los productos en el orden, cantidades y precios mostrados. Si ya se guardó la venta en este teléfono, sincroniza antes de volver a cobrar.
+
+Si aparece **Cobro sin confirmar**, evita cobrar por otro medio o entregar la mercancía hasta verificar el pago. Tras recuperar la conexión pulsa **Volver a consultar**. Si la API no encuentra una orden activa, revisa la terminal y el historial antes de usar **Revisar conciliación**. Quitar el aviso requiere otra consulta en línea y confirmación del operador. No cancela el cargo ni genera un ticket. Si existe un cargo sin ticket, conserva la referencia y pide ayuda al responsable de caja.
 
 ## Cobrario Wallet
 

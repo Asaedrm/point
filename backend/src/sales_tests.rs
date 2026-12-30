@@ -5,8 +5,24 @@ use axum::{
 };
 use tower::ServiceExt;
 
+#[path = "channel_tests.rs"]
+mod channel_tests;
+#[path = "continuity_tests.rs"]
+mod continuity_tests;
+#[path = "counter_tests.rs"]
+mod counter_tests;
+#[path = "credit_tests.rs"]
+mod credit_tests;
+#[path = "loyalty_tests.rs"]
+mod loyalty_tests;
+#[path = "retail_tests.rs"]
+mod retail_tests;
+#[path = "supply_tests.rs"]
+mod supply_tests;
+
 fn client(db: &Database, branch: &str, role: &str) -> Router {
     let scope = Scope {
+        permissions: None,
         tenant: "shop".into(),
         branch: branch.into(),
         role: role.into(),
@@ -49,13 +65,13 @@ async fn setup(qty: i64) -> (tempfile::TempDir, Database, Router) {
     ok(
         &owner,
         "/tills",
-        json!({"box":"Caja","action":"open","amount":500}),
+        json!({"box":"Caja","shiftId":"shift-001","action":"open","amount":500}),
     )
     .await;
     (dir, db, owner)
 }
 fn sale(qty: i64) -> Value {
-    json!({"box":"Caja","lines":[{"id":1,"qty":qty,"price":100}],"payments":{"Efectivo":qty*100},"received":qty*100})
+    json!({"box":"Caja","shiftId":"shift-001","lines":[{"id":1,"qty":qty,"price":100}],"payments":{"Efectivo":qty*100},"received":qty*100})
 }
 
 #[tokio::test]
@@ -136,13 +152,14 @@ async fn allocations_promotions_refunds_and_replacement_are_atomic() {
     let ticket = ok(
         &app,
         "/sales",
-        json!({"box":"Caja","received":300,"lines":[{"id":1,"qty":3,"price":75}],
+        json!({"box":"Caja","shiftId":"shift-001","received":300,"lines":[{"id":1,"qty":3,"price":75}],
         "payments":{"Efectivo":100,"Tarjeta":125}}),
     )
     .await;
     assert_eq!(ticket["lines"][0]["allocations"][0]["id"], 2);
     assert_eq!(ticket["lines"][0]["regularPrice"], 100);
-    let mut ret = json!({"box":"Caja","ref":ticket["ref"],"lines":[{"id":1,"qty":1}]});
+    let mut ret =
+        json!({"box":"Caja","shiftId":"shift-001","ref":ticket["ref"],"lines":[{"id":1,"qty":1}]});
     let first = ok(&app, "/refunds", ret.clone()).await;
     assert_eq!(first["refund"]["payments"], json!({"Efectivo":75}));
     assert_eq!(
@@ -165,7 +182,7 @@ async fn allocations_promotions_refunds_and_replacement_are_atomic() {
     let cut = ok(
         &app,
         "/tills",
-        json!({"box":"Caja","action":"close","amount":490}),
+        json!({"box":"Caja","shiftId":"shift-001","action":"close","amount":490}),
     )
     .await;
     assert_eq!(cut["expected"], 500);
@@ -298,12 +315,13 @@ async fn wallet_failure_and_bad_payments_roll_back_approval_consumed_once() {
     )
     .await;
     let ticket = ok(&cashier, "/sales", sale(2)).await;
-    let ret = json!({"box":"Caja","ref":ticket["ref"],"lines":[{"id":1,"qty":1}]});
+    let ret =
+        json!({"box":"Caja","shiftId":"shift-001","ref":ticket["ref"],"lines":[{"id":1,"qty":1}]});
     call(&cashier, "/refunds", ret.clone(), 409).await;
     let req = ok(
         &cashier,
         "/approvals",
-        json!({"box":"Caja","ref":ticket["ref"],"action":"request"}),
+        json!({"box":"Caja","shiftId":"shift-001","ref":ticket["ref"],"action":"request"}),
     )
     .await;
     let approve = json!({"action":"approve","id":req["id"]});
@@ -334,7 +352,7 @@ async fn export_requires_management_escapes_formulas_and_checks_pagination() {
     ok(
         &app,
         "/refunds",
-        json!({"box":"Caja","ref":ticket["ref"],"lines":[{"id":1,"qty":1}]}),
+        json!({"box":"Caja","shiftId":"shift-001","ref":ticket["ref"],"lines":[{"id":1,"qty":1}]}),
     )
     .await;
     let report = ok(&app, "/export", json!({"kind":"sales"})).await;
@@ -357,6 +375,8 @@ async fn export_requires_management_escapes_formulas_and_checks_pagination() {
 async fn wallet_projection_uses_bound_branch_and_cumulative_refunds() {
     let (_dir, db, app) = setup(3).await;
     let (local,other)=db.write.run(|c|{
+        c.execute("INSERT INTO op_documents(tenant,branch,kind,id,at,body) VALUES('shop','a','reward-rule',1,1,?)",
+            [json!({"active":true,"step":100,"threshold":2,"gift":1}).to_string()])?;
         c.execute("INSERT INTO wallet_accounts(phone,name,code,pin_hash) VALUES('525512345699','Test','PW1DEMO','test')",[])?;
         let link=|branch:&str| {
             let merchant:String=c.query_row("SELECT merchant FROM branches WHERE tenant='shop' AND id=?",[branch],|r|r.get(0))?;
@@ -369,7 +389,20 @@ async fn wallet_projection_uses_bound_branch_and_cumulative_refunds() {
     call(&app, "/sales", draft.clone(), 403).await;
     draft["walletToken"] = local["token"].clone();
     let ticket = ok(&app, "/sales", draft).await;
-    let ret = json!({"box":"Caja","ref":ticket["ref"],"lines":[{"id":1,"qty":1}]});
+    assert_eq!(ticket["walletLinked"], true);
+    // Simulate a receipt written before the public flag was stored.
+    db.write
+        .run(|c| {
+            c.execute(
+                "UPDATE pos_sales SET body=json_remove(body,'$.walletLinked')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let ret =
+        json!({"box":"Caja","shiftId":"shift-001","ref":ticket["ref"],"lines":[{"id":1,"qty":1}]});
     for qty in 1..=3 {
         ok(&app, "/refunds", ret.clone()).await;
         let snapshot: Value = db
@@ -381,6 +414,15 @@ async fn wallet_projection_uses_bound_branch_and_cumulative_refunds() {
             })
             .await
             .unwrap();
+        let history = ok(&app, "/history", json!({})).await;
+        let past = &history["sales"][0];
+        assert_eq!(past["walletLinked"], true);
+        assert_eq!(past["rewardStep"], 100);
+        assert!(!past.to_string().contains(local["token"].as_str().unwrap()));
+        assert_eq!(
+            past,
+            &ok(&app, "/history", json!({"ref":ticket["ref"]})).await
+        );
         assert_eq!(snapshot["credited"], qty * 100);
         assert_eq!(snapshot["returned"], qty == 3);
         assert_eq!(snapshot["lines"][0]["qty"], 3);
@@ -408,7 +450,7 @@ async fn offline_receipts_keep_the_printed_reference_and_collisions_roll_back() 
     let result = ok(
         &app,
         "/refunds",
-        json!({"box":"Caja","ref":reference,"lines":[{"id":1,"qty":1}],
+        json!({"box":"Caja","shiftId":"shift-001","ref":reference,"lines":[{"id":1,"qty":1}],
         "replacement":[{"id":1,"qty":1,"price":100}],"replacementRef":replacement}),
     )
     .await;
@@ -474,7 +516,7 @@ async fn terminal_approval_is_scoped_consumed_and_retryable() {
 async fn lan_fences_branch_preserves_business_time_and_replays_after_expiration() {
     let (_dir, db, owner) = setup(3).await;
     let cashier = client(&db, "a", "cashier");
-    let session = json!({"box":"Caja","session":"11".repeat(16),"secret":"ee".repeat(16)});
+    let session = json!({"box":"Caja","shiftId":"shift-001","session":"11".repeat(16),"secret":"ee".repeat(16)});
     call(&owner, "/lan/open", session.clone(), 403).await;
     db.write
         .run(|c| {
@@ -488,7 +530,18 @@ async fn lan_fences_branch_preserves_business_time_and_replays_after_expiration(
         .unwrap();
     ok(&owner,"/promotions",json!({"productId":1,"name":"Mayoreo","min":2,"percent":10,"start":"2000-01-01","end":"2099-12-31","active":true})).await;
     call(&cashier, "/lan/open", session.clone(), 403).await;
+    let mut prior = session.clone();
+    prior["shiftId"] = json!("prior-shift");
+    call(&owner, "/lan/open", prior.clone(), 409).await;
+    prior.as_object_mut().unwrap().remove("shiftId");
+    call(&owner, "/lan/open", prior.clone(), 409).await;
     let snapshot = ok(&owner, "/lan/open", session.clone()).await;
+    assert_eq!(snapshot["shiftId"], "shift-001");
+    // An already reserved host can still recover with its pre-upgrade proof.
+    assert_eq!(
+        ok(&owner, "/lan/open", prior.clone()).await["opened"],
+        snapshot["opened"]
+    );
     assert_eq!(
         snapshot["products"][0]["tiers"],
         json!([{"min":2,"price":90}])
@@ -504,11 +557,12 @@ async fn lan_fences_branch_preserves_business_time_and_replays_after_expiration(
     call(
         &owner,
         "/tills",
-        json!({"box":"Caja","action":"close","amount":500}),
+        json!({"box":"Caja","shiftId":"shift-001","action":"close","amount":500}),
         409,
     )
     .await;
-    let mut attempt = session.clone();
+    // Active v4 hosts need only their original LAN credentials.
+    let mut attempt = prior.clone();
     attempt["at"] = snapshot["opened"].clone();
     attempt["requestId"] = json!("33".repeat(16));
     attempt["seq"] = json!(1);
@@ -537,7 +591,7 @@ async fn lan_fences_branch_preserves_business_time_and_replays_after_expiration(
     another["seq"] = json!(2);
     another["ref"] = json!(format!("PT1{}", "BB".repeat(16)));
     call(&owner, "/lan/sale", another.clone(), 409).await;
-    let mut close = session.clone();
+    let mut close = prior;
     close["count"] = json!(2);
     call(&owner, "/lan/close", close.clone(), 409).await;
     close["count"] = json!(1);
@@ -548,6 +602,11 @@ async fn lan_fences_branch_preserves_business_time_and_replays_after_expiration(
     call(&owner, "/lan/sale", another, 409).await;
     let history = ok(&owner, "/history", json!({})).await;
     assert_eq!(history["sales"][0]["at"], snapshot["opened"]);
+    assert_eq!(history["sales"][0]["ref"], a["ref"]);
+    assert_eq!(
+        ok(&owner, "/history", json!({"ref":a["ref"]})).await["id"],
+        a["id"]
+    );
     assert_eq!(
         ok(&owner, "/registers", json!({})).await["boxes"][0]["cash"],
         180
@@ -579,7 +638,7 @@ async fn uncoded_products_have_distinct_identities_and_can_receive_a_code_later(
     ok(
         &owner,
         "/sales",
-        json!({"box":"Caja","lines":[{"id":bread["id"],"qty":1,"price":650}],
+        json!({"box":"Caja","shiftId":"shift-001","lines":[{"id":bread["id"],"qty":1,"price":650}],
         "payments":{"Efectivo":650},"received":650}),
     )
     .await;
@@ -628,8 +687,7 @@ async fn measured_checkout_rounds_per_line_and_partial_credits_balance_to_the_ce
     .await;
     let cashier = client(&db, "a", "cashier");
     let line = json!({"id":rice["id"],"qty":1000,"unit":"kg","price":2999});
-    let mut draft =
-        json!({"box":"Caja","lines":[line],"received":2999,"payments":{"Efectivo":2999}});
+    let mut draft = json!({"box":"Caja","shiftId":"shift-001","lines":[line],"received":2999,"payments":{"Efectivo":2999}});
     for wrong in [json!(null), json!("L")] {
         let mut invalid = draft.clone();
         invalid["lines"][0]["unit"] = wrong;
@@ -671,8 +729,7 @@ async fn measured_checkout_rounds_per_line_and_partial_credits_balance_to_the_ce
     let summary = ok(&owner, "/summary", json!({})).await;
     assert_eq!(summary["grams"], 200);
     assert_eq!(summary["units"], 2);
-    let refund =
-        json!({"box":"Caja","ref":ticket["ref"],"lines":[{"id":rice["id"],"qty":500,"unit":"kg"}]});
+    let refund = json!({"box":"Caja","shiftId":"shift-001","ref":ticket["ref"],"lines":[{"id":rice["id"],"qty":500,"unit":"kg"}]});
     for (credit, cumulative, stock) in [(1499, 1499, 700), (1500, 2999, 1200)] {
         let sale = ok(&owner, "/refunds", refund.clone()).await;
         assert_eq!(sale["refund"]["total"], credit);
@@ -738,18 +795,18 @@ async fn measured_stock_transfers_preserve_scale_and_subcent_returns_are_rejecte
     let ticket = ok(
         &owner,
         "/sales",
-        json!({"box":"Caja","lines":[{"id":water["id"],"qty":10,"unit":"L","price":100}],
+        json!({"box":"Caja","shiftId":"shift-001","lines":[{"id":water["id"],"qty":10,"unit":"L","price":100}],
         "received":1,"payments":{"Efectivo":1}}),
     )
     .await;
     for qty in [1, 9] {
-        call(&owner,"/refunds",json!({"box":"Caja","ref":ticket["ref"],"lines":[{"id":water["id"],"unit":"L","qty":qty}]}),400).await;
+        call(&owner,"/refunds",json!({"box":"Caja","shiftId":"shift-001","ref":ticket["ref"],"lines":[{"id":water["id"],"unit":"L","qty":qty}]}),400).await;
     }
     assert_eq!(ok(&owner, "/summary", json!({})).await["milliliters"], 1490);
     ok(
         &owner,
         "/refunds",
-        json!({"box":"Caja","ref":ticket["ref"],"lines":[{"id":water["id"],"unit":"L","qty":10}]}),
+        json!({"box":"Caja","shiftId":"shift-001","ref":ticket["ref"],"lines":[{"id":water["id"],"unit":"L","qty":10}]}),
     )
     .await;
     assert_eq!(ok(&owner, "/summary", json!({})).await["milliliters"], 1500);
@@ -779,7 +836,7 @@ async fn terminal_holds_survive_restart_and_are_released_only_in_the_matching_sa
     call(
         &owner,
         "/lan/open",
-        json!({"box":"Caja","session":"11".repeat(16),"secret":"ee".repeat(16)}),
+        json!({"box":"Caja","shiftId":"shift-001","session":"11".repeat(16),"secret":"ee".repeat(16)}),
         409,
     )
     .await;
@@ -833,11 +890,11 @@ async fn stale_pending_stock_can_be_sold_without_forgetting_the_payment_attempt(
 async fn stale_partial_refund_cannot_duplicate_credit_or_use_an_old_approval() {
     let (_dir, db, owner) = setup(4).await;
     let cashier = client(&db, "a", "cashier");
-    let ticket = ok(&owner, "/sales", sale(3)).await;
+    let ticket = ok(&cashier, "/sales", sale(3)).await;
     let req = ok(
         &cashier,
         "/approvals",
-        json!({"action":"request","ref":ticket["ref"],"box":"Caja"}),
+        json!({"action":"request","ref":ticket["ref"],"box":"Caja","shiftId":"shift-001"}),
     )
     .await;
     ok(
@@ -846,7 +903,7 @@ async fn stale_partial_refund_cannot_duplicate_credit_or_use_an_old_approval() {
         json!({"action":"approve","id":req["id"]}),
     )
     .await;
-    let first = json!({"requestId":"refund-1","ref":ticket["ref"],"box":"Caja","expectedCredited":0,
+    let first = json!({"requestId":"refund-1","ref":ticket["ref"],"box":"Caja","shiftId":"shift-001","expectedCredited":0,
                          "lines":[{"id":1,"qty":1}]});
     let result = ok(&owner, "/refunds", first.clone()).await;
     assert_eq!(ok(&owner, "/refunds", first.clone()).await, result);
@@ -860,4 +917,371 @@ async fn stale_partial_refund_cannot_duplicate_credit_or_use_an_old_approval() {
         100
     );
     assert_eq!(ok(&owner, "/refunds", stale).await["sale"]["credited"], 200);
+}
+
+fn employee(db: &Database, role: &str, user: &str, grants: &[&str]) -> Router {
+    let scope = Scope {
+        tenant: "shop".into(),
+        branch: "a".into(),
+        role: role.into(),
+        user: user.into(),
+        permissions: Some(grants.iter().map(|key| key.to_string()).collect()),
+    };
+    routes().layer(Extension(scope)).with_state(db.clone())
+}
+
+#[tokio::test]
+async fn seller_boundary_covers_references_exports_refunds_and_movements_on_a_shared_till() {
+    let (_dir, db, owner) = setup(10).await;
+    let alice = employee(
+        &db,
+        "cashier",
+        "alice",
+        &["sell", "export", "inventory", "refunds"],
+    );
+    let bob = employee(&db, "cashier", "bob", &["sell"]);
+    let hold = ok(
+        &alice,
+        "/paused",
+        json!({"action":"hold","box":"Caja","lines":sale(1)["lines"],"sellerId":"bob"}),
+    )
+    .await;
+    assert_eq!(hold["sellerId"], "alice");
+    assert_eq!(ok(&bob, "/pending", json!({})).await["paused"], json!([]));
+    assert_eq!(
+        ok(&owner, "/pending", json!({})).await["paused"][0]["sellerId"],
+        "alice"
+    );
+    for action in ["discard", "resume"] {
+        call(
+            &bob,
+            "/paused",
+            json!({"action":action,"id":hold["id"]}),
+            404,
+        )
+        .await;
+    }
+    let resume = json!({"action":"resume","id":hold["id"],"requestId":"resume-own"});
+    let resumed = ok(&alice, "/paused", resume.clone()).await;
+    assert_eq!(resumed["sellerId"], "alice");
+    assert_eq!(ok(&alice, "/paused", resume).await, resumed);
+    let mut draft = sale(1);
+    draft["sellerId"] = json!("bob");
+    let first = ok(&alice, "/sales", draft).await;
+    let second = ok(&bob, "/sales", sale(2)).await;
+    let third = ok(&alice, "/sales", sale(1)).await;
+    assert_eq!(first["sellerId"], "alice");
+    assert_eq!(second["sellerId"], "bob");
+    assert_eq!(
+        ok(&owner, "/history", json!({})).await["sales"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        ok(&alice, "/history", json!({"before":third["id"]})).await["sales"],
+        json!([first])
+    );
+    assert_eq!(
+        ok(&bob, "/history", json!({"sellerId":"alice"})).await["sales"],
+        json!([second])
+    );
+    call(&alice, "/history", json!({"ref":second["ref"]}), 404).await;
+    call(
+        &bob,
+        "/approvals",
+        json!({"action":"request","ref":first["ref"],"box":"Caja","shiftId":"shift-001"}),
+        404,
+    )
+    .await;
+    let mut refund =
+        json!({"box":"Caja","shiftId":"shift-001","ref":second["ref"],"lines":[{"id":1,"qty":1}]});
+    call(&alice, "/refunds", refund.clone(), 404).await;
+    let changes = ok(&alice, "/movements", json!({})).await;
+    assert!(
+        !changes["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["actor"] == "bob")
+    );
+    let report = ok(&alice, "/export", json!({"kind":"sales","limit":1})).await;
+    assert_eq!(report["after"], first["id"]);
+    let page = ok(
+        &alice,
+        "/export",
+        json!({"kind":"sales","after":report["after"],"version":report["version"]}),
+    )
+    .await;
+    assert_eq!(page["rows"], 1);
+    assert!(!page["csv"].as_str().unwrap().contains("\"2.00\""));
+    let limited = employee(&db, "manager", "alice", &["finance", "sell"]);
+    call(&limited, "/summary", json!({}), 403).await;
+    call(&limited, "/history", json!({"ref":second["ref"]}), 404).await;
+    refund["ref"] = first["ref"].clone();
+    call(&limited, "/refunds", refund.clone(), 409).await;
+    ok(
+        &limited,
+        "/approvals",
+        json!({"action":"request","ref":first["ref"],"box":"Caja","shiftId":"shift-001"}),
+    )
+    .await;
+    let result = ok(&alice, "/refunds", refund).await;
+    assert_eq!(result["sale"]["sellerId"], "alice");
+}
+
+#[tokio::test]
+async fn grants_protect_costs_initial_stock_and_previously_authorized_replies() {
+    let (_dir, db, owner) = setup(3).await;
+    let limited = employee(&db, "manager", "staff", &["prices", "export"]);
+    for path in [
+        "/sales",
+        "/paused",
+        "/stock",
+        "/stocktake",
+        "/movements",
+        "/lots",
+        "/counts",
+        "/tills",
+        "/promotions",
+        "/summary",
+        "/refunds",
+    ] {
+        call(&limited, path, json!({}), 403).await;
+    }
+    call(&limited, "/approvals", json!({"action":"request"}), 403).await;
+    let old = ok(&limited, "/catalog", json!({"id":1})).await;
+    let old = &old["products"][0];
+    assert!(old.get("cost").is_none());
+    let mut edit =
+        json!({"id":1,"price":125,"version":old["version"],"cost":1,"requestId":"price-edit"});
+    call(&limited, "/products", edit.clone(), 403).await;
+    edit["cost"] = json!(0);
+    let changed = ok(&limited, "/products", edit.clone()).await;
+    assert!(changed.get("cost").is_none());
+    let product = ok(&owner, "/catalog", json!({"id":1})).await;
+    assert_eq!(product["products"][0]["cost"], 40);
+    assert_eq!(product["products"][0]["price"], 125);
+    let combined = employee(&db, "manager", "staff", &["prices", "inventory"]);
+    let updated = ok(
+        &combined,
+        "/products",
+        json!({"id":1,"version":changed["version"],"price":150}),
+    )
+    .await;
+    let counted = ok(
+        &combined,
+        "/stock",
+        json!({"id":1,"version":updated["version"],"action":"in","reason":"Conteo","qty":5}),
+    )
+    .await;
+    assert_eq!(counted["stock"], 8);
+    assert_eq!(counted["price"], 150);
+    assert!(counted.get("cost").is_none());
+    assert_eq!(
+        ok(&owner, "/catalog", json!({"id":1})).await["products"][0]["cost"],
+        40
+    );
+    let revoked = employee(&db, "manager", "staff", &[]);
+    call(&revoked, "/products", edit, 409).await;
+    let create = json!({"name":"Pera","category":"Fruta","price":100,"stock":1});
+    call(&limited, "/products", create.clone(), 403).await;
+    let mut empty = create;
+    empty["stock"] = json!(0);
+    let saved = ok(&limited, "/products", empty).await;
+    assert!(saved.get("cost").is_none());
+    assert_eq!(saved["stock"], 0);
+    let inventory = ok(&limited, "/export", json!({"kind":"inventory"})).await;
+    let csv = inventory["csv"].as_str().unwrap();
+    assert!(!csv.contains("Costo") && !csv.contains("\"0.40\""));
+    let restricted = employee(&db, "cashier", "b", &["export"]);
+    call(&restricted, "/export", json!({"kind":"inventory"}), 403).await;
+    let tills = employee(&db, "cashier", "b", &["tills"]);
+    assert!(
+        ok(&tills, "/registers", json!({})).await["boxes"][0]
+            .get("float")
+            .is_none()
+    );
+    assert!(
+        ok(&restricted, "/registers", json!({})).await["boxes"][0]
+            .get("float")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn manual_discount_is_repriced_after_promotions_and_only_applies_to_direct_sales() {
+    let (_dir, db, owner) = setup(10).await;
+    let cashier = employee(&db, "cashier", "sales", &["sell", "discounts"]);
+    let normal = client(&db, "a", "cashier");
+    ok(
+        &owner,
+        "/promotions",
+        json!({"productId":1,"name":"Promo","min":2,"percent":25,
+        "start":"2000-01-01","end":"2099-12-31","active":true}),
+    )
+    .await;
+    let mut draft = json!({"box":"Caja","shiftId":"shift-001","lines":[{"id":1,"qty":2,"price":68,"manualDiscount":10}],
+        "payments":{"Efectivo":136},"received":136});
+    call(&normal, "/sales", draft.clone(), 403).await;
+    for invalid in [json!(0), json!(100), json!(-10), json!(12.5), json!("10")] {
+        draft["lines"][0]["manualDiscount"] = invalid;
+        call(&cashier, "/sales", draft.clone(), 400).await;
+    }
+    draft["lines"][0]["manualDiscount"] = json!(10);
+    draft["lines"][0]["price"] = json!(67);
+    call(&cashier, "/sales", draft.clone(), 409).await;
+    draft["lines"][0]["price"] = json!(68);
+    let quote = ok(&cashier, "/quote", draft.clone()).await;
+    assert_eq!(quote["total"], 136);
+    let hold = ok(
+        &cashier,
+        "/paused",
+        json!({"action":"hold","box":"Caja","lines":draft["lines"]}),
+    )
+    .await;
+    let revoked = employee(&db, "cashier", "sales", &["sell"]);
+    let repriced = ok(
+        &revoked,
+        "/paused",
+        json!({"action":"resume","id":hold["id"]}),
+    )
+    .await;
+    assert_eq!(repriced["total"], 150);
+    assert!(repriced["lines"][0].get("manualDiscount").is_none());
+    let hold = ok(
+        &cashier,
+        "/paused",
+        json!({"action":"hold","box":"Caja","lines":draft["lines"]}),
+    )
+    .await;
+    let resumed = ok(
+        &cashier,
+        "/paused",
+        json!({"action":"resume","id":hold["id"]}),
+    )
+    .await;
+    assert_eq!(resumed["lines"][0]["manualDiscount"], 10);
+    let ticket = ok(&cashier, "/sales", draft.clone()).await;
+    assert_eq!(ticket["lines"][0]["regularPrice"], 100);
+    assert_eq!(ticket["lines"][0]["manualDiscount"], 10);
+    assert_eq!(
+        ticket["lines"][0]["promotion"],
+        "Promo · Descuento manual 10 %"
+    );
+    assert_eq!(ticket["total"], 136);
+    let refund =
+        json!({"ref":ticket["ref"],"box":"Caja","shiftId":"shift-001","lines":[{"id":1,"qty":1}]});
+    let mut exchange = refund.clone();
+    exchange["replacement"] = draft["lines"].clone();
+    call(&owner, "/refunds", exchange, 400).await;
+    assert_eq!(ok(&owner, "/refunds", refund).await["refund"]["total"], 68);
+    let lines = draft["lines"].clone();
+    db.write
+        .run(move |c| {
+            let s = Scope {
+                tenant: "shop".into(),
+                branch: "a".into(),
+                role: "owner".into(),
+                user: "owner".into(),
+                permissions: None,
+            };
+            assert!(matches!(super::quote(c, &s, &lines), Err(Error::Invalid)));
+            assert!(matches!(
+                reserve(c, &s, &lines, "2099-12-31"),
+                Err(Error::Invalid)
+            ));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn reopened_till_rejects_delayed_and_unattributed_writes_without_rebinding_a_replay() {
+    let (_dir, db, owner) = setup(3).await;
+    let manager = client(&db, "a", "manager");
+    let cashier = client(&db, "a", "cashier");
+    let mut paid = sale(1);
+    paid["requestId"] = json!("sale-in-shift-001");
+    let ticket = ok(&manager, "/sales", paid.clone()).await;
+    let first = json!({"action":"close","box":"Caja","amount":600,"shiftId":"shift-001","requestId":"close-001"});
+    let cut = ok(&owner, "/tills", first.clone()).await;
+    assert_eq!(cut["difference"], 0);
+    let mut opening = json!({"action":"open","box":"Caja","amount":2000,"requestId":"shift-002","shiftId":"shift-001"});
+    call(&manager, "/tills", opening.clone(), 409).await;
+    opening.as_object_mut().unwrap().remove("shiftId");
+    assert_eq!(ok(&owner, "/tills", opening).await["shiftId"], "shift-002");
+    assert_eq!(ok(&owner, "/tills", first.clone()).await, cut);
+    assert_eq!(ok(&manager, "/sales", paid).await, ticket);
+    let mut delayed = sale(1);
+    let mut late_cut = first;
+    late_cut["requestId"] = json!("late-cut");
+    for missing in [false, true] {
+        if missing {
+            delayed.as_object_mut().unwrap().remove("shiftId");
+            late_cut.as_object_mut().unwrap().remove("shiftId");
+        }
+        call(&manager, "/sales", delayed.clone(), 409).await;
+        call(&manager, "/tills", late_cut.clone(), 409).await;
+    }
+    call(
+        &manager,
+        "/refunds",
+        json!({"ref":ticket["ref"],"box":"Caja","shiftId":"shift-001","lines":[{"id":1,"qty":1}]}),
+        409,
+    )
+    .await;
+    let own = ok(&cashier, "/registers", json!({})).await;
+    assert_eq!(own["boxes"][0]["shiftId"], "shift-002");
+    let summary = ok(&owner, "/registers", json!({})).await;
+    assert_eq!(
+        summary["boxes"],
+        json!([{"name":"Caja","float":2000,"cash":0,"shiftId":"shift-002","open":true}])
+    );
+    assert_eq!(summary["cuts"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ok(&owner, "/catalog", json!({})).await["products"][0]["stock"],
+        2
+    );
+    assert_eq!(
+        ok(&owner, "/history", json!({})).await["sales"],
+        json!([ticket])
+    );
+}
+
+#[tokio::test]
+async fn v4_open_tills_migrate_once_preserving_cash_and_rejecting_legacy_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.sqlite");
+    crate::db::init(&path).unwrap();
+    {
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(crate::db::LEGACY_FIXTURE).unwrap();
+        c.execute_batch(
+            "DROP VIEW membership_terms; DROP TABLE membership_settlements; DROP INDEX membership_by_business;
+          DROP TABLE credit_events; DROP TABLE credit_debts; DROP TABLE credit_accounts; DROP TABLE credit_settings;
+          DROP TABLE pos_shifts; PRAGMA user_version=4;
+          INSERT INTO branches(tenant,id,name) VALUES('shop','a','Centro');
+          INSERT INTO pos_tills VALUES('shop','a','Caja',1,500,240),('shop','a','Otra',0,0,0);",
+        )
+        .unwrap();
+    }
+    let before = {
+        let db = Database::open_existing(&path).unwrap();
+        let owner = client(&db, "a", "owner");
+        ok(&owner, "/registers", json!({})).await
+    };
+    let shift = &before["boxes"][0]["shiftId"];
+    assert_eq!(shift.as_str().unwrap().len(), 32);
+    assert!(before["boxes"][1].get("shiftId").is_none());
+    let db = Database::open_existing(&path).unwrap();
+    let owner = client(&db, "a", "owner");
+    assert_eq!(before, ok(&owner, "/registers", json!({})).await);
+    let mut close = json!({"action":"close","amount":740,"box":"Caja"});
+    call(&owner, "/tills", close.clone(), 409).await;
+    close["shiftId"] = shift.clone();
+    assert_eq!(ok(&owner, "/tills", close).await["difference"], 0);
+    crate::db::verify(&path).unwrap();
 }

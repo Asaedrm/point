@@ -306,7 +306,17 @@ class _NewOrder extends StatefulWidget {
   final Store db;
   final VoidCallback save;
   final String? supplier;
-  const _NewOrder(this.db, this.save, this.supplier);
+  final List<RecordMap> seed;
+  final int? limit;
+  final ValueChanged<int>? onTotal;
+  const _NewOrder(
+    this.db,
+    this.save,
+    this.supplier, {
+    this.seed = const [],
+    this.limit,
+    this.onTotal,
+  });
   @override
   State<_NewOrder> createState() => _NewOrderState();
 }
@@ -314,7 +324,10 @@ class _NewOrder extends StatefulWidget {
 class _NewOrderState extends State<_NewOrder> {
   Store get db => widget.db;
   late String supplier = widget.supplier ?? db.suppliers.first['name'];
-  final items = <int, RecordMap>{};
+  late final items = <int, RecordMap>{
+    for (final item in widget.seed)
+      item['id']: purchaseLine(item, item['qty'], item['cost']),
+  };
   String query = '';
   bool low = false;
   bool submitted = false;
@@ -416,8 +429,62 @@ class _NewOrderState extends State<_NewOrder> {
     if (mounted && result != null) setState(() => supplier = result);
   }
 
-  void submit() {
+  Future<void> submit() async {
     if (submitted || items.isEmpty) return;
+    if (db.hasRetail) {
+      setState(() => submitted = true);
+      try {
+        if (items.length > 500 ||
+            items.values.any(
+              (line) =>
+                  line['cost'] < 1 || line['qty'] > 999999 || line['total'] < 1,
+            )) {
+          throw StateError(
+            'Revisa cantidades y costos positivos. Máximo 500 productos.',
+          );
+        }
+        final amount = total(items.values);
+        if (widget.limit != null && amount > widget.limit!) {
+          throw StateError(
+            'El pedido supera el presupuesto. Reduce las cantidades.',
+          );
+        }
+        final pos = db.pos!;
+        if (pos.pending > 0) await pos.refresh();
+        if (!mounted) return;
+        final selected = db.suppliers
+            .where((s) => s['name'] == supplier)
+            .firstOrNull;
+        if (selected == null) {
+          throw StateError('Sincroniza el proveedor antes de pedir.');
+        }
+        await pos.stockChange('supply', {
+          'action': 'create',
+          'supplierId': selected['id'],
+          'lines': [
+            for (final item in items.values)
+              {
+                'id': item['id'],
+                'qty': item['qty'],
+                'cost': item['cost'],
+                'unit': ?item['unit'],
+              },
+          ],
+        });
+        widget.onTotal?.call(amount);
+        if (mounted) Navigator.pop(context, true);
+      } catch (e) {
+        if (!mounted) return;
+        if (db.pos!.continuityDraft != null) {
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          return;
+        }
+        _notify(context, counterError(e));
+      } finally {
+        if (mounted) setState(() => submitted = false);
+      }
+      return;
+    }
     submitted = true;
     db.placeOrder(supplier, items.values.toList());
     Navigator.pop(context, true);
@@ -529,7 +596,7 @@ class _NewOrderState extends State<_NewOrder> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: FilledButton(
-                onPressed: items.isEmpty ? null : submit,
+                onPressed: items.isEmpty || submitted ? null : submit,
                 child: Text(
                   items.isEmpty
                       ? 'Selecciona productos'

@@ -62,7 +62,8 @@ extension PickupStore on Store {
     'open': true,
     'hidden': <int>[],
   };
-  List<RecordMap> get pickups => rows(shop['pickups'] ??= <RecordMap>[]);
+  List<RecordMap> get _pickups => rows(shop['pickups'] ??= <RecordMap>[]);
+  List<RecordMap> get pickups => visibleDocuments(_pickups);
   List<RecordMap> get awaitingPickup => pickups.where(activePickup).toList();
   Set<int> get excludedProducts {
     final excluded = Set<int>.from(storefront['hidden']);
@@ -90,7 +91,7 @@ extension PickupStore on Store {
   }
 
   void configureStore(String name, String pickup, bool open, Set<int> hidden) {
-    requireManagement();
+    requirePermission('store');
     if (name.trim().isEmpty ||
         name.trim().length > (pos == null ? 60 : 80) ||
         pickup.trim().isEmpty ||
@@ -132,7 +133,7 @@ extension PickupStore on Store {
   }
 
   RecordMap publication() {
-    requireManagement();
+    requirePermission('store');
     final items = catalogForOrder(shopChannel);
     if (items.length > 500) {
       throw StateError('Selecciona hasta 500 productos para publicar.');
@@ -190,7 +191,8 @@ extension PickupStore on Store {
   }
 
   RecordMap placePickup(String channel, Map<int, int> counts) {
-    if (channel == shopChannel) requireManagement();
+    requirePermission('orders');
+    if (channel == shopChannel) requirePermission('store');
     if (![shopChannel, messageChannel].contains(channel) || counts.isEmpty) {
       throw StateError('Selecciona productos para el pedido.');
     }
@@ -224,7 +226,7 @@ extension PickupStore on Store {
     String? externalId,
   }) {
     final order = <String, dynamic>{
-      'id': nextId(1 + pickups.length),
+      'id': nextId(1 + _pickups.length),
       'channel': channel,
       'at': at,
       'status': pickupStates.first,
@@ -232,7 +234,7 @@ extension PickupStore on Store {
       'lines': items,
       'total': total(items),
     };
-    pickups.insert(0, order);
+    _pickups.insert(0, order);
     logAction(
       'Pedido recibido',
       "${pickupCode(order)} · $channel · ${money(order['total'])}",
@@ -254,6 +256,7 @@ extension PickupStore on Store {
   }
 
   List<RecordMap> refreshQuote(RecordMap order) {
+    requirePermission('orders');
     if (!pickups.contains(order) || !activePickup(order)) {
       throw StateError('Pedido no disponible.');
     }
@@ -274,6 +277,7 @@ extension PickupStore on Store {
   }
 
   void updatePickup(RecordMap order) {
+    requirePermission('orders');
     final latest = refreshQuote(order);
     send('orders/reprice', {
       'id': order['externalId'],
@@ -293,6 +297,7 @@ extension PickupStore on Store {
     String target, {
     PickupCounter? counter,
   }) {
+    requirePermission('orders');
     if (!pickups.contains(order) || !activePickup(order)) {
       throw StateError('Pedido ya atendido.');
     }
@@ -314,6 +319,7 @@ extension PickupStore on Store {
         _hold(order, 1);
       }
       if (target == pickupStates.last) {
+        requirePermission('sell');
         if (!open) throw StateError('Abre la caja para cobrar.');
         List<RecordMap>? scans;
         if (_held(order)) {
@@ -434,7 +440,7 @@ extension PickupStore on Store {
           o['status'];
       added++;
     }
-    if (added > 0) pickups.sort((a, b) => (b['at'] as int).compareTo(a['at']));
+    if (added > 0) _pickups.sort((a, b) => (b['at'] as int).compareTo(a['at']));
     return added;
   }
 }
@@ -476,8 +482,49 @@ String normalizeSearch(String input) {
 }
 
 extension BusinessInsights on Store {
+  Future<List<Forecast>> fullForecast(int days) async {
+    final report = await forecastReport(days);
+    requirePermission('inventory');
+    final current = {for (final p in products) p['id']: p};
+    final items = rows(report['items']);
+    if (report['days'] != days ||
+        items.length != current.length.clamp(0, 500)) {
+      throw const PosFailure(502);
+    }
+    return items.map((row) {
+      final p = current.remove(row['id']);
+      if (p == null ||
+          row['unit'] != p['unit'] ||
+          row['name'] != p['name'] ||
+          row['cost'] != p['cost'] ||
+          [
+            'sold',
+            'stock',
+            'pending',
+            'demand',
+            'suggested',
+          ].any((k) => row[k] is! int || row[k] < 0)) {
+        throw const PosFailure(502);
+      }
+      final result = Forecast(
+        p,
+        row['sold'],
+        0,
+        row['stock'],
+        row['pending'],
+        (row['sold'] * days + 13) ~/ 14,
+      );
+      if (result.demand != row['demand'] ||
+          result.suggested != row['suggested']) {
+        throw const PosFailure(502);
+      }
+      return result;
+    }).toList();
+  }
+
   List<Forecast> forecast(int days) {
-    requireManagement();
+    requireReports();
+    requirePermission('inventory');
     if (![7, 14, 30].contains(days)) throw StateError('Revisa el plazo.');
     final start = afterDays(-13).millisecondsSinceEpoch,
         end = afterDays(1).millisecondsSinceEpoch;
@@ -515,7 +562,8 @@ extension BusinessInsights on Store {
   }
 
   Answer askBusiness(String question) {
-    requireManagement();
+    requireReports();
+    requirePermission('inventory');
     final q = normalizeSearch(question);
     bool mentions(List<String> words) => words.any(q.contains);
     final now = today();
@@ -566,7 +614,7 @@ extension BusinessInsights on Store {
             : '${active.length} pedidos abiertos',
         detail:
             'Listos para recoger · $ready. Importe por cobrar · ${money(total(active))}. Se registra como venta al entregar.',
-        action: pickupTitle,
+        action: can('orders') ? pickupTitle : null,
       );
     }
     if (mentions(['apartad', 'por cobrar', 'abono', 'deben'])) {
@@ -577,7 +625,7 @@ extension BusinessInsights on Store {
         title: 'Por cobrar en apartados · ${money(total(open) - paid)}',
         detail:
             '${open.length} apartados activos · ${overdue.length} vencidos. Anticipos recibidos · ${money(paid)}.',
-        action: 'Apartados',
+        action: can('sell') ? 'Apartados' : null,
       );
     }
     if (mentions(['caduc', 'lote', 'venc', 'merma'])) {
@@ -588,7 +636,7 @@ extension BusinessInsights on Store {
         title: '${expiringLots.length} lotes requieren revisión',
         detail:
             'Vencidos · $expired. Vencen en los próximos 7 días · ${expiringLots.length - expired}. Mermas $period · ${money(profitBetween(periodStart, end).shrinkage)}.',
-        action: lotTitle,
+        action: can('inventory') ? lotTitle : null,
       );
     }
     if (mentions([

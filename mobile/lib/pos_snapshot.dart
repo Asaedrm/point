@@ -48,7 +48,10 @@ extension on PosSync {
       }
     }
 
-    final sales = list('sales');
+    bool visible(RecordMap doc) =>
+        permissions.contains('branchSales') || doc['sellerId'] == scope['user'];
+    final sales = list('sales').where(visible).toList();
+    final paused = list('paused').where(visible).toList();
     final tickets = {for (final t in sales) t['id']: t};
     final refunds = <String, dynamic>{};
     for (final s in sales) {
@@ -69,7 +72,7 @@ extension on PosSync {
     for (final doc in [
       ...list('quotes'),
       ...list('layaways'),
-      ...list('paused'),
+      ...paused,
       ...rows(op['orders'] ?? []),
       ...list('customerOrders'),
     ]) {
@@ -99,9 +102,18 @@ extension on PosSync {
     }
     final shop = <String, dynamic>{
       'name': name,
+      if (branch['shared'] is bool) 'shared': branch['shared'],
+      if (branch['continuity'] == true) 'continuity': true,
+      if (branch['retail'] == true) 'retail': true,
+      if (branch['providers'] == true) 'providers': true,
       'lanActive': branch['lanActive'] == true,
       'tills': tills,
       'open': [for (final box in boxes) box['open']],
+      'shifts': <String, dynamic>{
+        for (final box in boxes)
+          if (box['open'] == true && box['shiftId'] is String)
+            box['name']: box['shiftId'],
+      },
       'items': products.where((p) => p['archived'] != true).toList(),
       'archived': products.where((p) => p['archived'] == true).toList(),
       'sales': sales,
@@ -112,7 +124,7 @@ extension on PosSync {
       ],
       'refunds': refunds,
       'lots': lots,
-      'paused': list('paused'),
+      'paused': paused,
       'layaways': list('layaways'),
       'advances': advances,
       'favorites': branch['favorites'] ?? <int>[],
@@ -149,7 +161,7 @@ extension on PosSync {
           <String, dynamic>{
             ...l,
             'product': l['productId'],
-            'total': lineAmount(l, l['qty'], l['cost']),
+            'total': lineAmount(l, l['qty'], l['cost'] ?? 0),
           },
       ],
       'promotions': [
@@ -167,6 +179,7 @@ extension on PosSync {
         'step': rule['step'] ?? 1000,
         'threshold': rule['threshold'] ?? 10,
         'product': rule['gift'],
+        'version': rule['version'] ?? 'legacy',
       },
       'redemptions': [
         for (final g in list('gifts'))
@@ -174,16 +187,18 @@ extension on PosSync {
       ],
       'claims': [
         for (final c in list('claims'))
-          <String, dynamic>{
-            ...c,
-            'product': c['productId'],
-            'status': switch (c['status']) {
-              'En revisión' => 'Abierta',
-              'Aceptada' => 'Resuelta',
-              'Producto devuelto' => 'Devuelto',
-              _ => c['status'],
+          if (permissions.contains('branchSales') ||
+              tickets.containsKey(c['ticket']))
+            <String, dynamic>{
+              ...c,
+              'product': c['productId'],
+              'status': switch (c['status']) {
+                'En revisión' => 'Abierta',
+                'Aceptada' => 'Resuelta',
+                'Producto devuelto' => 'Devuelto',
+                _ => c['status'],
+              },
             },
-          },
       ],
       'invoices': [
         for (final i in list('invoices'))
@@ -208,6 +223,7 @@ extension on PosSync {
         },
     };
     return {
+      'grants': permissions.toList(),
       'queue': <RecordMap>[],
       'bindings': <String, dynamic>{},
       'branch': 0,
@@ -226,14 +242,16 @@ extension on PosSync {
       ],
       'approvals': [
         for (final r in rows(data['requests'] ?? []))
-          <String, dynamic>{
-            ...r,
-            'shop': name,
-            'branch': 0,
-            'amount':
-                (tickets[r['ticket']]?['total'] ?? 0) -
-                total(rows(refunds[r['ticket'].toString()] ?? [])),
-          },
+          if (scope['role'] == 'owner' ||
+              r['actorId'] == scope['user'] && tickets.containsKey(r['ticket']))
+            <String, dynamic>{
+              ...r,
+              'shop': name,
+              'branch': 0,
+              'amount':
+                  (tickets[r['ticket']]?['total'] ?? 0) -
+                  total(rows(refunds[r['ticket'].toString()] ?? [])),
+            },
       ],
       'audit': [
         for (final e in rows(data['audit'] ?? []))

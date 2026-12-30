@@ -33,7 +33,7 @@
         <button class="primary wide" (click)="redeem()" [disabled]="busy">
           {{ busy ? 'Verificando…' : 'Verificar canje' }}
         </button>
-      } @else {
+      } @else if (sell) {
         <button class="primary wide" (click)="info = ''; show('Consultar puntos')">
           <pt-icon name="qr" />Consultar y canjear
         </button>
@@ -332,12 +332,12 @@
               </div>
               <small
                 >{{ displayQty(c.line, c.qty) }}{{ c.line.unit ? '' : ' uds.' }} · Hasta el
-                {{ c.end | date: 'd MMMM y' }}</small
+                {{ c.calendar | date: 'd MMMM y' }}</small
               >
               <p>{{ c.line.warrantyTerms }}</p>
               @if (pending(c.line.id); as active) {
                 <button class="link" (click)="review(active)">Revisar solicitud G{{ active.id }}</button>
-              } @else if (c.status === 'Vigente') {
+              } @else if (sell && c.status === 'Vigente') {
                 <button class="link" (click)="start(c.line.id)">Solicitar garantía</button>
               }
             </div>

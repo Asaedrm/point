@@ -1,0 +1,118 @@
+@if (loading) {
+  <p role="status">Revisando el turno…</p>
+} @else if (problem) {
+  <p class="error" role="alert">{{ problem }}</p>
+} @else if (pending) {
+  <p role="alert" class="error">
+    Hay un conteo en curso. Pide a quien lo inició que termine el corte de {{ till.name }}.
+  </p>
+} @else {
+  <form (ngSubmit)="submit()" ngNativeValidate autocomplete="off">
+    <b>{{ shop.name }} · {{ till.name }}</b>
+    @if (count) {
+      @if (firstId) {
+        <p role="alert" class="error">
+          El primer conteo tuvo una diferencia. Cuenta de nuevo desde cero. Se conservarán ambos conteos.
+        </p>
+      }
+      <p>
+        Escribe cuántos billetes y monedas hay de cada valor. Incluye el fondo inicial. Los espacios
+        vacíos cuentan como cero.
+      </p>
+      <div class="coins">
+        @for (v of denominations; track v) {
+          <label
+            >{{ v >= 100 ? '$' + v / 100 : v + ' ¢' }}
+            <input
+              type="number"
+              inputmode="numeric"
+              [name]="'pieces' + v"
+              [attr.name]="'pieces' + v"
+              [attr.aria-label]="'Cantidad de ' + money(v)"
+              [attr.data-focus]="$first ? '' : null"
+              [(ngModel)]="pieces[v]"
+              (ngModelChange)="empty = false"
+              min="0"
+              max="999999"
+              step="1"
+              placeholder="0"
+            />
+          </label>
+        }
+      </div>
+      <p class="total-count">
+        {{ firstId ? 'Segundo conteo' : 'Efectivo contado'
+        }}<b aria-live="polite">{{ amount >= 0 ? money(amount) : 'Revisa cantidades' }}</b>
+      </p>
+      @if (amount === 0) {
+        <label class="confirmation"
+          ><input type="checkbox" name="empty" [(ngModel)]="empty" />Confirmo que la caja está
+          vacía.</label
+        >
+      }
+      <button type="submit" class="primary" [disabled]="amount < 0 || (!amount && !empty)">
+        {{ firstId ? 'Confirmar segundo conteo y cerrar' : 'Registrar cierre' }}
+      </button>
+    } @else {
+      <label
+        >Movimiento<select name="kind" [(ngModel)]="kind">
+          <option value="in">Entrada de efectivo</option>
+          <option value="out">Retiro de efectivo</option>
+          @if (finance) {
+            <option value="expense">Gasto pagado con esta caja</option>
+          }
+        </select></label
+      >
+      <p>
+        {{
+          kind === 'in'
+            ? 'El dinero entra a la caja sin sumar una venta.'
+            : kind === 'out'
+              ? 'El dinero sale de la caja sin registrar un gasto.'
+              : 'Se descuenta de esta caja y se registra una sola vez en Finanzas.'
+        }}
+      </p>
+      <label
+        >Importe en pesos<input
+          type="number"
+          min="0.01"
+          step="0.01"
+          name="amount"
+          required
+          inputmode="decimal"
+          data-focus
+          [(ngModel)]="value"
+          placeholder="0.00"
+      /></label>
+      <label
+        >{{ kind === 'in' ? 'Concepto y origen del dinero' : 'Concepto y destino del dinero'
+        }}<input
+          type="text"
+          name="concept"
+          required
+          maxlength="100"
+          [(ngModel)]="concept"
+          [placeholder]="kind === 'in' ? 'Ej. Cambio del banco' : 'Ej. Pago a proveedor'"
+      /></label>
+      @if (kind === 'expense') {
+        <label
+          >Categoría<select name="category" [(ngModel)]="category">
+            @for (c of categories; track c) {
+              <option>{{ c }}</option>
+            }
+          </select></label
+        >
+      }
+      <button class="primary" type="submit" [disabled]="amount < 1 || !concept.trim()">
+        {{
+          kind === 'in'
+            ? 'Registrar entrada'
+            : kind === 'out'
+              ? 'Confirmar retiro'
+              : 'Pagar gasto de caja'
+        }}
+        {{ amount > 0 ? money(amount) : '' }}
+      </button>
+    }
+  </form>
+}

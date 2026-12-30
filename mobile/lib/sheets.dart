@@ -7,9 +7,16 @@ import 'point_sheet.dart';
 import 'store.dart';
 import 'till.dart';
 import 'categories.dart';
+import 'category_field.dart';
 import 'theme.dart';
 import 'team.dart';
 import 'payments.dart';
+import 'credit_views.dart';
+import 'presentation_views.dart';
+import 'external_payments.dart';
+import 'shared_screen.dart';
+import 'counter_common.dart';
+import 'counter_printer.dart';
 import 'stock_tools.dart';
 import 'poster.dart';
 import 'scan_view.dart';
@@ -29,6 +36,12 @@ class _ProductEditorState extends State<ProductEditor> {
   late final RecordMap data;
   late final warranty = WarrantyDraft(widget.product);
   late final TextEditingController barcode;
+  late final categories = CategoryCatalog(
+    widget.db.products,
+    ignoreId: widget.product?['id'],
+  );
+  late String productName = widget.product?['name'] ?? '';
+  String? saveError;
   final codeKey = GlobalKey<FormFieldState<String>>();
 
   @override
@@ -37,6 +50,7 @@ class _ProductEditorState extends State<ProductEditor> {
     data = {
       if (widget.code != null) 'code': widget.code,
       if (widget.product == null) 'category': uncategorized,
+      if (!widget.db.can('inventory')) 'stock': 0,
       ...?widget.product,
     };
     barcode = TextEditingController(text: data['code']);
@@ -99,6 +113,9 @@ class _ProductEditorState extends State<ProductEditor> {
       child: TextFormField(
         key: name == 'code' ? codeKey : null,
         controller: name == 'code' ? barcode : null,
+        onChanged: name == 'name'
+            ? (value) => setState(() => productName = value)
+            : null,
         initialValue: name == 'code'
             ? null
             : value == null
@@ -262,8 +279,15 @@ class _ProductEditorState extends State<ProductEditor> {
     if (!key.currentState!.validate()) return;
     key.currentState!.save();
     final db = widget.db;
-    db.editProduct(widget.product, data);
-    warranty.apply(db, widget.product ?? db.products.first);
+    try {
+      db.editProduct(widget.product, data);
+    } on StateError catch (e) {
+      setState(() => saveError = e.message);
+      return;
+    }
+    if (db.can('promotions')) {
+      warranty.apply(db, widget.product ?? db.products.first);
+    }
     Navigator.pop(context, true);
   }
 
@@ -277,37 +301,49 @@ class _ProductEditorState extends State<ProductEditor> {
         child: const Text('Guardar producto'),
       ),
       children: [
-        field('name', 'Nombre'),
-        field('code', 'Código de barras'),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            icon: const Icon(Icons.qr_code_2),
-            onPressed: generate,
-            label: const Text('Generar código interno'),
+        if (!widget.db.can('prices'))
+          Text(data['name'], style: bold(18))
+        else ...[
+          field('name', 'Nombre'),
+          field('code', 'Código de barras'),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.qr_code_2),
+              onPressed: generate,
+              label: const Text('Generar código interno'),
+            ),
           ),
-        ),
-        if (widget.product == null)
-          DropdownButtonFormField<String>(
-            initialValue: 'piece',
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Unidad de venta'),
-            items: const [
-              DropdownMenuItem(value: 'piece', child: Text('Pieza')),
-              DropdownMenuItem(value: 'kg', child: Text('Kilogramo (kg)')),
-              DropdownMenuItem(value: 'L', child: Text('Litro (L)')),
-            ],
-            onChanged: (value) => setState(() {
-              if (value == 'piece') {
-                data.remove('unit');
-              } else {
-                data['unit'] = value;
-              }
-            }),
+          CategoryField(
+            categories,
+            initial: widget.product?['category'] ?? '',
+            suggestion: categories.suggestion(productName),
+            onSaved: (value) => data['category'] = value,
           ),
+          const SizedBox(height: 12),
+          if (widget.product == null)
+            DropdownButtonFormField<String>(
+              initialValue: 'piece',
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Unidad de venta'),
+              items: const [
+                DropdownMenuItem(value: 'piece', child: Text('Pieza')),
+                DropdownMenuItem(value: 'kg', child: Text('Kilogramo (kg)')),
+                DropdownMenuItem(value: 'L', child: Text('Litro (L)')),
+              ],
+              onChanged: (value) => setState(() {
+                if (value == 'piece') {
+                  data.remove('unit');
+                } else {
+                  data['unit'] = value;
+                }
+              }),
+            ),
+        ],
+        if (saveError != null) Text(saveError!, style: context.alertText),
         if (measured(data))
           Text(
-            "Precio y costo por ${data['unit']}. Para existencias usa hasta tres decimales.",
+            "Precio por ${data['unit']}. Para existencias usa hasta tres decimales.",
             style: context.note,
           ),
         LayoutBuilder(
@@ -320,10 +356,14 @@ class _ProductEditorState extends State<ProductEditor> {
               spacing: 12,
               children: [
                 for (final input in [
-                  field('price', 'Precio', number: true, price: true),
-                  field('cost', 'Costo', number: true, price: true),
-                  field('stock', 'Stock actual', number: true),
-                  field('min', 'Stock mínimo', number: true),
+                  if (widget.db.can('prices'))
+                    field('price', 'Precio', number: true, price: true),
+                  if (widget.db.can('prices') && widget.db.can('finance'))
+                    field('cost', 'Costo', number: true, price: true),
+                  if (widget.db.can('inventory'))
+                    field('stock', 'Stock actual', number: true),
+                  if (widget.db.can('prices'))
+                    field('min', 'Stock mínimo', number: true),
                 ])
                   SizedBox(width: width, child: input),
               ],
@@ -339,8 +379,10 @@ class _ProductEditorState extends State<ProductEditor> {
             onPressed: transfer,
             label: const Text('Traspasar a otra sucursal'),
           ),
-        const Divider(height: 24),
-        WarrantyFields(warranty),
+        if (widget.db.can('promotions')) ...[
+          const Divider(height: 24),
+          WarrantyFields(warranty),
+        ],
       ],
     ),
   );
@@ -355,6 +397,8 @@ class Payment extends StatefulWidget {
 }
 
 class _PaymentState extends State<Payment> {
+  bool needBuyerCode = false;
+  List<RecordMap>? containers;
   final inputs = {
     for (final method in methods) method: TextEditingController(),
   };
@@ -371,14 +415,15 @@ class _PaymentState extends State<Payment> {
       ? 'disabled'
       : widget.db.pos == null
       ? 'demo'
-      : widget.db.pos!.profile['card'] ?? 'disabled';
+      : widget.db.pos!.cardMode;
+  bool get integrated => card == 'live' || card == 'sandbox';
 
   bool blocked = false, noOpenOrder = false;
 
   @override
   void initState() {
     super.initState();
-    if (card == 'sandbox' ||
+    if (integrated ||
         !widget.till.local && widget.db.pos?.terminalDraft != null) {
       restoreTerminal();
     }
@@ -404,9 +449,15 @@ class _PaymentState extends State<Payment> {
       }
       blocked = true;
       final pending = terminalRecord(response);
+      if (pending['card'] != null &&
+          (pending['box'] != db.till ||
+              pending['shiftId'] != db.requireShift())) {
+        throw StateError('Consulta el cobro en la caja y el turno originales.');
+      }
       final basket = jsonEncode([pending['amount'], pending['lines']]);
       if (local != null &&
           (local['attempt'] != pending['attempt'] ||
+              local['card'] != pending['card'] ||
               local['order'] != null && local['order'] != pending['order'] ||
               local['state'] == 'approved' && pending['state'] != 'approved' ||
               basket != jsonEncode([local['amount'], local['lines']]))) {
@@ -424,13 +475,19 @@ class _PaymentState extends State<Payment> {
       final matches =
           basket == jsonEncode([total(db.lines), pos.terminalLines]);
       recovery = {...pending, 'sold': alreadySold};
-      if (matches && !alreadySold && card == 'sandbox') {
-        method = 'Tarjeta';
+      if (matches && !alreadySold && integrated) {
+        final int part = pending['card'] ?? pending['amount'];
+        method = part == pending['amount'] ? 'Tarjeta' : 'Mixto';
+        if (method == 'Mixto') {
+          inputs['Efectivo']!.text = ((pending['amount'] - part) / 100)
+              .toStringAsFixed(2);
+          inputs['Tarjeta']!.text = (part / 100).toStringAsFixed(2);
+        }
         order = pending['order'];
         terminalAttempt = pending['attempt'];
         terminalBasket = basket;
       }
-      blocked = card != 'sandbox';
+      blocked = !integrated;
     } catch (e) {
       if (e is StateError) failure = e.message;
       // Keep offline cash available when this device has no unresolved
@@ -502,9 +559,27 @@ class _PaymentState extends State<Payment> {
       throw StateError('El ticket cambió. Revisa la orden antes de cobrar.');
     }
     final idempotencyKey = terminalAttempt ?? newOrderId();
+    final previous = pos.terminalDraft;
+    if (previous != null &&
+        ((previous['card'] ?? draft.total) != draft.electronic ||
+            (previous['box'] != null && previous['box'] != db.till) ||
+            previous['shiftId'] != null &&
+                previous['shiftId'] != db.requireShift())) {
+      throw StateError(
+        'El importe o el turno no coincide con el cobro guardado.',
+      );
+    }
+    final parts = <String, dynamic>{
+      if (previous == null || previous['card'] != null) ...{
+        'card': draft.electronic,
+        'box': db.till,
+        'shiftId': db.requireShift(),
+      },
+    };
     // No request goes out before the attempt and cart share a checkpoint.
     await pos.rememberTerminal({
       'attempt': idempotencyKey,
+      ...parts,
       'amount': draft.total,
       'lines': items,
       'created':
@@ -523,6 +598,7 @@ class _PaymentState extends State<Payment> {
       if (elapsed.elapsed >= const Duration(seconds: 90)) break;
       final status = await pos.terminalRequest({
         'attempt': terminalAttempt,
+        ...parts,
         'lines': items,
         'amount': draft.total,
         'order': ?order,
@@ -558,7 +634,7 @@ class _PaymentState extends State<Payment> {
         await pos.rememberTerminal(null);
         recovery = null;
         terminalAttempt = order = terminalBasket = null;
-        throw StateError('La terminal no aprobó la orden de prueba.');
+        throw StateError('La terminal no aprobó el cobro.');
       }
       if (status['state'] != 'pending') break;
       if (i + 1 < terminalPolls && mounted) {
@@ -631,8 +707,14 @@ class _PaymentState extends State<Payment> {
           Icons.account_balance_wallet_outlined,
           color: context.accent,
         ),
-        title: const Text('Wallet vinculada'),
-        subtitle: const Text('El ticket llegará a Cobrario Wallet'),
+        title: Text(
+          db.delegatedBuyer ? 'Compra autorizada' : 'Wallet vinculada',
+        ),
+        subtitle: Text(
+          db.delegatedBuyer
+              ? 'Efectivo con internet. El titular recibe el ticket y los puntos al pagar.'
+              : 'El ticket llegará a Cobrario Wallet',
+        ),
         trailing: IconButton(
           tooltip: 'Quitar Wallet',
           icon: const Icon(Icons.close),
@@ -740,6 +822,21 @@ class _PaymentState extends State<Payment> {
     }
     FocusScope.of(context).unfocus();
     final db = widget.db;
+    try {
+      if (db.delegatedBuyer && (draft.method != 'Efectivo' || db.usesRetail)) {
+        throw StateError(
+          'Compra autorizada solo en efectivo y sin envases ni paquetes.',
+        );
+      }
+      db.checkCheckout(
+        draft.applied,
+        draft.received,
+        paymentRef: draft.method == 'Tarjeta' ? '0' * 54 : null,
+      );
+    } on StateError catch (e) {
+      setState(() => failure = e.message);
+      return;
+    }
     setState(() {
       confirmed = true;
       failure = null;
@@ -747,7 +844,10 @@ class _PaymentState extends State<Payment> {
     String? paymentRef;
     if (draft.electronic > 0 && card != 'demo') {
       try {
-        if (card != 'sandbox' || draft.method != 'Tarjeta') {
+        if (!integrated ||
+            draft.electronic != draft.applied['Tarjeta'] ||
+            draft.change != 0 ||
+            db.usesRetail) {
           throw StateError('Método no disponible.');
         }
         paymentRef = await terminal(draft);
@@ -774,9 +874,87 @@ class _PaymentState extends State<Payment> {
         return;
       }
     }
+    if (db.delegatedBuyer ||
+        db.usesRetail ||
+        db.sharedRegister && db.discounts.isNotEmpty) {
+      final authorization = db.delegatedBuyer ? db.wallet!['token'] : null;
+      try {
+        if (db.discounts.isNotEmpty &&
+            !await confirmOperator(
+              context,
+              db,
+              'Autorizar venta con descuento',
+            )) {
+          return;
+        }
+        if (!mounted) return;
+        if (authorization != null && db.wallet?['token'] != authorization) {
+          throw StateError('La autorización cambió. Pide un QR nuevo.');
+        }
+        final ticket = db.delegatedBuyer
+            ? await db.pos!.delegatedCash(draft.received)
+            : db.usesRetail
+            ? await db.pos!.retailCash(draft.received, containers: containers)
+            : await db.pos!.chargeDiscount(
+                draft.applied,
+                draft.received,
+                paymentRef: paymentRef,
+              );
+        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+          await showSheetForm<void>(
+            context,
+            title: 'Venta confirmada',
+            builder: (ctx, refresh) => [
+              Text("Ticket #${ticket['id']} · ${money(ticket['total'])}"),
+              if (ticket['containers'] != null) ...[
+                counterMetric('Depósito recibido', ticket['depositTotal']),
+                counterMetric(
+                  'Cobro total',
+                  ticket['total'] + ticket['depositTotal'],
+                ),
+                const Text('Entrega el ticket para recuperar el depósito.'),
+              ],
+              if (draft.change > 0)
+                Text(
+                  'Cambio ${money(draft.change)}',
+                  style: bold(22, ctx.success),
+                ),
+              counterGap,
+              printerControl(db, sale: ticket, fresh: true),
+              counterGap,
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Listo'),
+              ),
+            ],
+          );
+        }
+        if (mounted) {
+          final route = ModalRoute.of<RecordMap>(context);
+          if (route?.isCurrent == true) {
+            Navigator.pop(context, ticket);
+          } else if (route != null && route.isActive) {
+            Navigator.of(context).removeRoute(route, ticket);
+          }
+        }
+      } catch (e) {
+        if (!mounted) return;
+        if (db.pos!.counterDraft != null) {
+          Navigator.of(context).popUntil((r) => r.isFirst);
+        } else {
+          // Never offer an ordinary cash retry after a rejected QR.
+          needBuyerCode = authorization != null && !db.delegatedBuyer;
+          setState(() => failure = counterError(e));
+        }
+      } finally {
+        if (mounted) setState(() => confirmed = false);
+      }
+      return;
+    }
     try {
       final backup = db.pos == null ? null : jsonEncode(db.state);
       final cart = Map<int, int>.of(db.cart);
+      final discounts = Map<int, int>.of(db.discounts);
       final wallet = db.wallet;
       final ticket = db.sell(
         draft.method,
@@ -789,6 +967,7 @@ class _PaymentState extends State<Payment> {
           ..clear()
           ..addAll(jsonDecode(backup) as RecordMap);
         db.cart.addAll(cart);
+        db.discounts.addAll(discounts);
         db.chooseWallet(wallet);
         throw StateError(
           paymentRef == null
@@ -824,6 +1003,98 @@ class _PaymentState extends State<Payment> {
       setState(() => confirmed = false);
     } else {
       Navigator.pop(context, <String, dynamic>{'layaway': order});
+    }
+  }
+
+  Future<void> sellOnCredit(PaymentDraft draft) async {
+    if (confirmed || widget.till.local) return;
+    final db = widget.db;
+    if (db.wallet != null || phone.text.trim().isNotEmpty) {
+      setState(
+        () => failure = 'Quita la Wallet del ticket. El fiado se vincula desde la cuenta del cliente.',
+      );
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      confirmed = true;
+      failure = null;
+    });
+    final initial = cash.text.trim().isEmpty ? 0 : draft.cash;
+    final sale = await Navigator.push<RecordMap>(
+      context,
+      MaterialPageRoute(builder: (_) => CreditBook(db, cash: initial)),
+    );
+    if (!mounted) return;
+    if (sale == null) {
+      setState(() => confirmed = false);
+    } else {
+      final route = ModalRoute.of<RecordMap>(context);
+      if (route?.isCurrent == true) {
+        Navigator.pop(context, sale);
+      } else if (route != null && route.isActive) {
+        Navigator.of(context).removeRoute(route, sale);
+      }
+    }
+  }
+
+  Future<void> alternative({bool prepared = false}) async {
+    final db = widget.db;
+    if (confirmed ||
+        widget.till.local ||
+        !db.continuity ||
+        checkingTerminal ||
+        terminalAttempt != null) {
+      return;
+    }
+    if (cash.text.trim().isNotEmpty) {
+      setState(
+        () => failure = 'Borra el efectivo recibido. Esta opción cubre el total de la venta.',
+      );
+      return;
+    }
+    if (prepared &&
+        (db.wallet != null ||
+            db.discounts.isNotEmpty ||
+            phone.text.trim().isNotEmpty)) {
+      setState(
+        () => failure =
+            'El cupo reservado se usa sin Wallet ni descuentos manuales.',
+      );
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      confirmed = true;
+      failure = null;
+    });
+    try {
+      final result = prepared
+          ? await Navigator.push<RecordMap>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => ReservedSales(db, checkout: true),
+              ),
+            )
+          : await collectExternal(context, db);
+      if (!mounted || result == null) return;
+      final route = ModalRoute.of<RecordMap>(context);
+      if (route?.isCurrent == true) {
+        Navigator.pop(context, result);
+      } else if (route != null && route.isActive) {
+        Navigator.of(context).removeRoute(route, result);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      if (db.pos!.counterDraft != null) {
+        Navigator.of(context).popUntil((r) => r.isFirst);
+      } else {
+        failure = e is PosFailure && e.status == 409
+            ? 'Revisa el ticket y comprueba que la referencia no esté ya registrada. No vuelvas a cobrar.'
+            : counterError(e);
+      }
+    } finally {
+      if (mounted) setState(() => confirmed = false);
     }
   }
 
@@ -910,6 +1181,9 @@ class _PaymentState extends State<Payment> {
           draft.cash > 0 &&
           draft.change < 0) {
         inputs['Efectivo']!.text = cash.text;
+        if (integrated) {
+          inputs['Tarjeta']!.text = (-draft.change / 100).toStringAsFixed(2);
+        }
       }
       method = next;
       failure = null;
@@ -919,15 +1193,35 @@ class _PaymentState extends State<Payment> {
   @override
   Widget build(BuildContext context) {
     final till = widget.till, db = widget.db, items = till.lines;
-    final amount = total(items), discount = savings(items);
+    if (needBuyerCode) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(failure ?? 'Escanea un QR nuevo.', style: context.note),
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Volver al ticket'),
+          ),
+        ],
+      );
+    }
+    final deposit = containerTotal(containers ?? []);
+    final amount = total(items) + deposit, discount = savings(items);
     final draft = PaymentDraft(amount, method, {
       if (method == 'Efectivo') 'Efectivo': cash.text,
       if (method == 'Mixto')
         for (final e in inputs.entries) e.key: e.value.text,
     });
-    final missing = till.cart.entries
-        .where((e) => e.value > till.available(till.find(e.key)))
-        .firstOrNull;
+    final resume =
+        !till.local &&
+        terminalAttempt != null &&
+        terminalAttempt == db.pos?.terminalDraft?['attempt'] &&
+        terminalBasket == jsonEncode([amount, db.pos!.terminalLines]);
+    final missing = till.cart.entries.where((e) {
+      final product = till.find(e.key);
+      final int held = resume ? product['ownTerminalHeld'] ?? 0 : 0;
+      return e.value > till.available(product) + held;
+    }).firstOrNull;
     final warning = !till.open
         ? 'Abre la caja para cobrar.'
         : !till.local && db.pos?.recoveryIssue != null
@@ -936,8 +1230,10 @@ class _PaymentState extends State<Payment> {
         ? "Revisa el stock de ${till.find(missing.key)['name']} antes de cobrar."
         : card != 'demo' &&
               method != 'Efectivo' &&
-              !(method == 'Tarjeta' && card == 'sandbox')
+              !(integrated && (method == 'Tarjeta' || method == 'Mixto'))
         ? 'Método no disponible en este entorno.'
+        : integrated && method == 'Mixto' && draft.change > 0
+        ? 'Divide el total exacto entre efectivo y tarjeta.'
         : failure ?? draft.issue;
     final instruction = switch (method) {
       'Tarjeta' =>
@@ -951,6 +1247,8 @@ class _PaymentState extends State<Payment> {
     };
     final submitText = switch (method) {
       'Tarjeta' => 'Enviar a terminal',
+      'Mixto' when integrated && draft.electronic > 0 =>
+        'Cobrar ${money(draft.electronic)} con tarjeta',
       'NFC' => 'Cobrar con NFC',
       'Transferencia' => 'Verificar transferencia',
       _ => 'Confirmar cobro',
@@ -958,7 +1256,7 @@ class _PaymentState extends State<Payment> {
     final disabled =
         confirmed ||
         checkingTerminal ||
-        (method == 'Tarjeta' && unavailable) ||
+        (method != 'Efectivo' && unavailable) ||
         invalidPhone ||
         looking ||
         offline ||
@@ -970,14 +1268,14 @@ class _PaymentState extends State<Payment> {
         title: 'Revisando cobros',
         children: [
           LinearProgressIndicator(),
-          Text('Consultando si tienes un cobro de prueba pendiente…'),
+          Text('Consultando si tienes un cobro pendiente…'),
         ],
       );
     }
     if (confirmed &&
-        method == 'Tarjeta' &&
+        method != 'Efectivo' &&
         terminalAttempt == null &&
-        card == 'sandbox') {
+        integrated) {
       return const PopScope(
         canPop: false,
         child: PointSheet(
@@ -1032,7 +1330,7 @@ class _PaymentState extends State<Payment> {
         title: 'Cobro pendiente',
         children: [
           Text(money(pending['amount']), style: bold(30, context.accent)),
-          Text("Terminal de prueba · ${date(pending['created'])}"),
+          Text("Terminal · ${date(pending['created'])}"),
           const SizedBox(height: 12),
           if (pending['sold'] == true)
             const Text(
@@ -1061,7 +1359,9 @@ class _PaymentState extends State<Payment> {
       return PopScope(
         canPop: !confirmed,
         child: PointSheet(
-          title: 'Terminal virtual de Mercado Pago',
+          title: card == 'live'
+              ? 'Mercado Pago Point'
+              : 'Terminal virtual de Mercado Pago',
           canClose: !confirmed,
           footer: FilledButton(
             onPressed: disabled ? null : () => submit(draft),
@@ -1069,7 +1369,12 @@ class _PaymentState extends State<Payment> {
           ),
           children: [
             Text(money(amount), style: bold(32, context.accent)),
-            const Text('Pago de prueba · Sin cargos reales'),
+            if (method == 'Mixto')
+              Text(
+                'Efectivo ${money(draft.cash)} · Tarjeta ${money(draft.electronic)}',
+              ),
+            if (card != 'live')
+              const Text('Pago de prueba · Sin cargos reales'),
             if (order != null) Text('Orden $order'),
             if (pending != null) ...[
               Text(date(pending['created'])),
@@ -1101,6 +1406,12 @@ class _PaymentState extends State<Payment> {
     }
     // Keep the change beside confirmation unless it would crowd out the
     // amount field. Validation messages can include long product names.
+    if (!till.local && db.hasContainers && containers == null) {
+      return ContainerCheckout(
+        db,
+        (entries) => setState(() => containers = entries),
+      );
+    }
     final pinSummary =
         missing == null &&
         failure == null &&
@@ -1126,10 +1437,12 @@ class _PaymentState extends State<Payment> {
                 ),
               ),
             ),
-            if (card == 'demo')
+            if (!db.delegatedBuyer &&
+                (card == 'demo' ||
+                    integrated && !unavailable && !db.usesRetail))
               TextButton(
                 onPressed: () => selectTender(draft, 'Mixto'),
-                child: const Text('Combinar'),
+                child: Text(integrated ? 'Resto en tarjeta' : 'Combinar'),
               ),
           ],
         )
@@ -1181,7 +1494,10 @@ class _PaymentState extends State<Payment> {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              if (!till.local)
+              if (!till.local &&
+                  db.discounts.isEmpty &&
+                  !db.usesRetail &&
+                  !db.delegatedBuyer)
                 TextButton(
                   onPressed:
                       confirmed ||
@@ -1195,8 +1511,43 @@ class _PaymentState extends State<Payment> {
                       : () => reserve(draft),
                   child: const Text('Apartar'),
                 ),
+              if (!till.local &&
+                  db.pos != null &&
+                  !db.hasContainers &&
+                  db.can('credit') &&
+                  db.can('sell') &&
+                  method == 'Efectivo')
+                TextButton.icon(
+                  onPressed:
+                      confirmed ||
+                          unavailable ||
+                          db.pos?.recoveryIssue != null ||
+                          !till.open ||
+                          missing != null ||
+                          looking ||
+                          invalidPhone ||
+                          amount < 1 ||
+                          draft.errors.isNotEmpty
+                      ? null
+                      : () => sellOnCredit(draft),
+                  icon: const Icon(Icons.menu_book_outlined, size: 19),
+                  label: const Text('Vender fiado'),
+                ),
             ],
           ),
+          if (containers != null) ...[
+            counterMetric('Mercancía', total(items)),
+            counterMetric('Depósito en efectivo', deposit),
+            TextButton(
+              onPressed: confirmed
+                  ? null
+                  : () => setState(() {
+                      containers = null;
+                      cash.clear();
+                    }),
+              child: const Text('Editar envases'),
+            ),
+          ],
           if (discount > 0)
             Text(
               'Ahorro aplicado · ${money(discount)}',
@@ -1210,7 +1561,19 @@ class _PaymentState extends State<Payment> {
               'Ticket recuperado de este dispositivo. Revisa los precios y las existencias. Comprueba si ya recibiste dinero y vuelve a vincular la Wallet si corresponde.',
               style: bold(14, context.warning),
             ),
-          if (!till.local)
+          if (!till.local && (db.hasContainers || db.packs.isNotEmpty)) ...[
+            Text(
+              'Venta con internet, sin puntos ni terminal integrada.',
+              style: context.note,
+            ),
+            if (db.wallet != null)
+              TextButton(
+                onPressed: confirmed
+                    ? null
+                    : () => setState(() => db.chooseWallet(null)),
+                child: const Text('Quitar Wallet'),
+              ),
+          ] else if (!till.local)
             ValueListenableBuilder(
               valueListenable: db.walletUpdates,
               builder: (_, _, _) {
@@ -1243,26 +1606,72 @@ class _PaymentState extends State<Payment> {
           TenderPicker(
             method,
             (next) => selectTender(draft, next),
-            options: card == 'demo'
+            options: !till.local && (db.usesRetail || db.delegatedBuyer)
+                ? const ['Efectivo']
+                : card == 'demo'
                 ? null
-                : card == 'sandbox' && !unavailable
-                ? const ['Efectivo', 'Tarjeta']
+                : integrated && !unavailable
+                ? const ['Efectivo', 'Tarjeta', 'Mixto']
                 : const ['Efectivo'],
           ),
           if (method == 'Efectivo') ...[
             amountField(draft, method),
             const SizedBox(height: 6),
             bills(draft),
+            if (!till.local &&
+                db.continuity &&
+                !db.delegatedBuyer &&
+                db.can('sell') &&
+                !db.hasContainers) ...[
+              const SizedBox(height: 6),
+              OutlinedButton.icon(
+                onPressed:
+                    confirmed ||
+                        unavailable ||
+                        db.pos?.recoveryIssue != null ||
+                        !till.open ||
+                        missing != null ||
+                        looking ||
+                        invalidPhone ||
+                        offline ||
+                        amount < 1
+                    ? null
+                    : () => alternative(),
+                icon: const Icon(Icons.account_balance_outlined),
+                label: const Text('Transferencia o terminal externa'),
+              ),
+              if (db.isOwner &&
+                  db.pos!.preparedCredit.isNotEmpty &&
+                  !db.usesRetail)
+                OutlinedButton.icon(
+                  onPressed:
+                      confirmed ||
+                          db.pos?.recoveryIssue != null ||
+                          !till.open ||
+                          missing != null ||
+                          looking ||
+                          invalidPhone ||
+                          amount < 1
+                      ? null
+                      : () => alternative(prepared: true),
+                  icon: const Icon(Icons.offline_pin_outlined),
+                  label: const Text('Usar cupo sin conexión'),
+                ),
+            ],
           ] else ...[
             const SizedBox(height: 14),
             Text(instruction, style: TextStyle(color: context.muted)),
             if (method == 'Mixto')
-              for (final m in methods) amountField(draft, m),
+              for (final m
+                  in integrated ? const ['Efectivo', 'Tarjeta'] : methods)
+                amountField(draft, m),
           ],
           if (!pinSummary) ...summary,
           const SizedBox(height: 8),
           Text(
-            card == 'disabled' ? till.name : 'Cobro simulado · ${till.name}',
+            card == 'disabled' || card == 'live'
+                ? till.name
+                : 'Cobro simulado · ${till.name}',
             style: context.small,
           ),
         ],

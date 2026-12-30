@@ -1,0 +1,165 @@
+<section class="paper">
+  <div class="split">
+    <h2>Comprar en familia</h2>
+    <button class="link" [disabled]="busy" (click)="load()">Actualizar</button>
+  </div>
+  <p>
+    Elige quién puede sumar compras a tu Wallet y cuántos puntos puede canjear. Cada persona paga en
+    caja.
+  </p>
+  <details>
+    <summary>Mi código para recibir una invitación</summary>
+    <p class="code">{{personal}}</p>
+    <button class="link" (click)="copy()">Copiar mi código</button>
+    <small>Entrégalo solo a quien te va a autorizar. No compartas tu PIN.</small>
+  </details>
+  @if (!editing && shops.length) {
+  <button class="primary" [disabled]="busy" (click)="begin()">Autorizar a alguien</button>
+  } @else if (loaded && !shops.length) {
+  <small
+    >Para autorizar compras, primero presenta tu QR personal al pagar en una tienda. Para recibir una
+    invitación basta tu código.</small
+  >
+  } @if (editing) {
+  <form (ngSubmit)="save()">
+    <label
+      >Tienda<select name="shop" [(ngModel)]="scope">
+        @for(s of shops;track s.scope){
+        <option [value]="s.scope">{{s.name}}</option>
+        }
+      </select></label
+    >
+    <label
+      >Código personal de la otra Wallet<input
+        name="buyer"
+        maxlength="23"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="PW1…"
+        [(ngModel)]="buyer"
+    /></label>
+    <label
+      >Nombre para identificarla<input
+        name="alias"
+        maxlength="40"
+        autocomplete="off"
+        placeholder="Solo tú lo verás"
+        [(ngModel)]="label"
+    /></label>
+    <div class="choices">
+      <label
+        >Cupo de compras en pesos<input
+          name="limit"
+          inputmode="decimal"
+          placeholder="300.00"
+          autocomplete="off"
+          maxlength="12"
+          [(ngModel)]="amount"
+      /></label>
+      <label
+        >Puntos para canje<input
+          name="points"
+          type="number"
+          min="0"
+          max="999999"
+          [(ngModel)]="points"
+        /><small>Deja 0 para impedir canjes.</small></label
+      >
+      <label
+        >Duración en días<input name="days" type="number" min="1" max="90" [(ngModel)]="days" /><small
+          >De 1 a 90 días.</small
+        ></label
+      >
+    </div>
+    <p>
+      Los cupos son acumulados y las devoluciones no los reponen. Puedes cancelar la autorización en
+      cualquier momento.
+    </p>
+    <label class="check"
+      ><input type="checkbox" name="consent" [(ngModel)]="consent" />Revisé el código y los límites.
+      Acepto recibir sus tickets y permitir el canje indicado.</label
+    >
+    <button class="primary" [disabled]="!valid||busy">Crear autorización</button>
+    <button type="button" class="link" [disabled]="busy" (click)="editing=false">Cancelar</button>
+  </form>
+  }
+</section>
+@if (busy) {
+<p role="status">Consultando Wallet…</p>
+} @if (message) {
+<p class="notice" role="status">{{message}}</p>
+} @if (error) {
+<p class="warning" role="alert">{{error}}</p>
+} @for(g of grants;track g.id) {
+<section class="paper" [attr.aria-label]="g.shop">
+  <div class="split">
+    <h2>{{g.mine?g.label:g.shop}}</h2>
+    <b class="accent">{{state(g)}}</b>
+  </div>
+  <small
+    >{{g.mine?g.shop:'Invitación para ti'}} · {{g.revoked?'Terminada':'Vence el
+    '+date(g.expires)}}</small
+  >
+  <div class="highlight">
+    <strong>{{money(g.limit-g.charged)}}</strong><small> de {{money(g.limit)}} para compras</small>
+    <p>
+      {{g.points ? (g.points-g.spent)+' de '+g.points+' puntos para canjear':'Sin permiso para canjear
+      puntos'}}
+    </p>
+  </div>
+  @if(!g.mine&&active(g)&&!g.accepted){
+  <p>
+    Si aceptas, el titular recibirá los tickets completos de tus compras con esta autorización y sumará
+    los puntos al liquidarlas. Tu historial personal seguirá siendo privado.
+  </p>
+  } @if(pass;as shown){ @if(shown.id===g.id){
+  <div class="stack centered">
+    <h3>
+      {{shown.kind==='gift'?'Presenta este QR en Recompensas':'Muestra el QR antes de pagar en
+      efectivo'}}
+    </h3>
+    <img [src]="shown.qr" alt="Código temporal de un solo uso" />
+    <b>Vence en {{shown.left}} s</b>
+    <small>Úsalo en {{g.shop}}. Solo funciona una vez. Generar otro invalida el anterior.</small>
+    <button class="link" (click)="hide()">Ocultar QR</button>
+  </div>
+  } } @if(active(g)&&pending?.id!==g.id) { @if(!g.mine){ @if(!g.accepted){
+  <button class="primary" [disabled]="busy" (click)="ask(g,'accept')">Aceptar invitación</button>
+  } @else { @if(g.limit>g.charged){<button
+    class="primary"
+    [disabled]="busy"
+    (click)="issue(g,'purchase')"
+  >
+    QR para comprar</button
+  >} @if(g.points>g.spent){<button class="alt" [disabled]="busy" (click)="issue(g,'gift')">
+    QR para canjear puntos</button
+  >} } }
+  <button class="alt remove" [disabled]="busy" (click)="ask(g,'revoke')">
+    {{g.mine?'Revocar autorización':g.accepted?'Dejar de usar':'Rechazar invitación'}}
+  </button>
+  } @if(pending?.id===g.id){
+  <div class="stack highlight">
+    <p>
+      {{pending?.action==='accept'?'¿Aceptas que se compartan estos tickets y se apliquen los
+      límites?':'Se anularán los códigos pendientes, incluso los ya escaneados en caja.'}}
+    </p>
+    <button class="primary" (click)="confirm(g)">
+      {{pending?.action==='accept'?'Confirmar autorización':'Confirmar cancelación'}}
+    </button>
+    <button class="link" (click)="pending=undefined">Volver</button>
+  </div>
+  } @if(g.accepted){
+  <button class="link" (click)="activity(g)" [disabled]="busy">
+    {{history?.id===g.id?'Ocultar movimientos':'Movimientos de esta autorización'}}
+  </button>
+  @if(history;as detail){@if(detail.id===g.id){ @for(u of detail.uses;track $index){
+  <div class="entry">
+    <span>{{u.kind==='purchase'?'Ticket #'+u.ticket:'Canje'}}<small>{{date(u.at)}}</small></span>
+    <b>{{u.kind==='purchase'?money(u.amount):u.amount+' pts'}}</b>
+    @if(u.refunded){<small>Devuelto {{money(u.refunded)}}</small>}
+  </div>
+  } @empty {
+  <p>Aún no hay movimientos.</p>
+  } @if(detail.uses.length===100){<small>Últimos 100 movimientos.</small>} }} }
+</section>
+}

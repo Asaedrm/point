@@ -49,7 +49,12 @@ try {
     stock: 3,
     code: '10000',
   });
-  await call('tills', { requestId: id(), action: 'open', amount: 0, box: 'Caja 01' });
+  const { shiftId } = await call('tills', {
+    requestId: id(),
+    action: 'open',
+    amount: 0,
+    box: 'Caja 01',
+  });
   const lines = [{ id: product.id, qty: 1, price: 2400 }];
   const draft = { amount: 2400, attempt: id(), lines };
   await call('internal-approval', draft, 404);
@@ -81,6 +86,7 @@ try {
     requestId: id(),
     lines,
     box: 'Caja 01',
+    shiftId,
     payments: { Tarjeta: 2400 },
     received: 2400,
     paymentRef: 'MP-' + result.order,

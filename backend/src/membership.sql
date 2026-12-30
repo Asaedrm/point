@@ -1,5 +1,5 @@
--- Only sandbox activations live in trial_* tables. A production entitlement
--- must come from a verified payment provider and never consume these rows.
+-- Only sandbox activations live in trial_* tables. Manually verified
+-- commercial terms in settlements.sql never consume these rows.
 CREATE TABLE IF NOT EXISTS trial_subscriptions (
     tenant TEXT PRIMARY KEY, plan TEXT NOT NULL CHECK(plan IN ('Pro','Plus')),
     until_ms INTEGER NOT NULL
@@ -30,8 +30,8 @@ CREATE TABLE IF NOT EXISTS trial_activations (
 CREATE INDEX IF NOT EXISTS trial_plus_expiry ON trial_activations(tenant,until_ms DESC)
     WHERE plan='Plus';
 
--- Operator-reconciled membership sales, solely for reporting. An import
--- cannot activate, cancel or extend a subscription. Amounts are MXN cents.
+-- The accounting ledger alone never grants access. A cumulative refund
+-- invalidates a previously verified term. Amounts are MXN cents.
 CREATE TABLE IF NOT EXISTS membership_payments (
     sandbox INTEGER NOT NULL CHECK(sandbox IN (0,1)),
     reference_digest BLOB NOT NULL CHECK(length(reference_digest)=32),

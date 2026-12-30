@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { closeSync, constants, fstatSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
+import { verificationMail } from './identity-mail';
 
 export type App = 'wallet' | 'pos';
 export type Target = { app: 'pos'; tenant: string; login: string } | { app: 'wallet'; phone: string };
@@ -32,12 +33,7 @@ export function target(app: App, data: Data): Target {
 }
 export const emailAddress = (value: unknown) =>
   field(value, /^(?=.{3,254}$)[A-Za-z0-9_+.%'-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/).toLowerCase();
-const purposes = {
-  signup: 'crear tu cuenta',
-  link: 'verificar tus datos',
-  reset: 'recuperar el acceso',
-};
-type Purpose = keyof typeof purposes;
+export type Purpose = 'signup' | 'link' | 'reset';
 type Message = {
   app: App;
   purpose: Purpose;
@@ -47,7 +43,7 @@ type Message = {
   emailCode: string;
   smsCode: string;
 };
-type Pending = { key: string; proof: Buffer; expires: number; attempts: number };
+type Pending = { key: string; resetFor?: string; proof?: Buffer; expires: number; attempts: number };
 
 // Keep the account SID in the URL even when authenticating with a revocable API key.
 export function twilioConfig(env: Record<string, string | undefined>) {
@@ -77,6 +73,56 @@ export function brevoConfig(env: Record<string, string | undefined>) {
   }
 }
 
+export function fallbackConfig(env: Record<string, string | undefined>) {
+  const pass = env.POINT_RESEND_KEY;
+  if (env.POINT_MAIL_FALLBACK === 'resend' && pass && /^re_[A-Za-z0-9_-]{16,253}$/.test(pass))
+    return { host: 'smtp.resend.com', user: 'resend', pass };
+}
+
+function temporaryFailure(error: unknown) {
+  const { code, responseCode } = (error ?? {}) as { code?: string; responseCode?: number };
+  if (responseCode) return responseCode >= 400 && responseCode < 500;
+  return ['ETIMEDOUT', 'ESOCKET', 'ECONNECTION', 'EDNS'].includes(code ?? '');
+}
+
+export function mailSender(env: Record<string, string | undefined>) {
+  const mail = brevoConfig(env);
+  if (!mail) return;
+  const fallback = fallbackConfig(env);
+  const recipients = env.POINT_MAIL_ALLOWLIST?.split(',').map((x) => x.trim().toLowerCase());
+  return async (app: App, address: string, message: ReturnType<typeof verificationMail>) => {
+    const email = emailAddress(address);
+    if (recipients && !recipients.includes(email)) throw new AuthError(403);
+    const name = app === 'wallet' ? 'Cobrario Wallet' : 'Cobrario';
+    const { createTransport } = (await import('nodemailer')).default;
+    const send = async (host: string, user: string, pass: string) => {
+      const smtp = createTransport({
+        host,
+        port: 587,
+        secure: false,
+        requireTLS: true,
+        tls: { minVersion: 'TLSv1.2', rejectUnauthorized: true },
+        dnsTimeout: 3000,
+        connectionTimeout: fallback ? 3000 : 5000,
+        greetingTimeout: fallback ? 3000 : 5000,
+        socketTimeout: fallback ? 4000 : 8000,
+        auth: { user, pass },
+        disableFileAccess: true,
+        disableUrlAccess: true,
+      });
+      await smtp.sendMail({ from: { name, address: mail.sender }, to: email, ...message });
+    };
+    try {
+      await send('smtp-relay.brevo.com', mail.user, mail.pass);
+    } catch (error) {
+      // Never reroute permanent rejections. An ambiguous timeout can result
+      // in two deliveries, both bound to the same single-use challenge.
+      if (!fallback || !temporaryFailure(error)) throw new AuthError(503);
+      await send(fallback.host, fallback.user, fallback.pass);
+    }
+  };
+}
+
 export function delivery(release: boolean) {
   if (!release) {
     if (process.env.POINT_IDENTITY_LOCAL !== '1') return;
@@ -97,40 +143,12 @@ export function delivery(release: boolean) {
     };
   }
   const sms = twilioConfig(process.env);
-  const mail = brevoConfig(process.env);
-  if (!mail) return;
-  const recipients = process.env.POINT_MAIL_ALLOWLIST?.split(',').map((x) => x.trim().toLowerCase());
+  const sendMail = mailSender(process.env);
+  if (!sendMail) return;
   return async ({ app, purpose, phone, email, emailCode, smsCode }: Message) => {
-    if (recipients && !recipients.includes(email)) throw new AuthError(403);
     if (app === 'wallet' && !sms) throw new AuthError(503);
-    const name = app === 'wallet' ? 'Cobrario Wallet' : 'Cobrario';
     try {
-      const { createTransport } = (await import('nodemailer')).default;
-      const smtp = createTransport({
-        host: 'smtp-relay.brevo.com',
-        port: 587,
-        secure: false,
-        requireTLS: true,
-        tls: { minVersion: 'TLSv1.2', rejectUnauthorized: true },
-        connectionTimeout: 5000,
-        greetingTimeout: 5000,
-        socketTimeout: 8000,
-        auth: { user: mail.user, pass: mail.pass },
-        disableFileAccess: true,
-        disableUrlAccess: true,
-      });
-      await smtp.sendMail({
-        from: { name, address: mail.sender },
-        to: email,
-        subject: 'Código de verificación de ' + name,
-        text:
-          emailCode +
-          ' es tu código para ' +
-          purposes[purpose] +
-          ' en ' +
-          name +
-          '. Vence en 10 minutos. No lo compartas. Si no lo solicitaste, ignora este correo.',
-      });
+      await sendMail(app, email, verificationMail(app, purpose, emailCode));
       if (app === 'wallet' && sms) {
         const response = await fetch(
           'https://api.twilio.com/2010-04-01/Accounts/' + sms.sid + '/Messages.json',
@@ -144,14 +162,15 @@ export function delivery(release: boolean) {
             body: new URLSearchParams({
               To: '+' + phone,
               From: sms.from,
-              Body: name + '. Código ' + smsCode + '. Dura 10 min. No lo compartas.',
+              Body: 'Cobrario Wallet. Código ' + smsCode + '. Dura 10 min. No lo compartas.',
             }),
           },
         );
         await response.body?.cancel();
         if (!response.ok) throw new AuthError(503);
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof AuthError) throw error;
       throw new AuthError(503);
     }
   };
@@ -177,6 +196,10 @@ export function verification(
   };
   return {
     enabled: !!deliver,
+    invalidateResets(account: Target) {
+      const subject = JSON.stringify(account);
+      for (const [id, record] of pending) if (record.resetFor === subject) pending.delete(id);
+    },
     async send(app: App, data: Data) {
       if (!deliver) throw new AuthError(503);
       const purpose = field(data.purpose, /^(signup|reset|link)$/) as Purpose;
@@ -206,21 +229,31 @@ export function verification(
         emailCode = digits(6);
       let smsCode = contact.phone ? digits(6) : '';
       while (smsCode === emailCode) smsCode = digits(6);
-      for (const [id, record] of pending) if (record.key === key) pending.delete(id);
-      await deliver({ app, purpose, challenge, ...contact, emailCode, smsCode });
-      pending.set(challenge, {
+      // Reserve the challenge during delivery so a concurrent key reset can
+      // invalidate it. A failed resend must not destroy the previous code.
+      const record: Pending = {
         key,
-        proof: digest(challenge + emailCode + smsCode),
+        resetFor: purpose === 'reset' ? JSON.stringify(account) : undefined,
         attempts: 0,
         expires: now + 600000,
-      });
+      };
+      pending.set(challenge, record);
+      try {
+        await deliver({ app, purpose, challenge, ...contact, emailCode, smsCode });
+      } catch (error) {
+        pending.delete(challenge);
+        throw error;
+      }
+      if (!pending.has(challenge)) throw new AuthError(401);
+      record.proof = digest(challenge + emailCode + smsCode);
+      for (const [id, other] of pending) if (id !== challenge && other.key === key) pending.delete(id);
       return { challenge, local: !release };
     },
     verify(app: App, data: Data, purpose: Purpose) {
       const { account, contact, key } = context(app, data, purpose);
       const id = field(data.challenge, /^[\w-]{43}$/);
       const record = pending.get(id);
-      if (!record || record.expires <= clock() || record.key !== key) throw new AuthError(401);
+      if (!record?.proof || record.expires <= clock() || record.key !== key) throw new AuthError(401);
       if (++record.attempts >= 5) pending.delete(id);
       const email = field(data.emailCode, /^\d{6}$/),
         sms = !contact.phone ? '' : field(data.smsCode, /^\d{6}$/);

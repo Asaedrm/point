@@ -63,6 +63,9 @@ export function brandText(hex?: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000' : '#fff';
 }
 export type RemoteOrder = {
+  window?: number;
+  repeated?: boolean;
+  pickup?: string;
   id: string;
   at: number;
   channel: 'WhatsApp' | 'Tienda en línea';

@@ -49,6 +49,7 @@ const token = 'a'.repeat(32);
 const due = dateKey(new Date(day(7)));
 const version = (p: Product) => (p as Product & { version: number }).version;
 const box = 'Caja 01';
+const shiftId = 'shift-caja-01';
 
 function register() {
   const state = initial();
@@ -65,6 +66,7 @@ function register() {
   const [b, other] = state.branches;
   const [p, q] = b.products;
   const till = b.boxes[0];
+  till.shiftId = shiftId;
   let prior = structuredClone(state);
   const commit = () => {
     const result = preparePos(prior, state);
@@ -106,6 +108,7 @@ test('Venta mixta con descuento y Wallet conserva solo los campos permitidos y u
     creates: { kind: 'sales', local: sale.id },
     body: {
       box,
+      shiftId,
       ref: sale.ref,
       lines: [{ id: p.id, qty: 2, price: 1800 }],
       received: 4000,
@@ -131,6 +134,7 @@ test('Una referencia creada al guardar se conserva para devoluciones parciales y
     ref: sale.ref,
     expectedCredited: 0,
     box,
+    shiftId,
     lines: [{ id: p.id, qty: 1 }],
   });
   exchange(b, sale, till, new Map([[p.id, 1]]), [line(p)]);
@@ -143,6 +147,7 @@ test('Una referencia creada al guardar se conserva para devoluciones parciales y
       ref: sale.ref,
       expectedCredited: p.price,
       box,
+      shiftId,
       lines: [{ id: p.id, qty: 1 }],
       replacement: [{ id: p.id, qty: 1, price: p.price }],
       replacementRef: replacement.ref,
@@ -160,7 +165,7 @@ test('Autorización de cajero se consume con el reembolso y se resuelve en la su
   state.operator = 3;
   requestApproval(state, sale.id);
   const req = state.requests[0];
-  expect(only('approvals').body).toEqual({ action: 'request', box, ref: sale.ref });
+  expect(only('approvals').body).toEqual({ action: 'request', box, shiftId, ref: sale.ref });
   state.active = 1;
   state.operator = 1;
   resolveApproval(state, req, true);
@@ -177,6 +182,7 @@ test('Apartados generan una reserva, un abono y una liquidación o cancelación 
   const doc = reserve(b, till, [line(p)], due, 500, { token });
   expect(only('layaways').body).toEqual({
     box,
+    shiftId,
     due,
     deposit: 500,
     lines: [{ id: p.id, qty: 1, price: p.price }],
@@ -186,6 +192,7 @@ test('Apartados generan una reserva, un abono y una liquidación o cancelación 
   expect(only('layaways').body).toEqual({
     id: doc.id,
     box,
+    shiftId,
     action: 'pay',
     amount: 500,
     expectedPaid: 500,
@@ -195,13 +202,19 @@ test('Apartados generan una reserva, un abono y una liquidación o cancelación 
     branch: 'centro',
     path: 'layaways',
     creates: { kind: 'sales', local: sale.id },
-    body: { id: doc.id, action: 'pay', amount: 1000, box, ref: sale.ref, expectedPaid: 1000 },
+    body: { id: doc.id, action: 'pay', amount: 1000, box, shiftId, ref: sale.ref, expectedPaid: 1000 },
   });
   expect(version(p)).toBe(8);
   const canceled = reserve(b, till, [line(p)], due, 1000);
   only('layaways');
   settle(b, till, canceled, 1000, true);
-  expect(only('layaways').body).toEqual({ action: 'cancel', box, id: canceled.id, expectedPaid: 1000 });
+  expect(only('layaways').body).toEqual({
+    action: 'cancel',
+    box,
+    shiftId,
+    id: canceled.id,
+    expectedPaid: 1000,
+  });
   expect(version(p)).toBe(10);
 });
 
@@ -213,12 +226,20 @@ test('Un apartado recuperado con varios abonos conserva el saldo previo a cada m
   const ops = commit();
   expect(ops.map((op) => op.path)).toEqual(['layaways', 'layaways', 'layaways']);
   expect(ops[0].body['deposit']).toBe(500);
-  expect(ops[1].body).toEqual({ id: doc.id, action: 'pay', amount: 250, box, expectedPaid: 500 });
+  expect(ops[1].body).toEqual({
+    id: doc.id,
+    action: 'pay',
+    amount: 250,
+    box,
+    shiftId,
+    expectedPaid: 500,
+  });
   expect(ops[2].body).toEqual({
     id: doc.id,
     action: 'pay',
     amount: 1250,
     box,
+    shiftId,
     ref: sale.ref,
     expectedPaid: 750,
   });
@@ -366,8 +387,9 @@ test('Recibir una compra actualiza el costo y las existencias exclusivamente med
   expense(data, 'Otros', 'Traslado', 1000);
   expect(only('expenses').body).toEqual({ category: 'Otros', concept: 'Traslado', amount: 1000 });
   const actual = { Efectivo: 500, Tarjeta: 1000, Transferencia: 0, NFC: 0 };
-  recordReview(data, localDate(), '', {}, actual);
-  expect(only('reviews').body).toEqual({ date: localDate(), actual });
+  const expected = { ...actual, Efectivo: 501 };
+  recordReview(data, localDate(), '', expected, actual);
+  expect(only('reviews').body).toEqual({ date: localDate(), expected, actual });
 });
 
 test('Pausas, cotizaciones y favoritos transmiten precios revisados sin costos', () => {
@@ -434,11 +456,16 @@ test('Crea, abre y cierra cajas con importes en centavos sin reenviar el efectiv
   expect(only('tills').body).toEqual({ box: till.name, action: 'create' });
   till.open = true;
   till.float = 1000;
-  expect(only('tills').body).toEqual({ box: till.name, action: 'open', amount: 1000 });
+  const open = only('tills').body;
+  const shiftId = open.shiftId;
+  expect(shiftId).toMatch(/^[a-f0-9]{32}$/);
+  expect(open).toEqual({ box: till.name, action: 'open', amount: 1000, shiftId });
   till.open = false;
   till.float = 0;
   b.cuts.unshift({ at: Date.now(), name: till.name, count: 995, expected: 1000 });
-  expect(only('tills').body).toEqual({ box: till.name, action: 'close', amount: 995 });
+  expect(only('tills').body).toEqual({ box: till.name, action: 'close', amount: 995, shiftId });
+  till.open = true;
+  expect(only('tills').body.shiftId).not.toBe(shiftId);
 });
 
 test('Las sucursales locales y la navegación no generan escrituras', () => {

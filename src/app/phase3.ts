@@ -1,8 +1,10 @@
 import { type Measured, unitField, lineAmount, subtotal } from './units';
 import type { Branch, Line, Product, initial } from './model';
 
+import { canVisit, permits, type Permission } from './permissions';
+
 export type Role = 'Propietario' | 'Encargado' | 'Cajero';
-export type Employee = { id: number; name: string; role: Role; active: boolean };
+export type Employee = { id: number; name: string; role: Role; active: boolean; permissions?: Permission[] };
 export type AuditEntry = {
   at: number;
   actor: string;
@@ -70,20 +72,8 @@ export function operator(state: State): Employee {
     state.team.find((e) => e.active && e.role === 'Propietario')!
   );
 }
-export function allowed(role: Role, page: string) {
-  if (role === 'Propietario') return true;
-  if (role === 'Cajero')
-    return [
-      'vender',
-      'ventas',
-      'facturas',
-      'apartados',
-      'pedidos',
-      'recompensas',
-      'garantias',
-      'cotizaciones',
-    ].includes(page);
-  return !['ajustes', 'sucursales', 'propietario', 'equipo', 'auditoria'].includes(page);
+export function allowed(role: Role, page: string, permissions?: Permission[]) {
+  return canVisit({role, permissions}, page);
 }
 export function logEvent(state: State, action: string, detail: string) {
   const b = state.branches[state.active];
@@ -110,7 +100,7 @@ export function requestApproval(state: State, ticket: number) {
   const b = state.branches[state.active];
   const existing = approvalFor(state, ticket);
   if (
-    operator(state).role !== 'Cajero' ||
+    permits(operator(state), 'refunds') ||
     (existing && ['Pendiente', 'Aprobada'].includes(existing.status))
   )
     throw Error('Ya hay una solicitud activa.');
@@ -194,7 +184,9 @@ export function offer(b: Branch, p: Product, qty: number, today = dateKey()) {
   }
   return best;
 }
-export function priced(b: Branch, p: Product, qty = 1): Line {
+export function priced(b: Branch, p: Product, qty = 1, manualDiscount?: number): Line {
+  if (manualDiscount !== undefined && (!Number.isInteger(manualDiscount) || manualDiscount < 1 || manualDiscount > 99))
+    throw Error('Indica un descuento entero entre 1 y 99 %.');
   const promo = offer(b, p, qty);
   const price = promo ? Math.max(1, Math.round((p.price * (100 - promo.percent)) / 100)) : p.price;
   return {
@@ -202,9 +194,13 @@ export function priced(b: Branch, p: Product, qty = 1): Line {
     ...unitField(p),
     name: p.name,
     qty,
-    price,
+    price: manualDiscount ? Math.max(1, Math.round((price * (100 - manualDiscount)) / 100)) : price,
     cost: p.cost,
     ...(promo && price < p.price ? { regularPrice: p.price, promotion: promo.name } : {}),
+    ...(manualDiscount ? {
+      manualDiscount, regularPrice: p.price,
+      promotion: [promo?.name, 'Descuento manual ' + manualDiscount + ' %'].filter(Boolean).join(' · '),
+    } : {}),
   };
 }
 export const savings = (cart: Line[]) =>

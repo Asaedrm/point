@@ -9,7 +9,7 @@ id = "generic-api-key"
   [[rules.allowlists]]
   description = "Nombre del contenedor de staging"
   condition = "AND"
-  paths = ['''^deploy/staging/ops/backup\.sh$''']
+  paths = ['''^deploy/staging/ops/(?:backup|rehearse-portals)\.sh$''']
   regexes = ['''^point-api-arzszjqlmokvbuqv3usjs8rb$''']
 
   [[rules.allowlists]]

@@ -73,6 +73,27 @@ class MainActivity : FlutterActivity() {
                     result.error("browser", null, null)
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "point/share")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "text") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val text = call.arguments as? String
+                if (text.isNullOrBlank() || text.length > 60000) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val share = Intent(Intent.ACTION_SEND)
+                        .setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, text)
+                    startActivity(Intent.createChooser(share, "Compartir texto"))
+                    result.success(true)
+                } catch (_: Exception) {
+                    result.success(false)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "point/biometrics")
             .setMethodCallHandler { call, result ->
                 try {

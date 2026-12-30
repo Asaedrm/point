@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import { checkout, initial, line, refund, day, readRegister, exchange } from '../src/app/model';
 import {
   savePolicy,
@@ -44,6 +44,40 @@ test('El ticket conserva las condiciones originales y solo protege las unidades 
   expect(receipt(sale, b.name).warranties).toBeUndefined();
   expect(coverage(b.sales[0])[0].line.warrantyDays).toBe(15);
   expect(coverage({ ...b.sales[0], at: day(-16) })[0].status).toBe('Vencida');
+});
+test('Se respeta el último milisegundo de garantía y la fecha del negocio en otra zona horaria', () => {
+  const original = process.env.TZ;
+  const branch = initial().branches[0];
+  const sale = checkout(branch, branch.boxes[0], [line(branch.products[0])], 'Efectivo', 10000);
+  // Sunday in UTC, Saturday evening for the store in Mexico City.
+  sale.at = Date.parse('2027-01-03T01:00:00Z');
+  const until = Date.parse('2027-01-04T05:59:59.999Z');
+  const item = sale.lines[0];
+  Object.assign(item, {
+    warrantyDays: 1,
+    warrantyTerms: 'Fallo de fabricación',
+    warrantyUntil: until,
+    warrantyDate: '2027-01-03',
+  });
+  try {
+    process.env.TZ = 'UTC';
+    setSystemTime(until);
+    expect(coverage(sale)[0].status).toBe('Vigente');
+    expect(new Date(coverage(sale)[0].calendar).getDate()).toBe(3);
+    const copy = decodeTicket(encodeTicket(receipt(sale, branch.name)));
+    expect(copy.warranties?.[0].date).toBe('2027-01-03');
+    expect(copy.warranties?.[0].until).toBe(until);
+    setSystemTime(until + 1);
+    expect(coverage(sale)[0].status).toBe('Vencida');
+    expect(() => addClaim(branch, sale, item.id, reasons[0])).toThrow();
+    delete item.warrantyDate;
+    delete item.warrantyUntil;
+    expect(coverage(sale)[0].end).toBe(expires(sale.at, 1));
+  } finally {
+    setSystemTime();
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  }
 });
 test('Una reserva de canje es recuperable, devuelve el lote al fallar y solo descuenta una unidad al confirmar', () => {
   const state = initial(),

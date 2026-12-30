@@ -9,6 +9,9 @@ import {
 import { Support } from '../../admin/src/support';
 import { SupportNotices } from '../../src/app/support-notices';
 import { WalletAccess, type AccessPage } from './access';
+import { WalletCredit } from './credit';
+import { WalletDelegates } from './delegates';
+import { WalletReorder } from './reorder';
 import { buyerApi, connectedWallet, release } from '../../src/connection';
 import { watchChanges } from '../../src/live';
 import { ThemeButton } from '../../src/theme-button';
@@ -26,7 +29,7 @@ import { FormsModule } from '@angular/forms';
 import QR from 'qrcode';
 import { WalletIcon } from './icon';
 import { samples, brands } from './fixtures';
-import { gross, net, balances, earned, expires, type WalletData, type WalletTicket } from './types';
+import { gross, net, balances, earned, warrantyPeriod, type WalletData, type WalletTicket } from './types';
 import { money, normalized } from '../../src/app/model';
 import { receipt, makePdf, pdfUrl } from '../../src/app/ticket-pdf';
 
@@ -39,7 +42,7 @@ type PromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ 
 type WalletPage = WalletData & { revision?: number; next?: number };
 @Component({
   selector: 'point-wallet',
-  imports: [Support, WalletAccess, ThemeButton, WalletIcon, FormsModule, NgTemplateOutlet],
+  imports: [Support, WalletAccess, WalletCredit, WalletDelegates, WalletReorder, ThemeButton, WalletIcon, FormsModule, NgTemplateOutlet],
   templateUrl: './wallet.html',
 })
 class Wallet {
@@ -88,7 +91,7 @@ class Wallet {
   gross = gross;
   earned = earned;
   hasProtection = (t: WalletTicket) => t.lines.some((l) => l.warrantyDays && l.activeQty);
-  expires = expires;
+  warrantyPeriod = warrantyPeriod;
   active = (end: number) => end >= Date.now();
   brands = brands;
   tickets: WalletTicket[] = [];
@@ -97,16 +100,24 @@ class Wallet {
   private polling = false;
   private stop?: () => void;
   private repeat = false;
-  private returnToHelp = false;
+  private returnTo?: string;
+  orderStart?: string;
+  readonly loyaltyRequest = (body: object) => this.privateRequest('loyalty', body);
+  reorder(t: WalletTicket) {
+    this.go('pedidos');
+    this.orderStart = t.ref;
+  }
   readonly release = release;
   readonly connected = connectedWallet;
   readonly notices = new SupportNotices();
-  get canRequestHelp() {
+  get privateWallet() {
     return this.connected && !!this.data?.session && !this.data.profile.demo;
   }
-  readonly supportRequest = async (path: string, body?: object) => {
+  readonly creditRequest = (body: object) => this.privateRequest('credit', body);
+  readonly supportRequest = (path: string, body?: object) => this.privateRequest(path, body);
+  private async privateRequest(path: string, body?: object) {
     const session = this.data?.session;
-    if (!session || !this.canRequestHelp) throw 401;
+    if (!session || !this.privateWallet) throw 401;
     try {
       const result = await this.api(path, { ...body, session });
       if (this.data?.session !== session) throw 401;
@@ -115,13 +126,16 @@ class Wallet {
       if (status === 401 && this.data?.session === session) {
         this.forget();
         this.clearSession();
-        this.toast('La sesión venció. Vuelve a ingresar para consultar tus casos.');
+        this.toast(path === 'credit'
+          ? 'La sesión venció. Vuelve a ingresar para consultar tus fiados.'
+          : path === 'loyalty' ? 'La sesión venció. Vuelve a entrar en tu Wallet.'
+          : 'La sesión venció. Vuelve a ingresar para consultar tus casos.');
       }
       throw status;
     }
-  };
+  }
   private refreshNotices() {
-    if (this.canRequestHelp && this.tab !== 'soporte')
+    if (this.privateWallet && this.tab !== 'soporte')
       void this.notices.refresh(this.supportRequest);
   }
   ngOnDestroy() {
@@ -266,9 +280,13 @@ class Wallet {
       return;
     }
     this.close();
-    if (hash === 'soporte' && this.connected && !this.profile) {
+    const cart = /^carrito-([a-f0-9]{32})$/.exec(hash)?.[1];
+    const privatePage = ['soporte', 'fiado', 'pedidos', 'delegados'].includes(hash) || !!cart;
+    if (cart) this.orderStart = cart;
+    else if (hash !== 'pedidos' || !this.orderStart?.startsWith('PT1')) this.orderStart = undefined;
+    if (privatePage && this.connected && (!this.profile || this.profile.demo)) {
       this.access = 'login';
-      this.returnToHelp = true;
+      this.returnTo = hash;
     } else if (hash === 'verificar' && this.profile && !this.profile.demo && !this.profile.verified) {
       this.access = 'verificar';
     } else if (hash === 'login' || hash === 'registro' || hash === 'recuperar') {
@@ -278,8 +296,8 @@ class Wallet {
       this.access = 'login';
       history.replaceState(null, '', '#login');
     }
-    this.tab = this.canRequestHelp && hash === 'soporte'
-      ? 'soporte'
+    this.tab = this.privateWallet && privatePage
+      ? (cart ? 'pedidos' : hash)
       : this.tabs.find((t) => t[0] === hash)?.[0] ?? 'inicio';
     window.scrollTo(0, 0);
   }
@@ -334,7 +352,7 @@ class Wallet {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(5500),
     });
-    if (path.startsWith('support/') && !r.ok) throw r.status;
+    if ((path.startsWith('support/') || path === 'credit' || path === 'loyalty') && !r.ok) throw r.status;
     if (r.status === 401)
       throw Error(path === 'login' ? 'Revisa tus datos de acceso y vuelve a intentarlo.' : 'session');
     if (r.status === 429) throw Error('Demasiados intentos. Espera un minuto para volver a intentar.');
@@ -527,8 +545,8 @@ class Wallet {
       const result = await this.history(page.session, undefined, page);
       if (id !== this.generation) return;
       this.accept(result);
-      this.go(this.returnToHelp && this.canRequestHelp ? 'soporte' : 'inicio');
-      this.returnToHelp = false;
+      this.go(this.returnTo && this.privateWallet ? this.returnTo : 'inicio');
+      this.returnTo = undefined;
       this.toast('Tu Wallet está lista');
     } catch {
       this.error = 'No pudimos abrir tus tickets. Comprueba tu conexión y vuelve a entrar.';
@@ -587,12 +605,13 @@ class Wallet {
     this.clearSession();
   }
   private clearSession() {
+    this.orderStart = undefined;
     this.stop?.();
     this.stop = undefined;
     this.generation++;
     this.resumePending = false;
     this.notices.set(0);
-    this.returnToHelp = false;
+    this.returnTo = undefined;
     this.data = undefined;
     this.personalQR = this.refQR = '';
     this.tickets = [];
@@ -689,10 +708,10 @@ class Wallet {
       .filter((t) => !t.returned)
       .flatMap((t) => {
         if (t.warranty && t.warranty > Date.now())
-          return [{ ticket: t, name: t.lines[0].name, end: t.warranty }];
+          return [{ ticket: t, name: t.lines[0].name, end: t.warranty, calendar: t.warranty }];
         return t.lines
           .filter((l) => l.warrantyDays && l.activeQty)
-          .map((l) => ({ ticket: t, name: l.name, end: expires(t.at, l.warrantyDays!) }))
+          .map((l) => ({ ticket: t, name: l.name, ...warrantyPeriod(t.at, l) }))
           .filter((w) => this.active(w.end));
       })
       .sort((a, b) => a.end - b.end);

@@ -71,6 +71,9 @@ export class ShopStudio {
   protected readonly priced = priced;
   protected readonly statuses = statuses;
   protected readonly stats = (days: number): Promise<ShopStats> => this.api('shop/stats', { days });
+  protected get canReport() {
+    return this.pos.permits('finance') && this.pos.permits('branchSales');
+  }
   protected get owner() {
     return this.pos.scope?.role === 'owner';
   }

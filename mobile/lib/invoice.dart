@@ -32,11 +32,13 @@ const demoProfiles = [
 ];
 
 extension Invoicing on Store {
-  List<RecordMap> get invoices => rows(shop['invoices'] ??= <RecordMap>[]);
+  List<RecordMap> get _invoices => rows(shop['invoices'] ??= <RecordMap>[]);
+  List<RecordMap> get invoices => visibleDocuments(_invoices);
   RecordMap? invoiceFor(RecordMap sale) =>
       invoices.where((i) => i['ticket'] == sale['id']).firstOrNull;
 
   RecordMap issueInvoice(RecordMap sale) {
+    requirePermission('sell');
     if (!history.contains(sale) || returned(sale)) {
       throw StateError('Este ticket no está disponible para facturación.');
     }
@@ -46,7 +48,7 @@ extension Invoicing on Store {
     final net = netSale(sale);
     final invoice = <String, dynamic>{
       'folio':
-          'DEMO-${branch + 1}-${(invoices.length + 1).toString().padLeft(4, '0')}',
+          'DEMO-${branch + 1}-${(_invoices.length + 1).toString().padLeft(4, '0')}',
       'at': DateTime.now().millisecondsSinceEpoch,
       'shop': shop['name'],
       'ticket': sale['id'],
@@ -60,7 +62,7 @@ extension Invoicing on Store {
           },
       ],
     };
-    invoices.insert(0, invoice);
+    _invoices.insert(0, invoice);
     send('invoices', {'ticket': sale['id']});
     logAction(
       'Factura demo',

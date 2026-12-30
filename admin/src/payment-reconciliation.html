@@ -1,0 +1,67 @@
+<button type="button" class="btn" (click)="dialog.showModal()">Conciliar pago</button>
+<dialog
+  #dialog
+  aria-labelledby="settlement-title"
+  (cancel)="saving() && $event.preventDefault()"
+  (close)="clear(form)"
+>
+  <h2 id="settlement-title">Conciliar pago externo</h2>
+  <form
+    #form
+    (submit)="$event.preventDefault(); prepare(form)"
+    [hidden]="draft() || result()"
+    autocomplete="off"
+  >
+    <p>
+      Usa el comprobante del proveedor para cotejar un pago previamente importado. Esta operación puede
+      cambiar la vigencia del negocio.
+    </p>
+    <label>Referencia de pago<input name="referencia" required maxlength="128" autofocus /></label>
+    <label>Identificador del negocio<input name="negocio" required maxlength="64" /></label>
+    <label>Fecha del cobro en UTC<input name="fecha_utc" type="date" required [max]="today()" /></label>
+    <label
+      >Plan<select name="plan" required>
+        <option value="">Seleccionar</option>
+        <option>Pro</option>
+        <option>Plus</option>
+      </select></label
+    >
+    <label>Cobrado en MXN<input name="cobrado_mxn" inputmode="decimal" required /></label>
+    <label
+      >Reembolso acumulado en MXN<input
+        name="reembolsado_mxn"
+        inputmode="decimal"
+        required
+        placeholder="0.00"
+    /></label>
+    <footer>
+      <button type="button" class="btn" (click)="dialog.close()">Cancelar</button>
+      <button class="btn primary">Revisar pago</button>
+    </footer>
+  </form>
+  @if (draft(); as payment) {
+  <p>{{ payment.tenant }} · {{ payment.plan }} · {{ payment.paidAt }} UTC</p>
+  <p>Referencia {{ payment.reference }}</p>
+  <p>Tarifa {{ payment.plan }} v{{ payment.rateVersion }} · 1 mes</p>
+  <p>Cobrado {{ money(payment.gross) }} MXN · Reembolsado {{ money(payment.refunded) }} MXN</p>
+  <p>
+    {{ payment.refunded ? 'Un reembolso incluso parcial invalida la vigencia de este pago.' : 'Se
+    aplicará un mes del plan según la fecha de cobro y la vigencia previa.' }}
+  </p>
+  <label class="accept"
+    ><input #check type="checkbox" (change)="verified.set(check.checked)" [disabled]="saving()" />
+    Verifiqué el cobro y los reembolsos con el proveedor.</label
+  >
+  <footer>
+    <button class="btn" [disabled]="saving()" (click)="draft.set(null); issue.set('')">Corregir</button>
+    <button class="btn primary" [disabled]="saving() || !verified()" (click)="confirm(check.checked)">
+      {{ saving() ? 'Confirmando…' : 'Confirmar conciliación' }}
+    </button>
+  </footer>
+  } @if (issue()) {
+  <p role="alert">{{ issue() }}</p>
+  } @if (result()) {
+  <p role="status">{{ result() }}</p>
+  <footer><button type="button" class="btn primary" (click)="dialog.close()">Cerrar</button></footer>
+  }
+</dialog>

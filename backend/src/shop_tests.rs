@@ -21,6 +21,7 @@ mod platform;
 
 fn client(db: &Database, tenant: &str, branch: &str, role: &str) -> Router {
     let scope = Scope {
+        permissions: None,
         tenant: tenant.into(),
         branch: branch.into(),
         user: "admin".into(),
@@ -415,7 +416,7 @@ async fn daily_counts_compare_periods_and_scanner_commits_only_once() {
         200,
     )
     .await;
-    let mut sale = json!({"box":"Caja","requestId":"venta001","orderId":id,"payments":{"Efectivo":1200},"received":1200,
+    let mut sale = json!({"box":"Caja","shiftId":"abrircaja1","requestId":"venta001","orderId":id,"payments":{"Efectivo":1200},"received":1200,
         "lines":[{"id":1,"qty":1,"price":1200}],"pickupScans":[{"code":"JU","qty":1}]});
     call(&owner, "/sales", sale.clone(), 409).await;
     let days = json!({"days":7});

@@ -1,8 +1,10 @@
+import { posProfileHeaders } from './build-profile';
 import { posApi, buyerApi, release, connectedWallet } from './connection';
 
 type Product = 'wallet' | 'pos';
 export type AuthConfig = {
   emailOnly?: boolean;
+  recoveryKey?: boolean;
   verification: boolean;
   legacy: boolean;
   google: boolean;
@@ -12,11 +14,14 @@ const inactive: AuthConfig = { verification: false, legacy: false, google: false
 
 export async function identity(app: Product, data: Record<string, unknown>): Promise<any> {
   const pos = app === 'pos';
+  const resetting = pos && (data.action === 'reset-key' || data.action === 'reset');
+  const uncertain =
+    'No pudimos confirmar el cambio. Intenta entrar con la nueva contraseña antes de repetir la recuperación.';
   let response: Response;
   try {
     response = await fetch((pos ? posApi : buyerApi) + 'identity', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(pos ? posProfileHeaders : {}) },
       credentials: 'include',
       redirect: 'error',
       cache: 'no-store',
@@ -24,9 +29,18 @@ export async function identity(app: Product, data: Record<string, unknown>): Pro
       signal: AbortSignal.timeout(15000),
     });
   } catch {
+    if (resetting) throw Error(uncertain);
     throw Error('No se pudo conectar con Cobrario. Comprueba tu conexión.');
   }
   if (!response.ok) {
+    if (resetting && response.status >= 500) throw Error(uncertain);
+    if (pos && data.action === 'reset-key') {
+      if (response.status === 401 || response.status === 403)
+        throw Error(
+          'Revisa el negocio, el usuario y tu clave de recuperación. Debe estar vigente y sin usar.',
+        );
+      if (response.status === 429) throw Error('Espera un minuto antes de volver a intentarlo.');
+    }
     const message: Record<number, string> = {
       400: 'Revisa los datos e inténtalo de nuevo.',
       401: 'Los códigos o los datos de acceso son incorrectos o vencieron.',
@@ -46,6 +60,7 @@ export async function authConfig(app: Product): Promise<AuthConfig> {
     const result = await identity(app, { action: 'config' });
     return {
       emailOnly: result.emailOnly === true,
+      recoveryKey: app === 'pos' && result.recoveryKey === true,
       verification: result.verification === true,
       legacy: !release && result.legacy === true,
       google: result.google === true,

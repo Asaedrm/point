@@ -1,0 +1,54 @@
+<p>
+  Indica qué envases trajo el cliente y por cuáles deja depósito. El resto quedará pendiente en su
+  ticket.
+</p>
+@for (c of rows; track c.id) {
+  <div class="set">
+    <b>{{ c.name }} · {{ c.qty }} envases</b>
+    <small>Depósito por envase {{ money(c.deposit) }}</small>
+    <div class="buttons">
+      <button type="button" class="btn" (click)="c.returned = c.qty; c.paid = 0">Trajo todos</button>
+      <button type="button" class="btn" (click)="c.paid = c.qty; c.returned = 0">
+        Deposita por todos
+      </button>
+    </div>
+    <div class="two">
+      <label
+        >Trajo hoy<input
+          type="number"
+          min="0"
+          [max]="c.qty"
+          name="returned{{ $index }}"
+          [(ngModel)]="c.returned"
+      /></label>
+      <label
+        >Con depósito<input
+          type="number"
+          min="0"
+          [max]="c.qty"
+          name="paid{{ $index }}"
+          [(ngModel)]="c.paid"
+      /></label>
+    </div>
+    @if (valid) {
+      <b>Sin depósito · {{ c.qty - c.paid - c.returned }} pendientes</b>
+    }
+  </div>
+}
+@if (valid) {
+  <div class="record">
+    <span>Productos {{ money(total) }}</span
+    ><b>Depósitos {{ money(deposits) }}</b>
+  </div>
+  <div class="total-count">
+    Cobrar en efectivo<b>{{ money(total + deposits) }}</b>
+  </div>
+  <small>Los depósitos se devuelven al recibir los envases. No se incluyen en ventas ni en fiado.</small>
+} @else {
+  <p role="alert" class="error">
+    Revisa las cantidades. La suma no puede superar los envases de la venta.
+  </p>
+}
+<button type="button" class="primary" [disabled]="!valid" (click)="submit()">
+  {{ pending ? 'Aceptar pendientes y cobrar' : 'Continuar al cobro' }}
+</button>

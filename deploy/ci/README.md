@@ -2,6 +2,45 @@
 
 El [flujo de GitHub Actions](../../.github/workflows/point.yml) está preparado para dos entornos. Cada destino requiere activación explícita. No cambia el VPS del piloto ni activa cobros reales. Las [condiciones para operar con clientes](../../PRODUCCION.md) siguen vigentes.
 
+<a id="actualizar-a-sqlite-v5"></a>
+
+<a id="actualizar-a-sqlite-v6"></a>
+
+<a id="actualizar-a-sqlite-v7"></a>
+
+<a id="actualizar-a-sqlite-v8"></a>
+
+<a id="actualizar-a-sqlite-v9"></a>
+
+<a id="actualizar-a-sqlite-v10"></a>
+
+## Actualizar a SQLite v11
+
+SQLite v11 incorpora [Point, proveedores, recompras, permisos de Wallet y canales](../../INTEGRACIONES.md). Antes de migrar, resuelve cobros, reservas y reembolsos abiertos. Una copia restaurada revoca los permisos de compra delegada y descarta los carritos sin confirmar y los enlaces de autofactura. Conserva las compras, los saldos y las órdenes. Comprueba las operaciones externas antes de reabrir cada sucursal. Las integraciones con proveedores requieren configuración independiente.
+
+SQLite v10 incorpora [presentaciones, mayoreo y envases](../../INVENTARIO.md) y [compras, recepción parcial y pagos a proveedores](../../COMPRAS.md). Las existencias y las ventas anteriores conservan sus unidades y precios. Las compras históricas cerradas no generan deudas retroactivas. Ensaya una venta de paquete con piezas sueltas, un depósito con reembolso y una recepción parcial con pago desde el cajón. Compara el inventario, los saldos y el corte con la copia restaurada.
+
+SQLite v9 añade las [tarifas por versión](../../backend/MEMBERSHIPS.md), pagos externos, aclaraciones, permisos de contacto y reservas para [fiar sin conexión](../../COBRO.md). Al actualizar desde v8 conserva los movimientos y las vigencias. Empieza sin avisos autorizados ni cupos reservados. Si el equipo ya usa v9, sincroniza los folios provisionales y libera sus reservas en el dispositivo original antes de un cambio de instalación. Los respaldos conservan las reservas del servidor, pero no contienen folios pendientes del equipo.
+
+SQLite v8 conserva la libreta de v7 y añade [mostrador y cierre](../../MOSTRADOR.md). La migración reconstruye las ventas, devoluciones y cobros históricos a partir de sus registros. Los importes sin operador conocido se incluyen al consultar todo el equipo. La opción de equipo compartido empieza desactivada. El respaldo elimina también las autorizaciones temporales.
+
+El nuevo contrato vincula cada movimiento de caja con la apertura `shiftId`. Las conciliaciones incluyen los importes `expected` que vio el operador. Una diferencia con el libro del servidor exige revisar el conteo. Los canjes también confirman versión de regla, producto y puntos.
+
+1. Inventaría versiones y dispositivos por entorno. Sincroniza cada cola y verifica los recibos. Cierra los turnos ordinarios y los compartidos por LAN. Si quedan operaciones pendientes, conserva la instalación y sus datos para conciliarlas antes de continuar.
+2. Detén escrituras. Guarda una copia cifrada y prueba la restauración en un directorio aislado con el binario candidato. Verifica el esquema, inicia la copia y ensaya venta, devolución, existencias, conciliación y corte. Compara saldos antes de autorizar el cambio.
+3. El primer arranque de la API actualiza la base a v11. Las sucursales que ya usaban [Fiado](../../FIADO.md) conservan la configuración y los saldos. Las que aún no tenían la función empiezan con ella desactivada. Actualiza también Wallet. Prueba un cargo, un abono y una devolución en una copia aislada. Los respaldos nuevos pierden los códigos de vinculación pendientes y conservan los saldos. Si parte de un esquema anterior a v5 y encuentra cajas abiertas, conserva sus saldos y genera un identificador para cada apertura. Una operación atrasada sin turno válido recibe HTTP 409. Revisa su referencia con el propietario antes de registrar una corrección. Evita reasignar la operación a la nueva apertura.
+4. Actualiza los clientes junto con la API. Verifica el entorno y la revisión de cada destino con `deploy/ci/verify.sh`. Producción exige `X-Point-Environment: production` en las peticiones del POS. El piloto corresponde a staging. Un HTTP 412 exige revisar el canal, el dominio y la versión instalada. Conserva las colas de cada entorno por separado.
+5. Para revertir, mantén bloqueadas las escrituras y conserva la base migrada. Usa una revisión compatible con v11. Si hace falta recuperar la copia anterior, restáurala aparte y concilia cualquier movimiento posterior antes de cambiar de base. Los binarios de v3, v4, v5, v6, v7, v8, v9 o v10 no pueden abrir el volumen actualizado.
+
+Desde SQLite v6 existe la [conciliación manual de membresías](../../backend/MEMBERSHIPS.md). Se mantiene desactivada de forma predeterminada. Solo una instancia de distribución sin ensayos ni Wallet demo, con titular configurado y `POINT_MEMBERSHIP_SETTLEMENTS=1`, ofrece el cotejo. Un CSV por sí solo no activa planes. Desactivar la opción aplica el plan Esencial mientras esté apagada.
+
+Los perfiles de CI leen los archivos incluidos en Git. Para probar localmente fuentes nuevas sin modificar el índice, ejecuta ambos comandos desde la raíz. Antes de publicar comprueba que la revisión incluya todas las fuentes y repite la generación en un checkout limpio sin el parámetro local.
+
+```sh
+bun --no-env-file deploy/ci/profile.ts staging "$(mktemp -d)/fuentes" --working-tree
+bun --no-env-file deploy/ci/profile.ts production "$(mktemp -d)/fuentes" --working-tree
+```
+
 ## Publicar desde Actions
 
 Para staging selecciona la rama `staging` y el destino `staging`. Si la rama predeterminada aún muestra el flujo antiguo, usa GitHub CLI con el archivo de la rama de pruebas. Para publicar solo escritorio en la revisión que ya sirve la API, ejecuta el siguiente comando con una versión nueva.

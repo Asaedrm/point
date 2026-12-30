@@ -86,10 +86,16 @@ try {
       stock: 4,
       code: '10000',
     });
-    await seed('tills', { requestId: key(), box: 'Caja 01', action: 'open', amount: 0 });
+    const { shiftId } = await seed('tills', {
+      requestId: key(),
+      box: 'Caja 01',
+      action: 'open',
+      amount: 0,
+    });
     await seed('sales', {
       requestId: key(),
       box: 'Caja 01',
+      shiftId,
       lines: [{ id: product.id, price: 2400, qty: 2 }],
       payments: { Efectivo: 4800 },
       received: 4800,

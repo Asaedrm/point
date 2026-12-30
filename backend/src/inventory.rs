@@ -48,7 +48,8 @@ async fn insights(
     Extension(s): Extension<Scope>,
     Query(p): Query<Period>,
 ) -> Result<Json<Value>, Error> {
-    s.require_management()?;
+    s.require("inventory")?;
+    s.require_reports()?;
     db.read
         .run(move |c| {
             let tx = c.unchecked_transaction()?;

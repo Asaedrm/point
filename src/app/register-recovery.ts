@@ -1,10 +1,12 @@
+import {retailPrice} from './retail-model';
 import { installationId, type initial, type Line, type Branch } from './model';
-import { priced } from './phase3';
+import { permits } from './permissions';
+import { priced, operator } from './phase3';
 import { unitField } from './units';
 import { isPendingTerminal, type PendingTerminal } from './payment-draft';
 
 type SavedCart = { branch: string; box: string; lines: PendingTerminal['lines'] };
-export type TerminalIntent = PendingTerminal & { branch: string; box: string };
+export type TerminalIntent = PendingTerminal & { branch: string; box: string; shiftId?: string };
 type Recovery = {
   revision: string;
   carts: SavedCart[];
@@ -15,7 +17,7 @@ type Carts = Record<string, Line[]>;
 export const cartKey = (register: string) => 'point.carts.1/' + register;
 const branchId = (b: Branch) => (b as Branch & { remoteId?: string }).remoteId ?? b.name;
 export const basket = (lines: PendingTerminal['lines']) =>
-  lines.map(({ id, qty, price, unit }) => ({ id, qty, price, ...unitField({ unit }) }));
+  lines.map(({ id, qty, price, unit, manualDiscount,retail,pack }) => ({ id, qty, price, ...unitField({ unit }), ...(manualDiscount ? {manualDiscount} : {}),...(retail?{retail:true}:{}),...(pack?{pack:{code:pack.code,count:pack.count,size:pack.size,price:pack.price}}:{}) }));
 
 export function captureCarts(state: RegisterState, carts: Carts, replacement?: Line[]) {
   const saved: SavedCart[] = [];
@@ -72,12 +74,14 @@ export function restoreCarts(storage: Storage, register: string, state: Register
     if (!b || j < 0 || carts[key] || !Array.isArray(cart.lines) || !cart.lines.length)
       throw Error('Revisa la sucursal y la caja del ticket recuperado.');
     const products = new Map(b.products.map((p) => [p.id, p]));
-    carts[key] = cart.lines.map(({ id, qty, unit, price }) => {
+    carts[key] = cart.lines.map(({ id, qty, unit, price, manualDiscount,pack }) => {
       const p = products.get(id);
       if (!p || p.archived || p.unit !== unit || !Number.isSafeInteger(qty) || qty < 1)
         throw Error('Revisa los productos del ticket recuperado.');
       products.delete(id);
-      const line = priced(b, p, qty);
+      const option=pack&&p.retail?.packs.find(x=>x.code===pack.code&&x.size===pack.size);
+      const line = retailPrice(b, p, qty,option?pack:undefined, manualDiscount && permits(operator(state), 'discounts') ? manualDiscount : undefined);
+      if(pack&&(!option||option.price!==pack.price))changed=true;
       if (line.price !== price) changed = true;
       return line;
     });

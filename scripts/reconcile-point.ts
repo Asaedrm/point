@@ -44,6 +44,11 @@ export function reconciliation(file: string, tenant: string, branch: string) {
       SELECT substr(body->>'paymentRef',4) AS provider_id, count(*) AS receipts, sum(total) AS recorded
       FROM pos_sales WHERE tenant=?1 AND branch=?2 AND body->>'paymentRef' GLOB 'MP-*'
       GROUP BY 1)`;
+    const cardAmount = db
+      .query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='point_tenders'")
+      .get()
+      ? 'coalesce((SELECT p.card FROM point_tenders p WHERE p.tenant=a.tenant AND p.branch=a.branch AND p.actor=a.actor AND p.attempt=a.attempt),a.amount)'
+      : 'a.amount';
     const attempts = db
       .query<Attempt, [string, string]>(
         tickets +
@@ -51,7 +56,7 @@ export function reconciliation(file: string, tenant: string, branch: string) {
       observations AS (
         SELECT provider_id,max(state='approved') AS paid,max(state='rejected') AS rejected
         FROM mp_point_events WHERE tenant=?1 GROUP BY provider_id)
-      SELECT a.actor,a.attempt,a.amount,a.lines,a.created,a.state,a.provider_id AS orderId,
+      SELECT a.actor,a.attempt,${cardAmount} AS amount,a.lines,a.created,a.state,a.provider_id AS orderId,
              coalesce(e.paid,0) AS observedPaid,coalesce(e.rejected,0) AS observedRejection,
              coalesce(t.receipts,0) AS receipts,coalesce(t.recorded,0) AS recorded
       FROM mp_attempts a LEFT JOIN tickets t USING(provider_id) LEFT JOIN observations e USING(provider_id)

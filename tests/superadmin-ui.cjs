@@ -130,6 +130,7 @@ function otp(secret, offset) {
     await button(panel, 'Seguridad').click();
     await panel.getByText(/La cuenta de plataforma requiere/).waitFor();
     assert.equal(await button(panel, 'Desactivar verificación').count(), 0);
+    assert.equal(await panel.getByRole('region', { name: 'Clave de recuperación' }).count(), 0);
     await fit(panel, 'seguridad', [768, 375, 320]);
     const cookie = (await panel.context().cookies()).find((c) => c.name.startsWith('point_admin_'));
     assert(cookie?.httpOnly && cookie.secure);

@@ -305,3 +305,29 @@ footer {
     padding-block: 8px;
   }
 }
+
+.rates {
+  margin-top: 12px;
+  font-size: 14px;
+}
+.rates summary {
+  color: var(--blue);
+  cursor: pointer;
+  padding-block: 10px;
+  font-weight: 600;
+}
+.rates div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  padding-block: 10px;
+}
+.rates strong {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.pending {
+  margin-block: 8px;
+  line-height: 1.5;
+}

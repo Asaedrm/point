@@ -559,7 +559,7 @@ fn settings(c: &Connection, s: &Scope) -> Output {
     ))
 }
 async fn shop(State(db): State<Database>, Extension(s): Extension<Scope>) -> Output {
-    s.require_management()?;
+    s.require("store")?;
     db.read.run(move |c| settings(c, &s)).await
 }
 
@@ -574,7 +574,7 @@ async fn check(
     Extension(s): Extension<Scope>,
     Json(d): Json<Domain>,
 ) -> Output {
-    s.require_management()?;
+    s.require("store")?;
     if d.slug.len() > 512 {
         return Err(Error::Invalid);
     }

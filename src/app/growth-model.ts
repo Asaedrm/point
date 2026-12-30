@@ -14,11 +14,15 @@ import { available, priced, dateKey } from './phase3';
 import { type Ledger, order } from './operations-model';
 import type { Storefront, RemoteOrder } from '../../wallet/src/market';
 import { byBarcode } from './stocktake-model';
+import { checkTicketLines } from './ticket-limits';
 
 export type Channel = 'WhatsApp' | 'Tienda en línea';
 export const states = ['Nuevo', 'En preparación', 'Listo', 'Entregado', 'Cancelado'] as const;
 export type Stage = (typeof states)[number];
 export type CustomerOrder = {
+  window?: number;
+  repeated?: boolean;
+  pickup?: string;
   id: number;
   at: number;
   externalId?: string;
@@ -113,12 +117,14 @@ export function publicCatalog(b: Branch): Storefront {
 }
 
 function quote(b: Branch, lines: Line[], ownHold = false) {
+  checkTicketLines(lines);
   if (!lines.length || new Set(lines.map((l) => l.id)).size !== lines.length)
     throw Error('Agrega al menos un producto y revisa las cantidades.');
   return lines.map((l) => {
     const p = b.products.find((p) => p.id === l.id && !p.archived);
     if (!p) throw Error(l.name + ' ya no está disponible.');
-    const stock = available(b, p) + (ownHold ? Math.min(l.qty, p.pickupHeld ?? 0) : 0);
+    const forPickup = Math.max(0, (p.pickupHeld ?? 0) - (p.terminalHeld ?? 0));
+    const stock = available(b, p) + (ownHold ? Math.min(l.qty, forPickup) : 0);
     if (l.unit !== p.unit || !Number.isSafeInteger(l.qty) || l.qty < 1 || l.qty > stock)
       throw Error(
         p.name + ' · ' + displayQty(p, stock) + ' de ' + displayQty(p, l.qty) + ' disponibles.',
@@ -184,6 +190,7 @@ export function importOrders(b: Branch, remote: RemoteOrder[]) {
     incoming.push({
       id: list.reduce((n, x) => Math.max(n, x.id), 0) + incoming.length + 1,
       externalId: r.id,
+      ...(r.window ? {window:r.window, repeated:r.repeated, pickup:r.pickup} : {}),
       channel: r.channel,
       at: r.at,
       status: r.status === 'En preparación' || r.status === 'Listo' ? r.status : 'Nuevo',
@@ -204,7 +211,7 @@ function held(o: CustomerOrder) {
 function adjustHeld(b: Branch, o: CustomerOrder, direction: number) {
   for (const l of o.lines) {
     const p = b.products.find((p) => p.id === l.id);
-    if (p) p.pickupHeld = Math.max(0, (p.pickupHeld ?? 0) + direction * l.qty);
+    if (p) p.pickupHeld = Math.max(p.terminalHeld ?? 0, (p.pickupHeld ?? 0) + direction * l.qty);
   }
 }
 export function reviewOrder(b: Branch, o: CustomerOrder) {
@@ -303,6 +310,25 @@ export function forecast(
         fromBase(b.p, b.sold) - fromBase(a.p, a.sold),
     );
 }
+// The API ranks at most 500 products. Never label a shortened, stale or
+// internally inconsistent projection as complete.
+export function confirmedForecast(b: Branch, days: number, raw: any): Recommendation[] {
+  const products = new Map(b.products.filter((p) => !p.archived).map((p) => [p.id, p]));
+  if (raw?.days !== days || !Array.isArray(raw.items) ||
+      raw.items.length !== Math.min(500, products.size)) throw Error();
+  return raw.items.map((row: any) => {
+    const p = products.get(row?.id);
+    if (!p || row.name !== p.name || row.cost !== p.cost || (row.unit ?? null) !== (p.unit ?? null))
+      throw Error();
+    products.delete(p.id);
+    const { sold, pending, stock, demand, suggested } = row;
+    if (![sold,pending,stock,demand,suggested].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        demand !== Math.ceil(sold * days / 14) || suggested !== Math.max(0, demand - stock - pending))
+      throw Error();
+    return { p, sold, stock, pending, demand, suggested, qty: suggested, cost: p.cost / 100 };
+  });
+}
+
 export function replenish(b: Branch, data: Ledger, supplier: string, rows: Recommendation[]) {
   if (rows.some((r) => !Number.isSafeInteger(r.qty) || r.qty < 0))
     throw Error('Usa cantidades enteras. Deja en cero para omitir.');

@@ -1,0 +1,99 @@
+<div class="record">
+  <b>{{ name }}</b
+  ><button type="button" class="link" (click)="read()" [disabled]="busy">Actualizar</button>
+</div>
+@if (busy) {
+  <p role="status">Consultando comprobantes…</p>
+}
+@if (problem) {
+  <p role="alert" class="error">{{ problem }}</p>
+}
+@if (can) {
+  <p>
+    Compara los cobros que verificaste en el banco o la terminal externa. Incluye el importe original en
+    pesos, antes de comisiones y devoluciones.
+  </p>
+  <button class="btn" type="button" (click)="template()">Descargar plantilla de extracto</button>
+  <small
+    >Incluye medio (Transferencia o Tarjeta), referencia e importe. Usa texto para conservar ceros. Omite
+    las cuentas y los datos personales. Hasta 500 movimientos por CSV.</small
+  >
+  <label
+    >Revisar extracto CSV<input
+      type="file"
+      accept=".csv,text/csv"
+      #file
+      (click)="file.value = ''"
+      (change)="read(file.files?.[0])"
+      [disabled]="busy"
+  /></label>
+  @if (errors.length) {
+    <p role="alert" class="error">Ningún movimiento conciliado. Revisa el archivo.</p>
+    <div class="scroll" role="region" aria-label="Errores por fila" tabindex="0">
+      @for (error of errors; track $index) {
+        <p>
+          <b>Fila {{ error.row + 1 }}</b> · {{ error.message }}
+        </p>
+      }
+    </div>
+  }
+  @if (preview; as p) {
+    <b>{{ p.count }} coincidencias · {{ money(p.total) }}</b>
+    <div class="scroll" role="region" aria-label="Coincidencias del extracto" tabindex="0">
+      @for (r of rows; track $index) {
+        <div class="record">
+          <div>
+            <b>Ticket #{{ p.tickets[$index] }} · {{ label(r.method) }}</b
+            ><small>{{ r.reference }}</small>
+          </div>
+          <b>{{ money(r.amount) }}</b>
+        </div>
+      }
+    </div>
+    <button
+      class="primary"
+      type="button"
+      [disabled]="busy || !!blocked"
+      (click)="confirmMatch.emit(rows)"
+    >
+      Confirmar conciliación · {{ money(p.total) }}
+    </button>
+    @if (blocked) {
+      <small>{{ blocked }}</small>
+    }
+  }
+  <h3>Cobros externos</h3>
+  <div class="filters-grid">
+    <label>Referencia o ticket<input type="search" name="externalSearch" [(ngModel)]="query" /></label>
+    <label
+      >Estado<select name="comparison" [(ngModel)]="filter">
+        <option value="open">Por conciliar</option>
+        <option value="matched">Conciliados</option>
+        <option value="all">Todos</option>
+      </select></label
+    >
+  </div>
+  @if (data.length >= 500) {
+    <small>Se muestran hasta 500 cobros, primero los pendientes.</small>
+  }
+  @for (e of entries; track e.id) {
+    <div class="record">
+      <div>
+        <b>Ticket #{{ e.ticket }} · {{ label(e.method) }}</b
+        ><span>{{ e.reference }}</span
+        ><small>{{ e.box }} · {{ e.at | date: 'dd/MM/yyyy HH:mm' }}</small>
+        @if (e.matchedAt) {
+          <small>Conciliado con extracto · {{ e.matchedAt | date: 'dd/MM/yyyy HH:mm' }}</small>
+        } @else {
+          <small>Verificación manual · Por conciliar</small>
+        }
+        @if (e.refunded) {
+          <small>Devolución registrada · {{ money(e.refunded) }}</small>
+        }
+      </div>
+      <b>{{ money(e.amount) }}</b>
+    </div>
+  } @empty {
+    <small>Sin cobros para estos filtros.</small>
+  }
+}

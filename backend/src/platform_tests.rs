@@ -7,6 +7,7 @@ const MEMBERSHIP_SALES: &str = "/platform/membership-sales";
 async fn only_the_platform_owner_can_request_the_fixed_summary() {
     let (_dir, db, merchant) = setup().await;
     let scope = Scope {
+        permissions: None,
         tenant: "platform".into(),
         branch: "main".into(),
         user: "1".repeat(32),

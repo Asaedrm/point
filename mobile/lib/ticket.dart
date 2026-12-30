@@ -11,7 +11,14 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'point_sheet.dart';
 import 'store.dart';
+import 'counter_printer.dart';
 import 'theme.dart';
+
+const ticketFooter =
+    posUrl == PosApi.productionOrigin &&
+        String.fromEnvironment('POINT_ENVIRONMENT') == 'production'
+    ? 'Ticket de venta · No es factura fiscal · MXN'
+    : 'Comprobante de demostración · No es factura fiscal · MXN';
 
 Future<Uint8List> ticketPdf(
   RecordMap sale,
@@ -28,7 +35,12 @@ Future<Uint8List> ticketPdf(
   final when = DateFormat('dd/MM/yyyy, HH:mm')
       .format(DateTime.fromMillisecondsSinceEpoch(sale['at']));
   final int received = sale['received'] ?? sale['total'];
+  final int held = sale['depositTotal'] ?? 0;
+  final bottles = {
+    for (final item in rows(sale['containers'] ?? [])) item['id']: item,
+  };
   final split = sale['method'] == 'Mixto';
+  final fiado = isCreditSale(sale);
   final payments = paymentsOf(sale);
   final discount = savings(rows(sale['lines']));
   final points = sale['rewardStep'] == null
@@ -40,17 +52,21 @@ Future<Uint8List> ticketPdf(
   const navy = 0x14223c, muted = 0x53647c, blue = 0x2354de, border = 0xdce4f1;
   final status = returned
       ? 'Devuelto'
+      : fiado
+      ? outstanding(sale) > 0
+            ? 'Fiado'
+            : 'Sin saldo'
       : credited > 0
       ? 'Parcial'
       : 'Pagado';
   final tint = returned
       ? 0x59657b
-      : credited > 0
+      : credited > 0 || outstanding(sale) > 0
       ? 0xa05211
       : 0x08785c;
   final bg = returned
       ? 0xeef1f6
-      : credited > 0
+      : credited > 0 || outstanding(sale) > 0
       ? 0xffefd9
       : 0xe5f7ef;
   String clean(String s) => s.replaceAll(RegExp(r'[^\x20-\x7e\xa0-\xff]'), ' ');
@@ -81,6 +97,19 @@ Future<Uint8List> ticketPdf(
     final label = wrap(line['name'], 155);
     final int active = returned ? 0 : line['activeQty'] ?? line['qty'];
     final terms = <String>[
+      if (line['pack'] case final RecordMap pack)
+        ...wrap(
+          packLabel(line) +
+              (line['qty'] > packedUnits(pack)
+                  ? " a ${money(line['price'])} c/u"
+                  : ''),
+          355,
+        ),
+      if (bottles[line['id']] case final RecordMap bottle)
+        ...wrap(
+          "Envases al vender · Entregados ${bottle['returned']} · Pendientes ${bottle['pending']} · Con depósito ${bottle['paid']} de ${money(bottle['deposit'])} c/u",
+          355,
+        ),
       if (line['warrantyDays'] != null) ...[
         active > 0
             ? "Garantía · ${warrantyDuration(line)} · Hasta el ${warrantyDate(sale, line)} · ${measured(line) ? displayQty(line, active) : "$active ${active == 1 ? 'unidad' : 'unidades'}"}"
@@ -108,6 +137,10 @@ Future<Uint8List> ticketPdf(
         (last
             ? 118 +
                   (split ? 16 * payments.length : 0) +
+                  (bottles.isNotEmpty ? 18 : 0) +
+                  (held > 0 ? 36 : 0) +
+                  (fiado ? 36 : 0) +
+                  (fiado && sale['credit']['provisional'] != null ? 18 : 0) +
                   (discount > 0 ? 18 : 0) +
                   (points != null ? 18 : 0) +
                   (credited > 0 ? 24 : 0) +
@@ -196,7 +229,16 @@ Future<Uint8List> ticketPdf(
         true,
         33,
       );
-      text(money(row['price']), 301, y + 19, 10.5, false, muted, true, 77);
+      text(
+        row['pack'] != null ? 'Ver detalle' : money(row['price']),
+        301,
+        y + 19,
+        10.5,
+        false,
+        muted,
+        true,
+        77,
+      );
       text(money(row['total']), 394, y + 19, 11, true, navy, true, 88);
       if (row['regularPrice'] != null) {
         text(
@@ -240,10 +282,29 @@ Future<Uint8List> ticketPdf(
         text(money(discount), 394, y, 11, true, blue, true);
         y += 18;
       }
+      if (held > 0) {
+        text('Productos', 26, y, 10, false, muted);
+        text(money(sale['total']), 394, y, 11, true, navy, true);
+        y += 18;
+        text('Depósito reembolsable por envases', 26, y, 10, false, muted);
+        text(money(held), 394, y, 11, true, navy, true);
+        y += 18;
+      }
+      if (bottles.isNotEmpty) {
+        text(
+          'Conserva este ticket para devolver envases en esta sucursal.',
+          26,
+          y,
+          10,
+          true,
+          blue,
+        );
+        y += 18;
+      }
       rect(26, y, 368, 48, 0xedf3ff);
       text('Total', 39, y + 29, 15, true);
       text('MXN', 84, y + 29, 9, true, muted);
-      text(money(sale['total']), 380, y + 31, 22, true, blue, true, 239);
+      text(money(sale['total'] + held), 380, y + 31, 22, true, blue, true, 239);
       y += 69;
       text('Forma de pago', 26, y, 10, false, muted);
       text(sale['method'], 394, y, 11, true, navy, true);
@@ -300,8 +361,72 @@ Future<Uint8List> ticketPdf(
           true,
           170,
         );
+      } else if (fiado) {
+        if (sale['credit']['provisional'] != null) {
+          text(
+            "Folio provisional ${sale['credit']['provisional']}",
+            26,
+            y + 19,
+            10,
+            false,
+            muted,
+          );
+          y += 18;
+        }
+        text('Efectivo inicial', 26, y + 19, 10, false, muted);
+        text(money(received), 394, y + 19, 10, true, navy, true);
+        y += 18;
+        text(
+          "Fiado original ${money(sale['credit']['original'])}",
+          26,
+          y + 19,
+          10,
+          false,
+          muted,
+        );
+        if (waived(sale) > 0) {
+          text(
+            'Condonado ${money(waived(sale))}',
+            394,
+            y + 19,
+            10,
+            true,
+            navy,
+            true,
+          );
+        }
+        y += 18;
+        text(
+          'Por cobrar ${money(outstanding(sale))}',
+          26,
+          y + 19,
+          10,
+          true,
+          blue,
+        );
+        if (outstanding(sale) > 0) {
+          text(
+            "Vence ${creditDate(sale['credit']['due'])}",
+            394,
+            y + 19,
+            10,
+            true,
+            navy,
+            true,
+          );
+        }
+      } else if (isExternalSale(sale)) {
+        text(externalMethod(sale['method']), 26, y + 19, 10, false, muted);
+        text('Verificación manual', 394, y + 19, 10, false, muted, true);
       } else if (payments.containsKey('Efectivo')) {
-        text('Recibido   ${money(received)}', 26, y + 19, 10, false, muted);
+        text(
+          'Recibido   ${money(received + held)}',
+          26,
+          y + 19,
+          10,
+          false,
+          muted,
+        );
         text(
           "Cambio   ${money(received - sale['total'])}",
           394,
@@ -344,7 +469,9 @@ Future<Uint8List> ticketPdf(
         }
         c.fillPath();
         text(
-          hasWarranty
+          fiado
+              ? 'Consulta de ticket'
+              : hasWarranty
               ? 'Cambios, devoluciones y garantías'
               : 'Cambios y devoluciones',
           138,
@@ -364,7 +491,9 @@ Future<Uint8List> ticketPdf(
           muted,
         );
         text(
-          hasWarranty
+          fiado
+              ? 'tu compra y revisar una devolución.'
+              : hasWarranty
               ? 'tu compra y revisar la cobertura.'
               : 'tu compra y cambiar o devolver productos.',
           138,
@@ -379,14 +508,7 @@ Future<Uint8List> ticketPdf(
       text('Continúa en la siguiente página', 26, y + 13, 10, false, muted);
     }
     rule(height - 37);
-    text(
-      'Comprobante de demostración  ·  MXN',
-      26,
-      height - 18,
-      9,
-      false,
-      muted,
-    );
+    text(ticketFooter, 26, height - 18, 9, false, muted);
     text(
       '${index + 1} / ${groups.length}',
       394,
@@ -470,7 +592,12 @@ class LocalTicket {
   }
 }
 
-Future<void> showTicket(BuildContext context, Store db, RecordMap sale) async {
+Future<void> showTicket(
+  BuildContext context,
+  Store db,
+  RecordMap sale, {
+  bool fresh = false,
+}) async {
   final ref = db.reference(sale);
   final saved = await db.save();
   if (!context.mounted) return;
@@ -496,6 +623,7 @@ Future<void> showTicket(BuildContext context, Store db, RecordMap sale) async {
       db.returned(sale),
       ref,
       db.credited(sale),
+      db.hasCounter ? printerControl(db, sale: sale, fresh: fresh) : null,
     ),
   );
 }
@@ -506,12 +634,14 @@ class _ShareTicket extends StatefulWidget {
   final bool returned;
   final String reference;
   final int credited;
+  final Widget? printer;
   const _ShareTicket(
     this.sale,
     this.branch,
     this.returned,
     this.reference,
     this.credited,
+    this.printer,
   );
   @override
   State<_ShareTicket> createState() => _ShareTicketState();
@@ -595,6 +725,7 @@ class _ShareTicketState extends State<_ShareTicket> {
         textAlign: TextAlign.center,
       ),
       const SizedBox(height: 16),
+      if (widget.printer != null) widget.printer!,
       if (share != null) ...[
         Center(
           child: QrImageView(

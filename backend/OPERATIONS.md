@@ -4,32 +4,38 @@ Estas rutas se montan bajo `/v1/pos`. Requieren una sesión de empleado y respet
 
 ## Operaciones
 
-Cada POST recibe JSON y requiere un `requestId` único de 8 a 100 caracteres ASCII alfanuméricos, guiones o guiones bajos. Repite el mismo cuerpo en un reintento. Con el mismo usuario, negocio y sucursal, reutilizar la clave con contenido distinto produce 409. El servidor registra el movimiento, la auditoría y la respuesta idempotente en la misma transacción. Los cambios de rol invalidan la reutilización de una respuesta previa.
+Los pagos realizados con dinero del cajón usan [POST `/cash`](SALES.md#mostrador-y-cierre) con `action=expense`. La transacción guarda un único gasto con `source=Caja` y ajusta el turno a la vez. Los retiros y las entradas se registran por separado. La conciliación de cobros por medio de pago excluye estos movimientos.
+
+Cada POST recibe JSON y requiere un `requestId` único de 8 a 100 caracteres ASCII alfanuméricos, guiones o guiones bajos. Repite el mismo cuerpo en un reintento. Con el mismo usuario, negocio y sucursal, reutilizar la clave con contenido distinto produce 409. El servidor registra el movimiento, la auditoría y la respuesta idempotente en la misma transacción. Los cambios de rol o permisos efectivos invalidan la reutilización de una respuesta previa.
 
 Cada ruta de la tabla admite además GET para listar con `limit` de 1 a 100, predeterminado 50, y `before` exclusivo. El resultado incluye `items` y el siguiente `before`. Un lote puede ser menor por el límite de 2 MiB. Termina cuando recibas la lista vacía. Usa `?id=1` para recuperar un documento concreto. La regla de recompensas es única y GET devuelve la configuración actual. Los documentos conservan su identificador de sucursal y tipo. La clave de un favorito o una política de garantía coincide con el ID de producto.
 
 | Ruta | Campos del POST además de requestId | Permisos y efecto |
 | --- | --- | --- |
-| `/suppliers` | `name`, `phone` opcional | Encargado o propietario. Rechaza nombres repetidos y teléfonos inválidos |
-| `/purchases` | `supplierId`, `lines` con `id,qty,cost`. Para cerrar, `id` y `action` igual a `receive` o `cancel` | Encargado o propietario. La recepción actualiza costos y existencias una sola vez. Si falla una línea se revierte el pedido completo |
-| `/expenses` | `amount,concept,category` | Encargado o propietario. Admite Servicios, Transporte, Renta, Nómina, Insumos y Otros. Afecta la utilidad y deja intacto el efectivo |
-| `/reviews` | `date`, `box` opcional y `actual` con los cuatro medios | Encargado o propietario. Calcula el importe esperado y conserva diferencias por medio. Los importes reales se capturan en el cliente |
-| `/quotes` | `days` de 1 a 30 y `lines` con `id,qty,price?`. Para cargar, `id` y `action=load` | Todo empleado. Conserva la oferta comercial sin costos ni asignaciones de lote. Vuelve a validar fecha, precio y disponibilidad antes de cargar |
-| `/favorites` | `productId,active` | Todo empleado. Activa o desactiva el favorito de la sucursal |
-| `/layaways` | `box,due,deposit,lines` con `id,qty,price`, `walletToken` opcional. Para abonar, `id,box,action=pay,amount`. Para cancelar, `id,box,action=cancel` | Todo empleado puede abrir y abonar. Solo un encargado o propietario cancela. La caja debe estar abierta. El anticipo es positivo y menor que el total |
-| `/invoices` | `ticket` | Todo empleado. Una factura interna por venta y por el saldo neto positivo. Los datos fiscales del receptor quedan en el dispositivo. La factura es una simulación sin timbrado |
-| `/policies` | `productId,days,terms` | Consulta para todos. Escritura para encargado o propietario. Vigencia de 1 a 1.095 días y condiciones de hasta 160 unidades UTF-16. Envía `days=0` para desactivar la cobertura de ventas futuras |
-| `/claims` | `ticket,productId,reason`. Para resolver, `id,accept` | Cualquier empleado puede registrar una reclamación vigente. Encargado o propietario resuelve. Se cierra automáticamente al devolver todas las unidades del producto |
-| `/reward-rule` | `active,step,threshold,gift` | Consulta para todos. Encargado o propietario configura centavos por punto, puntos por canje y producto de regalo. Empieza desactivada |
-| `/gifts` | `token` de la vinculación de Wallet | Todo empleado. El servidor obtiene la regla y el saldo de la sucursal. El cargo de puntos y la entrega de una unidad se confirman juntos. El historial omite el token |
+| `/suppliers` | `name`, `phone` opcional | Requiere `finance`. Rechaza nombres repetidos y teléfonos inválidos |
+| `/purchases` | `supplierId`, `lines` con `id,qty,cost`. Para cerrar, `id` y `action` igual a `receive` o `cancel` | Requiere `finance`. La recepción actualiza costos y existencias una sola vez. Si falla una línea se revierte el pedido completo |
+| `/expenses` | `amount,concept,category` | Requiere `finance`. Admite Servicios, Transporte, Renta, Nómina, Insumos y Otros. Afecta la utilidad y deja intacto el efectivo |
+| `/reviews` | `date`, `box` opcional, `expected` obligatorio de la consulta de conciliación y `actual` con los cuatro medios | `finance` y `branchSales`. Recalcula los importes y devuelve 409 si falta `expected` o difiere en algún medio. Vuelve a consultar `/reconcile` para la misma sucursal, fecha y caja antes de repetir. Conserva diferencias por medio. Los importes reales se capturan en el cliente |
+| `/quotes` | `days` de 1 a 30 y `lines` con `id,qty,price?`. Para cargar, `id` y `action=load` | Requiere `sell`. Conserva la oferta comercial sin costos ni asignaciones de lote. La oferta no reserva existencias. Comprueba las reservas de recogida y terminal al crear y al cargar. Vuelve a validar la fecha y el precio al cargar |
+| `/favorites` | `productId,active` | Requiere `favorites`. Activa o desactiva el favorito de la sucursal |
+| `/layaways` | `box,shiftId,due,deposit,lines` con `id,qty,price`, `walletToken` opcional. Para abonar, `id,box,shiftId,action=pay,amount,expectedPaid`. Para cancelar, `id,box,shiftId,action=cancel,expectedPaid` | Abrir y abonar requiere `sell`. Cancelar requiere además `refunds`. La caja debe estar abierta. El anticipo es positivo y menor que el total |
+| `/invoices` | `ticket` | Requiere `sell`. Una factura interna por venta y por el saldo neto positivo. Los datos fiscales del receptor quedan en el dispositivo. La factura es una simulación sin timbrado |
+| `/policies` | `productId,days,terms` | Consulta para todos. Escritura con `promotions`. Vigencia de 1 a 1.095 días y condiciones de hasta 160 unidades UTF-16. Envía `days=0` para desactivar la cobertura de ventas futuras |
+| `/claims` | `ticket,productId,reason`. Para resolver, `id,accept` | Registrar requiere `sell`. Resolver requiere `promotions`. Se cierra automáticamente al devolver todas las unidades del producto |
+| `/reward-rule` | `active,step,threshold,gift` | Consulta para todos. Con `promotions` se configuran centavos por punto, puntos por canje y producto de regalo. Empieza desactivada. Cada guardado emite una nueva `version` |
+| `/gifts` | `token` de Wallet, `productId`, `points` y `ruleVersion` | Requiere `sell`. El servidor obtiene la regla y el saldo de la sucursal. El cargo de puntos y la entrega de una unidad se confirman juntos. El historial omite el token |
 
 Los motivos de garantía admitidos son Falla de funcionamiento, Defecto de fabricación, Accesorio faltante y Producto dañado. El ticket conserva la garantía y la regla de puntos vigentes al cobrar. Un cambio posterior de reglas afecta solo a las nuevas ventas.
+
+Para un canje envía `gift`, `threshold` y `version` de la regla que confirmó el cliente en los campos `productId`, `points` y `ruleVersion`, respectivamente. Solo para una regla histórica sin versión, utiliza la cadena `legacy`. Si falta algún dato o cambió la regla, el servidor devuelve 409 y el saldo queda intacto. Vuelve a consultar la regla y solicita confirmación antes de enviar otra solicitud. Para recuperar un comprobante ante una respuesta perdida, conserva el cuerpo y el `requestId` originales.
+
+Envía en `expectedPaid` el importe ya abonado en centavos antes de cada movimiento. Si el saldo cambió por una operación de otra caja, se devuelve 409 sin volver a mover efectivo. Los comandos antiguos sin este campo siguen admitidos y carecen de esa comprobación adicional. Un reintento idéntico de una operación ya guardada recupera el resultado aun si posteriormente empezó un turno LAN.
 
 Al apartar, se descuentan las unidades que seguirán vigentes al entregar. La cancelación devuelve las unidades a sus lotes y registra la salida del efectivo abonado. Los pagos parciales cuentan en la fecha y caja que los recibe. Al liquidar se genera la venta por el precio reservado y se suma al cajón únicamente el saldo final.
 
 ## Consultas de gestión
 
-Se requiere encargado o propietario, excepto las comparaciones de sucursales, exclusivas del propietario.
+Se requieren `finance` y `branchSales`, excepto las comparaciones de sucursales, exclusivas del propietario.
 
 | GET | Resultado |
 | --- | --- |

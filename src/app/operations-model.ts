@@ -1,4 +1,4 @@
-import { type Measured, subtotal } from './units';
+import { type Measured, subtotal,remainingAmount } from './units';
 import {
   type Branch,
   type Sale,
@@ -169,7 +169,7 @@ export function financials(b: Branch, sales: Sale[], data: Ledger, month: boolea
     count++;
     for (const l of sale.lines) {
       const qty = remaining(sale, l);
-      revenue += subtotal(l, qty, l.price);
+      revenue += remainingAmount(l,qty);
       cost += subtotal(l, qty, l.cost ?? costs.get(l.id) ?? 0);
     }
   }
@@ -216,14 +216,16 @@ export function reconcile(
     credits = 0;
   for (const sale of sales) {
     if (matches(sale.at, sale.box)) {
-      charges++;
-      const payments = paymentsOf(sale);
+      // A credit ticket carries cumulative payments, but later instalments
+      // belong to the till and day that received them, only known by the API.
+      if (!sale.credit || sale.received) charges++;
+      const payments = sale.credit ? { Efectivo: sale.received } : paymentsOf(sale);
       expected.Efectivo -= sale.deposit ?? 0;
       for (const method of methods) expected[method] += payments[method] ?? 0;
     }
     for (const event of sale.refunds ?? []) {
       if (!matches(event.at, event.box)) continue;
-      credits++;
+      if (!sale.credit || event.payments?.['Efectivo']) credits++;
       const payments = event.payments ? paymentsOf(event) : { [sale.method]: event.total };
       for (const method of methods) expected[method] -= payments[method] ?? 0;
     }
@@ -280,8 +282,9 @@ export function recordReview(
   expected: Amounts,
   actual: Amounts,
   report?: Report,
+  today = localDate(),
 ) {
-  if (!date || date > localDate() || localDate(new Date(date + 'T00:00:00')) !== date)
+  if (!date || date > today || localDate(new Date(date + 'T00:00:00')) !== date)
     throw Error('Selecciona una fecha válida hasta hoy.');
   if (methods.some((m) => !Number.isSafeInteger(actual[m])))
     throw Error('Completa los importes de todos los métodos.');

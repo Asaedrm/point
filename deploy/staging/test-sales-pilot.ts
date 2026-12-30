@@ -69,6 +69,8 @@ async function run() {
   );
   const catalog = () => call('/mock/store', { code });
   const box = 'Caja 01';
+  const shiftId = b.boxes.find((till: { name: string }) => till.name === box)?.shiftId;
+  check(typeof shiftId === 'string' && shiftId.length >= 8);
   check((await call('terminal/pending')) === null);
   if (recovery) {
     step = 'prerrequisitos del ensayo de recuperación';
@@ -109,6 +111,7 @@ async function run() {
     step = 'conciliación de la venta recuperada';
     const sale = {
       box,
+      shiftId,
       lines,
       requestId: id(),
       payments: { Tarjeta: p.price },
@@ -158,6 +161,7 @@ async function run() {
   step = 'confirmar tarjeta';
   const payment = {
     box,
+    shiftId,
     requestId: id(),
     lines: line(card),
     payments: { Tarjeta: card.price },
@@ -196,6 +200,7 @@ async function run() {
       requestId: id(),
       orderId: order.id,
       box,
+      shiftId,
       lines: order.lines,
       payments: { Efectivo: cash.price },
       received: cash.price,

@@ -3,7 +3,7 @@ import { setPageTitle } from '../build-profile';
 import { validPayments } from './payments';
 import { strToU8, strFromU8, zlibSync, unzlibSync } from 'fflate';
 import type { Receipt } from './ticket-pdf';
-import { makePdf, pdfUrl, sum, price } from './ticket-pdf';
+import { makePdf, pdfUrl, sum, price, receiptCaption } from './ticket-pdf';
 
 // The fragment stays in the buyer's browser. The static server receives no sale data.
 export function encodeTicket(receipt: Receipt) {
@@ -49,6 +49,10 @@ export function decodeTicket(hash: string): Receipt {
         l[1] > 0 &&
         integer(l[2]),
     ) ||
+    (r.packs!==undefined&&(!Array.isArray(r.packs)||r.packs.length>r.items.length||
+      !r.packs.every((p,i)=>integer(p.index)&&p.index<r.items.length&&!r.items[p.index][3]&&
+      integer(p.size)&&p.size>=2&&integer(p.count)&&p.count>0&&integer(p.price)&&p.price>=p.size&&p.count*p.size<=r.items[p.index][1]&&r.packs!.findIndex(v=>v.index===p.index)===i)))||
+    (r.bottles!==undefined&&(r.method!=='Efectivo'||!integer(r.bottles.deposit)||!integer(r.bottles.paid)||!integer(r.bottles.pending)))||
     !integer(sum(r)) ||
     (r.points !== undefined && !integer(r.points)) ||
     (r.warranties !== undefined &&
@@ -63,6 +67,7 @@ export function decodeTicket(hash: string): Receipt {
             w.qty <= r.items[w.index][1] &&
             integer(w.until) &&
             w.until < 8640000000000000 &&
+            (w.date === undefined || (typeof w.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(w.date))) &&
             typeof w.terms === 'string' &&
             w.terms.length <= 160,
         ))) ||
@@ -74,7 +79,13 @@ export function decodeTicket(hash: string): Receipt {
         !r.deposit ||
         r.deposit >= sum(r))) ||
     (r.payments !== undefined && !validPayments(r.payments, sum(r))) ||
-    sum(r) > r.received
+    (r.credit
+      ? r.method !== 'Fiado' || !integer(r.credit.outstanding) || !integer(r.credit.waived) ||
+        !integer(r.credited) || r.credit.waived + r.credit.outstanding + r.credited > sum(r) ||
+        r.received >= sum(r) || !/^\d{4}-\d{2}-\d{2}$/.test(r.credit.due) ||
+        r.paid !== (!r.credit.waived && !r.credit.outstanding && r.credited < sum(r)) ||
+        !!r.payments || !!r.exchangeOf || !!r.layawayId
+      : r.method === 'Fiado' || sum(r) > r.received)
   )
     throw Error();
   delete r.printedName;
@@ -101,7 +112,13 @@ export async function displayReceipt() {
     label('Cobrario', 'color:var(--blue);font-weight:bold;font-size:28px');
     label('Ticket #' + r.number + ' · ' + r.branch, 'margin-top:20px;overflow-wrap:anywhere');
     label(r.date, 'font-size:14px;color:var(--muted)');
-    label(price(sum(r)) + ' MXN', 'font-weight:bold;font-size:26px;margin:16px 0');
+    label(price(sum(r)+(r.bottles?.deposit??0)) + ' MXN', 'font-weight:bold;font-size:26px;margin:16px 0');
+    if(r.bottles){
+      label('Productos '+price(sum(r))+' · Depósito de envases '+price(r.bottles.deposit));
+      label(r.bottles.paid+' con depósito y '+r.bottles.pending+' pendientes al vender.');
+      label('Recibido '+price(r.received+r.bottles.deposit)+' · Cambio '+price(r.received-sum(r)));
+    }
+    if (r.points) label('Cobrario Wallet · ' + r.points + ' pts');
     if (r.savings) label('Ahorraste ' + price(r.savings));
     if (r.layawayId && r.deposit)
       label(
@@ -112,8 +129,12 @@ export async function displayReceipt() {
           ' · Liquidación ' +
           price(sum(r) - r.deposit),
       );
-    if (r.paid && r.credited) label('Devuelto · ' + price(r.credited));
-    if (!r.paid) label('Devuelto');
+    if (r.credited && r.credited < sum(r)) label('Devuelto · ' + price(r.credited));
+    if (r.credit && r.credited < sum(r)) {
+      label('Venta fiada · Saldo del ticket al emitir esta copia ' + price(r.credit.outstanding));
+      if (r.credit.outstanding) label('Vence el ' + r.credit.due.split('-').reverse().join('/'));
+      if (r.credit.waived) label('Condonado ' + price(r.credit.waived));
+    } else if (!r.paid) label('Devuelto');
     const link = document.createElement('a');
     link.href = pdfUrl(data);
     link.download = 'ticket-' + r.number + '.pdf';
@@ -121,7 +142,7 @@ export async function displayReceipt() {
     link.style.cssText =
       'display:block;background:#2859eb;color:white;font-weight:600;text-decoration:none;border-radius:12px;padding:14px;margin:20px 0';
     surface.append(link);
-    label('Comprobante de demostración', 'color:var(--muted);font-size:13px');
+    label(receiptCaption, 'color:var(--muted);font-size:13px');
   } catch {
     surface.textContent = 'No se pudo abrir el ticket. Solicita un nuevo QR en la caja.';
   }

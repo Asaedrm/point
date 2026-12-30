@@ -296,7 +296,7 @@ class _RewardPageState extends State<RewardPage> {
         appBar: AppBar(
           title: const Text('Recompensas'),
           actions: [
-            if (db.canManage)
+            if (db.can('promotions'))
               IconButton(
                 tooltip: 'Configurar programa',
                 onPressed: busy || pending != null ? null : settings,
@@ -351,73 +351,74 @@ class _RewardPageState extends State<RewardPage> {
                 ),
               if (success != null)
                 _panel([Text(success!, style: bold(16, context.success))]),
-              if (busy)
-                const LinearProgressIndicator()
-              else if (pending != null)
-                _panel([
-                  Text('Canje pendiente', style: bold(17)),
-                  Text(
-                    "1 × ${pending['product']} · ${rewardPoints(pending['points'])}",
-                  ),
-                  Text(
-                    'Confirma el resultado antes de entregar el regalo. El reintento usa el mismo folio.',
-                    style: context.note,
-                  ),
-                  _gap,
-                  FilledButton(
-                    onPressed: redeem,
-                    child: const Text('Reintentar canje'),
-                  ),
-                ])
-              else if (balancePoints != null)
-                _panel([
-                  Text('Saldo en esta sucursal', style: context.note),
-                  Text(
-                    rewardPoints(balancePoints),
-                    style: bold(26, context.accent),
-                  ),
-                  _gap,
-                  LinearProgressIndicator(
-                    value: (balancePoints / requiredPoints).clamp(0, 1),
-                    color: context.accent,
-                    backgroundColor: context.pale,
-                    minHeight: 7,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  _gap,
-                  if (balancePoints < requiredPoints)
+              if (db.can('sell'))
+                if (busy)
+                  const LinearProgressIndicator()
+                else if (pending != null)
+                  _panel([
+                    Text('Canje pendiente', style: bold(17)),
                     Text(
-                      requiredPoints - balancePoints == 1
-                          ? 'Falta 1 punto para el regalo.'
-                          : 'Faltan ${requiredPoints - balancePoints} puntos para el regalo.',
-                    )
-                  else if (stock == 0)
+                      "1 × ${pending['product']} · ${rewardPoints(pending['points'])}",
+                    ),
                     Text(
-                      'Sin unidades vigentes del regalo.',
-                      style: context.errorText,
-                    )
-                  else if (config['enabled'])
+                      'Confirma el resultado antes de entregar el regalo. El reintento usa el mismo folio.',
+                      style: context.note,
+                    ),
+                    _gap,
                     FilledButton(
                       onPressed: redeem,
-                      child: Text('Canjear ${rewardPoints(requiredPoints)}'),
+                      child: const Text('Reintentar canje'),
                     ),
-                  TextButton(
-                    onPressed: () => setState(clear),
-                    child: const Text('Cerrar consulta'),
+                  ])
+                else if (balancePoints != null)
+                  _panel([
+                    Text('Saldo en esta sucursal', style: context.note),
+                    Text(
+                      rewardPoints(balancePoints),
+                      style: bold(26, context.accent),
+                    ),
+                    _gap,
+                    LinearProgressIndicator(
+                      value: (balancePoints / requiredPoints).clamp(0, 1),
+                      color: context.accent,
+                      backgroundColor: context.pale,
+                      minHeight: 7,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    _gap,
+                    if (balancePoints < requiredPoints)
+                      Text(
+                        requiredPoints - balancePoints == 1
+                            ? 'Falta 1 punto para el regalo.'
+                            : 'Faltan ${requiredPoints - balancePoints} puntos para el regalo.',
+                      )
+                    else if (stock == 0)
+                      Text(
+                        'Sin unidades vigentes del regalo.',
+                        style: context.errorText,
+                      )
+                    else if (config['enabled'])
+                      FilledButton(
+                        onPressed: redeem,
+                        child: Text('Canjear ${rewardPoints(requiredPoints)}'),
+                      ),
+                    TextButton(
+                      onPressed: () => setState(clear),
+                      child: const Text('Cerrar consulta'),
+                    ),
+                  ])
+                else ...[
+                  FilledButton.icon(
+                    onPressed: () => lookup(scan: true),
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: const Text('Escanear Wallet'),
                   ),
-                ])
-              else ...[
-                FilledButton.icon(
-                  onPressed: () => lookup(scan: true),
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('Escanear Wallet'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: lookup,
-                  icon: const Icon(Icons.phone_android),
-                  label: const Text('Consultar por celular'),
-                ),
-              ],
+                  OutlinedButton.icon(
+                    onPressed: lookup,
+                    icon: const Icon(Icons.phone_android),
+                    label: const Text('Consultar por celular'),
+                  ),
+                ],
               _gap,
               Text('Canjes de la sucursal', style: bold(18)),
               _gap,

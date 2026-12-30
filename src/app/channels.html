@@ -1,0 +1,399 @@
+<div class="buttons" role="group" aria-label="Canales de venta">
+  <button
+    type="button"
+    class="btn"
+    [attr.aria-pressed]="mode === 'local'"
+    [disabled]="busy"
+    (click)="show('orders', 'local')"
+  >
+    Entrega local
+  </button>
+  @if (connected) {
+    <button
+      class="btn"
+      [attr.aria-pressed]="mode === connected"
+      [disabled]="busy"
+      (click)="show('orders', connected)"
+    >
+      {{ title(connected) }}
+    </button>
+  }
+  @if (data?.simulation) {
+    <button
+      class="btn"
+      [attr.aria-pressed]="mode === 'demo'"
+      [disabled]="busy"
+      (click)="show('orders', 'demo')"
+    >
+      Simular Mercado Libre
+    </button>
+  }
+  <button class="btn reload" [disabled]="busy" (click)="show('orders'); load()">Actualizar</button>
+</div>
+@if (!connected && mode === 'local' && view === 'orders') {
+  <small
+    >Mercado Libre está desconectado. La vinculación requiere autorización del dueño y una conexión de
+    solo lectura.</small
+  >
+}
+@if (mode === 'demo') {
+  <p class="warning">
+    Simulación sin conexión a Mercado Libre. Usa datos ficticios. Las piezas se apartan en el inventario
+    de esta sucursal de prueba.
+  </p>
+}
+@if (remote) {
+  <small
+    >Solo lectura. El registro local nunca cambia tus publicaciones ni devuelve dinero en Mercado
+    Libre.</small
+  >
+}
+@if (blocked) {
+  <p class="warning">{{ blocked }}</p>
+}
+@if (error) {
+  <p class="warning" role="alert">{{ error }}</p>
+}
+@if (busy) {
+  <small role="status">Consultando la sucursal…</small>
+} @else if (message) {
+  <p role="status">{{ message }}</p>
+}
+@if (pending) {
+  <section class="confirm">
+    <h3>Revisa antes de guardar</h3>
+    <p>{{ pending.text }}</p>
+    <div class="buttons">
+      <button class="primary" [disabled]="!ready" (click)="save()">Confirmar</button
+      ><button class="btn" [disabled]="busy" (click)="pending = undefined">Volver</button>
+    </div>
+  </section>
+} @else if (data) {
+  @if (view === 'orders' || view === 'stock') {
+    <div class="channel-header">
+      <div>
+        <h2>
+          {{
+            view === 'stock'
+              ? 'Inventario asignado'
+              : 'Pedidos de ' + (mode === 'local' ? 'entrega local' : 'Mercado Libre')
+          }}
+        </h2>
+        @if (view === 'orders') {
+          <small>{{ summary?.open ?? 0 }} por entregar de {{ summary?.total ?? 0 }} pedidos</small>
+        }
+      </div>
+      <div class="buttons">
+        @if (view === 'stock') {
+          <button class="btn" (click)="show('orders')">Ver pedidos</button>
+          <button class="primary" [disabled]="!ready" (click)="openStock()">Vincular SKU</button>
+        } @else if (mode === 'local') {
+          <button class="primary" [disabled]="!ready" (click)="openStock()">Nueva entrega</button>
+        } @else {
+          <button class="primary" (click)="show('stock')">Publicaciones y pedidos</button>
+        }
+      </div>
+    </div>
+    @if (view === 'stock') {
+      <p>Las piezas asignadas quedan fuera de Caja. Cada pedido usa la reserva de su publicación.</p>
+      @for (m of listings; track m.id) {
+        <div class="record">
+          <div>
+            <strong>{{ m.name }}</strong><small
+              >{{ m.sku }} · {{ m.item }} · {{ m.at | date: 'dd/MM HH:mm' }}</small
+            >
+          </div>
+          <div>
+            <b>{{ m.qty }} apartadas</b
+            ><small [class.loss]="m.qty !== m.observed">{{ m.observed }} en la publicación</small>
+          </div>
+          <div class="buttons">
+            <button class="btn" [disabled]="!ready" (click)="openStock(m)">Conciliar</button>
+            <button class="primary" [disabled]="!ready || !m.qty" (click)="openStock(m, true)">
+              {{ remote ? 'Importar orden' : 'Simular pedido' }}
+            </button>
+          </div>
+        </div>
+      } @empty {
+        <p>
+          Vincula un producto con el SKU de su publicación para reservar piezas antes de registrar
+          pedidos.
+        </p>
+      }
+    } @else {
+      @if (summary) {
+        <div class="ribbon">
+          <span
+            >Ventas entregadas, menos devoluciones <strong>{{ money(summary.revenue) }}</strong></span
+          ><span
+            >Margen tras envío
+            <strong [class.loss]="summary.margin < 0">{{ money(summary.margin) }}</strong></span
+          >
+        </div>
+      }
+      <input
+        type="search"
+        placeholder="Buscar por producto, referencia, SKU o estado"
+        aria-label="Buscar pedidos cargados"
+        [(ngModel)]="query"
+      />
+      @for (o of orders; track o.id) {
+        <button class="order" [disabled]="busy" (click)="inspect(o.id)">
+          <span class="where"
+            ><strong>{{ o.qty }} × {{ o.name }}</strong
+            ><small>{{ o.reference }} · {{ o.day ?? o.sku }} {{ o.window }}</small></span
+          >
+          <span class="stage"
+            >{{ o.state }}
+            @if (o.returned && o.state === 'Entregado') {
+              · {{ o.returned }} devueltas
+            }
+          </span>
+          <span class="right"
+            >{{ money(o.net) }}
+            <small [class.loss]="o.margin < 0">Margen {{ money(o.margin) }}</small></span
+          >
+        </button>
+      } @empty {
+        <p>
+          {{
+            query
+              ? 'No hay coincidencias entre los pedidos cargados.'
+              : mode === 'local'
+                ? 'Registra el primer envío con la fecha, la dirección y lo que te cobra el repartidor.'
+                : 'En Publicaciones y pedidos puedes vincular un SKU e importar una orden.'
+          }}
+        </p>
+      }
+      @if (data.more) {
+        <button class="btn" [disabled]="busy" (click)="load(true)">Ver pedidos anteriores</button>
+      }
+      <small
+        >Los cobros y reembolsos se realizan fuera de Caja. El margen descuenta mercancía, comisión y
+        transporte, antes de impuestos y otros gastos.</small
+      >
+    }
+  } @else {
+    <div class="buttons"><button class="btn" (click)="back()" [disabled]="busy">Volver</button></div>
+    @if (view === 'new' || view === 'link' || view === 'update') {
+      <section class="editor">
+        <h2>
+          {{
+            view === 'link'
+              ? 'Vincular una publicación'
+              : view === 'update'
+                ? 'Conciliar existencias'
+                : map
+                  ? 'Registrar pedido de Mercado Libre'
+                  : 'Nueva entrega local'
+          }}
+        </h2>
+        @if (map) {
+          <p>
+            <strong>{{ map.name }}</strong> · {{ map.sku }} · {{ map.item }}
+          </p>
+        } @else {
+          <label
+            >Producto por pieza<select [(ngModel)]="product">
+              <option [ngValue]="0">Elegir producto</option>
+              @for (p of products; track p.id) {
+                <option [ngValue]="p.id">{{ p.name }} · {{ money(p.price) }}</option>
+              }
+            </select></label
+          >
+          <small>Se requiere costo registrado y stock sin lote. Los envases se gestionan en Caja.</small>
+        }
+        @if (view === 'link') {
+          <div class="filters-grid">
+            <label
+              >Publicación<input [(ngModel)]="item" placeholder="MLM1234567" maxlength="24"
+            /></label>
+            <label>SKU de vendedor<input [(ngModel)]="sku" placeholder="REF-1" maxlength="100" /></label>
+          </div>
+        }
+        @if (view === 'new') {
+          <div class="filters-grid">
+            <label
+              >{{ remote ? 'Número de orden' : 'Referencia única'
+              }}<input [(ngModel)]="reference" maxlength="64"
+            /></label>
+            @if (mode === 'local') {
+              <label>Fecha<input type="date" [min]="data.today" [(ngModel)]="day" /></label>
+              <label>Horario<input [(ngModel)]="window" placeholder="16 a 18 h" maxlength="50" /></label>
+            }
+          </div>
+          @if (mode === 'local') {
+            <label
+              >Dirección o punto de entrega<input [(ngModel)]="destination" maxlength="160"
+            /></label>
+          }
+        }
+        @if (!remote) {
+          <div class="filters-grid">
+            <label
+              >{{ view === 'new' ? 'Piezas' : 'Piezas para la publicación'
+              }}<input type="number" min="0" step="1" [(ngModel)]="qty"
+            /></label>
+            @if (view === 'new') {
+              @if (mode === 'demo') {
+                <label
+                  >Precio por pieza<input type="number" min="0" step=".01" [(ngModel)]="price"
+                /></label>
+              }
+              <label
+                >Costo de envío<input type="number" min="0" step=".01" [(ngModel)]="shipping"
+              /></label>
+              <label>Comisión total<input type="number" min="0" step=".01" [(ngModel)]="fee" /></label>
+            }
+          </div>
+          @if (view === 'new' && (map || choice)) {
+            <p class="net">
+              Margen estimado <strong [class.loss]="amount < 0">{{ money(amount) }}</strong>
+            </p>
+          }
+        } @else if (view === 'new') {
+          <small
+            >Ingresa una orden pagada posterior al vínculo. Solo se aceptan órdenes de una unidad, sin
+            variantes ni paquetes.</small
+          >
+        } @else {
+          <label
+            >Stock previsto para la publicación
+            <input type="number" min="0" step="1" [(ngModel)]="qty" [disabled]="release" />
+          </label>
+          <small
+            >Antes de subir existencias en Mercado Libre, aparta aquí la cantidad total que vas a
+            publicar. Usa cero para consultar y cubrir solo lo observado.</small
+          >
+          @if (view === 'update') {
+            <label class="check"
+              ><input type="checkbox" [(ngModel)]="release" />Revisé las órdenes. Liberar el sobrante si
+              la publicación está pausada y en cero.</label
+            >
+          }
+        }
+        <button class="primary" [disabled]="!ready" (click)="prepare()">
+          {{ view === 'new' ? 'Revisar pedido' : 'Revisar reserva' }}
+        </button>
+      </section>
+    }
+    @if (selected; as o) {
+      @if (view === 'return') {
+        <section class="editor">
+          <h2>Devolución de {{ o.name }}</h2>
+          <p>Quedan {{ o.qty - o.returned }} piezas. Reincorpora únicamente las que puedas vender.</p>
+          <div class="filters-grid">
+            <label
+              >Piezas devueltas<input
+                type="number"
+                min="1"
+                [disabled]="remote || o.state === 'En ruta'"
+                [(ngModel)]="qty"
+            /></label>
+            <label>Piezas para reponer<input type="number" min="0" [(ngModel)]="restock" /></label>
+            <label
+              >Comisión recuperada<input type="number" min="0" step=".01" [(ngModel)]="fee"
+            /></label>
+            <label
+              >Costo del regreso<input type="number" min="0" step=".01" [(ngModel)]="shipping"
+            /></label>
+          </div>
+          @if (remote) {
+            <label>Número de reclamo<input [(ngModel)]="claim" /></label>
+          }
+          <label class="check"
+            ><input type="checkbox" [(ngModel)]="confirmed" />Recibí el producto y confirmé el reembolso
+            externo.</label
+          >
+          <button class="primary" [disabled]="!ready || !confirmed" (click)="transition(o, 'return')">
+            Revisar devolución
+          </button>
+        </section>
+      } @else if (view === 'detail') {
+        <div class="detail">
+          <section>
+            <h2>{{ o.qty }} × {{ o.name }}</h2>
+            <small>{{ o.reference }} · {{ o.created | date: 'dd/MM/yyyy HH:mm' }}</small>
+            @if (o.day) {
+              <p>
+                <b>{{ o.day }} · {{ o.window }}</b
+                ><br />{{ o.destination }}
+              </p>
+            } @else {
+              <p>{{ o.item }} · {{ o.sku }}</p>
+            }
+            <div class="events">
+              @for (e of events; track e.version) {
+                <p>
+                  <strong>{{
+                    e.count
+                      ? 'Devolución de ' + e.count + (e.count === 1 ? ' pieza' : ' piezas')
+                      : e.state
+                  }}</strong><br />
+                  <small
+                    >{{ e.at | date: 'dd/MM HH:mm' }}
+                    @if (e.delta) {
+                      · {{ e.delta > 0 ? '+' : '' }}{{ e.delta }} en inventario
+                    }
+                  </small>
+                </p>
+              }
+            </div>
+            <div class="buttons">
+              @if (o.state === 'Reservado') {
+                <button class="primary" [disabled]="!ready" (click)="transition(o, 'dispatch')">
+                  Confirmar salida
+                </button>
+                <button class="btn" [disabled]="!ready" (click)="transition(o, 'cancel')">
+                  Cancelar pedido
+                </button>
+              }
+              @if (o.state === 'En ruta') {
+                <button class="primary" [disabled]="!ready" (click)="transition(o, 'deliver')">
+                  Confirmar entrega
+                </button>
+              }
+              @if (o.state === 'En ruta' || o.state === 'Entregado') {
+                <button class="btn" [disabled]="!ready" (click)="startReturn(o)">
+                  Registrar devolución
+                </button>
+              }
+            </div>
+          </section>
+          @if (o.state !== 'Cancelado') {
+            <section class="receipt">
+              <h3>
+                {{
+                  o.state === 'Reservado' || o.state === 'En ruta'
+                    ? 'Margen estimado'
+                    : 'Resultado del pedido'
+                }}
+              </h3>
+              <p>
+                Venta <b>{{ money(o.gross) }}</b>
+              </p>
+              @if (o.returned) {
+                <p>
+                  Devoluciones <b>{{ money(o.net - o.gross) }}</b>
+                </p>
+              }
+              <p>
+                Mercancía <b>{{ money(-o.cost * (o.qty - o.restocked)) }}</b>
+              </p>
+              <p>
+                Comisión neta <b>{{ money(o.recoveredFee - o.fee) }}</b>
+              </p>
+              <p>
+                Envío y regreso <b>{{ money(-o.shipping - o.extra) }}</b>
+              </p>
+              <p class="net">
+                Margen <strong [class.loss]="o.margin < 0">{{ money(o.margin) }}</strong>
+              </p>
+              <small>Pago externo. Sin movimiento en el cajón.</small>
+            </section>
+          }
+        </div>
+      }
+    }
+  }
+}

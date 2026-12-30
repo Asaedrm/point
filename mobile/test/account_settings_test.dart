@@ -6,16 +6,24 @@ import 'package:point/store.dart';
 import 'package:point/theme.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+const _fixtureInput = 'password-fixture';
+const _recoveryKey = '00112233-' '44556677-' '8899aabb-' 'ccddeeff';
+
 class _AccountAPI extends PosApi {
   _AccountAPI() : super('https://staging.example');
   final writes = <RecordMap>[];
   bool enabled = false, available = true;
+  bool? active;
   int? fail;
   RecordMap profile = {'version': 0};
   @override
   Future<RecordMap> request(String path, [RecordMap? data]) async {
     if (path == 'me') {
-      return {'twoFactor': enabled, 'twoFactorAvailable': available};
+      return {
+        'twoFactor': enabled,
+        'twoFactorAvailable': available,
+        if (active != null) 'recoveryKey': active,
+      };
     }
     if (path == 'business' && data == null) return profile;
     writes.add({'path': path, ...data!});
@@ -23,6 +31,10 @@ class _AccountAPI extends PosApi {
     if (path == 'business') {
       profile = {...data, 'version': data['version'] + 1};
       return {'version': profile['version']};
+    }
+    if (path == 'recovery-key') {
+      active = data['action'] == 'generate';
+      return {'ok': true, if (active!) 'recoveryKey': _recoveryKey};
     }
     if (data['action'] == 'begin') {
       return {
@@ -110,7 +122,7 @@ void main() {
       ),
     );
     if (api.available) {
-      await t.enterText(find.byType(TextField).first, 'password-fixture');
+      await t.enterText(find.byType(TextField).first, _fixtureInput);
     }
     await t.pumpAndSettle();
   }
@@ -227,4 +239,124 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     expect(find.textContaining('aún no tiene configurada'), findsOneWidget);
   });
+
+  testWidgets('La clave se muestra una sola vez y funciona sin TOTP', (
+    t,
+  ) async {
+    api.active = api.available = false;
+    await launch(t, RecoveryKeyPage(api));
+    await tap(t, find.text('Generar clave'));
+    expect(api.writes, isEmpty);
+    await t.enterText(find.byType(TextField), _fixtureInput);
+    await tap(t, find.text('Generar clave'));
+    expect(api.writes.single, {
+      'path': 'recovery-key',
+      'action': 'generate',
+      'password': _fixtureInput,
+    });
+    expect(find.text(_recoveryKey), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await tap(t, find.text('Ya guardé mi clave'));
+    await tap(t, find.text('Abrir'));
+    expect(find.text(_recoveryKey), findsNothing);
+    expect(find.text('Tienes una clave activa'), findsOneWidget);
+    await t.enterText(find.byType(TextField), _fixtureInput);
+    await tap(t, find.text('Revocar clave'));
+    expect(api.writes.last['action'], 'revoke');
+    expect(find.textContaining('Clave revocada'), findsOneWidget);
+    expect(find.text('Generar clave'), findsOneWidget);
+    expect(
+      t.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+    );
+  });
+
+  testWidgets('La clave se oculta a los tres minutos y sigue activa', (
+    t,
+  ) async {
+    api.active = false;
+    await launch(t, RecoveryKeyPage(api));
+    await t.enterText(find.byType(TextField), _fixtureInput);
+    await tap(t, find.text('Generar clave'));
+    expect(find.textContaining('tres minutos'), findsOneWidget);
+    await t.pump(const Duration(minutes: 2, seconds: 55));
+    expect(find.text(_recoveryKey), findsOneWidget);
+    await t.pump(const Duration(seconds: 5));
+    await t.pumpAndSettle();
+    expect(find.text(_recoveryKey), findsNothing);
+    expect(find.textContaining('Clave oculta'), findsOneWidget);
+    expect(find.text('Renovar clave'), findsOneWidget);
+    expect(api.writes, hasLength(1));
+  });
+
+  testWidgets('Renovar una clave con TOTP exige un código válido', (t) async {
+    Future<void> switchApps() async {
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        t.binding.handleAppLifecycleStateChanged(state);
+      }
+      await t.pumpAndSettle();
+    }
+
+    api.active = api.enabled = true;
+    await launch(t, RecoveryKeyPage(api));
+    await t.enterText(find.byType(TextField).first, _fixtureInput);
+    await tap(t, find.text('Renovar clave'));
+    expect(api.writes, isEmpty);
+    api.fail = 401;
+    await t.enterText(find.byType(TextField).last, '000123');
+    await tap(t, find.text('Renovar clave'));
+    expect(find.text(_recoveryKey), findsNothing);
+    expect(find.textContaining('usa un código nuevo'), findsOneWidget);
+    for (final field in t.widgetList<TextField>(find.byType(TextField))) {
+      expect(field.controller!.text, isEmpty);
+    }
+    api.fail = null;
+    await t.enterText(find.byType(TextField).first, _fixtureInput);
+    // Switching to the authenticator must preserve the form.
+    await switchApps();
+    await t.enterText(find.byType(TextField).last, '000124');
+    await tap(t, find.text('Renovar clave'));
+    expect(api.writes.last, {
+      'path': 'recovery-key',
+      'action': 'generate',
+      'password': _fixtureInput,
+      'otp': '000124',
+    });
+    expect(find.text(_recoveryKey), findsOneWidget);
+    await switchApps();
+    expect(find.text(_recoveryKey), findsNothing);
+    expect(find.textContaining('Clave oculta'), findsOneWidget);
+    expect(api.writes, hasLength(2));
+  });
+
+  testWidgets(
+    'Una respuesta incierta permite consultar el estado con texto grande',
+    (t) async {
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      api.active = false;
+      await launch(t, RecoveryKeyPage(api));
+      await t.enterText(find.byType(TextField), _fixtureInput);
+      api.fail = 503;
+      await tap(t, find.text('Generar clave'));
+      expect(find.textContaining('No pudimos confirmar'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(SelectableText), findsNothing);
+      api.active = true;
+      api.fail = null;
+      await tap(t, find.text('Consultar estado'));
+      await t.enterText(find.byType(TextField), _fixtureInput);
+      await tap(t, find.text('Renovar clave'));
+      expect(find.text(_recoveryKey), findsOneWidget);
+      await tap(t, find.text('Ya guardé mi clave'));
+      expect(find.text(_recoveryKey), findsNothing);
+    },
+  );
 }

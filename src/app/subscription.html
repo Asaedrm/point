@@ -4,7 +4,8 @@
     @if (s.until) {
       hasta el {{ date(s.until) }}
     }
-    . Las ventas, el lector local y la caja sin red durante la sesión se mantienen en todos los planes.
+    . Con Esencial conservas la caja, las ventas y el acceso a fiado. Puedes consultar saldos y registrar
+    abonos al vencer tu plan.
   </p>
   @if (s.nextPlan && s.until) {
     <p role="status">
@@ -16,6 +17,32 @@
   }
   @if (s.sandbox) {
     <div class="sandbox">Prueba sin cargos ni renovación automática</div>
+  } @else if (s.commercial) {
+    <section class="validity" aria-label="Vigencia y pagos">
+      @if (s.lastPayment; as payment) {
+        <b>Último movimiento de tu plan</b>
+        <div>
+          <span>{{ payment.plan }} · Tarifa v{{ payment.rateVersion }}</span>
+          <b>{{ money(payment.gross) }} MXN</b>
+        </div>
+        <small>Cobro del {{ payment.day }} UTC</small>
+        @if (payment.refunded) {
+          <p>
+            Reembolso acumulado de {{ money(payment.refunded) }} MXN. Este pago dejó de dar acceso al
+            plan.
+          </p>
+        } @else if (payment.starts !== null && payment.until !== null) {
+          <small>Del {{ date(payment.starts) }} al {{ date(payment.until) }} en tu horario local.</small>
+        }
+      }
+      @if (s.scheduled && !s.nextPlan) {
+        <p>El siguiente periodo de {{ s.scheduled.plan }} comienza el {{ date(s.scheduled.starts) }}.</p>
+      }
+      @if (s.cancelAtEnd && s.paidThrough) {
+        <p role="status">Cambio a Esencial registrado para el {{ date(s.paidThrough) }}.</p>
+      }
+      <small>Los pagos se verifican por separado. Cobrario no hace cargos automáticos.</small>
+    </section>
   }
   @if (pending(); as trial) {
     <p role="status">
@@ -56,7 +83,13 @@
     }
   } @else if (cancel) {
     <p>
-      Conservarás {{ s.plan }} hasta el {{ date(s.until!) }}. Después pasarás a Esencial.
+      @if (s.commercial && s.paidThrough) {
+        Conservarás todos los periodos pagados. Al terminar el último el
+        {{ date(s.paidThrough) }} pasarás a Esencial. El cambio no solicita un reembolso ni cancela
+        cargos que hayas contratado fuera de Cobrario.
+      } @else {
+        Conservarás {{ s.plan }} hasta el {{ date(s.until!) }}. Después pasarás a Esencial.
+      }
       @if (s.plan === 'Plus') {
         El catálogo público y los pedidos nuevos se pausarán al vencer Plus. Tu dirección y diseño
         quedarán guardados.
@@ -67,7 +100,15 @@
       Confirmar cambio a Esencial
     </button>
     <button class="link" type="button" [disabled]="busy()" (click)="reset()">Mantener mi plan</button>
+    @if (error()) {
+      <button class="link" type="button" [disabled]="busy()" (click)="refresh()">
+        Consultar plan vigente
+      </button>
+    }
   } @else if (preview(); as q) {
+    @if (q.rateVersion) {
+      <small>Tarifa {{ q.plan }} v{{ q.rateVersion }} · {{ money(q.price) }} MXN al mes</small>
+    }
     <div class="summary">
       <div>
         <b>{{ q.plan }} · {{ q.months === 1 ? '1 mes' : q.months + ' meses' }}</b
@@ -170,7 +211,18 @@
         }
       </form>
     } @else {
-      <p>Las suscripciones aún no están abiertas.</p>
+      @if (s.commercial) {
+        @if (s.paidThrough && !s.cancelAtEnd) {
+          <button type="button" class="link" (click)="cancel = true" [disabled]="busy()">
+            Volver a Esencial
+          </button>
+        }
+        <button class="btn" type="button" [disabled]="busy()" (click)="refresh()">
+          Consultar plan vigente
+        </button>
+      } @else {
+        <p>Las suscripciones aún no están abiertas.</p>
+      }
     }
     <point-push [pos]="pos()" />
   }

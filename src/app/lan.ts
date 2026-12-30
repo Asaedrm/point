@@ -10,6 +10,7 @@ export type LanContext = {
   user: string;
   branchName: string;
   box: string;
+  shiftId?: string;
   open: boolean;
 };
 type Item = {
@@ -25,6 +26,7 @@ type Shift = {
   session: string;
   secret: string;
   box: string;
+  shiftId?: string;
   phase: 'preparing' | 'active' | 'sealed';
   opened: number;
   deadline: number;
@@ -338,10 +340,18 @@ export class Lan {
       let s = this.shift;
       if (!s) {
         if (!this.context().open) throw 'Abre esta caja antes de iniciar el turno.';
+        if (!this.context().shiftId) throw 'Sincroniza la apertura de caja antes de iniciar el turno.';
         s = await this.native<Shift>('prepare');
       }
       try {
-        const offer = await this.api('lan/open', { session: s.session, secret: s.secret, box: s.box });
+        // Keep the original opening across restarts. The register with the
+        // same name in the current context may belong to a later shift.
+        const offer = await this.api('lan/open', {
+          session: s.session,
+          secret: s.secret,
+          box: s.box,
+          shiftId: s.shiftId,
+        });
         await this.native('install', offer);
         this.view = undefined;
       } catch (e) {
@@ -349,6 +359,16 @@ export class Lan {
           // A known rejection of a new request has no sale. Never drop an
           // ambiguous preparation on timeout or an interrupted installation.
           if (!this.view && e.status !== 429) await this.native('cancel', { session: s.session });
+          else if (this.shift?.phase === 'preparing' && e.status === 409) {
+            // A recovered preparation can predate the current shift. Only
+            // discard it after a fresh read rules out an active reservation.
+            const current = (await this.api('snapshot'))?.branch;
+            if (current?.remoteId === this.context().branch && !current.lanActive) {
+              await this.native('cancel', { session: s.session });
+              this.view = undefined;
+              throw 'Cambió la apertura de caja. Vuelve a la caja y sincroniza el turno.';
+            }
+          }
           if (e.status === 409)
             throw 'Revisa que la caja esté abierta y que otra computadora no haya reservado esta sucursal.';
           if (e.status === 403)

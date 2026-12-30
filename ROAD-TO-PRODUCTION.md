@@ -2,6 +2,10 @@
 
 El entorno de validación es staging. Solo se admiten negocios ficticios y pagos de prueba. El dominio actual es cobrario.com. Una prueba local, una respuesta aceptada por el proveedor y una entrega en un dispositivo son evidencias distintas.
 
+## Candidato local del 30 de diciembre de 2026
+
+Esta revisión introduce SQLite v11, [integraciones y recompra](INTEGRACIONES.md), [inventario y compras](INVENTARIO.md), [cobro y continuidad](COBRO.md), [mostrador y corte por denominación](MOSTRADOR.md), [fiado por sucursal](FIADO.md) optativo, conciliación manual de membresías desactivada por defecto, un identificador por apertura de caja y comprobación de importes en el servidor antes de guardar una conciliación. Requiere actualizar Caja, App, Wallet, Tauri y Flutter de forma coordinada con la API. Antes de promover el candidato, sigue el [procedimiento de migración y reversión](deploy/ci/README.md#actualizar-a-sqlite-v11). La evidencia de staging que aparece más abajo corresponde a revisiones anteriores.
+
 | Orden | Objetivo | Condición para cerrar la etapa |
 | --- | --- | --- |
 | 1 | Alta y acceso | Brevo entrega al buzón controlado, se rechazan códigos vencidos y reusados. La app autenticadora opcional exige contraseña y código en cada nuevo inicio. Revocación probada. |
@@ -69,7 +73,7 @@ La [revisión defensiva](SEGURIDAD-STAGING.md) recoge límites, hallazgos y trab
 | Android | `mobile/build/app/outputs/flutter-apk/app-debug.apk` | ARM64 de depuración, API de staging y Firebase. SHA-256 `972c066f0ade46e3365f7d827fdde724bdb095fe0ab8fe69858725cfcf379317`. |
 | macOS | `src-tauri/target/release/bundle/macos/Cobrario-Staging-macOS.zip` | Apple Silicon, firma local y verificación de la copia extraída. SHA-256 `db18c1376dbd5cc59f71b4cf08a4b6b8ceca6480b3a479eca1a4e558d2592296`. |
 | iOS | `mobile/build/ios/iphonesimulator/Runner.app` | Solo simulador de Xcode, arm64 y x86_64. |
-| Superadmin | [Cobrario Admin](https://admin.cobrario.com/) | PWA instalable desde el navegador. Usa la cuenta de plataforma y abre Soporte. El mismo acceso con un comercio muestra la vista del propietario. |
+| Superadmin | [Cobrario Admin](https://admin.cobrario.com/) | PWA exclusiva del titular con [autenticador y códigos de recuperación](ACCESO.md#primer-ingreso-del-titular). El propietario consulta **Mi negocio** en [App](https://app.cobrario.com/). Los equipos que siguen en Caja conservan la [transición voluntaria](ACCESO.md#cambio-voluntario-de-caja-a-app). |
 
 La compilación local de los tres clientes de distribución también pasó. El despliegue remoto conserva el perfil de staging. Los cambios de configuración de pruebas de Cargo solo afectan al perfil de test.
 

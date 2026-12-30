@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'lan_link.dart';
 import 'store.dart';
+import 'team.dart';
 
 /// Only the desktop owns inventory, prices and receipts for a local shift.
 /// This journal is never part of the regular POS outbox.
@@ -50,6 +51,7 @@ class LanRegister {
   static void check(Store db) {
     final pos = db.pos;
     if (pos == null ||
+        !db.can('sell') ||
         pos.locked ||
         !pos.canRetry ||
         pos.pending != 0 ||

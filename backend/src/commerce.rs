@@ -39,6 +39,7 @@ async fn resolve(
     Extension(s): Extension<Scope>,
     Json(input): Json<Customer>,
 ) -> Output {
+    s.require("sell")?;
     db.write
         .run(move |c| {
             let result = wallet::resolve_for_merchant(c, &s.merchant(c)?, &input.value)?;
@@ -57,6 +58,7 @@ async fn balance(
     Extension(s): Extension<Scope>,
     Json(input): Json<Link>,
 ) -> Output {
+    s.require("sell")?;
     db.read
         .run(move |c| {
             Ok(Json(wallet::balance_for_merchant(
@@ -92,6 +94,7 @@ pub(crate) fn project(c: &Connection, tenant: &str, branch: &str) -> Result<Stri
                 AND active=1 AND date('now','localtime') BETWEEN start AND end)
              FROM pos_products p WHERE p.tenant=?1 AND p.branch=?2 AND p.archived=0
                 AND p.code<>'' AND p.unit IS NULL
+                AND NOT EXISTS (SELECT 1 FROM retail_products r WHERE r.product=p.id AND r.body->>'deposit'>0)
                 AND (json_type(?3,'$.visible') IS NULL OR p.id IN (SELECT value FROM json_each(?3,'$.visible')))
                 AND p.id NOT IN (SELECT value FROM json_each(?3,'$.hidden')) AND available>0
              ORDER BY p.id LIMIT 501")?;
@@ -166,7 +169,7 @@ pub fn catalog_view(
 }
 
 async fn publish(State(db): State<Database>, Extension(s): Extension<Scope>) -> Output {
-    s.require_management()?;
+    s.require("store")?;
     db.write
         .run(move |c| {
             crate::shops::require_plus(c, &s)?;
@@ -180,6 +183,7 @@ async fn publish(State(db): State<Database>, Extension(s): Extension<Scope>) -> 
 }
 
 async fn orders(State(db): State<Database>, Extension(s): Extension<Scope>) -> Output {
+    s.require("orders")?;
     db.read.run(move |c| {
         let mut stmt=c.prepare_cached(
             "SELECT body FROM orders WHERE code=(SELECT code FROM branch_publications WHERE tenant=? AND branch=?)
@@ -205,6 +209,7 @@ async fn update(
     Extension(s): Extension<Scope>,
     Json(change): Json<Change>,
 ) -> Output {
+    s.require("orders")?;
     if !valid_id(&change.id)
         || !matches!(
             change.status.as_str(),
@@ -224,7 +229,7 @@ async fn update(
             // A rejected quote rolls back this transition inside the same savepoint.
             if change.status != "Cancelado" {
                 let order: Value = serde_json::from_str(&body)?;
-                crate::sales::quote(c, &s, &order["lines"])?;
+                crate::sales::check_existing_order(c, &s, &order["lines"])?;
                 if order["channel"] == "Tienda en línea" {
                     crate::sales::lan::guard(c, &s.tenant, &s.branch)?;
                     crate::shops::hold(c, &code, &change.id, true)?;
@@ -246,6 +251,7 @@ pub(crate) fn fulfill_order(
     lines: &Value,
     scans: &Value,
 ) -> Result<(), Error> {
+    s.require("orders")?;
     if !valid_id(id) {
         return Err(Error::Invalid);
     }
@@ -335,6 +341,7 @@ async fn manual_order(
     Extension(s): Extension<Scope>,
     Json(data): Json<OrderInput>,
 ) -> Output {
+    s.require("orders")?;
     use sha2::{Digest, Sha256};
     if !valid_id(&data.id) {
         return Err(Error::Invalid);
@@ -360,8 +367,13 @@ async fn manual_order(
             Some(code)=>code,
             None=>bind_store(c,&s,"{}".into())?,
         };
-        if let Some((body,original))=c.query_row("SELECT body,fingerprint FROM orders WHERE code=? AND id=?", [&code,&data.id],
-            |r| Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).optional()? {
+        if let Some((body,original,delivered))=c.query_row("SELECT body,fingerprint,status='Entregado' FROM orders WHERE code=? AND id=?", [&code,&data.id],
+            |r| Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,bool>(2)?))).optional()? {
+            if delivered && !s.can("branchSales") && !c.prepare_cached(
+                "SELECT 1 FROM pos_sales WHERE tenant=? AND branch=? AND seller=? AND json_extract(body,'$.orderId')=?"
+            )?.exists(params![s.tenant,s.branch,s.user,data.id])? {
+                return Err(Error::NotFound);
+            }
             if original!=fingerprint {return Err(Error::Conflict);}
             return Ok(Json(serde_json::from_str(&body)?));
         }
@@ -389,6 +401,7 @@ async fn reprice(
     Extension(s): Extension<Scope>,
     Json(input): Json<OrderInput>,
 ) -> Output {
+    s.require("orders")?;
     if !valid_id(&input.id) {
         return Err(Error::Invalid);
     }
@@ -404,6 +417,9 @@ async fn reprice(
             return Err(Error::Invalid);
         }
         let latest=public_lines(c,&s,&input.lines)?;
+        // A Wallet checkout was explicitly approved at its quoted prices.
+        // The cashier can cancel it, but cannot consent for the customer.
+        if order["window"].is_i64() && order["lines"]!=latest { return Err(Error::Conflict); }
         if order["lines"]!=latest {
             order["lines"]=latest;
             let body=order.to_string();

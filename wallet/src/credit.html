@@ -1,0 +1,365 @@
+<div class="home">
+  <section class="side">
+    <section class="paper accounts" aria-label="Cuentas de fiado">
+      <div class="spread">
+        <h2>Mis cuentas</h2>
+        <button
+          type="button"
+          class="refresh"
+          [disabled]="busy"
+          (click)="refresh()"
+          aria-label="Actualizar fiados"
+        >
+          <wi name="sync" />
+        </button>
+      </div>
+      @for (account of accounts; track account.id) {
+        <button
+          class="account spread"
+          [attr.aria-current]="selected?.id === account.id ? 'true' : null"
+          [disabled]="busy"
+          (click)="choose(account)"
+        >
+          <wi name="shop" />
+          <span
+            >{{ account.shop }}
+            @if (account.due) {
+              <small [class.past]="account.due < today"
+                >{{ account.due < today ? 'Saldo vencido' : 'Primer vencimiento' }} ·
+                {{ firstDue(account.due) }}</small
+              >
+            } @else {
+              <small>Sin saldo pendiente</small>
+            }
+          </span>
+          <b>{{ money(account.balance) }}</b>
+        </button>
+      } @empty {
+        @if (loaded) {
+          <p>Aún no vinculas una cuenta de fiado.</p>
+        }
+      }
+      <div role="status" aria-live="polite">
+        @if (busy) {
+          <small>Consultando…</small>
+        } @else if (notice) {
+          <small class="earned">{{ notice }}</small>
+        }
+      </div>
+      @if (error) {
+        <p role="alert" class="problem">{{ error }}</p>
+        <button class="link" [disabled]="busy" (click)="refresh()">Actualizar fiados</button>
+      }
+    </section>
+    @if (accounts.length && !adding && !invite) {
+      <button class="paper benefits-link" [disabled]="busy" (click)="adding = true">
+        <wi name="plus" /> Vincular otra cuenta
+      </button>
+    } @else {
+      <section class="paper connect">
+        @if (invite; as invitation) {
+          <h2>¿Vincular {{ invitation.shop }}?</h2>
+          <p>Verás tus compras fiadas, abonos y saldos de esta sucursal, incluidos los anteriores.</p>
+          <p>Confirma solo si esta cuenta es tuya. Vincularla no autoriza cargos.</p>
+          <button class="primary" [disabled]="busy" (click)="accept()">Aceptar y vincular</button>
+          <button class="link" [disabled]="busy" (click)="cancelInvite()">Cancelar</button>
+        } @else {
+          <h2>Vincular cuenta</h2>
+          <form (ngSubmit)="preview()" autocomplete="off">
+            <label for="credit-code">Código de la tienda</label>
+            <input
+              id="credit-code"
+              type="text"
+              name="code"
+              [(ngModel)]="code"
+              autocomplete="off"
+              autocapitalize="characters"
+              [spellcheck]="false"
+              maxlength="20"
+              [disabled]="busy"
+              aria-describedby="credit-help"
+              placeholder="12 caracteres"
+            />
+            <small id="credit-help"
+              >Pide al dueño un código de un solo uso. Vence en 10 minutos. Tu QR personal y tu celular
+              no vinculan fiados.</small
+            >
+            <button class="primary" [disabled]="busy || !code.trim()">Revisar código</button>
+            @if (accounts.length) {
+              <button type="button" class="link" [disabled]="busy" (click)="cancelInvite()">
+                Cancelar
+              </button>
+            }
+          </form>
+        }
+      </section>
+    }
+  </section>
+  <section class="side">
+    @if (selected; as account) {
+      <section class="paper summary">
+        <h2>{{ account.shop }}</h2>
+        <small>Saldo por pagar</small>
+        <strong>{{ money(account.balance) }}</strong>
+        @if (account.due) {
+          <b [class.past]="account.due < today">Primer vencimiento · {{ firstDue(account.due) }}</b>
+        } @else {
+          <b class="earned">Al corriente</b>
+        }
+        <p>
+          Abona en la tienda. Si algo no coincide, abre el ticket y pide una aclaración. Las compras
+          fiadas no generan puntos.
+        </p>
+      </section>
+      @if (history; as details) {
+        @if (details.cases?.length) {
+          <section class="paper cases">
+            <h2>Aclaraciones</h2>
+            @for (entry of details.cases; track entry.id) {
+              <article>
+                <b
+                  >Folio #{{ entry.id }} ·
+                  {{ entry.ticket < 0 ? 'Saldo inicial' : 'Ticket #' + entry.ticket }}</b
+                >
+                <small>{{ when(entry.at) }}</small>
+                <p>{{ entry.question }}</p>
+                @if (entry.closedAt) {
+                  <b class="earned">Respuesta de la tienda</b>
+                  <small>{{ when(entry.closedAt) }}</small>
+                  <p>{{ entry.answer }}</p>
+                } @else {
+                  <b>En revisión</b>
+                  <small>Se pausan los recordatorios de esta cuenta mientras se revisa.</small>
+                }
+              </article>
+            }
+          </section>
+        }
+        @if (details.consent !== undefined) {
+          <section class="paper connect">
+            <h2>Recordatorios de pago</h2>
+            <p>
+              La tienda puede escribirte por el medio que hayas acordado, entre las
+              {{ details.startHour }}:00 y las {{ details.endHour }}:00, hora de la tienda. Puedes
+              cambiar de opinión cuando quieras.
+            </p>
+            <button type="button" class="link" [disabled]="busy" (click)="setConsent(!details.consent)">
+              {{ details.consent ? 'Desactivar recordatorios' : 'Autorizar recordatorios' }}
+            </button>
+          </section>
+        }
+        @if (details.opening; as opening) {
+          <section class="paper">
+            <h2>Saldo inicial</h2>
+            <p>La tienda registró este saldo de tu libreta anterior. No genera intereses.</p>
+            <div class="items">
+              <div class="spread">
+                <span>Importe original</span><b>{{ money(opening.original) }}</b>
+              </div>
+              <div class="spread">
+                <span>Abonos netos</span
+                ><b>{{ money(opening.original - opening.outstanding - opening.waived) }}</b>
+              </div>
+              @if (opening.waived) {
+                <div class="spread">
+                  <span>Ajustes a tu favor</span><b>{{ money(opening.waived) }}</b>
+                </div>
+              }
+              <div class="spread totals">
+                <span
+                  >Pendiente
+                  @if (opening.outstanding) {
+                    <small [class.past]="opening.due < today">{{ due(opening.due) }}</small>
+                  } @else {
+                    <small class="earned">Al corriente</small>
+                  }
+                </span>
+                <b>{{ money(opening.outstanding) }}</b>
+              </div>
+            </div>
+            @if (details.cases) {
+              <ng-container
+                [ngTemplateOutlet]="review"
+                [ngTemplateOutletContext]="{ $implicit: -account.id }"
+              />
+            }
+          </section>
+        }
+        @if (!details.opening || details.purchases.length) {
+          <section class="paper">
+            <h2>Compras fiadas</h2>
+            @for (purchase of details.purchases; track purchase.ticket) {
+              <details>
+                <summary>
+                  <span
+                    >Ticket #{{ purchase.ticket }}<small>{{ date(purchase.at) }}</small></span
+                  >
+                  <span class="right">
+                    {{ money(purchase.outstanding) }}
+                    @if (purchase.outstanding) {
+                      <small [class.past]="purchase.due < today">{{ due(purchase.due) }}</small>
+                    } @else if (purchase.credited === purchase.total) {
+                      <small>Compra devuelta</small>
+                    } @else {
+                      <small>Sin saldo pendiente</small>
+                    }
+                  </span>
+                  <wi name="right" />
+                </summary>
+                <div class="items">
+                  @for (line of purchase.lines; track $index) {
+                    <div class="spread">
+                      <span
+                        >{{ line.name }}
+                        @if (line.pack; as pack) {
+                          <small
+                            >{{ pack.count }} × {{ pack.name }} de {{ pack.size }} ·
+                            {{ money(pack.price) }} c/u</small
+                          >
+                          @if (line.qty > pack.count * pack.size) {
+                            <small
+                              >{{ line.qty - pack.count * pack.size }} sueltas ×
+                              {{ money(line.price) }}</small
+                            >
+                          }
+                        } @else {
+                          <small>{{ displayQty(line, line.qty) }} × {{ money(line.price) }}</small>
+                        }
+                        @if (line.refundedQty) {
+                          <small>Devuelto · {{ displayQty(line, line.refundedQty) }}</small>
+                        }
+                      </span>
+                      <b>{{ money(lineAmount(line)) }}</b>
+                    </div>
+                  }
+                  <div class="spread totals">
+                    <span>Total original</span><b>{{ money(purchase.total) }}</b>
+                  </div>
+                  <div class="spread">
+                    <span>Pago inicial</span><b>{{ money(purchase.total - purchase.original) }}</b>
+                  </div>
+                  <div class="spread">
+                    <span>Importe fiado</span><b>{{ money(purchase.original) }}</b>
+                  </div>
+                  @if (purchase.credited) {
+                    <div class="spread">
+                      <span
+                        >Devoluciones
+                        @if (purchase.cashRefunded) {
+                          <small>Incluyen {{ money(purchase.cashRefunded) }} en efectivo</small>
+                        }</span
+                      ><b>{{ money(purchase.credited) }}</b>
+                    </div>
+                  }
+                  @if (purchase.waived) {
+                    <div class="spread">
+                      <span>Ajustes a tu favor</span><b>{{ money(purchase.waived) }}</b>
+                    </div>
+                  }
+                  <div class="spread">
+                    <span>Pagado neto</span
+                    ><b>{{
+                      money(purchase.total - purchase.credited - purchase.outstanding - purchase.waived)
+                    }}</b>
+                  </div>
+                  <div class="spread">
+                    <span>Saldo del ticket</span><b>{{ money(purchase.outstanding) }}</b>
+                  </div>
+                  @if (details.cases) {
+                    <ng-container
+                      [ngTemplateOutlet]="review"
+                      [ngTemplateOutletContext]="{ $implicit: purchase.ticket }"
+                    />
+                  }
+                </div>
+              </details>
+            } @empty {
+              <p>Sin compras fiadas en esta sucursal.</p>
+            }
+          </section>
+        }
+        <section class="paper">
+          <h2>Movimientos y abonos</h2>
+          @for (event of details.events; track event.id) {
+            <div class="spread movement">
+              <span
+                >{{ event.kind === 'Plazo' ? 'Cambio de fecha' : event.kind }}
+                @if (event.ticket && event.ticket < 0) {
+                  · Saldo inicial
+                } @else if (event.ticket) {
+                  · #{{ event.ticket }}
+                }
+                <small>{{ when(event.at) }}</small>
+              </span>
+              <span class="right">
+                @if (event.amount !== 0) {
+                  <b [class.earned]="event.amount < 0"
+                    >{{ event.amount > 0 ? '+' : '' }}{{ money(event.amount) }}</b
+                  >
+                } @else {
+                  <b>Sin cambio de saldo</b>
+                }
+                <small>Saldo {{ money(event.balance) }}</small>
+              </span>
+            </div>
+          } @empty {
+            <p>Sin movimientos en esta cuenta.</p>
+          }
+        </section>
+        @if (details.nextPurchase || details.nextEvent) {
+          <button class="link" (click)="more()" [disabled]="busy">Ver historial anterior</button>
+        }
+      }
+      @if (removing) {
+        <section class="paper connect">
+          <h2>¿Desvincular {{ account.shop }}?</h2>
+          <p>
+            El saldo se conserva en la tienda. Necesitarás un código nuevo para volver a consultar la
+            cuenta.
+          </p>
+          <button class="primary" [disabled]="busy" (click)="unlink()">Confirmar desvinculación</button>
+          <button class="link" [disabled]="busy" (click)="removing = false">Cancelar</button>
+        </section>
+      } @else {
+        <button class="link" [disabled]="busy" (click)="removing = true">Desvincular cuenta</button>
+      }
+    } @else if (loaded) {
+      <section class="paper empty">
+        <wi name="shop" />
+        <h2>Consulta tu saldo por sucursal</h2>
+        <p>
+          Cuando vincules una cuenta podrás consultar las compras, los abonos y las fechas de pago. El
+          fiado se paga en la tienda y no genera puntos.
+        </p>
+      </section>
+    }
+  </section>
+</div>
+<ng-template #review let-ticket>
+  @if (pendingCase(ticket); as entry) {
+    <small>Folio #{{ entry.id }} en revisión</small>
+  } @else if (reviewing === ticket) {
+    <form (ngSubmit)="ask(ticket)" autocomplete="off">
+      <label for="question">¿Qué quieres que revise la tienda?</label>
+      <input
+        id="question"
+        name="question"
+        [(ngModel)]="question"
+        required
+        maxlength="300"
+        [disabled]="busy"
+        placeholder="Ej. Ya aboné el lunes"
+      />
+      <small
+        >La tienda verá tu mensaje. Evita incluir datos bancarios. El saldo se conserva durante la
+        revisión.</small
+      >
+      <button type="submit" class="primary" [disabled]="busy || !question.trim()">
+        Enviar aclaración
+      </button>
+      <button type="button" class="link" [disabled]="busy" (click)="cancelReview()">Cancelar</button>
+    </form>
+  } @else {
+    <button type="button" class="link" [disabled]="busy" (click)="ask(ticket)">Pedir aclaración</button>
+  }
+</ng-template>

@@ -1,0 +1,631 @@
+<section
+  [class.ledger]="!total"
+  [class.panel]="!total"
+  [attr.aria-busy]="busy"
+  aria-label="Libreta de fiado"
+>
+  <header>
+    @if (mode !== 'list') {
+      <button
+        type="button"
+        class="link"
+        [disabled]="busy"
+        (click)="change(detail && mode !== 'details' ? 'details' : 'list')"
+      >
+        ‹ {{ detail && mode !== 'details' ? 'Volver a la cuenta' : 'Todas las cuentas' }}
+      </button>
+    } @else if (total) {
+      <button type="button" class="link" (click)="back.emit()" [disabled]="busy">
+        ‹ Volver al cobro
+      </button>
+    } @else {
+      <h2>{{ store }}</h2>
+    }
+    <button type="button" class="link" [disabled]="busy" (click)="load(account?.id)">Actualizar</button>
+  </header>
+  @if (busy) {
+    <p role="status">Consultando la libreta…</p>
+  }
+  @if (error) {
+    <p class="error" role="alert">{{ error }}</p>
+  }
+  @if (message) {
+    <p class="positive" role="status">{{ message }}</p>
+  }
+  @if (blocked) {
+    <p class="warning" role="status">{{ blocked }}</p>
+  }
+  @if (book; as b) {
+    @if (mode === 'list') {
+      @if (!total && owner && b.balance !== undefined) {
+        <dl class="totals">
+          <div>
+            <dt>Por cobrar</dt>
+            <dd>{{ money(b.balance) }}</dd>
+          </div>
+          <div [class.late]="b.overdue">
+            <dt>Vencido</dt>
+            <dd>{{ money(b.overdue ?? 0) }}</dd>
+          </div>
+          <div>
+            <dt>Fiado hoy</dt>
+            <dd>{{ money(b.chargedToday ?? 0) }}</dd>
+          </div>
+          <div>
+            <dt>Abonos de hoy</dt>
+            <dd>{{ money(b.paidToday ?? 0) }}</dd>
+          </div>
+        </dl>
+        @if (b.aging; as aging) {
+          <details>
+            <summary>Antigüedad de saldos y movimientos por operador</summary>
+            <dl class="totals">
+              <div>
+                <dt>En plazo</dt>
+                <dd>{{ money(aging.current) }}</dd>
+              </div>
+              <div>
+                <dt>1 a 7 días de atraso</dt>
+                <dd>{{ money(aging.week) }}</dd>
+              </div>
+              <div>
+                <dt>8 a 30 días</dt>
+                <dd>{{ money(aging.month) }}</dd>
+              </div>
+              <div>
+                <dt>Más de 30 días</dt>
+                <dd>{{ money(aging.older) }}</dd>
+              </div>
+            </dl>
+            <h3>Operadores de hoy</h3>
+            @for (person of b.breakdown; track $index) {
+              <div class="operator">
+                <b>{{ person.actor }}</b>
+                <span>Fiado {{ money(person.charged) }}</span>
+                <span>Abonos {{ money(person.paid) }}</span>
+              </div>
+            } @empty {
+              <p>Hoy aún no se registran cargos ni abonos.</p>
+            }
+          </details>
+        }
+      }
+      @if (!b.enabled) {
+        <div class="info">
+          <h2>Fiado desactivado en {{ store }}</h2>
+          <p>
+            Al fiar, entregas los productos hoy y registras cuánto queda por pagar. Puedes seguir
+            recibiendo abonos aunque pauses las ventas fiadas.
+          </p>
+          @if (owner) {
+            <button
+              type="button"
+              class="primary"
+              [disabled]="busy || !!blocked"
+              (click)="write('enable', { enabled: true })"
+            >
+              Activar fiado en esta sucursal
+            </button>
+          } @else {
+            <p>Solo el propietario puede activarlo.</p>
+          }
+        </div>
+      }
+      @if (total && b.enabled) {
+        <div class="spread">
+          <b>Elige una cuenta</b><strong>{{ money(total) }}</strong>
+        </div>
+      }
+      @if (!total || b.enabled) {
+        <div class="tools">
+          <label class="find"
+            ><pt-icon name="search" /><input
+              aria-label="Buscar cuenta"
+              type="search"
+              placeholder="Nombre o número de cuenta"
+              autocomplete="off"
+              [(ngModel)]="query"
+          /></label>
+          @if (!total) {
+            <select aria-label="Filtrar cuentas" [(ngModel)]="filter">
+              <option value="all">Todas las cuentas</option>
+              <option value="due">Con saldo</option>
+              <option value="overdue">Con saldo vencido</option>
+              @if(continuity){<option value="disputed">Con aclaración abierta</option>}
+            </select>
+          }
+          @if (owner) {
+            <button type="button" class="btn" [disabled]="busy || !!blocked" (click)="change('create')">
+              <pt-icon name="plus" />Nueva cuenta
+            </button>
+          }
+        </div>
+        <div class="accounts" [class.compact]="total">
+          @for (a of accounts; track a.id) {
+            <button
+              type="button"
+              class="entry"
+              [attr.aria-label]="a.name + ' · Cuenta ' + a.id"
+              (click)="select(a)"
+              [disabled]="busy"
+            >
+              <span
+                ><b>{{ a.name }}</b
+                ><small
+                  >#{{ a.id }}{{ a.linked ? ' · Wallet' : '' }}
+                  @if(a.disputed){<em>Aclaración abierta</em>}
+                  @if(a.reserved){<small>Reservado {{money(a.reserved)}}</small>}
+                  @if (a.blocked) {
+                    <em>Bloqueada</em>
+                  }
+                </small></span
+              >
+              <span>
+                @if (total) {
+                  <b>{{ money(a.limit - a.balance-(a.reserved??0)) }}</b><small>Disponible</small>
+                } @else {
+                  <b>{{ money(a.balance) }}</b><small>de {{ money(a.limit) }}</small>
+                }
+              </span>
+              @if (a.overdue) {
+                <span class="late">{{ money(a.overdue) }} vencidos</span>
+              } @else if (!total) {
+                <span>{{
+                  a.nextDue ? 'Vence el ' + (a.nextDue | date: 'dd/MM/yyyy') : 'Sin vencimientos'
+                }}</span>
+              }
+            </button>
+          } @empty {
+            <p class="empty">
+              {{
+                b.accounts.length
+                  ? 'No hay coincidencias.'
+                  : owner
+                    ? 'Crea una cuenta con un nombre y el límite que quieras autorizar.'
+                    : 'Pide al propietario que cree la primera cuenta.'
+              }}
+            </p>
+          }
+        </div>
+        @if (owner && !total) {
+          <footer>
+            <button
+              type="button"
+              class="link"
+              [disabled]="busy || !b.accounts.length"
+              (click)="download()"
+            >
+              <pt-icon name="download" />Exportar saldos CSV
+            </button>
+            @if (b.enabled) {
+              <button
+                type="button"
+                class="link"
+                [disabled]="busy || !!blocked"
+                (click)="write('enable', { enabled: false })"
+              >
+                Pausar nuevas ventas fiadas
+              </button>
+            }
+          </footer>
+        }
+      }
+    } @else if (mode === 'details' && detail) {
+      @let a = detail.account;
+      <div class="heading">
+        <div>
+          <small>Cuenta #{{ a.id }} · {{ store }}</small>
+          <h2>{{ a.name }}</h2>
+        </div>
+        @if (owner) {
+          <button type="button" class="btn" [disabled]="busy || !!blocked" (click)="change('edit')">
+            Editar cuenta
+          </button>
+        }
+      </div>
+      <dl class="totals">
+        <div>
+          <dt>Saldo</dt>
+          <dd>{{ money(a.balance) }}</dd>
+        </div>
+        <div [class.late]="a.overdue">
+          <dt>Vencido</dt>
+          <dd>{{ money(a.overdue) }}</dd>
+        </div>
+        <div>
+          <dt>Límite</dt>
+          <dd>{{ money(a.limit) }}</dd>
+        </div>
+        <div>
+          <dt>Disponible</dt>
+          <dd>{{ money(a.limit - a.balance-(a.reserved??0)) }}</dd>
+        </div>
+      </dl>
+      @if (owner && a.lastPayment) {
+        <p>Último abono el {{ a.lastPayment | date: 'dd/MM/yyyy, HH:mm' }}</p>
+      }
+      @if (a.blocked || a.overdue || !b.enabled) {
+        <p class="warning">
+          No admite nuevos cargos
+          {{
+            a.blocked
+              ? 'por bloqueo de la cuenta'
+              : a.overdue
+                ? 'por saldo vencido'
+                : 'porque el fiado está pausado'
+          }}.
+        </p>
+      }
+      @if (canSell && a.balance > 0) {
+        @if (!till.open || !till.shiftId) {
+          <p>Abre y sincroniza una caja para registrar abonos.</p>
+        }
+        <button
+          type="button"
+          class="primary"
+          [disabled]="busy || !!blocked || !till.open || !till.shiftId"
+          (click)="change('pay')"
+        >
+          Registrar abono
+        </button>
+      }
+      @if (owner) {
+        <details>
+          <summary>Cobrario Wallet · {{ a.linked ? 'Vinculada' : 'Sin vincular' }}</summary>
+          @if (a.linked) {
+            <p>Al desvincular, el cliente deja de ver esta libreta en Wallet. Su deuda se conserva.</p>
+            <button type="button" class="btn" [disabled]="busy || !!blocked" (click)="write('unlink')">
+              Desvincular Wallet
+            </button>
+          } @else {
+            <p>
+              Verifica la identidad del cliente. Solo esa persona debe introducir el código desde su
+              Wallet para consultar el saldo y los movimientos de esta cuenta.
+            </p>
+            @if (invite) {
+              <strong class="invite">{{ invite.code }}</strong>
+              <p>Código de un solo uso. Vence a las {{ invite.expires | date: 'HH:mm' }}.</p>
+              <button type="button" class="link" (click)="invite = undefined">Ocultar código</button>
+            } @else {
+              <button type="button" class="btn" [disabled]="busy || !!blocked" (click)="write('invite')">
+                {{ a.invitePending ? 'Reemplazar código' : 'Generar código de vinculación' }}
+              </button>
+            }
+            @if (a.invitePending || invite) {
+              <button type="button" class="btn" [disabled]="busy || !!blocked" (click)="write('unlink')">
+                Cancelar código vigente
+              </button>
+            }
+          }
+        </details>
+      } @else if (a.linked) {
+        <p>Cuenta vinculada a Wallet</p>
+      }
+      @if(continuity&&owner){
+        @if(a.reserved){<p>Reservado para ventas sin conexión · {{money(a.reserved)}}</p>}
+        @defer(on immediate){
+          <pt-credit-followup [detail]="detail" [store]="store" [today]="b.today" [enabled]="b.enabled" [till]="till"
+          [blocked]="busy?'Espera al terminar la consulta.':blocked" [reserve]="reservation"
+          (action)="followup.emit({command:$event,account:a.id,linked:a.linked})"/>
+        }
+      }
+      <h3>Saldos pendientes</h3>
+      @for (d of detail.debts; track d.ticket) {
+        @if (d.outstanding > 0) {
+          <div class="debt">
+            <span
+              ><b>{{ source(d.ticket) }}</b
+              ><small [class.late]="d.due < b.today"
+                >Vence el {{ d.due | date: 'dd/MM/yyyy' }}</small
+              ></span
+            >
+            <span
+              ><b>{{ money(d.outstanding) }}</b
+              ><small>de {{ money(d.original) }}</small></span
+            >
+            <div class="actions">
+              @if (canSell) {
+                <button
+                  type="button"
+                  class="link"
+                  (click)="change('pay', d.ticket)"
+                  [disabled]="busy || !!blocked || !till.open || !till.shiftId"
+                >
+                  Abonar
+                </button>
+              }
+              @if (owner) {
+                <button
+                  type="button"
+                  class="link"
+                  (click)="change('reschedule', d.ticket)"
+                  [disabled]="busy || !!blocked"
+                >
+                  Cambiar plazo
+                </button>
+                <button
+                  type="button"
+                  class="link"
+                  (click)="change('adjust', d.ticket)"
+                  [disabled]="busy || !!blocked"
+                >
+                  Condonar
+                </button>
+              }
+            </div>
+          </div>
+        }
+      }
+      @if (!a.balance) {
+        <p class="positive">Cuenta al corriente.</p>
+      }
+      <h3>Movimientos</h3>
+      @let last = latest;
+      @for (e of detail.events; track e.id) {
+        <div class="movement">
+          <div>
+            <b>{{ e.kind }}{{ e.ticket ? ' · ' + source(e.ticket) : '' }}</b>
+            <small
+              >{{ e.at | date: 'dd/MM/yy, HH:mm' }} · Folio {{ e.id }}{{ e.box ? ' · ' + e.box : ''
+              }}{{ e.actor ? ' · ' + e.actor : '' }}</small
+            >
+            @if (e.note) {
+              <p>{{ e.note }}</p>
+            }
+          </div>
+          <span
+            ><b [class.positive]="e.amount < 0">{{ e.amount > 0 ? '+' : '' }}{{ money(e.amount) }}</b
+            ><small>Saldo {{ money(e.balance) }}</small></span
+          >
+          @if (e.kind === 'Abono' || e.kind === 'Reverso') {
+            <div class="actions">
+              <button type="button" class="link" (click)="receipt(e)">Comprobante</button>
+              @if (owner && e.kind === 'Abono' && e.id === last?.id) {
+                <button
+                  type="button"
+                  class="link"
+                  [disabled]="busy || !!blocked || !till.open || !till.shiftId"
+                  (click)="change('reverse')"
+                >
+                  Revertir este abono
+                </button>
+              }
+            </div>
+          }
+        </div>
+      } @empty {
+        <p>Las compras fiadas y los abonos aparecerán aquí.</p>
+      }
+      @if (detail.next) {
+        <button type="button" class="link" [disabled]="busy" (click)="older()">
+          Movimientos anteriores
+        </button>
+      }
+    } @else {
+      <form (ngSubmit)="submit()" autocomplete="off" ngNativeValidate>
+        @if (mode === 'create' || mode === 'edit') {
+          <h2>{{ mode === 'create' ? 'Nueva cuenta' : 'Editar cuenta #' + account?.id }}</h2>
+          <label
+            >Nombre o apodo<input
+              name="accountName"
+              required
+              maxlength="80"
+              [(ngModel)]="name"
+              (ngModelChange)="confirmed = false"
+          /></label>
+          <label
+            >Límite de fiado en pesos<input
+              name="creditLimit"
+              required
+              type="number"
+              inputmode="decimal"
+              step=".01"
+              [min]="mode === 'create' ? 0.01 : (account?.balance || 1) / 100"
+              max="999999999.99"
+              [(ngModel)]="limit"
+              (ngModelChange)="confirmed = false"
+          /></label>
+          @if (mode === 'edit') {
+            <label class="check"
+              ><input name="blocked" type="checkbox" [(ngModel)]="paused" />Bloquear nuevas compras
+              fiadas</label
+            >
+          }
+          @if (mode === 'create') {
+            <details #previous (toggle)="opening = previous.open; confirmed = false">
+              <summary>Traer saldo anterior</summary>
+              @if (opening) {
+                <p>
+                  Registra lo que el cliente ya te debe. Se suma a la libreta sin mover efectivo, ventas
+                  ni inventario.
+                </p>
+                <label
+                  >Saldo inicial en pesos
+                  <input
+                    type="number"
+                    required
+                    min=".01"
+                    step=".01"
+                    inputmode="decimal"
+                    name="openingAmount"
+                    [max]="limit ?? 0"
+                    [(ngModel)]="amount"
+                    (ngModelChange)="confirmed = false"
+                  />
+                </label>
+                @if (cents(amount) > cents(limit)) {
+                  <p class="warning">El saldo debe caber en el límite de fiado.</p>
+                }
+                <label
+                  >Fecha de pago
+                  <input
+                    name="openingDue"
+                    type="date"
+                    required
+                    [min]="b.today"
+                    [max]="date(b.today, 365)"
+                    [(ngModel)]="due"
+                    (ngModelChange)="confirmed = false"
+                  />
+                </label>
+                <label
+                  >Referencia de la libreta o motivo
+                  <input
+                    required
+                    maxlength="200"
+                    name="openingNote"
+                    [(ngModel)]="note"
+                    (ngModelChange)="confirmed = false"
+                  />
+                </label>
+                <label class="check">
+                  <input type="checkbox" required name="confirmOpening" [(ngModel)]="confirmed" />
+                  Confirmo que el saldo anterior
+                  {{ cents(amount) > 0 ? 'de ' + money(cents(amount)) : '' }} corresponde a esta cuenta.
+                </label>
+              }
+            </details>
+          }
+          <small
+            >El cliente podrá vincular su Wallet con un código. No necesita celular para comprar
+            fiado.</small
+          >
+          <button
+            type="submit"
+            class="primary"
+            [disabled]="busy || !!blocked || !name.trim() || cents(limit) < 1 || openingData === null"
+          >
+            {{ mode === 'create' ? 'Crear cuenta' : 'Guardar cambios' }}
+          </button>
+        } @else if (account; as a) {
+          <h2>{{ a.name }} · #{{ a.id }}</h2>
+          @if (mode === 'charge') {
+            <div class="spread">
+              <span>Saldo actual</span><b>{{ money(a.balance) }}</b>
+            </div>
+            <div class="spread">
+              <span>Disponible para fiar</span><b>{{ money(a.limit - a.balance-(a.reserved??0)) }}</b>
+            </div>
+            <div class="spread">
+              <span>Total de la compra</span><b>{{ money(total) }}</b>
+            </div>
+            <label
+              >Efectivo recibido ahora<input
+                name="initialCash"
+                required
+                type="number"
+                step=".01"
+                min="0"
+                inputmode="decimal"
+                [max]="(total - 1) / 100"
+                [(ngModel)]="cash"
+            /></label>
+          }
+          @if (mode === 'charge' || mode === 'reschedule') {
+            <label
+              >Fecha de pago{{ ticket ? ' · ' + source(ticket) : '' }}
+              <input
+                name="due"
+                type="date"
+                required
+                [min]="b.today"
+                [max]="date(b.today, 365)"
+                [(ngModel)]="due"
+              />
+            </label>
+          }
+          @if (mode === 'charge') {
+            @if (stop) {
+              <p role="alert" class="error">{{ stop }}</p>
+            } @else {
+              <div class="info" aria-live="polite">
+                <div class="spread">
+                  <b>Queda fiado</b><strong>{{ money(remainder) }}</strong>
+                </div>
+                <small>Nuevo saldo {{ money(a.balance + remainder) }} de {{ money(a.limit) }}</small>
+              </div>
+            }
+            <button type="submit" class="primary" [disabled]="busy || !!blocked || !!stop">
+              Confirmar venta fiada
+            </button>
+          }
+          @if (mode === 'pay' || mode === 'adjust') {
+            <p>{{ ticket ? source(ticket) : 'Se cubren primero los saldos que vencen antes.' }}</p>
+            <div class="spread">
+              <span>Saldo pendiente</span><b>{{ money(maximum) }}</b>
+            </div>
+            <label
+              >{{ mode === 'pay' ? 'Abono en efectivo' : 'Importe a condonar' }} en pesos
+              <input
+                type="number"
+                required
+                min=".01"
+                step=".01"
+                inputmode="decimal"
+                name="amount"
+                [max]="maximum / 100"
+                [(ngModel)]="amount"
+              />
+            </label>
+            <button type="button" class="link" (click)="amount = maximum / 100">
+              Usar saldo completo
+            </button>
+            @if (cents(amount) > 0 && cents(amount) <= maximum) {
+              <div class="spread" aria-live="polite">
+                <span>Nuevo saldo de la cuenta</span
+                ><strong>{{ money(a.balance - cents(amount)) }}</strong>
+              </div>
+            }
+            @if (mode === 'pay') {
+              <button
+                type="submit"
+                class="primary"
+                [disabled]="
+                  busy ||
+                  !!blocked ||
+                  !till.open ||
+                  !till.shiftId ||
+                  cents(amount) < 1 ||
+                  cents(amount) > maximum
+                "
+              >
+                Confirmar abono en {{ till.name }}
+              </button>
+            } @else {
+              <p class="warning">Se reduce la deuda sin recibir efectivo ni devolver productos.</p>
+            }
+          }
+          @if (mode === 'reverse' && latest; as last) {
+            <p class="warning">
+              Devuelve {{ money(-last.amount) }} en efectivo de {{ till.name }}. Solo se revierte el
+              folio {{ last.id }} de {{ source(last.ticket) }}. El saldo aumenta a
+              {{ money(a.balance - last.amount) }}.
+            </p>
+          }
+          @if (mode === 'reverse' || mode === 'adjust' || mode === 'reschedule') {
+            <label>Motivo<input required maxlength="200" name="reason" [(ngModel)]="note" /></label>
+            <button
+              type="submit"
+              class="primary"
+              [class.destructive]="mode !== 'reschedule'"
+              [disabled]="
+                busy ||
+                !!blocked ||
+                !note.trim() ||
+                (mode === 'adjust' && (cents(amount) < 1 || cents(amount) > maximum))
+              "
+            >
+              {{
+                mode === 'reverse'
+                  ? 'Confirmar reverso'
+                  : mode === 'adjust'
+                    ? 'Confirmar condonación'
+                    : 'Guardar nuevo plazo'
+              }}
+            </button>
+          }
+        }
+      </form>
+    }
+  }
+</section>

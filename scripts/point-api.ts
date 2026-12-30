@@ -5,11 +5,13 @@ import { resolve } from 'node:path';
 export async function startApi({
   database,
   demo = false,
+  liveCards = false,
   requireExisting = false,
   trialAdmin,
 }: {
   database?: string;
   demo?: boolean;
+  liveCards?: boolean;
   requireExisting?: boolean;
   trialAdmin?: string;
 }) {
@@ -22,6 +24,9 @@ export async function startApi({
       ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
       ...(process.env.POINT_RELEASE === '1' ? { POINT_RELEASE: '1' } : {}),
       ...(process.env.POINT_SUPER_ADMIN ? { POINT_SUPER_ADMIN: process.env.POINT_SUPER_ADMIN } : {}),
+      ...(!demo && !trialAdmin && process.env.POINT_MEMBERSHIP_SETTLEMENTS === '1'
+        ? { POINT_MEMBERSHIP_SETTLEMENTS: '1' }
+        : {}),
       ...(process.env.POINT_SUPPORT_AGENTS
         ? { POINT_SUPPORT_AGENTS: process.env.POINT_SUPPORT_AGENTS }
         : {}),
@@ -33,6 +38,22 @@ export async function startApi({
         : {}),
       ...(process.env.POINT_TOTP_KEY ? { POINT_TOTP_KEY: process.env.POINT_TOTP_KEY } : {}),
       ...(process.env.POINT_MP_TENANT ? { POINT_MP_TENANT: process.env.POINT_MP_TENANT } : {}),
+      ...(liveCards &&
+      process.env.POINT_CARD_ACCOUNTS &&
+      !demo &&
+      !trialAdmin &&
+      process.env.POINT_RELEASE === '1'
+        ? { POINT_CARD_ORDERS: '1' }
+        : {}),
+      ...(demo && process.env.POINT_PROVIDER_MODE && process.env.POINT_PROVIDER_TENANT
+        ? {
+            POINT_PROVIDER_MODE: process.env.POINT_PROVIDER_MODE,
+            POINT_PROVIDER_TENANT: process.env.POINT_PROVIDER_TENANT,
+            ...(process.env.POINT_PROVIDER_SOCKET
+              ? { POINT_PROVIDER_SOCKET: process.env.POINT_PROVIDER_SOCKET }
+              : {}),
+          }
+        : {}),
       ...(demo || trialAdmin
         ? { POINT_TRIALS: '1', POINT_COUPON_ADMIN: trialAdmin ?? process.env.POINT_COUPON_ADMIN ?? '' }
         : {}),

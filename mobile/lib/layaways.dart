@@ -74,7 +74,7 @@ class _LayawaysPageState extends State<LayawaysPage> {
     final active = order['status'] == 'Activo';
     final int balance = order['total'] - order['paid'];
     final expired = db.expiredReservation(order);
-    final ticket = rows(db.shop['sales'])
+    final ticket = db.history
         .where((s) => s['id'] == order['ticket'])
         .firstOrNull;
     final action = await showSheetForm<String>(
@@ -127,7 +127,7 @@ class _LayawaysPageState extends State<LayawaysPage> {
                 child: const Text('Registrar abono'),
               ),
           ],
-          if (db.open && db.canManage)
+          if (db.open && db.can('refunds'))
             TextButton(
               onPressed: () => Navigator.pop(ctx, 'Cancelar'),
               child: Text('Cancelar apartado', style: context.errorText),

@@ -31,6 +31,7 @@ function setup() {
   );
   const [b] = state.branches;
   const box = b.boxes[0];
+  box.shiftId = 'shift-caja-01';
   const before = structuredClone(state);
   const rice: Product = {
     id: 1,

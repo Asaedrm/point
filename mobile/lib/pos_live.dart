@@ -114,7 +114,10 @@ class PosLive {
       final ws = await WebSocket.connect(
         url.toString(),
         customClient: client,
-        headers: {'X-Point-Client': 'flutter'},
+        headers: {
+          'X-Point-Client': 'flutter',
+          'X-Point-Environment': ?api.environment,
+        },
       ).timeout(const Duration(seconds: 8));
       if (_stopped) {
         await ws.close();

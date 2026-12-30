@@ -96,7 +96,7 @@ async function verify(host: string) {
   });
   headers['X-Point-Session'] = login.session;
   const box = 'Caja';
-  await pos('tills', { requestId: key(), box, action: 'open', amount: 500 });
+  const { shiftId } = await pos('tills', { requestId: key(), box, action: 'open', amount: 500 });
   const { id } = await pos('products', {
     requestId: key(),
     name: 'Producto LAN',
@@ -106,7 +106,7 @@ async function verify(host: string) {
     price: 1000,
     stock: 3,
   });
-  const shift = { box, session: key(), secret: key() };
+  const shift = { box, shiftId, session: key(), secret: key() };
   await pos('lan/open', shift, 403);
   const selection = { plan: 'Plus', code: '' };
   const { months, due } = await pos('subscription/quote', selection);
@@ -125,8 +125,15 @@ async function verify(host: string) {
   assert.equal((await pos('lan/open', shift)).opened, snapshot.opened);
   await pos('lan/open', { ...shift, secret: key() }, 409);
   const line = { id, price: 1000, qty: 1 };
-  const regular = { requestId: key(), box, lines: [line], payments: { Efectivo: 1000 }, received: 1000 };
-  const cut = { requestId: key(), box, action: 'close', amount: 3500 };
+  const regular = {
+    requestId: key(),
+    box,
+    shiftId,
+    lines: [line],
+    payments: { Efectivo: 1000 },
+    received: 1000,
+  };
+  const cut = { requestId: key(), box, shiftId, action: 'close', amount: 3500 };
   await pos('sales', regular, 409);
   await pos('tills', cut, 409);
 

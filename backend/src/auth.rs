@@ -72,8 +72,12 @@ pub async fn verify_password(password: String, hash: String) -> Result<bool, Err
     .await
 }
 
+#[path = "permissions.rs"]
+mod permissions;
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Scope {
+    pub permissions: Option<Vec<String>>,
     pub tenant: String,
     pub branch: String,
     pub user: String,
@@ -81,13 +85,6 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub fn require_management(&self) -> Result<(), Error> {
-        if matches!(self.role.as_str(), "owner" | "manager") {
-            Ok(())
-        } else {
-            Err(Error::Forbidden)
-        }
-    }
     pub fn require_owner(&self) -> Result<(), Error> {
         if self.role == "owner" {
             Ok(())
@@ -182,6 +179,7 @@ pub(crate) fn lookup_portal(
         .query_row(params![key, now_ms()], |r| {
             Ok((
                 Scope {
+                    permissions: None,
                     tenant: r.get(0)?,
                     branch: r.get(1)?,
                     user: r.get(2)?,
@@ -193,6 +191,7 @@ pub(crate) fn lookup_portal(
         .optional()?
         .ok_or(Error::Unauthorized)?;
     portal.authorize(&scope)?;
+    scope.load_permissions(conn)?;
     match (portal, enrollment) {
         (Portal::App, None) => {}
         (Portal::Admin, Some(enrolling)) if selected.is_none() => {
@@ -301,10 +300,11 @@ pub(crate) fn issue(conn: &Connection, scope: Scope) -> Output {
 
 fn issue_session(
     conn: &Connection,
-    scope: Scope,
+    mut scope: Scope,
     device: Option<[u8; 32]>,
     admin_enrollment: Option<bool>,
 ) -> Output {
+    scope.load_permissions(conn)?;
     match (admin_enrollment, device) {
         (None, _) => Portal::App.authorize(&scope)?,
         (Some(_), None) => Portal::Admin.authorize(&scope)?,
@@ -405,6 +405,7 @@ async fn device_session(
                 )?
                 .query_row(params![key, now_ms()], |r| {
                     Ok(Scope {
+                        permissions: None,
                         tenant: r.get(0)?,
                         branch: r.get(1)?,
                         user: r.get(2)?,
@@ -441,7 +442,7 @@ pub(crate) fn revoke_access(conn: &Connection, tenant: &str, user: &str) -> Resu
     Ok(())
 }
 
-fn account_key(value: &str) -> Result<String, Error> {
+pub(crate) fn account_key(value: &str) -> Result<String, Error> {
     let value = value.trim().to_ascii_lowercase();
     if !(3..=64).contains(&value.len())
         || !value
@@ -502,7 +503,7 @@ pub(crate) async fn create(
         if conn.prepare_cached("SELECT 1 FROM branches WHERE tenant=?")?.exists([&tenant])? {
             return Err(Error::Conflict);
         }
-        let scope = Scope{tenant,branch:id(),user:id(),role:"owner".into()};
+        let scope = Scope{permissions:None,tenant,branch:id(),user:id(),role:"owner".into()};
         conn.execute("INSERT INTO branches(tenant,id,name) VALUES(?,?,?)",params![scope.tenant,scope.branch,branch])?;
         conn.execute("INSERT INTO staff(tenant,id,branch,name,login,hash,role) VALUES(?,?,?,?,?,?,'owner')",
             params![scope.tenant,scope.user,scope.branch,employee,login,hash])?;
@@ -574,6 +575,7 @@ async fn login(
                 .optional()?
                 .ok_or(Error::Unauthorized)?;
             let scope = Scope {
+                permissions: None,
                 tenant,
                 branch,
                 user,
@@ -677,9 +679,15 @@ async fn profile(State(db): State<Database>, Extension(scope): Extension<Scope>)
         let display:String=c.query_row("SELECT name FROM staff WHERE tenant=? AND id=?", [&scope.tenant,&scope.user],|r|r.get(0))?;
         let verified=c.prepare_cached("SELECT 1 FROM verified_contacts WHERE realm=? AND principal=?")?.exists([format!("pos/{}",scope.tenant),scope.user.clone()])?;
         let factor=crate::security::enabled(c,&scope)?;
-        Ok(Json(json!({"twoFactor":factor && !enrollment,"twoFactorAvailable":crate::security::available(),
+        let mut profile = json!({"twoFactor":factor && !enrollment,"twoFactorAvailable":crate::security::available(),
             "superAdmin":admin,"enrollmentRequired":enrollment,
-            "scope":scope,"name":display,"branches":branches,"verified":verified})))
+            "scope":scope,"name":display,"branches":branches,"verified":verified});
+        if !admin {
+            profile["recoveryKey"] = json!(c.prepare_cached(
+                "SELECT 1 FROM staff_recovery_keys WHERE tenant=? AND user_id=?"
+            )?.exists([&scope.tenant, &scope.user])?);
+        }
+        Ok(Json(profile))
     }).await
 }
 
@@ -719,12 +727,19 @@ async fn branch(
 async fn staff(State(db): State<Database>, Extension(s): Extension<Scope>) -> Output {
     s.require_owner()?;
     db.read.run(move |c| {
-        let mut stmt = c.prepare_cached("SELECT id,name,login,role,branch,active,version FROM staff WHERE tenant=? ORDER BY name")?;
-        let rows = stmt.query_map([s.tenant], |r| Ok(json!({
-            "id":r.get::<_,String>(0)?, "name":r.get::<_,String>(1)?, "login":r.get::<_,String>(2)?,
-            "role":r.get::<_,String>(3)?, "branch":r.get::<_,String>(4)?, "active":r.get::<_,bool>(5)?,
-            "version":r.get::<_,i64>(6)?
-        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt = c.prepare_cached("SELECT id,name,login,role,branch,active,version,permissions FROM staff WHERE tenant=? ORDER BY name")?;
+        let mut cursor = stmt.query([s.tenant])?;
+        let mut rows = Vec::new();
+        while let Some(r) = cursor.next()? {
+            let role: String = r.get(3)?;
+            let raw: Option<String> = r.get(7)?;
+            let permissions = permissions::effective(&role, raw.as_deref())?;
+            rows.push(json!({
+                "id":r.get::<_,String>(0)?, "name":r.get::<_,String>(1)?, "login":r.get::<_,String>(2)?,
+                "role":role, "branch":r.get::<_,String>(4)?, "active":r.get::<_,bool>(5)?,
+                "version":r.get::<_,i64>(6)?, "permissions":permissions
+            }));
+        }
         Ok(Json(json!({"staff":rows})))
     }).await
 }
@@ -737,6 +752,7 @@ struct Employee {
     password: Option<String>,
     name: String,
     role: String,
+    permissions: Option<Vec<String>>,
     branch: String,
     active: bool,
     version: Option<i64>,
@@ -756,6 +772,15 @@ async fn save_staff(
     {
         return Err(Error::Forbidden);
     }
+    // Legacy clients omit permissions. Preserve a custom list when editing
+    // the same role, but never carry grants across a role change.
+    let permissions = data
+        .permissions
+        .as_deref()
+        .map(|keys| permissions::canonical(&data.role, Some(keys)))
+        .transpose()?
+        .map(|keys| serde_json::to_string(&keys))
+        .transpose()?;
     let login = account_key(&data.login)?;
     let name = name(&data.name)?;
     let hash = match data.password {
@@ -770,8 +795,10 @@ async fn save_staff(
         if !c.prepare_cached("SELECT 1 FROM branches WHERE tenant=? AND id=?")?.exists([&s.tenant,&data.branch])? {return Err(Error::NotFound);}
         let (user,version)=if let Some(user)=data.id {
             let old=data.version.ok_or(Error::Invalid)?;
-            let updated=c.execute("UPDATE OR IGNORE staff SET name=?,login=?,hash=coalesce(?,hash),role=?,active=?,branch=?,version=version+1
-                WHERE tenant=? AND id=? AND version=?",params![name,login,hash,data.role,data.active,data.branch,s.tenant,user,old])?;
+            let updated=c.execute("UPDATE OR IGNORE staff SET name=?,login=?,hash=coalesce(?,hash),
+                permissions=CASE WHEN role=? THEN coalesce(?,permissions) ELSE ? END,
+                role=?,active=?,branch=?,version=version+1
+                WHERE tenant=? AND id=? AND version=?",params![name,login,hash,data.role,permissions,permissions,data.role,data.active,data.branch,s.tenant,user,old])?;
             if updated!=1 {return Err(Error::Conflict);}
             revoke_access(c, &s.tenant, &user)?;
             // An administrator may reassign an account. Remove the old recovery and external identities.
@@ -782,8 +809,8 @@ async fn save_staff(
             (user,old+1)
         } else {
             let user=id();
-            let created=c.execute("INSERT OR IGNORE INTO staff(tenant,id,name,login,hash,role,active,branch) VALUES(?,?,?,?,?,?,?,?)",
-                params![s.tenant,user,name,login,hash,data.role,data.active,data.branch])?;
+            let created=c.execute("INSERT OR IGNORE INTO staff(tenant,id,name,login,hash,role,active,branch,permissions) VALUES(?,?,?,?,?,?,?,?,?)",
+                params![s.tenant,user,name,login,hash,data.role,data.active,data.branch,permissions])?;
             if created!=1 {return Err(Error::Conflict);}
             (user,1)
         };
@@ -822,10 +849,14 @@ async fn events(db: Database, s: Scope, page: Page, owner: bool) -> Output {
         let sql = if owner {
             "SELECT seq,at,action,entity,user_id,branch,role FROM audit_log WHERE tenant=?1 AND seq>?2 ORDER BY seq LIMIT 101"
         } else {
-            "SELECT seq,at,action FROM audit_log WHERE tenant=?1 AND seq>?2 AND branch=?3 ORDER BY seq LIMIT 101"
+            // Keep sync cursors moving without identifying other employees' transactions.
+            "SELECT seq,at,CASE WHEN ?4 OR user_id=?5 THEN action ELSE 'branch.changed' END
+             FROM audit_log WHERE tenant=?1 AND seq>?2 AND branch=?3 ORDER BY seq LIMIT 101"
         };
         let mut statement = c.prepare_cached(sql)?;
-        let mut rows=if owner { statement.query(params![s.tenant,page.after])? } else {statement.query(params![s.tenant,page.after,s.branch])?};
+        let mut rows=if owner { statement.query(params![s.tenant,page.after])? } else {
+            statement.query(params![s.tenant,page.after,s.branch,s.can("branchSales"),s.user])?
+        };
         let mut events=Vec::new();
         let mut cursor=page.after;
         let mut more=false;
@@ -860,6 +891,7 @@ struct Settings {
 }
 
 async fn settings(State(db): State<Database>, Extension(s): Extension<Scope>) -> Output {
+    s.require("store")?;
     db.read.run(move |c| {
         let raw:Option<String> = c.query_row("SELECT settings FROM branch_settings WHERE tenant=? AND branch=?",[s.tenant,s.branch], |r|r.get(0)).optional()?;
         Ok(Json(match raw {
@@ -873,7 +905,7 @@ async fn save_settings(
     Extension(s): Extension<Scope>,
     Json(mut data): Json<Settings>,
 ) -> Output {
-    s.require_management()?;
+    s.require("store")?;
     if data.pickup.trim().is_empty()
         || data.pickup.encode_utf16().count() > 200
         || data.receipt_note.chars().count() > 250
@@ -892,7 +924,7 @@ async fn save_settings(
             return Err(Error::Invalid);
         }
         let fingerprint: [u8; 32] =
-            Sha256::digest(serde_json::to_vec(&("/settings", &s.role, &data))?).into();
+            Sha256::digest(serde_json::to_vec(&("/settings", s.scope_digest(), &data))?).into();
         Some((key, fingerprint))
     } else {
         None
@@ -962,12 +994,17 @@ pub fn routes(db: Database, modules: Router<Database>) -> Router<Database> {
     let private = modules
         .route("/me", get(profile))
         .route("/two-factor", post(crate::security::change))
+        .route("/recovery-key", post(crate::security::manage_recovery_key))
         .route(
             "/business",
             get(crate::business::read).post(crate::business::update),
         )
         .route("/terminal/pending", get(crate::terminal::pending))
         .route("/internal-terminal", post(crate::terminal::attempt))
+        .route(
+            "/internal-card-refund",
+            post(crate::sales::point_sales::instruction),
+        )
         .route("/internal-approval", post(crate::terminal::approve))
         .route("/branches", get(profile).post(branch))
         .route("/staff", get(staff).post(save_staff))

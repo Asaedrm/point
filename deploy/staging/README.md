@@ -2,7 +2,76 @@
 
 [Proyecto en Coolify](https://coolify.asaedrm.com/project/ee5glgyatg2nttqoaw3cxcil/environment/ajwy8vimhb261er5pfmvmj0f) · [Frontends](https://coolify.asaedrm.com/project/ee5glgyatg2nttqoaw3cxcil/environment/ajwy8vimhb261er5pfmvmj0f/service/dctvpsbvabx3xjgqecmvmrxm) · [Backend](https://coolify.asaedrm.com/project/ee5glgyatg2nttqoaw3cxcil/environment/ajwy8vimhb261er5pfmvmj0f/service/arzszjqlmokvbuqv3usjs8rb)
 
-## Versión de staging del 27 de diciembre de 2026 UTC
+## Permisos del personal en el piloto público · 30 de diciembre de 2026 UTC
+
+[App](https://app.cobrario.com/#equipo) y [Caja](https://caja.cobrario.com/#equipo) usan la misma API en `api.cobrario.com`. Los dominios de este piloto conservan el perfil de prueba y la base existente. El entorno de CI en `*.staging.cobrario.com` tiene su propia base y un actualizador de escritorio separado. Consulta la [guía de permisos](../../ACCESO.md#permisos-del-personal).
+
+| Imagen en uso | SHA-256 del paquete tar.gz |
+|---|---|
+| `point-staging:80524578a6e3` | `80524578a6e39c3172b1f640c2df9080f1804bda6278aa6d4aeb434d322727d8` |
+| `point-web-staging:d1449ce77cbd` | `d1449ce77cbd9b1866c1b7846dd09f461e5fb150a816b2375317df247809551e` |
+
+En el servidor se conservaron los paquetes en `/root/cobrario-80524578a6e3/`. Se verificaron el SHA-256 y la estructura de la copia cifrada previa `pilot-20261230T072606Z.cms`. El ensayo sin red migró una copia temporal sin sesiones. La base activa pasó a SQLite v4, conservó los conteos y el neto de ventas, identificó al vendedor de los 128 tickets y mantuvo el turno de caja local que estaba abierto. Se comprobaron la integridad y las claves foráneas. Tras respuestas 503 transitorias durante los reinicios, ambos contenedores quedaron saludables y el monitor de los siete destinos pasó.
+
+Se verificaron por HTTPS los 89 archivos de App y de Caja en ambos dominios. Se conservaron Wallet, Admin y la portada. Para revisar las opciones de cajero y encargado con una cuenta de prueba sin guardar empleados, ejecuta `node deploy/staging/verify-clients.cjs --pilot --permissions` desde la raíz. Los clientes locales del piloto son Cobrario Piloto 0.3.1 para Mac Apple Silicon y Cobrario 0.3.1+4 para Android ARM64.
+
+**Recuperación de v4.** La API anterior solo admite hasta v3. Conserva los datos vigentes y corrige cualquier incidencia con una imagen compatible con v4. Si es indispensable recuperar la base previa, prepara una restauración aislada, concilia las operaciones posteriores y verifica los permisos antes de dirigir tráfico. Las instrucciones de reversión de entregas históricas se refieren a sus respectivas versiones.
+
+## Historial de portales en staging · 29 de diciembre de 2026 UTC
+
+[Informe de publicación, pruebas y recuperación](../../INFORME-PORTALES-STAGING.md) · [Accesos por tipo de cuenta](../../ACCESO.md)
+
+[Admin](https://admin.cobrario.com/) queda reservado al titular con autenticador. Los comercios utilizan [App](https://app.cobrario.com/) con Mi negocio, productos y ayuda integrada. Los compradores acceden a [Wallet](https://wallet.cobrario.com/) con su propia bandeja. El mapa está en pausa.
+
+| Imagen anterior | SHA-256 del paquete tar.gz |
+|---|---|
+| `point-staging:34168073280a` | `34168073280ad35c43903dc413e6453da2d93f6ce08519a4d920f280a57bf8fe` |
+| `point-web-staging:5771b5fc05ac` | `5771b5fc05acb6d7586af1ad2c668f104d928aa72e6254fc7b1029452a2b32f3` |
+
+El [reporte de cobros de membresías](../../admin/SOPORTE.md#reporte-de-cobros-de-membresías) se publicó en el dominio de Admin con el perfil de prueba existente. El paquete web conserva los archivos anteriores de App, Caja, Wallet y la portada. El servidor guarda los paquetes en `/root/cobrario-34168073280a/`. La copia cifrada previa es `pilot-20261229T224811Z.cms`. El ensayo aislado conservó los conteos y el neto. Tras la publicación, SQLite devolvió `ok` en la comprobación de integridad y cero errores de claves foráneas. Pasó el monitor de los siete destinos.
+
+En Chrome se comprobó el resumen con una sesión autenticada, filtros de fechas y plan, diálogo de importación y las cinco secciones. Se ensayaron anchos entre 320 y 1920 px. El panel mostró dos activaciones de prueba y cero cobros registrados. Se comprobó que la ruta del reporte rechaza consultas sin sesión y desde los otros portales. Las pruebas que guardan pagos se hicieron en una base local desechable.
+
+Para revertir esta entrega, volver primero a la imagen web anterior y después, si hace falta, a la API anterior. Conservar el volumen activo y la tabla adicional `membership_payments`. Verificar la salud, los accesos restringidos y los totales tras cada cambio. Una recuperación de datos requiere conciliar las operaciones posteriores al respaldo.
+
+## Historial de separación de portales · 29 de diciembre de 2026 UTC
+
+| Imagen anterior | SHA-256 del paquete tar.gz |
+|---|---|
+| `point-staging:6260929a623f` | `6260929a623f9c102e929f7b1e5acfde63bb82407dc171649b74c905cd5b83d5` |
+| `point-web-staging:10fd9dc7d458` | `10fd9dc7d4587404d779303cfebb24e868bf466e5954bd9445dec15bc6ae4e9e` |
+
+El VPS conserva los paquetes en `/root/cobrario-6260929a623f/`. Antes del cambio se ensayó la migración de una copia en aislamiento y se guardó `pilot-20261229T215855Z.cms`. El control de salud final confirmó los dos servicios. La base activa pasó las verificaciones de integridad y claves foráneas. Para una recuperación hay que mantener el aislamiento de Admin y conciliar las operaciones posteriores.
+
+El certificado HTTPS de App está activo. Se verificaron los enlaces de la portada con `POINT_APP_PENDING` retirado. [Caja](https://caja.cobrario.com/) conserva la sincronización, la consulta de comprobantes y el cambio voluntario por equipo. El monitor instalado en el servidor incluye App y pasó la comprobación de siete destinos.
+
+## Historial del primer resumen de plataforma · 29 de diciembre de 2026 UTC
+
+El [Superadmin](https://admin.cobrario.com/) abre el [Resumen de plataforma](../../admin/SOPORTE.md#resumen-de-plataforma). Al verificar el despliegue se contaron cuatro negocios de prueba con seis sucursales, dos planes Esencial y dos Plus. De las dos tiendas en línea, una estaba activa y otra con Plus vencido. Los totales cambian con la actividad del piloto.
+
+| Imagen anterior | SHA-256 del paquete tar.gz |
+|---|---|
+| `point-staging:e5b81c5ad7cf` | `e5b81c5ad7cfe94f0fd96b28e8e574d1d4c0b28ea56c8b5dae3bdf1fccebd07b` |
+| `point-web-staging:a4dc2ed6364a` | `a4dc2ed6364ae8e5e9f3d2e2b067c34691885b12036422186e5225d4feed32f2` |
+
+El [mapa de concentración](../../admin/SOPORTE.md#mapa-interno-por-estado) está en pausa. Se dejaron sin definir `POINT_MAP_PRIVACY_URL` y `POINT_MAP_CONTROLLER` en `runtime.json`. La API mantiene SQLite v3 y agrega la tabla de participación voluntaria. Tras el reinicio, la tabla estaba vacía. Se comprobaron integridad y claves foráneas antes y después del cambio.
+
+La copia cifrada anterior al despliegue es `pilot-20261229T213308Z.cms`. Los paquetes verificados están en `/root/cobrario-e5b81c5ad7cf/` del VPS. Hubo respuestas 503 durante el arranque web. Una vez saludables ambos contenedores, el control de los seis sitios pasó. Se cotejaron los 150 archivos publicados de las tres aplicaciones, la portada y las redirecciones. El recorrido del operador comprobó el resumen, los totales, el mapa en pausa, la gráfica de pedidos, el acceso al directorio y el cierre de sesión.
+
+Las versiones históricas compartían Admin con los comercios. Para cualquier incidencia actual, seguir los [controles y retorno del despliegue de portales](../../INFORME-PORTALES-STAGING.md#controles-y-retorno).
+
+## Historial de soporte e inventario del 29 de diciembre de 2026 UTC
+
+La [guía del piloto de soporte e inventario](../../INFORME-SOPORTE-INVENTARIO-STAGING.md) incluye los pasos de prueba, saldos, verificaciones, copias y recuperación. En Coolify se actualizaron ambas imágenes, sin cambiar el volumen ni el proxy.
+
+| Imagen anterior | SHA-256 del paquete tar.gz |
+|---|---|
+| `point-staging:8d88fa2b39c5` | `8d88fa2b39c5a84e962bbf5d0b165bf16b5415478dab9296de25d68a9580c6b6` |
+| `point-web-staging:cc83c51e6501` | `cc83c51e6501684a6530e8ecc7b04796cd72425d708b8891693b949f938f97ff` |
+
+**Importante para recuperar el servicio.** El esquema de permisos por empleado es SQLite v4. Sincroniza los clientes y verifica un respaldo antes de la migración. Actualiza el servidor junto con las aplicaciones web, de escritorio y móviles. La API del día 27 requiere v2. No se debe conectar la imagen anterior al volumen activo. Las indicaciones de reversión del día 27 pertenecen a aquella versión.
+
+## Historial del 27 de diciembre de 2026 UTC
 
 La [entrega de Tienda personalizada](../../INFORME-PLUS-STAGING.md) sirve la tienda, el catálogo y los pedidos públicos nuevos **solo con Plus vigente**. La Veracruzana está activa y Papel y Tinta conserva su alias y el seguimiento de las recogidas anteriores. Nuevos nombres se reservan automáticamente. Solo se comparte el subdominio si existe cobertura HTTPS. Los demás negocios Plus usan el enlace estable de Wallet hasta disponer del [certificado comodín](wildcard/README.md).
 
@@ -13,15 +82,15 @@ La [entrega de Tienda personalizada](../../INFORME-PLUS-STAGING.md) sirve la tie
 
 Se usó el mismo volumen. La copia previa, su huella, la configuración anterior de dominios y los registros del ensayo se conservan en `/root/cobrario-b324f8b2f6b5/`. El paquete conjunto de transporte tuvo SHA-256 `600e5daeb8fcb18069fd246137031ab51c9ce4521f46c78204576fb5c7338bb0`. Las unidades de supervisión se instalaron después con la corrección de SELinux documentada en [operaciones y restauración](ops/README.md). Los dos servicios pasaron a saludables tras la recreación en unos 6,2 y 5,4 segundos respectivamente. Estas duraciones corresponden a Docker. No se midió indisponibilidad de cada usuario. Se mantuvo el proxy compartido.
 
-### Configuración privada
+## Configuración privada
 
 El montaje `/data/point-staging/sqlite` se ve como `/data` en la API. Los tres JSON de `/data/pilot` son del UID 10001, en directorio 0700 y con permisos 0600. Mantener fuera de la imagen, de Compose, de Git y de todo recurso web.
 
-- `runtime.json` fija el perfil hosted-staging, `POINT_SUPER_ADMIN` y `POINT_TOTP_KEY`. Preservar el identificador interno del operador y la llave TOTP al restaurar.
+- `runtime.json` fija el perfil hosted-staging, `POINT_SUPER_ADMIN` y `POINT_TOTP_KEY`. Preservar el identificador interno del operador y la llave TOTP al restaurar. Desde el 29 también acepta la lista opcional `POINT_SUPPORT_AGENTS` de [especialistas de soporte](../../admin/SOPORTE.md). Se mantuvo un único operador en el piloto.
 - `providers.json` contiene los parámetros de Brevo, su lista de destinatarios, Firebase web y Android, la cuenta de envío y `POINT_MP_SANDBOX_SELLER` exclusiva de La Veracruzana. `POINT_MP_WEBHOOK_SECRET` queda sin definir hasta confirmar la aplicación del vendedor de prueba y registrar el receptor correcto. Los nombres se verifican en [staging-profile.ts](../../scripts/staging-profile.ts).
 - `domains.json` declara `slugs` con los dos alias, `wildcard` en false y `proxy` con la IPv4 privada verificada de Traefik (10.0.4.3 en el despliegue). El perfil configura `POINT_STOREFRONT_ALIASES`, `POINT_STOREFRONT_DNS` y `POINT_TRUSTED_PROXY`. La bandera de entorno de DNS por sí sola se descarta al cargar el perfil. Si cambia la red comprobar el vecino real y volver a validar la IP antes de actualizar el valor. Nunca confiar en toda la subred.
 
-### Reversión de esta versión
+## Reversión histórica de la entrega del día 27
 
 1. Suspender nuevas escrituras, pedidos y cobros. Anotar operaciones locales aún sin sincronizar, guardar una copia del estado posterior y conciliar referencias de Point en curso.
 2. Si falla solo la web, probar en aislamiento la compatibilidad de `point-web-staging:582d1487e548` con la API actual. Mantener la autorización de Plus del lado del servidor. Si falla la API, preferir una corrección sobre el esquema actual. La anterior `point-staging:7b5f1da77de5` admitía catálogo y pedidos de Esencial y desconocía el registro de recuperación de pagos. **No reabrirla a tráfico público con esas rutas activas**. Cerrar tienda, pedidos nuevos, pagos, acceso por Wallet y WSS afectados en el proxy antes de un retroceso. Verificar aislamiento y Plus antes de retirar las restricciones.
@@ -33,15 +102,16 @@ Usa únicamente información ficticia. La portada mantiene el dominio raíz. Tod
 
 | Aplicación | Identidad | Archivo privado |
 | --- | --- | --- |
+| [App](https://app.cobrario.com/) y soporte integrado de pruebas de inventario | `piloto-granel` · `propietario` | `piloto-granel.json` |
 | [Superadmin instalable](https://admin.cobrario.com/) | `operacion-cobrario` · `plataforma` | `super-admin.json` |
-| [Caja](https://caja.cobrario.com/) y [Admin](https://admin.cobrario.com/) de [La Veracruzana](https://laveracruzana.cobrario.com/) | `la-veracruzana` · `marina` · Plus | `la-veracruzana.json` |
-| [Caja](https://caja.cobrario.com/) y [Admin](https://admin.cobrario.com/) de [Papel y Tinta](https://papelytinta.cobrario.com/) | `papel-y-tinta` · `diego` · Esencial | `papel-y-tinta.json` |
+| [App](https://app.cobrario.com/) y gestión de [La Veracruzana](https://laveracruzana.cobrario.com/) | `la-veracruzana` · `marina` · Plus | `la-veracruzana.json` |
+| [App](https://app.cobrario.com/) y gestión de [Papel y Tinta](https://papelytinta.cobrario.com/) | `papel-y-tinta` · `diego` · Esencial | `papel-y-tinta.json` |
 | [Wallet](https://wallet.cobrario.com/) | Compradora ficticia Ana Luna | `wallet.json` |
 | [API](https://api.cobrario.com/readyz) | Estado de staging y disponibilidad | Público |
 
 La API confirmó que el periodo simulado de La Veracruzana vence el 27 de febrero de 2027 a las 06:09 UTC. No hay renovación automática. Al vencer, la pausa es el resultado esperado y las comprobaciones que exigen un catálogo abierto avisarán del cambio. Para seguir practicando, la propietaria puede renovar Plus en la pantalla de suscripción de staging sin dinero real.
 
-El acceso inicial de Superadmin muestra **Acceso de propietario**. Al autenticar al operador aparece **Centro de soporte**. Instala la PWA desde el navegador. Activa la verificación en dos pasos con un autenticador tuyo en **Seguridad**. La sesión de plataforma tiene una hora de duración. El personal de soporte no puede quitar el segundo factor. Guarda una copia segura del autenticador.
+En el [primer ingreso del titular](../../ACCESO.md#primer-ingreso-del-titular) se configura el autenticador y se guardan los ocho códigos de recuperación. Inicia sesión de nuevo para abrir el resumen. La sesión completa dura una hora. El [enlace de soporte](https://admin.cobrario.com/#soporte) es exclusivo del titular.
 
 ## Probar el flujo completo
 
@@ -49,10 +119,10 @@ El acceso inicial de Superadmin muestra **Acceso de propietario**. Al autenticar
 2. Entra con la cuenta del negocio en la primera sucursal de Caja. Revisa **Pedidos** y cambia el pedido de **Nuevo** a **En preparación** y luego **Listo**. Verifica en la otra ventana que cambió la disponibilidad.
 3. Para practicar con las etiquetas de `hosted/pedidos.html`, elige el pedido preparado de origen. Lee una unidad del primer producto y dos del segundo. Un código distinto o un conteo parcial impide entregar. Se paga en efectivo simulado al recoger. Al entregar se descuenta la existencia física. Si prefieres conservar el pedido preparado, usa el nuevo para probar y cancélalo.
 4. Para Mercado Pago usa una venta independiente de mostrador y el método **Tarjeta** en La Veracruzana. Espera la respuesta de la terminal virtual. Ante una demora, consulta la misma orden. Comprueba el ticket y el inventario antes de iniciar otra venta. En Papel y Tinta el pago habilitado es efectivo.
-5. En Admin, como dueño, abre **Soporte**. Con otra sesión del navegador, entra como operador, localiza el negocio y revisa el caso. Comprueba que una nota privada quede fuera de la respuesta al comercio. Consulta [el procedimiento de soporte](../../admin/SOPORTE.md#flujo-de-soporte).
+5. En App, pulsa **F1** y selecciona **Pedir ayuda**. En Wallet usa **Ayuda y mis casos**. Con la cuenta del titular abre **Soporte** en Admin y verifica el canal antes de contestar. Comprueba que una nota privada quede fuera de la respuesta al comercio. Consulta [el procedimiento de soporte](../../admin/SOPORTE.md#flujo-de-soporte).
 6. El registro por correo de negocios se limita al buzón de prueba autorizado. Los comercios de muestra tienen contactos ficticios. Usa el comprador provisionado en Wallet, cuyo registro por SMS está deshabilitado en este entorno. No introduzcas claves reales de otros servicios en los formularios del piloto.
 
-Las comprobaciones siguientes se ejecutan desde la raíz. El acceso automatizado presupone las credenciales originales y TOTP aún desactivado. Tras activar el autenticador, valida el acceso de forma interactiva y conserva el segundo factor.
+Desde la raíz, usa las cuentas privadas del piloto. Las pruebas automatizadas se detienen ante el segundo factor de Admin. Para comprobar el resumen tras el alta, accede de forma interactiva.
 
 ```sh
 bun --no-env-file deploy/staging/verify.ts --pilot
@@ -64,7 +134,7 @@ node deploy/staging/shops-browser.cjs
 node deploy/staging/shop-cart-browser.cjs
 ```
 
-Se comprueban permisos, cookies, WSS, renovación móvil y revocación, Wallet, el operador, el catálogo Plus y la pausa de Esencial, los archivos publicados, los precios y las cotizaciones. Las sesiones y su auditoría quedan registradas. El recorrido de clientes en Chrome abre Superadmin, los dos propietarios y Wallet y comprueba los cierres de sesión. Las dos pruebas públicas de Chrome añaden visitas al piloto. La prueba de carrito cuenta vistas de producto e impide el envío de pedidos. Los ensayos [de ventas](test-sales-pilot.ts), [de tarjeta en Chrome](../../tests/pilot-card.cjs) y [de envío push](test-push-pilot.ts) modifican los datos de prueba. Ya se ejecutaron y tienen condiciones de uso específicas para evitar duplicados.
+Se comprueban permisos, cookies, WSS, renovación móvil y revocación, Wallet, el operador, el catálogo Plus y la pausa de Esencial, los archivos publicados, los precios y las cotizaciones. Las sesiones y su auditoría quedan registradas. El recorrido de Chrome comprueba el bloqueo de Admin y abre las bandejas de ayuda de dos propietarios y de Wallet sin modificar los hilos. Las dos pruebas públicas de Chrome añaden visitas al piloto. La prueba de carrito cuenta vistas de producto e impide el envío de pedidos. Los ensayos [de ventas](test-sales-pilot.ts), [de tarjeta en Chrome](../../tests/pilot-card.cjs) y [de envío push](test-push-pilot.ts) modifican los datos de prueba. Ya se ejecutaron y tienen condiciones de uso específicas para evitar duplicados.
 
 La comprobación adicional de [recuperación de Point](test-sales-pilot.ts) se ejecutó tras el despliegue con `--resume-virtual-sale`. Con otra sesión y un nuevo intento recuperó la orden inicial. Un carrito distinto y la reutilización del pago se rechazaron. El ticket virtual de $16 bajó el agua de 53 a 52 unidades físicas, con dos reservadas antes y después. Las 50 restantes quedaron disponibles. El marcador local y el conteo original impiden repetir esta operación de forma accidental. No eliminar el marcador para forzar una segunda venta.
 
@@ -115,7 +185,7 @@ Se verificó la versión 0.3.0 con Plus en la sucursal **Pruebas LAN**. Una copi
 
 ## Despliegue de Cobrario
 
-- IONOS apunta el dominio raíz y los cinco registros A de www, caja, admin, wallet y api a 66.179.241.24. Coolify termina HTTPS. Se conservaron los registros de correo.
+- IONOS apunta el dominio raíz, www, app, caja, admin, wallet, api y los dos alias de tienda a 66.179.241.24. El único registro añadido en esta versión fue A de `app` con TTL 300. Coolify termina HTTPS y envía las solicitudes de App al servicio web en el puerto 8080. Se conservaron los registros de correo.
 
 ### Histórico del primer piloto · Sustituido por la versión Plus
 
@@ -158,7 +228,7 @@ Para revertir esta entrega, vuelve a `point-web-staging:eb66fdbe062c` y `point-s
 
 ## Publicar otro candidato
 
-Genera los paquetes desde la raíz. Si solo cambian los clientes, basta con el paquete web. Para cambios de dominios comprueba también los orígenes de la API. La compilación de staging usa la entrada de propietario de Admin y deja intacto `dist/release`.
+Genera los paquetes desde la raíz. Si solo cambian los clientes, basta con el paquete web. Para cambios de dominios comprueba también los orígenes de la API. La compilación de staging usa la entrada del titular en Admin y deja intacto `dist/release`.
 
 ```sh
 set -eu
@@ -197,4 +267,4 @@ echo "point-staging:$api"
 
 Antes de migrar SQLite, genera una [copia verificada](../../backend/README.md#copia-y-recuperación) en una ruta privada nueva. Conserva la versión anterior. En **Cobrario → staging** abre el servicio correspondiente, selecciona **Edit Compose file** y cambia la etiqueta de la imagen. Mantén la red aislada y los montajes de [Compose web](compose-web.yaml) y [Compose de la API](compose.yaml). Guarda, reinicia el servicio con la imagen local y verifica el estado de salud. Repite las pruebas y registra las versiones aprobadas.
 
-Si una prueba falla, aplica la [reversión de esta versión](#reversión-de-esta-versión) y conserva las restricciones de Plus hasta que se verifiquen todos los accesos.
+Si una prueba falla, sigue el [procedimiento de retorno de los portales](../../INFORME-PORTALES-STAGING.md#controles-y-retorno) y conserva las restricciones de Plus hasta que se verifiquen todos los accesos.

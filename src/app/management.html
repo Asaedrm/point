@@ -45,19 +45,22 @@
           }
         </section>
         <section class="panel">
-          <div class="head"><h2>Permisos por rol</h2></div>
+          <div class="head">
+            <h2>Permisos por rol</h2>
+            <small>Al editar una cuenta puedes ajustar los permisos de esa persona.</small>
+          </div>
           <div class="entry">
             <b>Propietario</b>
             <p>Administra el equipo, autoriza devoluciones y revisa todas las sucursales.</p>
           </div>
           <div class="entry">
             <b>Encargado</b>
-            <p>Supervisa cajas, inventario, promociones, compras y finanzas.</p>
+            <p>Supervisa cajas, inventario, promociones, compras y finanzas. El fiado requiere permiso expreso.</p>
           </div>
           <div class="entry">
             <b>Cajero</b>
             <p>
-              Vende, consulta tickets y gestiona apartados. Solicita autorización
+              Vende, consulta sus propios tickets y gestiona apartados. Solicita autorización
               para cambios y devoluciones.
             </p>
           </div>
@@ -238,7 +241,7 @@
         <section class="panel">
           <div class="head">
             <h2>Historial de mermas</h2>
-            <small>{{ money(losses) }} de costo acumulado</small>
+            @if (permits(me, 'finance')) { <small>{{ money(losses) }} de costo acumulado</small> }
           </div>
           @for (w of b.waste ?? []; track w) {
             <div class="entry row">
@@ -247,7 +250,7 @@
                 <p>{{ w.lot }} · {{ quantity(w.productId, w.qty) }}</p>
                 <small>{{ w.reason }} · {{ w.at | date: 'd MMM, HH:mm' }}</small>
               </div>
-              <b>{{ money(subtotal(w, w.qty, w.cost)) }}</b>
+              @if (permits(me, 'finance')) { <b>{{ money(subtotal(w, w.qty, w.cost)) }}</b> }
             </div>
           } @empty {
             <p class="empty">Sin mermas en esta sucursal.</p>
@@ -314,7 +317,10 @@
   @switch (modal) {
     @case ('Nuevo empleado')
     @case ('Editar empleado') {
-      <form (ngSubmit)="updateEmployee()" ngNativeValidate>
+      <form class="employee-form" [class.connected]="!!pos" (ngSubmit)="updateEmployee()" ngNativeValidate>
+        <label
+          >Nombre<input required data-focus name="employee" maxlength="60" [(ngModel)]="employee.name"
+        /></label>
         @if (pos) {
           <label
             >Usuario<input
@@ -325,13 +331,6 @@
               autocomplete="off"
               [(ngModel)]="employee.login"
           /></label>
-          <label
-            >Sucursal<select name="branch" required [(ngModel)]="employee.branch">
-              @for (branch of state.branches; track branch.name) {
-                <option [value]="remoteId(branch)">{{ branch.name }}</option>
-              }
-            </select></label
-          >
           <label
             >{{ employee.id ? 'Nueva contraseña (opcional)' : 'Contraseña'
             }}<input
@@ -345,15 +344,26 @@
           /></label>
         }
         <label
-          >Nombre<input required data-focus name="employee" maxlength="60" [(ngModel)]="employee.name"
-        /></label>
-        <label
-          >Rol<select name="role" [(ngModel)]="employee.role" [disabled]="employee.id === me.id">
+          >Rol<select
+            name="role"
+            [ngModel]="employee.role"
+            (ngModelChange)="resetAccess($event)"
+            [disabled]="employee.id === me.id"
+          >
             @for (role of roles; track role) {
               <option [value]="role">{{ role }}</option>
             }
           </select></label
         >
+        @if (pos) {
+          <label
+            >Sucursal<select name="branch" required [(ngModel)]="employee.branch">
+              @for (branch of state.branches; track branch.name) {
+                <option [value]="remoteId(branch)">{{ branch.name }}</option>
+              }
+            </select></label
+          >
+        }
         @if (employee.id && employee.id !== me.id) {
           <label
             >Acceso<select name="active" [(ngModel)]="employee.active">
@@ -361,6 +371,48 @@
               <option [ngValue]="false">Desactivado</option>
             </select></label
           >
+        }
+        @if (employee.role !== 'Propietario') {
+          <fieldset class="access">
+            <legend>Permisos de esta persona</legend>
+            <small aria-live="polite">
+              @if (employee.role === 'Cajero') {
+                El cajero solo puede consultar sus propias ventas.
+              } @else if (!permits(employee, 'branchSales')) {
+                Solo verá sus propias ventas. Los informes de la sucursal estarán ocultos.
+              } @else if (!permits(employee, 'finance')) {
+                Verá todas las ventas de la sucursal. Para consultar informes también necesita acceso a costos.
+              } @else {
+                Podrá consultar todas las ventas y los informes de la sucursal.
+              }
+              @if (!permits(employee, 'sell') && (permits(employee, 'discounts') || permits(employee, 'refunds'))) {
+                Los descuentos y las devoluciones requieren permiso de venta.
+              }
+            </small>
+            @for (key of keys; track key) {
+              @if (key !== 'branchSales' || employee.role === 'Encargado') {
+                <label>
+                  <input
+                    type="checkbox"
+                    [attr.data-permission]="key"
+                    [checked]="permits(employee, key)"
+                    (change)="changePermission(key, $any($event.target).checked)"
+                  />
+                  {{ labels[key] }}
+                </label>
+              }
+            }
+            @if (customAccess) {
+              <button type="button" class="link" (click)="resetAccess()">
+                Restablecer permisos del rol
+              </button>
+            }
+            @if (pos && employee.id) {
+              <small>Al guardar, la persona tendrá que volver a iniciar sesión.</small>
+            }
+          </fieldset>
+        } @else {
+          <p>El propietario tiene acceso completo al negocio y puede administrar todas las cuentas.</p>
         }
         <button class="primary" [disabled]="busy">Guardar empleado</button>
       </form>

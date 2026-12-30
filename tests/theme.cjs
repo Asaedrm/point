@@ -26,7 +26,7 @@ const ticket = deflateSync(
       ['point', '/?demo=1#vender', 'header'],
       ['admin', '/', '.login'],
       ['wallet', '/', '.paper'],
-      ['wallet', '/#tienda/prueba', 'article'],
+      ['wallet', '/#tienda/' + 'a'.repeat(32), 'article'],
       ['point', '/alta.html', '.theme-control'],
       ['point', '/codigos.html', 'article'],
       ['point', '/#ticket/' + ticket, 'section'],

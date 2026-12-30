@@ -9,8 +9,22 @@ export type Membership = {
   nextPlan?: string | null;
   until: number | null;
   sandbox: boolean;
+  commercial?: boolean;
+  cancelAtEnd?: boolean;
+  throughId?: number;
+  paidThrough?: number;
+  scheduled?: { plan: string; starts: number };
+  lastPayment?: {
+    plan: string;
+    day: string;
+    gross: number;
+    refunded: number;
+    rateVersion: number;
+    starts: number | null;
+    until: number | null;
+  };
   couponAdmin: boolean;
-  plans: { name: string; price: number; days: number }[];
+  plans: { name: string; price: number; days: number; rateVersion?: number }[];
 };
 type Quote = {
   plan: string;
@@ -18,10 +32,11 @@ type Quote = {
   months: number;
   code: string;
   price: number;
+  rateVersion?: number;
   starts: number;
   until: number;
 };
-type Trial = Pick<Quote, 'plan' | 'months' | 'due'> & {
+type Trial = Pick<Quote, 'plan' | 'months' | 'due' | 'rateVersion'> & {
   requestId: string;
   couponHash: string;
 };
@@ -37,6 +52,8 @@ function readTrial(key: string) {
     trial.months > 12 ||
     !Number.isSafeInteger(trial.due) ||
     trial.due < 0 ||
+    (trial.rateVersion !== undefined &&
+      (!Number.isSafeInteger(trial.rateVersion) || trial.rateVersion < 1)) ||
     !/^(?:[a-f0-9]{64})?$/.test(trial.couponHash)
   )
     throw Error('trial');
@@ -68,8 +85,9 @@ export class Subscription {
   code = '';
   selected = 'Pro';
   money = money;
-  date = (ms: number) => new Date(ms).toLocaleDateString('es-MX', { dateStyle: 'long' });
+  date = (ms: number) => new Date(ms).toLocaleString('es-MX', { dateStyle: 'long', timeStyle: 'short' });
   pending = signal<Trial | null>(null);
+  private cancelRequest?: string;
   private key = '';
   private currentKey() {
     return 'point.trial.v1/' + this.pos().registerKey;
@@ -82,12 +100,13 @@ export class Subscription {
     void this.run(async () => {
       const result: Membership = await this.pos().call('subscription');
       try {
-        this.pending.set(readTrial(this.key));
+        this.pending.set(result.sandbox ? readTrial(this.key) : null);
       } catch {
         this.state.set(null);
         this.error.set('No pudimos revisar las activaciones pendientes. Comprueba el almacenamiento.');
         return;
       }
+      this.reset();
       this.state.set(result);
       if (this.preferred() === 'Plus') this.selected = 'Plus';
       else if (result.plan !== 'Esencial') this.selected = result.plan;
@@ -96,6 +115,7 @@ export class Subscription {
   reset() {
     this.error.set('');
     this.cancel = false;
+    this.cancelRequest = undefined;
     this.preview.set(null);
   }
   async run(operation: () => Promise<void>) {
@@ -107,7 +127,11 @@ export class Subscription {
     } catch (e) {
       if (e instanceof HttpFailure && e.status === 409) {
         this.preview.set(null);
-        this.error.set('El cupón ya se usó, venció o no aplica al plan. Revisa el código y el importe.');
+        this.error.set(
+          this.cancel
+            ? 'Tu vigencia cambió. Consulta el plan y revisa el nuevo periodo.'
+            : 'El cupón ya se usó, venció o no aplica al plan. Revisa el código y la tarifa.',
+        );
       } else if (e instanceof HttpFailure && [400, 422].includes(e.status)) {
         this.error.set('Usa entre 3 y 32 letras, números o guiones en el cupón.');
       } else if (e instanceof HttpFailure && e.status < 500) {
@@ -140,8 +164,8 @@ export class Subscription {
       this.error.set('Escribe el mismo cupón que usaste al iniciar la activación.');
       return;
     }
-    const { plan, due, months } = pending ?? quote!;
-    const attempt = { requestId, plan, due, months, couponHash: hash };
+    const { plan, due, months, rateVersion } = pending ?? quote!;
+    const attempt = { requestId, plan, due, months, rateVersion, couponHash: hash };
     try {
       if (
         this.currentKey() !== this.key ||
@@ -158,7 +182,7 @@ export class Subscription {
     this.code = code;
     this.pending.set(attempt);
     this.preview.set(null);
-    return { requestId, plan, due, months, code };
+    return { requestId, plan, due, months, rateVersion, code };
   }
   private clearTrial(requestId: string) {
     if (readTrial(this.key)?.requestId === requestId) localStorage.removeItem(this.key);
@@ -166,10 +190,25 @@ export class Subscription {
   }
   confirm() {
     const q = this.preview();
-    if (!this.state()?.sandbox || (!this.cancel && !q && !this.pending())) return;
+    const state = this.state();
+    if (
+      !state ||
+      (!state.sandbox && !(this.cancel && state.commercial && state.paidThrough && state.throughId)) ||
+      (!this.cancel && !q && !this.pending())
+    )
+      return;
     void this.run(async () => {
       if (this.cancel && !this.pending()) {
-        this.changed.emit(await this.pos().call('subscription/cancel', {}));
+        const payload = state.sandbox
+          ? {}
+          : {
+              requestId: (this.cancelRequest ??= crypto.randomUUID()),
+              throughId: state.throughId,
+              untilMs: state.paidThrough,
+            };
+        const current: Membership = await this.pos().call('subscription/cancel', payload);
+        if (!current?.plan || !Array.isArray(current.plans)) throw Error('subscription');
+        this.changed.emit(current);
         return;
       }
       const body = await this.prepare(q);

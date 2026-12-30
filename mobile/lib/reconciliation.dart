@@ -15,7 +15,11 @@ String _variance(int diff) => diff == 0
     : 'Faltan ${money(-diff)}';
 
 class _ReconcileState extends State<_Reconcile> {
-  DateTime day = today();
+  DateTime day = today(), serverDay = today();
+  ReviewedPayments? reviewed;
+  int query = 0;
+  bool loading = false, useServerDay = true;
+  String? problem;
   int? box;
   final amounts = {for (final m in methods) m: TextEditingController()};
   late Map<String, int> expected;
@@ -28,11 +32,36 @@ class _ReconcileState extends State<_Reconcile> {
   @override
   void initState() {
     super.initState();
-    load();
+    load(defaultDay: true);
   }
 
-  void load() {
-    expected = widget.db.expectedPayments(day, box);
+  Future<void> load({bool defaultDay = false}) async {
+    final request = ++query;
+    useServerDay = defaultDay;
+    problem = null;
+    reviewed = null;
+    if (widget.db.pos != null) {
+      loading = true;
+      try {
+        final data = await widget.db.reviewPayments(
+          defaultDay ? null : day,
+          box,
+        );
+        if (!mounted || request != query) return;
+        if (defaultDay) serverDay = data.date;
+        day = data.date;
+        reviewed = data;
+        expected = data.expected;
+      } catch (_) {
+        if (!mounted || request != query) return;
+        problem = 'No se pudieron comprobar los importes completos. Sincroniza la caja y vuelve a consultar antes de conciliar.';
+      } finally {
+        if (mounted && request == query) setState(() => loading = false);
+      }
+      if (problem != null) return;
+    } else {
+      expected = widget.db.expectedPayments(day, box);
+    }
     final review = previous.firstOrNull;
     imported = review?['imported'] == true;
     deposit = widget.db.demoDeposit(day, box);
@@ -116,13 +145,41 @@ class _ReconcileState extends State<_Reconcile> {
     ]);
   }
 
-  void saveReview(Map<String, int> actual) {
+  Future<void> saveReview(Map<String, int> actual) async {
+    if (loading) return;
     FocusScope.of(context).unfocus();
-    setState(() {
-      widget.db.reconcile(day, box, actual, imported: imported);
-      deposit = widget.db.demoDeposit(day, box);
-    });
-    widget.save();
+    try {
+      widget.db.reconcile(
+        day,
+        box,
+        actual,
+        imported: imported,
+        reviewed: reviewed,
+      );
+    } on StateError catch (e) {
+      setState(() => problem = e.message);
+      return;
+    }
+    final pos = widget.db.pos;
+    if (pos != null) {
+      final request = pos.queue.last['body']['requestId'];
+      setState(() => loading = true);
+      if (await widget.db.save()) await pos.sync();
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+        if (pos.staleReview?['requestId'] == request) {
+          problem = pos.reviewMessage;
+        } else if (pos.queue.any((op) => op['body']['requestId'] == request) ||
+            pos.storageFailed) {
+          problem = 'Revisión pendiente de confirmar. Sincroniza la caja antes de volver a consultar.';
+        }
+      });
+      if (problem != null) return;
+    } else {
+      setState(() => deposit = widget.db.demoDeposit(day, box));
+      widget.save();
+    }
     _notify(
       context,
       'Revisión guardada · ${box == null ? tillName(null) : widget.db.tillAt(box!)}',
@@ -165,6 +222,33 @@ class _ReconcileState extends State<_Reconcile> {
 
   @override
   Widget build(BuildContext context) {
+    if (loading || problem != null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Conciliación de pagos')),
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: loading
+                  ? const CircularProgressIndicator()
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(problem!, style: context.note),
+                        _gap,
+                        FilledButton(
+                          onPressed: () => setState(() {
+                            load(defaultDay: useServerDay);
+                          }),
+                          child: const Text('Volver a consultar'),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      );
+    }
     final actual = <String, int>{};
     for (final entry in amounts.entries) {
       final text = entry.value.text.trim();
@@ -205,21 +289,21 @@ class _ReconcileState extends State<_Reconcile> {
                 ),
                 Expanded(
                   child: Text(
-                    day == today() ? 'Hoy · $formatted' : formatted,
+                    day == serverDay ? 'Hoy · $formatted' : formatted,
                     style: bold(16),
                     textAlign: TextAlign.center,
                   ),
                 ),
                 IconButton(
-                  onPressed: tomorrow.isAfter(today())
+                  onPressed: tomorrow.isAfter(serverDay)
                       ? null
                       : () => select(tomorrow, box),
                   tooltip: 'Día siguiente',
                   icon: const Icon(Icons.chevron_right),
                 ),
-                if (day != today())
+                if (day != serverDay)
                   TextButton(
-                    onPressed: () => select(today(), box),
+                    onPressed: () => select(serverDay, box),
                     child: const Text('Hoy'),
                   ),
               ],
@@ -250,7 +334,7 @@ class _ReconcileState extends State<_Reconcile> {
                 ),
               ),
             _gap,
-            if (!posUrl.startsWith('https://'))
+            if (widget.db.pos == null)
               OutlinedButton.icon(
                 onPressed: importReport,
                 icon: const Icon(Icons.file_download_outlined),
@@ -355,6 +439,11 @@ class _ReconcileState extends State<_Reconcile> {
                   : null,
               child: Text(unchanged ? 'Revisión guardada' : 'Guardar revisión'),
             ),
+            if (widget.db.truncated(['reviews']))
+              Text(
+                'Solo se muestran las revisiones recientes.',
+                style: context.note,
+              ),
             if (reviews.isNotEmpty) ...[
               _gap,
               Text('Revisiones del día', style: bold(18)),

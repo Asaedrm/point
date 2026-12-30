@@ -57,6 +57,7 @@ const staff = user('cajero');
       const code = JSON.parse(entry);
       assert.ok(code.app === 'pos' && code.purpose === purpose && code.challenge === challenge);
       await fill(p, { emailCode: code.emailCode, smsCode: code.smsCode, password: secret });
+      if (purpose === 'reset') await fill(p, { confirmPassword: secret });
       await submit(p);
     }
     const p = await open('registro');

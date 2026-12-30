@@ -16,6 +16,7 @@ import { InventoryCategory } from './inventory-category';
 import { categoryOptions, resolveCategory } from './inventory-categories';
 import { Icon } from './icon';
 import { saveDocument } from './save-document';
+import { permits, type Permission } from './permissions';
 import { dateKey } from './phase3';
 import { money, type Branch, type Product, type Sale } from './model';
 import { HttpFailure, remoteId, type RegisterSync } from './pos-sync';
@@ -46,6 +47,13 @@ export class Inventory implements OnChanges {
   readonly pos = input<RegisterSync>();
   readonly ready = input(true);
   readonly owner = input(false);
+  readonly access = input.required<import('./phase3').Employee>();
+  has(permission: Permission) {
+    return permits(this.access(), permission);
+  }
+  get canReport() {
+    return this.has('branchSales') && this.has('finance') && this.has('inventory');
+  }
   readonly stock = model('');
   readonly edit = output<Product>();
   readonly adjust = output<Product>();
@@ -173,6 +181,12 @@ export class Inventory implements OnChanges {
     const pos = this.pos();
     this.loading.set(true);
     this.period.set(days);
+    if (!this.canReport) {
+      this.data.set(empty);
+      this.loading.set(false);
+      this.estimate.set(false);
+      return;
+    }
     if (pos && this.ready()) {
       const offset = -new Date().getTimezoneOffset();
       try {
@@ -205,6 +219,7 @@ export class Inventory implements OnChanges {
   }
 
   async downloadReport() {
+    if (!this.has('export') || !this.canReport) return;
     if (this.generating() || !this.data().advanced || this.loading() || this.estimate() || !this.ready())
       return;
     this.generating.set(true);
@@ -275,6 +290,7 @@ export class Inventory implements OnChanges {
   }
 
   csvRows() {
+    if (!this.has('export')) return [];
     const label = [
       'Unidades netas',
       this.period() + ' días',
@@ -284,17 +300,17 @@ export class Inventory implements OnChanges {
       .filter(Boolean)
       .join(' · ');
     return [
-      ['Código', 'Producto', 'Categoría', 'Unidad', 'Costo', 'Precio', 'Stock', 'Mínimo', label],
+      ['Código', 'Producto', 'Categoría', 'Unidad', ...(this.has('finance') ? ['Costo'] : []), 'Precio', 'Stock', 'Mínimo', ...(this.canReport ? [label] : [])],
       ...this.report().items.map(({ product: p, sold }) => [
         p.code,
         p.name,
         p.category,
         p.unit || 'pieza',
-        p.cost / 100,
+        ...(this.has('finance') ? [p.cost / 100] : []),
         p.price / 100,
         fromBase(p, p.stock),
         fromBase(p, p.min),
-        fromBase(p, sold),
+        ...(this.canReport ? [fromBase(p, sold)] : []),
       ]),
     ];
   }

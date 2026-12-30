@@ -56,13 +56,33 @@ globalThis.fetch = Object.assign(async (input: any, init?: RequestInit) => {
   } else throw Error('Conexión externa bloqueada en la prueba.');
   return Response.json({}, { status: 201 });
 }, loopback);
+let smtpFailure: { code?: string; responseCode?: number } | undefined;
+let primaryAttempts = 0;
+let alternateDeliveries = 0;
+const confirmations: string[] = [];
 nodemailer.createTransport = ((options: any) => ({
   async sendMail(data: any) {
-    assert.equal(options.host, 'smtp-relay.brevo.com');
     assert.equal(options.requireTLS, true);
     assert.equal(options.tls.rejectUnauthorized, true);
     assert.equal(data.from.address, 'point@example.test');
-    emailCode = data.text.match(/\b\d{6}\b/)[0];
+    assert.ok(data.html.includes('Cobrario') && data.attachments[0].cid);
+    const code = data.text.match(/^\d{6}$/m)?.[0];
+    if (options.host === 'smtp.resend.com') {
+      assert.ok(smtpFailure && options.auth.user === 'resend');
+      assert.equal(options.auth.pass, process.env.POINT_RESEND_KEY);
+      if (code) assert.equal(code, emailCode);
+      alternateDeliveries++;
+    } else {
+      assert.equal(options.host, 'smtp-relay.brevo.com');
+      primaryAttempts++;
+      if (code) emailCode = code;
+      if (smtpFailure) throw Object.assign(Error('Simulación de caída SMTP'), smtpFailure);
+    }
+    if (code) assert.ok(data.html.includes(code) && !data.subject.includes(code));
+    else {
+      assert.ok(data.text.includes('Cerramos todas tus sesiones'));
+      confirmations.push(data.to);
+    }
   },
 })) as any;
 const live = liveBridge(port, env.POINT_API_TOKEN, true);
@@ -115,7 +135,7 @@ try {
   await send(pos('me'), adminOrigin, undefined, headers, 401);
   await send(pos('platform/summary'), pointOrigin, undefined, headers, 403);
   await send(pos('support/businesses'), pointOrigin, {}, headers, 403);
-  await send(pos('support/cases'), pointOrigin, {countOnly:true}, headers);
+  await send(pos('support/cases'), pointOrigin, { countOnly: true }, headers);
   await send('/mock/support/cases', walletOrigin, {}, {}, 401);
   await send('/mock/support/cases', pointOrigin, {}, {}, 403);
   await send('/mock/support/cases', 'https://tienda.cobrario.com', {}, {}, 403);
@@ -141,17 +161,23 @@ try {
     await send(
       pos('products'),
       pointOrigin,
-      { requestId: id(), name: 'Pan', category: 'Pan', price: 2400, cost: 500, stock: 1, code: '10000' },
+      { requestId: id(), name: 'Pan', category: 'Pan', price: 2400, cost: 500, stock: 2, code: '10000' },
       headers,
     )
   ).data;
+  const shiftId = id();
   await send(
     pos('tills'),
     pointOrigin,
-    { requestId: id(), action: 'open', amount: 0, box: 'Caja 01' },
+    { requestId: shiftId, action: 'open', amount: 0, box: 'Caja 01' },
     headers,
   );
-  const sale = { box: 'Caja 01', lines: [{ id: product.id, qty: 1, price: 2400 }], received: 2400 };
+  const sale = {
+    box: 'Caja 01',
+    shiftId,
+    lines: [{ id: product.id, qty: 1, price: 2400 }],
+    received: 2400,
+  };
   await send(
     pos('sales'),
     pointOrigin,
@@ -165,6 +191,25 @@ try {
     { ...sale, requestId: id(), payments: { Efectivo: 2400 } },
     headers,
   );
+  const reference = 'TEST-' + id();
+  const external = {
+    ...sale,
+    requestId: id(),
+    payments: { Tarjeta: 2400 },
+    external: { reference, verified: true },
+  };
+  const receipt = (await send(pos('sales'), pointOrigin, external, headers)).data;
+  assert.equal(receipt.external.reference, reference);
+  const attempt = { attempt: external.requestId };
+  await send(pos('continuity-list'), adminOrigin, attempt, headers, 403);
+  const replay = (await send(pos('continuity-list'), pointOrigin, attempt, headers)).data;
+  assert.deepEqual(replay.result, receipt);
+  const rows = [{ method: 'Tarjeta', reference, amount: 2400 }];
+  const match = { action: 'match', rows, requestId: id() };
+  await send(pos('continuity'), adminOrigin, match, headers, 403);
+  await send(pos('continuity'), pointOrigin, match, headers);
+  await send(pos('continuity'), pointOrigin, { ...match, requestId: id() }, headers, 409);
+  console.log('OK · Cobro externo en Caja, recuperación y cotejo único en el portal autorizado');
   const account = { phone: '5545678912', pin: '516284', name: 'Prueba', email: 'persona@example.test' };
   const closed = await send('/mock/login', walletOrigin, account);
   assert.ok(!closed.data.session && !closed.cookie);
@@ -172,6 +217,40 @@ try {
     (await send('/mock/identity', walletOrigin, { action: 'config' })).data.verification,
     false,
   );
+  const access = (await send(pos('identity'), pointOrigin, { action: 'config' })).data;
+  assert.equal(access.verification, false);
+  assert.equal(access.recoveryKey, true);
+  const generate = { action: 'generate', password: creds.password };
+  await send(pos('recovery-key'), adminOrigin, generate, headers, 403);
+  const generated = await send(pos('recovery-key'), pointOrigin, generate, headers);
+  assert.ok(generated.data.recoveryKey && !generated.cookie);
+  const recover = {
+    ...creds,
+    action: 'reset-key',
+    recoveryKey: generated.data.recoveryKey,
+    password: id(),
+  };
+  await send('/mock/identity', walletOrigin, recover, {}, 400);
+  const concurrent = await Promise.all(
+    [1, 2].map(() =>
+      fetch(new URL(pos('identity'), server.url), {
+        method: 'POST',
+        headers: { Origin: pointOrigin, 'Content-Type': 'application/json' },
+        body: JSON.stringify(recover),
+      }),
+    ),
+  );
+  assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 401]);
+  for (const response of concurrent) {
+    assert.equal(response.headers.get('set-cookie'), null);
+    if (response.ok) assert.deepEqual(await response.json(), { ok: true });
+    else await response.body?.cancel();
+  }
+  await send(pos('me'), pointOrigin, undefined, headers, 401);
+  for (let n = 0; n < 4; n++) await send(pos('identity'), pointOrigin, recover, {}, 401);
+  await send(pos('identity'), pointOrigin, { ...recover, login: 'OWNER' }, {}, 429);
+  await send(pos('login'), pointOrigin, { ...creds, password: recover.password }, binding);
+  console.log('OK · Sin SMTP, la clave admite un solo canje concurrente y conserva el acceso normal');
   Object.assign(process.env, {
     POINT_APPLE_ID: 'org.example.point',
     POINT_APPLE_TEAM: 'sample-team',
@@ -333,7 +412,15 @@ try {
   const reset = await proof('wallet', account, 'reset');
   await send('/mock/identity', walletOrigin, { ...account, ...reset, action: 'reset', pin: '167829' });
   await revoked;
+  // Simulate the temporary loss of the primary provider. The same email
+  // challenge should be usable through the explicitly configured backup.
+  process.env.POINT_MAIL_FALLBACK = 'resend';
+  process.env.POINT_RESEND_KEY = 're_' + id();
+  bridge = rustBridge(port, env.POINT_API_TOKEN, true);
+  smtpFailure = { code: 'ETIMEDOUT' };
   const resetPos = await proof('pos', owner, 'reset');
+  assert.equal(alternateDeliveries, 1);
+  smtpFailure = undefined;
   const password = id();
   await send(pos('identity'), pointOrigin, { ...owner, ...resetPos, action: 'reset', password });
   await send(pos('me'), pointOrigin, undefined, { ...binding, Cookie: signed.cookie }, 401);
@@ -344,6 +431,41 @@ try {
     binding,
   );
   assert.ok(newStaff.cookie);
+  assert.deepEqual(confirmations, [account.email, owner.email]);
+  const keyReply = await send(
+    pos('recovery-key'),
+    pointOrigin,
+    { action: 'generate', password },
+    { ...binding, Cookie: newStaff.cookie },
+  );
+  bridge = rustBridge(port, env.POINT_API_TOKEN, true);
+  const pending = await proof('pos', owner, 'reset');
+  const replaced = await send(pos('identity'), pointOrigin, {
+    ...owner,
+    action: 'reset-key',
+    recoveryKey: keyReply.data.recoveryKey,
+    email: 'ignored@example.test',
+    password: id(),
+  });
+  assert.deepEqual(replaced.data, { ok: true });
+  await send(pos('identity'), pointOrigin, { ...owner, ...pending, action: 'reset', password }, {}, 401);
+  assert.deepEqual(confirmations, [account.email, owner.email, owner.email]);
+  process.env.POINT_MAIL_ALLOWLIST = account.email;
+  bridge = rustBridge(port, env.POINT_API_TOKEN, true);
+  const reads = primaryAttempts;
+  smtpFailure = { responseCode: 421 };
+  await send(pos('identity'), pointOrigin, { ...owner, action: 'send', purpose: 'reset' }, {}, 403);
+  assert.equal(primaryAttempts, reads);
+  await proof('wallet', account, 'reset');
+  assert.equal(alternateDeliveries, 2);
+  smtpFailure = { responseCode: 550 };
+  bridge = rustBridge(port, env.POINT_API_TOKEN, true);
+  smsCode = '';
+  await send('/mock/identity', walletOrigin, { ...account, action: 'send', purpose: 'reset' }, {}, 503);
+  assert.equal(alternateDeliveries, 2);
+  assert.equal(smsCode, '');
+  smtpFailure = undefined;
+  console.log('OK · SMTP de respaldo solo ante fallos temporales y para destinatarios autorizados');
   assert.ok((await send('/mock/login', walletOrigin, account)).data.invalidPin);
   const renewed = await send('/mock/login', walletOrigin, { phone: account.phone, pin: '167829' });
   assert.ok(renewed.cookie);

@@ -79,7 +79,8 @@ pub(super) async fn stats(
     Extension(s): Extension<Scope>,
     Json(period): Json<Period>,
 ) -> Output {
-    s.require_management()?;
+    s.require("store")?;
+    s.require_reports()?;
     if !matches!(period.days, 7 | 30 | 90) {
         return Err(Error::Invalid);
     }
@@ -172,7 +173,9 @@ pub(super) async fn list(
             .map(|row|{let(at,raw)=row?;let mut item:Value=serde_json::from_str(&raw)?;item["at"]=json!(at);Ok(item)})
             .collect::<Result<Vec<_>,Error>>()?;
         let summary=c.prepare_cached(
-            "SELECT count(*),coalesce(sum(CASE WHEN ?1 AND sub.plan='Plus' AND sub.until_ms>?2
+            "SELECT count(*),coalesce(sum(CASE WHEN ((?1 AND sub.plan='Plus' AND sub.until_ms>?2)
+               OR (?4 AND EXISTS (SELECT 1 FROM membership_terms mt WHERE mt.tenant=p.tenant
+                   AND mt.plan='Plus' AND mt.starts_ms<=?2 AND mt.until_ms>?2)))
                AND f.suspended=0 AND f.published=1 AND cfg.settings->>'open'=1 AND NOT EXISTS(
                    SELECT 1 FROM pos_lan l WHERE l.tenant=p.tenant AND l.branch=p.branch AND l.closed IS NULL)
                 THEN 1 ELSE 0 END),0),coalesce(sum(f.bytes),0),
@@ -181,7 +184,7 @@ pub(super) async fn list(
              FROM shop_domains d JOIN shop_profiles f USING(code) JOIN branch_publications p USING(code)
              LEFT JOIN trial_subscriptions sub ON sub.tenant=p.tenant
              LEFT JOIN branch_settings cfg ON cfg.tenant=p.tenant AND cfg.branch=p.branch")?
-             .query_row(params![membership::sandbox(),now,day-179], |r|Ok(json!({
+             .query_row(params![membership::sandbox(),now,day-179,membership::settlements_enabled()], |r|Ok(json!({
                 "stores":r.get::<_,i64>(0)?,"active":r.get::<_,i64>(1)?,"bytes":r.get::<_,i64>(2)?,
                 "visits":r.get::<_,i64>(3)?,"orders":r.get::<_,i64>(4)?})))?;
         Ok(Json(json!({"rows":rows,"total":total,"reserved":reserved,"customReserved":custom,"summary":summary,"audit":audit})))

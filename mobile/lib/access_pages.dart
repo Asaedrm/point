@@ -13,12 +13,13 @@ enum _AccessMode {
 }
 
 class _IdentityOptions {
-  final bool verification, legacy, emailOnly;
+  final bool verification, legacy, emailOnly, recoveryKey;
   final List<_AccessMode> providers;
 
   _IdentityOptions.from(RecordMap data, Uri origin)
     : emailOnly = data['emailOnly'] == true,
       verification = data['verification'] == true,
+      recoveryKey = data['recoveryKey'] == true,
       legacy =
           !kReleaseMode && origin.scheme == 'http' && data['legacy'] == true,
       providers = [
@@ -27,6 +28,7 @@ class _IdentityOptions {
       ];
 
   bool get canRegister => verification || legacy;
+  bool get canReset => verification || recoveryKey;
 }
 
 class _AccessScaffold extends StatelessWidget {
@@ -209,6 +211,7 @@ enum _Input {
   phone('Celular en México', Icons.phone_android),
   emailCode('Código del correo', Icons.mail_outline),
   smsCode('Código del SMS', Icons.sms_outlined),
+  recoveryKey('Clave de recuperación', Icons.key_outlined),
   newPassword('Nueva contraseña', Icons.lock_outline),
   confirm('Confirmar contraseña', Icons.lock_outline),
   socialCode('Código de acceso', Icons.key_outlined);
@@ -217,7 +220,11 @@ enum _Input {
   final String label;
   final IconData icon;
 
-  bool get secret => this == password || this == newPassword || this == confirm;
+  bool get secret =>
+      this == password ||
+      this == newPassword ||
+      this == confirm ||
+      this == recoveryKey;
   int get digits => this == socialCode
       ? 8
       : this == emailCode || this == smsCode || this == otp
@@ -264,6 +271,10 @@ enum _Input {
     } else if (this == phone) {
       if (!RegExp(r'^52\d{10}$').hasMatch(phoneKey(value))) {
         return 'Escribe los 10 dígitos del celular';
+      }
+    } else if (this == recoveryKey) {
+      if (!RegExp(r'^[0-9a-fA-F]{8}(-?[0-9a-fA-F]{8}){3}$').hasMatch(value)) {
+        return 'Usa los 32 caracteres de tu clave, con o sin guiones';
       }
     } else if (secret) {
       if (this == newPassword && value.runes.length < 15) {
@@ -331,13 +342,17 @@ class _AccessInputState extends State<_AccessInput> {
         helperMaxLines: 3,
         errorMaxLines: 3,
         helperText: widget.help,
-        prefixIcon: largeText ? null : Icon(kind.icon),
+        prefixIcon: largeText || kind == _Input.recoveryKey
+            ? null
+            : Icon(kind.icon),
         suffixIcon: kind.secret
             ? IconButton(
                 onPressed: widget.busy
                     ? null
                     : () => setState(() => visible = !visible),
-                tooltip: visible ? 'Ocultar contraseña' : 'Mostrar contraseña',
+                tooltip: kind == _Input.recoveryKey
+                    ? (visible ? 'Ocultar clave' : 'Mostrar clave')
+                    : (visible ? 'Ocultar contraseña' : 'Mostrar contraseña'),
                 icon: Icon(
                   visible
                       ? Icons.visibility_off_outlined
@@ -409,7 +424,11 @@ class _AccessPageState extends State<_AccessPage> {
   bool get signup => mode == _AccessMode.signup;
   bool get linking => mode == _AccessMode.link;
   bool get mailOnly => widget.options.emailOnly;
-  bool get verifiedFlow => !mode.social && widget.options.verification;
+  bool get supportsKey =>
+      mode == _AccessMode.reset && widget.options.recoveryKey;
+  late bool usingKey = supportsKey && !widget.options.verification;
+  bool get verifiedFlow =>
+      !mode.social && !usingKey && widget.options.verification;
   bool busy = false, local = false;
   String? error, challenge, request;
   int step = 1, secondsLeft = 0;
@@ -451,21 +470,34 @@ class _AccessPageState extends State<_AccessPage> {
     if (!mailOnly) 'smsCode': value(_Input.smsCode),
   };
 
+  void clearProof() {
+    FocusScope.of(context).unfocus();
+    for (final field in _Input.values.where((i) => i.secret || i.digits > 0)) {
+      fields[field]!.clear();
+    }
+    cooldown?.cancel();
+    challenge = request = error = null;
+    local = false;
+  }
+
+  void switchMethod() {
+    if (busy) return;
+    clearProof();
+    setState(() {
+      usingKey = !usingKey;
+      if (!usingKey) step = 1;
+    });
+  }
+
   void back() {
     if (busy) return;
     if (step == 1) {
       Navigator.pop(context);
       return;
     }
-    FocusScope.of(context).unfocus();
-    for (final field in _Input.values.where((i) => i.secret || i.digits > 0)) {
-      fields[field]!.clear();
-    }
-    cooldown?.cancel();
+    clearProof();
     setState(() {
       step--;
-      challenge = request = error = null;
-      local = false;
     });
   }
 
@@ -547,7 +579,8 @@ class _AccessPageState extends State<_AccessPage> {
       }, register: true);
     }
     final reply = await widget.api.request('identity', {
-      'action': mode.name,
+      'action': usingKey ? 'reset-key' : mode.name,
+      if (usingKey) 'recoveryKey': value(_Input.recoveryKey),
       ...data,
     });
     if (reply['ok'] != true) throw const PosFailure(401);
@@ -585,8 +618,10 @@ class _AccessPageState extends State<_AccessPage> {
         if (mounted) step++;
       }
     } on PosFailure catch (e) {
+      if (usingKey && mounted) fields[_Input.recoveryKey]!.clear();
       error = switch (e.status) {
         400 || 422 => 'Revisa los datos e inténtalo de nuevo.',
+        401 || 403 when usingKey => 'Revisa el negocio, el usuario y tu clave de recuperación. Solo puedes usarla una vez.',
         401 || 403 =>
           mode.social
               ? 'No se pudo validar el acceso. Revisa la cuenta y el código.'
@@ -596,6 +631,8 @@ class _AccessPageState extends State<_AccessPage> {
               ? 'Ese negocio o contacto ya está registrado.'
               : 'No se pudieron verificar los datos.',
         429 => 'Demasiados intentos. Espera un minuto para reintentar.',
+        >= 500 when mode == _AccessMode.reset && finalStep && !resend => 'No pudimos confirmar el cambio. Intenta entrar con tu nueva contraseña antes de repetir la recuperación.',
+        >= 500 when supportsKey && !usingKey => 'No pudimos enviar el correo. Si guardaste una clave de recuperación, puedes usarla ahora.',
         _ => 'Servicio no disponible. Revisa la conexión e inténtalo de nuevo.',
       };
     } on PlatformException {
@@ -617,6 +654,11 @@ class _AccessPageState extends State<_AccessPage> {
   }
 
   String get subtitle {
+    if (usingKey) {
+      return finalStep
+          ? 'Usa la clave que guardaste en Cobrario. Cambiar la contraseña cierra todas tus sesiones y conserva la verificación en dos pasos si la activaste.'
+          : 'Indica tu negocio y usuario. Necesitarás la clave de un solo uso que generaste en Mi cuenta.';
+    }
     if (mode.social) {
       return finalStep
           ? 'Escribe los ocho dígitos del navegador antes de que pasen dos minutos.'
@@ -687,8 +729,19 @@ class _AccessPageState extends State<_AccessPage> {
       steps: steps,
       back: busy ? null : back,
       children: [
+        if (supportsKey && widget.options.verification)
+          OutlinedButton.icon(
+            onPressed: busy ? null : switchMethod,
+            icon: Icon(usingKey ? Icons.mail_outline : Icons.key_outlined),
+            label: Text(
+              usingKey
+                  ? (mailOnly ? 'Usar correo' : 'Usar correo y SMS')
+                  : 'Usar clave de recuperación',
+              textAlign: TextAlign.center,
+            ),
+          ),
         AutofillGroup(
-          key: ValueKey(step),
+          key: ValueKey((step, usingKey)),
           onDisposeAction: AutofillContextAction.cancel,
           child: Form(
             key: form,
@@ -727,6 +780,11 @@ class _AccessPageState extends State<_AccessPage> {
                   ],
                 ] else ...[
                   if (mode.social) input(_Input.socialCode, done: true),
+                  if (usingKey)
+                    input(
+                      _Input.recoveryKey,
+                      help: '32 caracteres, con o sin guiones',
+                    ),
                   if (verifiedFlow) ...[
                     if (local)
                       const _AccessMessage(

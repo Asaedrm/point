@@ -40,7 +40,12 @@ async function pos(path, data) {
       stock: 1,
       code: '10000',
     });
-    await pos('tills', { requestId: key(), box: 'Caja 01', action: 'open', amount: 0 });
+    const { shiftId } = await pos('tills', {
+      requestId: key(),
+      box: 'Caja 01',
+      action: 'open',
+      amount: 0,
+    });
     await pos('settings', {
       version: 0,
       open: true,
@@ -114,6 +119,7 @@ async function pos(path, data) {
       requestId: key(),
       walletToken: token,
       box: 'Caja 01',
+      shiftId,
       lines: [{ id: product.id, price: 2400, qty: 1 }],
       payments: { Efectivo: 2400 },
       received: 2400,
@@ -148,6 +154,32 @@ async function pos(path, data) {
         (Date.now() - start) +
         ' ms.',
     );
+    // A cart must survive an incoming order. A /me request alone cannot
+    // confirm that a fresh inbox has been installed on this register.
+    const next = await pos('products', {
+      requestId: key(), name: 'Leche de prueba', category: 'Otros',
+      price: 1000, cost: 600, stock: 3, code: '10001',
+    });
+    const go = (route) => register.evaluate((name) => (location.hash = name), route);
+    await go('vender');
+    await register.locator('.item').filter({ hasText: 'Leche de prueba' }).first().click();
+    await register.locator('.cart-line').filter({ hasText: 'Leche de prueba' }).waitFor();
+    await go('pedidos');
+    const refresh = register.getByRole('button', { name: 'Traer pedidos' });
+    await refresh.waitFor();
+    await pos('orders', {
+      id: key(), channel: 'Tienda en línea', lines: [{ id: next.id, qty: 1, price: 1000 }],
+    });
+    await refresh.click();
+    await register.getByText(/Actualización pendiente/).waitFor();
+    assert.equal(await register.getByText('Bandeja actualizada.').count(), 0);
+    await go('vender');
+    await register.locator('.cart-line').filter({ hasText: 'Leche de prueba' }).waitFor();
+    await register.getByRole('button', { name: 'Eliminar producto' }).first().click();
+    await go('pedidos');
+    await refresh.click();
+    await register.locator('.entry.order').filter({ hasText: 'Leche de prueba' }).waitFor();
+    console.log('La bandeja informa el aplazamiento, conserva el ticket y recibe el pedido después.');
   } finally {
     await browser.close();
   }

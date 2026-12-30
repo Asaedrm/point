@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const origin = 'http://localhost:4301/';
+  const origin = process.env.POINT_BULK_LOCAL || 'http://localhost:4301/';
+  assert.match(origin, /^http:\/\/(localhost|127\.0\.0\.1):\d+\/?$/);
   const tenant = 'stock-' + randomBytes(8).toString('hex');
   const password = randomBytes(20).toString('hex');
   const code = '7501000000012';
@@ -18,7 +19,7 @@ const assert = require('node:assert/strict');
     if (!r.url().includes('/api/pos/')) return;
     const path = r.url().split('/api/pos/')[1];
     if (!r.ok()) errors.push(path + ' HTTP ' + r.status());
-    if (r.request().method() === 'POST') writes.push(path);
+    if (r.request().method() === 'POST' && !['cash-list','counter-list'].includes(path)) writes.push(path);
   });
   const go = (route) => page.locator('nav a[href="#' + route + '"]').click();
   const button = (name) => page.getByRole('button', { name, exact: true }).first().click();
@@ -186,8 +187,14 @@ const assert = require('node:assert/strict');
 
     await go('cajas');
     await tile('Caja 01').getByRole('button', { name: 'Cerrar caja' }).click();
-    await fields({ cash: '80' });
-    await submit('Registrar cierre', 'tills');
+    await fields({ pieces5000: '1', pieces2000: '1', pieces1000: '1' });
+    assert.doesNotMatch(await page.locator('dialog[open]').innerText(), /Esperado/);
+    const beforeClose = writes.length;
+    await button('Registrar cierre');
+    await page.locator('dialog[open] .credit-proof').filter({ hasText: 'Esperado $80.00' }).waitFor();
+    await button('Listo');
+    await idle();
+    assert.deepEqual(writes.slice(beforeClose), ['cash']);
     assert.equal((await branch()).cuts[0].expected, 8000);
 
     await go('inventario');

@@ -103,6 +103,8 @@ jobs:
           cargo fmt --manifest-path backend/Cargo.toml --check
           cargo clippy --manifest-path backend/Cargo.toml --locked --all-targets -- -D warnings
           bun run test:backend
+          bun --no-env-file tests/pos-integrity-e2e.ts
+          POINT_BINARY=backend/target/release/point-api bun --no-env-file backend/verify-memberships.ts
           bun run test:release
           bun --no-env-file tests/plus-gateway.ts
           bun --no-env-file tests/seed-hosted.ts

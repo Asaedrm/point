@@ -23,6 +23,7 @@ class _AuthServer extends PosApi {
       'https://accounts.google.com/o/oauth2/v2/auth?client_id=fake';
   final calls = <RecordMap>[];
   bool rejectLogin = false;
+  bool rejectKey = false, mailDown = false;
   bool requireOtp = false;
   bool remembered = false;
   int? renewFailure;
@@ -67,8 +68,10 @@ class _AuthServer extends PosApi {
     if (data!['action'] == 'config') return config;
     calls.add(data);
     return switch (data['action']) {
+      'send' when mailDown => throw const PosFailure(503),
       'send' => {'challenge': 'pending', 'local': true},
-      'link' || 'reset' => {'ok': true},
+      'reset-key' when rejectKey => throw const PosFailure(401),
+      'link' || 'reset' || 'reset-key' => {'ok': true},
       'social' => {'request': 'social-id', 'url': redirect},
       _ => throw StateError('unexpected'),
     };
@@ -601,10 +604,118 @@ void main() {
       }
     },
   );
+  const recoveryKey = '00112233-' '44556677-' '8899AABB-' 'CCDDEEFF';
+  testWidgets(
+    'Sin correo, la clave de recuperación cambia la contraseña sin abrir sesión',
+    (t) async {
+      t.view.physicalSize = const Size(320, 640);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final api = _AuthServer()
+        ..config = {'verification': false, 'recoveryKey': true}
+        ..rejectKey = true;
+      // A biometric vault error cannot hide an accepted password reset.
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(BiometricVault.channel, (call) async {
+        if (call.method == 'available') return false;
+        throw PlatformException(code: 'unavailable');
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(BiometricVault.channel, null),
+      );
+      await _show(t, api, saved: true);
+      expect(find.text('Registrar un negocio'), findsNothing);
+      await _tap(t, 'Olvidé mi contraseña');
+      await _fill(t, ['local-shop', 'owner']);
+      await _tap(t, 'Continuar');
+      expect(api.calls, isEmpty);
+      expect(find.text('Correo electrónico'), findsNothing);
+      final field = find.byType(TextField).first;
+      expect(t.widget<TextField>(field).obscureText, isTrue);
+      expect(t.widget<TextField>(field).autofillHints, isNull);
+      await _fill(t, ['123456', pw, pw]);
+      await _tap(t, 'Guardar contraseña');
+      expect(find.textContaining('Usa los 32'), findsOneWidget);
+      expect(api.calls, isEmpty);
+      await _fill(t, [recoveryKey, pw, pw]);
+      await _tap(t, 'Guardar contraseña');
+      expect(find.textContaining('Revisa el negocio'), findsOneWidget);
+      expect(t.widget<TextField>(field).controller!.text, isEmpty);
+      api.rejectKey = false;
+      await t.enterText(field, recoveryKey);
+      await _tap(t, 'Guardar contraseña');
+      expect(api.calls.last, {
+        'action': 'reset-key',
+        'tenant': 'local-shop',
+        'login': 'owner',
+        'recoveryKey': recoveryKey,
+        'password': pw,
+      });
+      expect(find.textContaining('genera una nueva clave'), findsOneWidget);
+      expect(
+        find.textContaining('No se pudo borrar la sesión'),
+        findsOneWidget,
+      );
+      expect(find.text('Iniciar sesión'), findsOneWidget);
+      expect(
+        t.widget<TextField>(find.byType(TextField).last).controller!.text,
+        isEmpty,
+      );
+      expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
+    },
+  );
+  testWidgets(
+    'Al fallar el envío o no llegar el código se puede cambiar de método',
+    (t) async {
+      final api = _AuthServer()
+        ..config = {
+          'verification': true,
+          'recoveryKey': true,
+          'emailOnly': true,
+        }
+        ..mailDown = true;
+      await _show(t, api);
+      await _tap(t, 'Olvidé mi contraseña');
+      await _fill(t, ['local-shop', 'owner', email]);
+      await _tap(t, 'Enviar código');
+      expect(
+        find.textContaining('No pudimos enviar el correo'),
+        findsOneWidget,
+      );
+      await _tap(t, 'Usar clave de recuperación');
+      expect(find.textContaining('No pudimos enviar el correo'), findsNothing);
+      expect(find.text('Correo electrónico'), findsNothing);
+      await _tap(t, 'Continuar');
+      expect(find.text('Clave de recuperación'), findsOneWidget);
+      await _fill(t, [recoveryKey, pw, pw]);
+      await _tap(t, 'Usar correo');
+      api.mailDown = false;
+      await _tap(t, 'Enviar código');
+      expect(find.text('Código del correo'), findsOneWidget);
+      await _fill(t, ['123456', pw, pw]);
+      await _tap(t, 'Usar clave de recuperación');
+      for (final field in t.widgetList<TextField>(find.byType(TextField))) {
+        expect(field.controller!.text, isEmpty);
+      }
+      final key = recoveryKey.replaceAll('-', '').toLowerCase();
+      await _fill(t, [key, pw, pw]);
+      await _tap(t, 'Guardar contraseña');
+      expect(api.calls.last, {
+        'action': 'reset-key',
+        'tenant': 'local-shop',
+        'login': 'owner',
+        'recoveryKey': key,
+        'password': pw,
+      });
+      expect(find.text('Iniciar sesión'), findsOneWidget);
+    },
+  );
   testWidgets('No se habilita alta de prueba en canales HTTPS', (t) async {
     final api = _AuthServer()..config = {'legacy': true};
     await _show(t, api);
     expect(find.text('Registrar un negocio'), findsNothing);
+    expect(find.text('Olvidé mi contraseña'), findsNothing);
     expect(find.text('Continuar con Apple'), findsNothing);
     expect(find.text('Entrar'), findsOneWidget);
   });

@@ -62,7 +62,7 @@ const reconnect = (page) => page.evaluate(() => window.dispatchEvent(new Event('
       const headers = {
         'Access-Control-Allow-Origin': from,
         'Access-Control-Allow-Credentials': 'true',
-        'Access-Control-Allow-Headers': 'Content-Type,X-Point-Binding',
+        'Access-Control-Allow-Headers': 'Content-Type,X-Point-Environment,X-Point-Binding',
         'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
       };
       const send = (value, status = 200) => route.fulfill({ headers, json: value, status });

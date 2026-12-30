@@ -22,6 +22,7 @@ pub fn routes() -> Router<Database> {
     Router::new()
         .route("/v1/identity/signup", post(signup))
         .route("/v1/identity/contacts", post(contacts))
+        .route("/v1/identity/reset-key", post(reset_key))
         .route("/v1/identity/social", post(social))
         .route("/v1/identity/key", post(key))
 }
@@ -108,6 +109,7 @@ impl Target {
                 |r| {
                     Ok((
                         Principal::Staff(Scope {
+                            permissions: None,
                             tenant: tenant.clone(),
                             user: r.get(0)?,
                             branch: r.get(1)?,
@@ -201,11 +203,7 @@ async fn contacts(
                         c.execute("DELETE FROM wallet_sessions WHERE account=?", [id])?;
                         c.execute("DELETE FROM wallet_passkeys WHERE account=?", [id])?;
                     }
-                    Principal::Staff(s) => {
-                        c.execute("UPDATE staff SET hash=?,version=version+1,attempts=0 WHERE tenant=? AND id=?", params![hash, s.tenant, s.user])?;
-                        auth::revoke_access(c, &s.tenant, &s.user)?;
-                        s.audit(c, "password.reset", &s.user)?;
-                    }
+                    Principal::Staff(s) => reset_staff(c, &s, &hash, "password.reset")?,
                 }
             } else {
                 contact.bind(c, &realm, &user)?;
@@ -214,6 +212,66 @@ async fn contacts(
                 }
             }
             Ok(Json(json!({"ok":true})))
+        })
+        .await
+}
+
+fn reset_staff(c: &Connection, s: &Scope, hash: &str, event: &str) -> Result<(), Error> {
+    c.execute(
+        "UPDATE staff SET hash=?,version=version+1,attempts=0 WHERE tenant=? AND id=?",
+        params![hash, s.tenant, s.user],
+    )?;
+    auth::revoke_access(c, &s.tenant, &s.user)?;
+    s.audit(c, event, &s.user)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ResetKey {
+    tenant: String,
+    login: String,
+    recovery_key: String,
+    password: String,
+}
+
+async fn reset_key(
+    State(db): State<Database>,
+    Json(input): Json<ResetKey>,
+) -> Result<Json<Value>, Error> {
+    let target = Target::Pos {
+        tenant: auth::account_key(&input.tenant)?,
+        login: auth::account_key(&input.login)?,
+    };
+    auth::validate_password(&input.password)?;
+    let digest = crate::security::recovery_digest(&input.recovery_key)?;
+    // Identical password work for unknown, disabled and active accounts.
+    let hash = auth::hash_password(input.password).await?;
+    db.write
+        .run(move |c| {
+            let s = match target.lookup(c) {
+                Ok((Principal::Staff(s), _)) => s,
+                Ok(_) | Err(Error::Forbidden) => return Err(Error::Unauthorized),
+                Err(e) => return Err(e),
+            };
+            // Consuming the key and changing the password share a savepoint.
+            // No session is issued and the authenticator remains in force.
+            if c.execute(
+                "DELETE FROM staff_recovery_keys WHERE tenant=? AND user_id=? AND digest=?",
+                params![s.tenant, s.user, digest],
+            )? != 1
+            {
+                return Err(Error::Unauthorized);
+            }
+            reset_staff(c, &s, &hash, "password.reset_key")?;
+            // Only the private gateway receives the verified notification address.
+            let email: Option<String> = c
+                .query_row(
+                    "SELECT email FROM verified_contacts WHERE realm=? AND principal=?",
+                    params![format!("pos/{}", s.tenant), s.user],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(Json(json!({"ok":true,"notificationEmail":email})))
         })
         .await
 }

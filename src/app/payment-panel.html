@@ -1,11 +1,13 @@
 @if (draft.stage === 'edit') {
   @if (draft.checkingTerminal) {
-    <p role="status">Consultando si tienes un cobro de prueba pendiente…</p>
+    <p role="status">Consultando si tienes un cobro pendiente…</p>
   } @else if (draft.unavailable || draft.blocked) {
     <section class="recover" role="alert">
       <b>{{ draft.blocked || 'No se pudo comprobar la terminal.' }}</b>
       @if (draft.pending) {
-        <p>{{ money(draft.pending.amount) }} · {{ when(draft.pending.created) }}. No vuelvas a cobrar.</p>
+        <p>
+          {{ money(draft.pending.amount) }} · {{ when(draft.pending.created) }}. No vuelvas a cobrar.
+        </p>
         <p>{{ draft.order ? 'Orden ' + draft.order : 'Intento ' + draft.attempt }}</p>
       } @else if (!draft.blocked) {
         <p>Si ya enviaste un pago, espera a recuperar la conexión y revisa el resultado.</p>
@@ -16,18 +18,28 @@
       }
       <button type="button" class="link" (click)="checkTerminal.emit()">Revisar terminal</button>
       @if (draft.noOpenOrder) {
-        <button type="button" class="btn" (click)="reconcileTerminal.emit()">Revisar conciliación</button>
+        <button type="button" class="btn" (click)="reconcileTerminal.emit()">
+          Revisar conciliación
+        </button>
       }
     </section>
-  } @else if (draft.pending;as order) {
+  } @else if (draft.pending; as order) {
     <section class="recover" role="status">
-      <b>{{order.approved?'Cobro aprobado sin ticket':'Cobro de tarjeta pendiente'}} · {{ money(order.amount) }}</b>
-      <p>Terminal de prueba · {{when(order.created)}}</p>
-      @if (draft.order) { <p>Orden {{ draft.order }}</p> }
-      @if(order.matches) {
+      <b
+        >{{ order.approved ? 'Cobro aprobado sin ticket' : 'Cobro de tarjeta pendiente' }} ·
+        {{ money(order.amount) }}</b
+      >
+      <p>{{ money(order.card ?? order.amount) }} en tarjeta · {{ when(order.created) }}</p>
+      @if (draft.order) {
+        <p>Orden {{ draft.order }}</p>
+      }
+      @if (order.matches) {
         <p>El ticket coincide. Consulta la misma orden para terminar la venta sin duplicarla.</p>
       } @else {
-        <p>El ticket actual es distinto. Vuelve a productos y arma el ticket anterior en este orden, con los mismos precios.</p>
+        <p>
+          El ticket actual es distinto. Vuelve a productos y arma el ticket anterior en este orden, con
+          los mismos precios.
+        </p>
         <ol>
           @for (l of order.lines; track $index) {
             <li>
@@ -40,7 +52,7 @@
   }
   <div class="row">
     <b>Forma de pago</b>
-    @if (card === 'demo') {
+    @if (card !== 'disabled' && !draft.pending && !draft.blocked && !draft.unavailable) {
       <button
         type="button"
         class="link"
@@ -52,7 +64,14 @@
       </button>
     }
   </div>
-  @if (draft.mixed) {
+  @if (draft.mixed && draft.pending) {
+    <div class="row">
+      <span>Efectivo</span><b>{{ money(draft.applied['Efectivo']) }}</b>
+    </div>
+    <div class="row">
+      <span>Tarjeta</span><b>{{ money(draft.applied['Tarjeta']) }}</b>
+    </div>
+  } @else if (draft.mixed) {
     <div class="splits">
       @for (m of methods; track m; let i = $index) {
         <div class="split">
@@ -102,7 +121,12 @@
           type="button"
           class="btn"
           [class.active]="draft.method === m"
-          [disabled]="draft.checkingTerminal || !!draft.blocked || (m==='Tarjeta' && draft.unavailable) || (!!draft.pending && (m!=='Tarjeta'||!draft.pending.matches))"
+          [disabled]="
+            draft.checkingTerminal ||
+            !!draft.blocked ||
+            (m === 'Tarjeta' && draft.unavailable) ||
+            (!!draft.pending && (m !== 'Tarjeta' || !draft.pending.matches))
+          "
           [attr.aria-pressed]="draft.method === m"
           (click)="select(m)"
         >
@@ -132,11 +156,11 @@
           </button>
         }
       </div>
-      <div class="row" aria-live="polite">
+      <div class="row balance cash-change" [class.short]="draft.delta < 0" aria-live="polite">
         {{ draft.delta < 0 ? 'Faltan' : 'Cambio'
         }}<b>{{ money(draft.delta < 0 ? -draft.delta : draft.delta) }}</b>
       </div>
-      @if (card === 'demo' && draft.delta < 0 && draft.received > 0) {
+      @if (card !== 'disabled' && !draft.unavailable && draft.delta < 0 && draft.received > 0) {
         <button type="button" class="link" (click)="coverWithCard()">
           Completar con tarjeta <pt-icon name="arrow-right" />
         </button>
@@ -167,13 +191,27 @@
       </section>
     }
   }
-  @if (card !== 'disabled') {
+  @if (card === 'live') {
+    <small>Mercado Pago Point · {{ box }}</small>
+  } @else if (card !== 'disabled') {
     <small
       >{{ card === 'sandbox' ? 'Prueba de Mercado Pago' : 'Simulación' }} · {{ box }} · Sin cargos
       reales</small
     >
   }
-  <button class="primary" type="submit" [disabled]="!draft.ready || disabled">{{draft.pending?'Consultar orden pendiente':'Confirmar cobro'}}</button>
+  <button
+    class="primary"
+    type="submit"
+    [disabled]="!draft.ready || disabled || (card !== 'demo' && draft.mixed && draft.delta !== 0)"
+  >
+    {{
+      draft.pending
+        ? 'Consultar orden pendiente'
+        : draft.mixed && card !== 'demo'
+          ? 'Cobrar ' + money(draft.applied['Tarjeta']) + ' con tarjeta'
+          : 'Confirmar cobro'
+    }}
+  </button>
 } @else {
   @let channel = draft.current;
   <section class="terminal" aria-live="polite">
@@ -225,12 +263,20 @@
         </svg>
       }
       <h2>{{ channel === 'Transferencia' ? draft.reference : 'Esperando autorización' }}</h2>
-      <p>{{ card === 'sandbox' ? 'Consultando la terminal virtual. La autorización puede tardar más de un minuto. Mantén abierta esta ventana.' : prompts[channel] }}</p>
+      <p>
+        {{
+          card === 'sandbox'
+            ? 'Consultando la terminal virtual. La autorización puede tardar más de un minuto. Mantén abierta esta ventana.'
+            : prompts[channel]
+        }}
+      </p>
     }
     @for (done of draft.channels.slice(0, draft.index); track done) {
       <small class="complete">{{ done }} · {{ money(draft.applied[done]) }} aprobado</small>
     }
-    @if (card !== 'disabled') {
+    @if (card === 'live') {
+      <small>Mercado Pago Point · {{ box }}</small>
+    } @else if (card !== 'disabled') {
       <small
         >{{ card === 'sandbox' ? 'Prueba de Mercado Pago' : 'Simulación' }} · {{ box }} · Sin cargos
         reales</small

@@ -53,15 +53,27 @@ pub fn routes() -> Router<Database> {
 fn category(uri: &Uri) -> &str {
     uri.path().rsplit('/').next().unwrap_or_default()
 }
-fn access(s: &Scope, kind: &str, write: bool) -> Result<()> {
+pub(crate) fn access(s: &Scope, kind: &str, write: bool) -> Result<()> {
     match kind {
         "overview" => s.require_owner(),
-        "suppliers" | "purchases" | "expenses" | "reviews" | "finance" | "forecast"
-        | "reconcile" | "insights" => s.require_management(),
-        "reward-rule" | "policies" if write => s.require_management(),
-        _ => Ok(()),
+        "suppliers" | "purchases" | "expenses" => s.require("finance"),
+        "reviews" | "finance" | "forecast" | "reconcile" | "insights" => s.require_reports(),
+        "reward-rule" | "policies" if write => s.require("promotions"),
+        "reward-rule" | "policies" | "favorites" if !write => Ok(()),
+        "favorites" => s.require("favorites"),
+        "claims" if s.can("promotions") => Ok(()),
+        "claims" | "invoices" | "gifts" | "quotes" | "layaways" => s.require("sell"),
+        _ => Err(Error::Forbidden),
     }
 }
+
+// Both the paginated API and the offline projection must apply the same
+// ownership predicate *before* pagination. An open layaway has no sale yet.
+// ?1 tenant, ?2 branch, ?3 kind, ?4 branchSales, ?5 user.
+pub(crate) const DOCUMENT_ACCESS: &str = "(?4 OR ?3 NOT IN ('claims','invoices','layaways')
+    OR (?3='layaways' AND json_extract(d.body,'$.ticket') IS NULL AND d.status<>'Liquidado')
+    OR EXISTS (SELECT 1 FROM pos_sales AS t WHERE t.tenant=?1 AND t.branch=?2
+        AND t.id=json_extract(d.body,'$.ticket') AND t.seller=?5))";
 
 #[derive(serde::Deserialize)]
 struct Filters {
@@ -101,7 +113,12 @@ async fn read(
                     q.to.as_deref().unwrap_or(day),
                 )?,
                 "forecast" => forecast(conn, &s, q.days.unwrap_or(7))?,
-                "reconcile" => reconcile(conn, &s, day, q.till.as_deref())?,
+                "reconcile" => {
+                    let mut balance = reconcile(conn, &s, day, q.till.as_deref())?;
+                    balance["today"] = json!(date);
+                    balance["todayEnd"] = json!(midnight(conn, &date, 1)?);
+                    balance
+                }
                 "overview" => overview(conn, &s, &date)?,
                 "insights" => insights(conn, &s, &q, &date)?,
                 "reward-rule" => rule(conn, &s)?,
@@ -122,10 +139,20 @@ fn documents(conn: &Connection, s: &Scope, kind: &str, q: &Filters) -> Result<Va
         if !(1..=100).contains(&limit) || before <= 0 {
             return Err(Error::Invalid);
         }
-        let mut stmt = conn.prepare_cached(
-                        "SELECT body FROM op_documents WHERE tenant=? AND branch=? AND kind=? AND id<? ORDER BY id DESC LIMIT ?")?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT body FROM op_documents d WHERE tenant=?1 AND branch=?2 AND kind=?3
+                        AND {DOCUMENT_ACCESS} AND id<?6 ORDER BY id DESC LIMIT ?7"
+        ))?;
         let mut items = vec![];
-        let mut rows = stmt.query(params![s.tenant, s.branch, kind, before, limit])?;
+        let mut rows = stmt.query(params![
+            s.tenant,
+            s.branch,
+            kind,
+            s.can("branchSales"),
+            s.user,
+            before,
+            limit
+        ])?;
         let mut bytes = 0;
         while let Some(row) = rows.next()? {
             let text: String = row.get(0)?;
@@ -160,14 +187,21 @@ fn execute(conn: &Connection, s: &Scope, kind: &str, data: &Value) -> Result<Jso
     {
         return Err(Error::Invalid);
     }
-    let hash: [u8; 32] = Sha256::digest(serde_json::to_vec(&json!([kind, s.role, data]))?).into();
+    let hash: [u8; 32] =
+        Sha256::digest(serde_json::to_vec(&json!([kind, s.scope_digest(), data]))?).into();
     let prior=conn.prepare_cached("SELECT digest,result FROM pos_requests WHERE tenant=? AND branch=? AND actor=? AND request_id=?")?
             .query_row(params![s.tenant,s.branch,s.user,request], |r| Ok((r.get::<_,Vec<u8>>(0)?, r.get::<_,String>(1)?))).optional()?;
     if let Some((digest, result)) = prior {
         if digest != hash {
             return Err(Error::Conflict);
         }
-        return Ok(Json(public_doc(serde_json::from_str(&result)?, s)));
+        let cached: Value = serde_json::from_str(&result)?;
+        if !s.can("branchSales")
+            && let Some(ticket) = cached["ticket"].as_i64()
+        {
+            sale(conn, s, ticket)?;
+        }
+        return Ok(Json(public_doc(cached, s)));
     }
     // LAN fences new writes. A lost receipt for an already committed debit
     // must remain retrievable even if the branch has since opened a shift.
@@ -227,13 +261,13 @@ fn public_doc(mut doc: Value, s: &Scope) -> Value {
         for line in lines {
             if let Some(obj) = line.as_object_mut() {
                 obj.remove("allocations");
-                if s.role == "cashier" {
+                if !s.can("finance") {
                     obj.remove("cost");
                 }
             }
         }
     }
-    if s.role == "cashier"
+    if !s.can("finance")
         && let Some(obj) = doc.as_object_mut()
     {
         obj.remove("cost");
@@ -241,12 +275,16 @@ fn public_doc(mut doc: Value, s: &Scope) -> Value {
     doc
 }
 
-fn load(conn: &Connection, s: &Scope, kind: &str, id: i64) -> Result<Value> {
+pub(crate) fn load(conn: &Connection, s: &Scope, kind: &str, id: i64) -> Result<Value> {
     let body: String = conn
-        .prepare_cached(
-            "SELECT body FROM op_documents WHERE tenant=? AND branch=? AND kind=? AND id=?",
-        )?
-        .query_row(params![s.tenant, s.branch, kind, id], |r| r.get(0))
+        .prepare_cached(&format!(
+            "SELECT body FROM op_documents d WHERE tenant=?1 AND branch=?2 AND kind=?3
+                AND {DOCUMENT_ACCESS} AND id=?6"
+        ))?
+        .query_row(
+            params![s.tenant, s.branch, kind, s.can("branchSales"), s.user, id],
+            |r| r.get(0),
+        )
         .optional()?
         .ok_or(Error::NotFound)?;
     Ok(serde_json::from_str(&body)?)
@@ -260,7 +298,7 @@ fn next_id(conn: &Connection, s: &Scope, kind: &str) -> Result<i64> {
         .query_row(params![s.tenant, s.branch, kind], |r| r.get(0))?)
 }
 
-fn save(conn: &Connection, s: &Scope, kind: &str, mut doc: Value) -> Result<Value> {
+pub(crate) fn save(conn: &Connection, s: &Scope, kind: &str, mut doc: Value) -> Result<Value> {
     if doc["id"].is_null() {
         doc["id"] = json!(next_id(conn, s, kind)?);
     }
@@ -340,8 +378,13 @@ fn product(conn: &Connection, s: &Scope, id: i64) -> Result<(String, i64, Option
 }
 fn sale(conn: &Connection, s: &Scope, id: i64) -> Result<Value> {
     let raw: String = conn
-        .prepare_cached("SELECT body FROM pos_sales WHERE tenant=? AND branch=? AND id=?")?
-        .query_row(params![s.tenant, s.branch, id], |r| r.get(0))
+        .prepare_cached(
+            "SELECT body FROM pos_sales WHERE tenant=? AND branch=? AND id=? AND (? OR seller=?)",
+        )?
+        .query_row(
+            params![s.tenant, s.branch, id, s.can("branchSales"), s.user],
+            |r| r.get(0),
+        )
         .optional()?
         .ok_or(Error::NotFound)?;
     Ok(serde_json::from_str(&raw)?)
@@ -379,16 +422,18 @@ fn supplier(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
     Ok(json!({"name":name,"phone":phone}))
 }
 
-fn purchase(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
+pub(crate) fn purchase(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
     if data.get("id").is_some() {
         let id = positive(data, "id")?;
         let mut doc = load(conn, s, "purchases", id)?;
-        if doc["status"] != "Pendiente" {
+        // A whole-order legacy receive would duplicate partial stock and bypass payables.
+        if doc["status"] != "Pendiente" || doc.get("version").is_some() {
             return Err(Error::Conflict);
         }
         doc["status"] = match text(data, "action", 10)? {
             "cancel" => json!("Cancelado"),
             "receive" => {
+                s.require("inventory")?;
                 let reason = format!("Compra #{id}");
                 for line in lines(&doc)? {
                     sales::receive_stock(
@@ -407,6 +452,7 @@ fn purchase(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
         doc["closed"] = json!(now_ms());
         return Ok(doc);
     }
+    s.require("inventory")?;
     let supplier_id = positive(data, "supplierId")?;
     let supplier = load(conn, s, "suppliers", supplier_id)?;
     let mut seen = HashSet::new();
@@ -434,6 +480,19 @@ fn purchase(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
     )
 }
 
+pub(crate) fn cash_expense(c: &Connection, s: &Scope, v: &Value, at: i64) -> Result<i64> {
+    s.require("finance")?;
+    let mut item = expense(v)?;
+    item["source"] = json!("Caja");
+    item["box"] = v["box"].clone();
+    item["shiftId"] = v["shiftId"].clone();
+    item["actor"] = json!(s.user);
+    item["at"] = json!(at);
+    let doc = save(c, s, "expenses", item)?;
+    let id = positive(&doc, "id")?;
+    s.audit(c, "expenses", &id.to_string())?;
+    Ok(id)
+}
 fn expense(data: &Value) -> Result<Value> {
     let category = text(data, "category", 20)?;
     if !matches!(
@@ -473,7 +532,7 @@ fn quote(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
         {
             return Err(Error::Conflict);
         }
-        let current = sales::quote(conn, s, &doc["lines"])?;
+        let current = sales::available_quote(conn, s, &doc["lines"])?;
         if current["total"] != doc["total"] {
             return Err(Error::Conflict);
         }
@@ -484,7 +543,7 @@ fn quote(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
     if days > 30 {
         return Err(Error::Invalid);
     }
-    let mut doc = sales::quote(conn, s, &data["lines"])?;
+    let mut doc = sales::available_quote(conn, s, &data["lines"])?;
     customer_lines(&mut doc)?;
     doc["until"] = json!(local_date(conn, days)?);
     doc["shop"] = json!(branch_name(conn, s)?);
@@ -519,7 +578,7 @@ fn layaway(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
         }
         match text(data, "action", 8)? {
             "cancel" => {
-                s.require_management()?;
+                s.require("refunds")?;
                 sales::restore(conn, s, &doc["lines"])?;
                 doc["status"] = json!("Cancelado");
                 (doc, -paid, false)
@@ -571,10 +630,12 @@ fn layaway(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
                 return Err(Error::Invalid);
             }
             crate::wallet::balance_for_merchant(conn, &s.merchant(conn)?, token)?;
+            crate::wallet::require_personal_link(conn, &s.merchant(conn)?, token)?;
             doc["walletToken"] = json!(token);
         }
         (doc, deposit, false)
     };
+    sales::require_shift(conn, s, till, data)?;
     sales::apply_cash(conn, s, till, payment)?;
     if !complete {
         receipt(conn, s, now, till, [payment, 0, 0, 0], payment < 0)?;
@@ -641,7 +702,10 @@ fn reward_rule(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
         // Reward redemption currently dispenses exactly one piece.
         return Err(Error::Invalid);
     }
-    Ok(json!({"id":1,"active":active,"step":step,"threshold":threshold,"gift":gift}))
+    Ok(
+        json!({"id":1,"active":active,"step":step,"threshold":threshold,"gift":gift,
+        "version": uuid::Uuid::new_v4().simple().to_string()}),
+    )
 }
 fn rule(conn: &Connection, s: &Scope) -> Result<Value> {
     match load(conn, s, "reward-rule", 1) {
@@ -656,6 +720,12 @@ fn gift(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
     }
     let id = positive(&rule, "gift")?;
     let points = positive(&rule, "threshold")?;
+    // Reconfirm even an A -> B -> A change. Older stored rules have no
+    // revision, but an old request with no explicit expectation is unsafe.
+    let version = rule["version"].as_str().unwrap_or("legacy");
+    if data["productId"] != id || data["points"] != points || data["ruleVersion"] != version {
+        return Err(Error::Conflict);
+    }
     let (name, cost, _) = product(conn, s, id)?;
     let token = text(data, "token", 64)?;
     let key = uuid::Uuid::new_v4().simple().to_string();
@@ -670,14 +740,14 @@ fn gift(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
     )?
     .ok_or(Error::Conflict)?;
     let draft = json!([{"id":id,"qty":1}]);
-    let current = sales::quote(conn, s, &draft)?;
+    let current = sales::available_quote(conn, s, &draft)?;
     sales::reserve_gift(conn, s, &current["lines"])?;
     Ok(
-        json!({"productId":id,"product":name,"cost":cost,"points":points,"balance":balance,"redemption":key}),
+        json!({"productId":id,"product":name,"cost":cost,"points":points,"balance":balance,"redemption":key,"ruleVersion":version}),
     )
 }
 
-fn receipt(
+pub(crate) fn receipt(
     conn: &Connection,
     s: &Scope,
     at: i64,
@@ -685,6 +755,7 @@ fn receipt(
     parts: [i64; 4],
     refund: bool,
 ) -> Result<()> {
+    sales::cash::flow(conn, s, at, till, 0, parts.iter().sum(), parts[0])?;
     conn.prepare_cached("INSERT INTO op_receipts VALUES(?,?,?,?,?,?,?,?,?)")?
         .execute(params![
             s.tenant, s.branch, at, till, parts[0], parts[1], parts[2], parts[3], refund
@@ -704,8 +775,18 @@ fn record_payment(conn: &Connection, s: &Scope, doc: &Value, refund: bool) -> Re
         }
         parts[i] = amount;
     }
-    if parts.iter().sum::<i64>() != positive(doc, "total")? {
+    let deferred = if refund {
+        doc.get("creditReduction")
+    } else {
+        doc.get("credit").and_then(|credit| credit.get("original"))
+    }
+    .and_then(Value::as_i64)
+    .unwrap_or(0);
+    if parts.iter().sum::<i64>() + deferred != positive(doc, "total")? {
         return Err(Error::Conflict);
+    }
+    if deferred > 0 && parts == [0; 4] {
+        return Ok(());
     }
     if refund {
         parts = parts.map(|p| -p);
@@ -726,10 +807,21 @@ fn record_payment(conn: &Connection, s: &Scope, doc: &Value, refund: bool) -> Re
     )
 }
 
+// Use the store's calendar, including offset changes between purchase and
+// expiration. Keep the date for display and the inclusive instant for checks.
+fn warranty_end(conn: &Connection, at: i64, days: i64) -> Result<(String, i64)> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT end_day,unixepoch(end_day,'+1 day','utc')*1000-1 FROM
+             (SELECT date(?1/1000,'unixepoch','localtime',?2||' days') AS end_day)",
+        )?
+        .query_row(params![at, days], |r| Ok((r.get(0)?, r.get(1)?)))?)
+}
+
 // Called within the sales savepoint. Terms and costs are immutable after checkout.
 pub fn stamp(conn: &Connection, s: &Scope, sale: &mut Value) -> Result<()> {
     let r = rule(conn, s)?;
-    if r["active"] == true {
+    if r["active"] == true && sale.get("credit").is_none() {
         sale["rewardStep"] = r["step"].clone();
     }
     let ticket = positive(sale, "id")?;
@@ -746,8 +838,11 @@ pub fn stamp(conn: &Connection, s: &Scope, sale: &mut Value) -> Result<()> {
             .optional()?;
         if let Some(raw) = policy {
             let policy: Value = serde_json::from_str(&raw)?;
+            let (date, until) = warranty_end(conn, at, positive(&policy, "days")?)?;
             line["warrantyDays"] = policy["days"].clone();
             line["warrantyTerms"] = policy["terms"].clone();
+            line["warrantyUntil"] = json!(until);
+            line["warrantyDate"] = json!(date);
         }
         let cost = line["cost"]
             .as_i64()
@@ -812,7 +907,7 @@ fn covered_quantity(conn: &Connection, s: &Scope, ticket: i64, product: i64) -> 
 
 fn claim(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
     if data.get("id").is_some() {
-        s.require_management()?;
+        s.require("promotions")?;
         let mut prior = load(conn, s, "claims", positive(data, "id")?)?;
         if prior["status"] != "En revisión" {
             return Err(Error::Conflict);
@@ -832,6 +927,7 @@ fn claim(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
         prior["closed"] = json!(now_ms());
         return Ok(prior);
     }
+    s.require("sell")?;
     let ticket = positive(data, "ticket")?;
     let pid = positive(data, "productId")?;
     let reason = text(data, "reason", 50)?;
@@ -850,11 +946,10 @@ fn claim(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
         .find(|i| i["id"] == pid)
         .ok_or(Error::NotFound)?;
     let days = positive(item, "warrantyDays")?;
-    let expires: i64 = conn.query_row(
-        "SELECT unixepoch(date(?/1000,'unixepoch','localtime',? || ' days'),'utc')*1000-1",
-        params![positive(&sale, "at")?, days + 1],
-        |r| r.get(0),
-    )?;
+    let expires = match item.get("warrantyUntil") {
+        Some(_) => positive(item, "warrantyUntil")?,
+        None => warranty_end(conn, positive(&sale, "at")?, days)?.1,
+    };
     if expires<now_ms() || covered_quantity(conn,s,ticket,pid)?==0 ||
         conn.prepare_cached("SELECT 1 FROM op_documents WHERE tenant=? AND branch=? AND kind='claims' AND status='En revisión'
             AND json_extract(body,'$.ticket')=? AND json_extract(body,'$.productId')=?")?
@@ -899,6 +994,10 @@ fn review(conn: &Connection, s: &Scope, data: &Value) -> Result<Value> {
         _ => return Err(Error::Invalid),
     };
     let mut report = reconcile(conn, s, date, till)?;
+    // An intervening sale must not silently turn a copied balance into a shortage.
+    if data["expected"] != report["expected"] {
+        return Err(Error::Conflict);
+    }
     let mut actual = json!({});
     let mut difference = json!({});
     for method in METHODS {
@@ -921,7 +1020,8 @@ fn finance(conn: &Connection, s: &Scope, from: &str, to: &str) -> Result<Value> 
     }
     let (revenue, cost, count): (i64, i64, i64) = conn
         .prepare_cached(
-            "SELECT coalesce(sum(CASE WHEN p.unit IS NULL THEN n.price*n.qty ELSE (n.price*n.qty+500)/1000 END),0),
+            "SELECT coalesce(sum(coalesce((SELECT amount FROM retail_net WHERE ticket=n.ticket AND product=n.product),
+                CASE WHEN p.unit IS NULL THEN n.price*n.qty ELSE (n.price*n.qty+500)/1000 END)),0),
                 coalesce(sum(CASE WHEN p.unit IS NULL THEN n.cost*n.qty ELSE (n.cost*n.qty+500)/1000 END),0),
                 count(DISTINCT n.ticket)
              FROM op_net_lines n JOIN pos_products p ON p.id=n.product AND p.tenant=n.tenant AND p.branch=n.branch
@@ -958,7 +1058,7 @@ fn finance(conn: &Connection, s: &Scope, from: &str, to: &str) -> Result<Value> 
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let margin = (revenue > 0).then(|| profit as f64 * 100.0 / revenue as f64);
     Ok(
-        json!({"from":from,"to":to,"count":count,"revenue":revenue,"cost":cost,"spending":spending,"waste":waste,"rewards":rewards,
+        json!({"from":from,"to":to,"start":start,"end":end,"count":count,"revenue":revenue,"cost":cost,"spending":spending,"waste":waste,"rewards":rewards,
         "profit":profit,"margin":margin,"top":top}),
     )
 }
@@ -975,7 +1075,7 @@ fn forecast(conn: &Connection, s: &Scope, horizon: i64) -> Result<Value> {
            SELECT product,sum(qty) AS units FROM op_net_lines
            WHERE tenant=?1 AND branch=?2 AND at>=?3 AND at<?4 GROUP BY product
          ), pending AS (
-           SELECT json_extract(l.value,'$.id') AS product,sum(json_extract(l.value,'$.qty')) AS units
+           SELECT json_extract(l.value,'$.id') AS product,sum(coalesce(l.value->>'pending',l.value->>'qty')) AS units
            FROM op_documents d,json_each(d.body,'$.lines') l
            WHERE d.tenant=?1 AND d.branch=?2 AND d.kind='purchases' AND d.status='Pendiente' GROUP BY product
          ), base AS (
@@ -1241,7 +1341,8 @@ fn dashboard(conn: &Connection, s: &Scope, today: &str, days: usize) -> Result<V
     let end = midnight(conn, today, 1)?;
     let mut ranked=conn.prepare_cached(
         "SELECT n.product,p.name,sum(n.qty) AS units,
-           sum(CASE WHEN p.unit IS NULL THEN n.price*n.qty ELSE (n.price*n.qty+500)/1000 END),p.unit
+           sum(coalesce((SELECT amount FROM retail_net WHERE ticket=n.ticket AND product=n.product),
+              CASE WHEN p.unit IS NULL THEN n.price*n.qty ELSE (n.price*n.qty+500)/1000 END)),p.unit
          FROM op_net_lines n JOIN pos_products p ON p.id=n.product AND p.tenant=n.tenant AND p.branch=n.branch
          WHERE n.tenant=? AND n.branch=? AND n.at>=? AND n.at<? AND n.qty>0
          GROUP BY n.product ORDER BY units / iif(p.unit IS NULL,1,1000.0) DESC,n.product LIMIT 100")?;
@@ -1252,7 +1353,7 @@ fn dashboard(conn: &Connection, s: &Scope, today: &str, days: usize) -> Result<V
     }
     let payments = net_methods(conn, s, daily[0].0, end, daily[0].1)?;
     Ok(
-        json!({"stats":stats,"points":points,"leaders":leaders,"payments":payments,"count":daily[0].2,"total":daily[0].1}),
+        json!({"date":today,"todayEnd":end,"stats":stats,"points":points,"leaders":leaders,"payments":payments,"count":daily[0].2,"total":daily[0].1}),
     )
 }
 
@@ -1265,11 +1366,19 @@ fn net_methods(conn: &Connection, s: &Scope, start: i64, end: i64, total: i64) -
             SELECT p.key AS method,p.value AS amount FROM today t,json_each(t.body,'$.payments') p
             UNION ALL
             SELECT p.key,-p.value FROM today t,json_each(t.body,'$.refunds') f,json_each(f.value,'$.payments') p
+            UNION ALL
+            SELECT 'Fiado',(body->>'$.credit.outstanding')+(body->>'$.credit.waived')
+              FROM today WHERE body->>'$.method'='Fiado'
          )
          SELECT method,sum(amount) FROM events GROUP BY method")?;
     let mut rows = stmt.query(params![s.tenant, s.branch, start, end])?;
+    let mut deferred = 0;
     while let Some(r) = rows.next()? {
         let method: String = r.get(0)?;
+        if method == "Fiado" {
+            deferred = money(r.get(1)?)?;
+            continue;
+        }
         let index = METHODS
             .iter()
             .position(|m| *m == method)
@@ -1277,6 +1386,11 @@ fn net_methods(conn: &Connection, s: &Scope, start: i64, end: i64, total: i64) -
         totals[index] = money(r.get(1)?)?;
     }
     let mut payments = vec![];
+    // Historical sales can lack the payment breakdown. Never report an
+    // unexplained difference as a receivable.
+    if deferred < 0 || deferred + totals.iter().sum::<i64>() > total {
+        return Err(Error::Internal);
+    }
     for (method, value) in METHODS.iter().zip(totals) {
         let pct = if total == 0 {
             0.0
@@ -1284,6 +1398,13 @@ fn net_methods(conn: &Connection, s: &Scope, start: i64, end: i64, total: i64) -
             value as f64 * 100.0 / total as f64
         };
         payments.push(json!({"method":method,"value":value,"pct":pct}));
+    }
+    // This is the distribution of net sales, not the drawer reconciliation.
+    // Only actual receipts ever enter op_receipts.
+    if deferred > 0 {
+        payments.push(
+            json!({"method":"Fiado","value":deferred,"pct":deferred as f64*100.0/total as f64}),
+        );
     }
     Ok(json!(payments))
 }

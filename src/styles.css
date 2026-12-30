@@ -61,6 +61,9 @@ a:focus-visible,
 button:focus-visible,
 select:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex="0"]:focus-visible,
 .search:focus-within {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
@@ -208,6 +211,24 @@ tr.click:hover {
 }
 .shell {
   --width: var(--side);
+}
+.skip-content {
+  position: fixed;
+  left: 12px;
+  top: 12px;
+  z-index: 20;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  transform: translateY(calc(-100% - 24px));
+}
+.skip-content:focus {
+  transform: none;
+}
+#main-content:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
 }
 aside {
   background: var(--surface);
@@ -2382,6 +2403,10 @@ header .short-branch {
   .pos .cart {
     gap: 5px;
     padding-block: 6px 10px;
+  }
+  /* Keep quantity and discount touch targets full size on short tablets. */
+  .cart-line {
+    padding-block: 4px;
   }
   .cart .paused-list {
     padding-bottom: 2px;

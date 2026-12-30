@@ -84,7 +84,7 @@
         </div>
       </div>
       @if (labels && !validCode(p.code)) {
-        <button class="btn assign" (click)="editProduct.emit(p)">
+        <button class="btn assign" [disabled]="!allowEdit" (click)="editProduct.emit(p)">
           <pt-icon name="barcode" />{{ p.code ? 'Cambiar código incompatible' : 'Asignar código' }}
         </button>
       } @else {

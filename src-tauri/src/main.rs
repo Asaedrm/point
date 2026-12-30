@@ -2,6 +2,7 @@
 mod invoice;
 mod lan;
 mod reader;
+mod thermal;
 mod ticket;
 mod updates;
 fn main() {
@@ -14,6 +15,7 @@ fn main() {
             reader::start_lan,
             lan::lan_command,
             print_poster,
+            thermal::thermal_print,
             open_identity,
             invoice::save_invoice,
             invoice::save_document,

@@ -14,7 +14,7 @@ export const maxCount = 999999;
 
 export function canManageStock(state: State, page: string) {
   const employee = state.team.find((e) => e.active && e.id === state.operator);
-  return !!employee && (page === 'conteo' || page === 'etiquetas') && allowed(employee.role, page);
+  return !!employee && (page === 'conteo' || page === 'etiquetas') && allowed(employee.role, page, employee.permissions);
 }
 
 function active(state: State) {

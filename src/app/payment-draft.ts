@@ -2,8 +2,19 @@ import { installationId } from './model';
 import { methods, validPayments, type Payments } from './payments';
 import { lineAmount } from './units';
 
-type PendingLine = { unit?: 'kg' | 'L'; id: number; qty: number; price: number };
+type PendingLine = {
+  retail?: boolean;
+  pack?: import('./units').PackLine;
+  manualDiscount?: number;
+  unit?: 'kg' | 'L';
+  id: number;
+  qty: number;
+  price: number;
+};
 export type PendingTerminal = {
+  card?: number;
+  box?: string;
+  shiftId?: string;
   amount: number;
   attempt: string;
   order?: string | null;
@@ -27,12 +38,22 @@ export function isPendingTerminal(value: unknown): value is PendingTerminal {
     (v.order == null ? v.state === 'pending' : validOrder(v.order)) &&
     Number.isSafeInteger(v.amount) &&
     v.amount > 0 &&
+    (v.card === undefined ||
+      (Number.isSafeInteger(v.card) &&
+        v.card > 0 &&
+        v.card <= v.amount &&
+        typeof v.box === 'string' &&
+        !!v.box &&
+        typeof v.shiftId === 'string' &&
+        !!v.shiftId)) &&
     Array.isArray(v.lines) &&
     v.lines.length > 0 &&
     v.lines.every(
       (l) =>
         l &&
         [l.id, l.qty, l.price].every((n) => Number.isSafeInteger(n) && n > 0) &&
+        (l.manualDiscount === undefined ||
+          (Number.isInteger(l.manualDiscount) && l.manualDiscount > 0 && l.manualDiscount <= 99)) &&
         (l.unit === undefined || l.unit === 'kg' || l.unit === 'L'),
     ) &&
     new Set(v.lines.map((l) => l.id)).size === v.lines.length &&
@@ -70,6 +91,7 @@ export class PaymentDraft {
   blocked = '';
   pending?: {
     approved: boolean;
+    card?: number;
     matches: boolean;
     amount: number;
     created: number;
@@ -86,6 +108,7 @@ export class PaymentDraft {
           l.id === cart[i].id &&
           l.unit === cart[i].unit &&
           l.price === cart[i].price &&
+          l.manualDiscount === cart[i].manualDiscount &&
           l.qty === cart[i].qty,
       );
     const names = new Map(products.map((p) => [p.id, p.name]));
@@ -93,12 +116,15 @@ export class PaymentDraft {
       approved: record.state === 'approved',
       matches,
       amount: record.amount,
+      card: record.card,
       created: record.created,
       // The newest scan appears first in Caja. Show the original scanning order.
       lines: record.lines.map((l) => ({ ...l, name: names.get(l.id) ?? 'Producto #' + l.id })).reverse(),
     };
     if (matches) {
-      this.method = 'Tarjeta';
+      const card = record.card ?? record.amount;
+      this.method = card === record.amount ? 'Tarjeta' : 'Mixto';
+      if (this.mixed) this.parts = { Efectivo: (record.amount - card) / 100, Tarjeta: card / 100 };
       this.order = record.order ?? undefined;
       this.attempt = record.attempt;
     }
@@ -134,7 +160,10 @@ export class PaymentDraft {
       this.checkingTerminal ||
       this.blocked ||
       (this.unavailable && (this.method !== 'Efectivo' || !this.cashVerified)) ||
-      (this.pending && (!this.pending.matches || this.method !== 'Tarjeta'))
+      (this.pending &&
+        (!this.pending.matches ||
+          this.applied['Tarjeta'] !== (this.pending.card ?? this.total) ||
+          this.channels.length !== 1))
     )
       return false;
     return (

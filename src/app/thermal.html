@@ -1,0 +1,126 @@
+<button class="btn thermal-trigger" type="button" (click)="open()">
+  <pt-icon name="printer" />{{ label }}
+</button>
+<dialog
+  #sheet
+  aria-label="Impresión térmica"
+  (cancel)="sending && $event.preventDefault()"
+  (keydown.enter)="$event.stopPropagation()"
+>
+  <div class="thermal-heading">
+    <h2>{{ setup ? 'Impresora térmica' : title || 'Imprimir ticket' }}</h2>
+    <button
+      class="bare"
+      type="button"
+      aria-label="Cerrar impresión"
+      [disabled]="sending"
+      (click)="sheet.close()"
+    >
+      <pt-icon name="x" />
+    </button>
+  </div>
+  <p class="thermal-caption">{{ branch }} · {{ desktop ? 'Este equipo' : 'Este navegador' }}</p>
+  <div class="thermal-width" role="group" aria-label="Ancho del rollo">
+    @for (size of [58, 80]; track size) {
+      <button
+        type="button"
+        [disabled]="sending"
+        [attr.aria-pressed]="settings.width === size"
+        (click)="update(size === 58 ? 58 : 80)"
+      >
+        {{ size }} mm
+      </button>
+    }
+  </div>
+  @if (setup && desktop) {
+    <label
+      >IP de la impresora ESC/POS
+      <input
+        type="text"
+        [disabled]="sending"
+        autocomplete="off"
+        placeholder="192.168.1.50"
+        maxlength="15"
+        inputmode="decimal"
+        [value]="settings.address"
+        (input)="address($any($event.target).value)"
+        (keydown.enter)="$event.preventDefault(); save()"
+      />
+    </label>
+    <small>Usa una red privada de confianza. El envío directo por el puerto 9100 no está cifrado.</small>
+    <label class="thermal-drawer"
+      ><input
+        type="checkbox"
+        [checked]="settings.drawer"
+        [disabled]="sending || !valid"
+        (change)="settings.drawer = $any($event.target).checked; message = ''"
+      />
+      Abrir cajón al imprimir en efectivo</label
+    >
+    <small
+      >Solo en la primera impresión directa de una venta autorizada. Cajón 1, pin 2. Las pruebas y copias
+      se imprimen sin pulso.</small
+    >
+  } @else if (!desktop) {
+    <small
+      >Elige el rollo en el diálogo del sistema. Usa la app de escritorio o móvil para envío directo y
+      cajón.</small
+    >
+  } @else if (!direct) {
+    <small>Para envío directo, configura la impresora en Cajas.</small>
+  }
+  <div
+    class="thermal-sample"
+    [class.wide]="settings.width === 80"
+    tabindex="0"
+    aria-label="Vista previa"
+  >
+    <pre>{{ preview.join('\n') }}</pre>
+  </div>
+  @if (direct) {
+    <p class="thermal-destination">
+      {{ settings.address }} · {{ pulse ? 'Con apertura de cajón' : 'Sin apertura de cajón' }}
+    </p>
+  }
+  @if (error) {
+    <p class="thermal-issue" role="alert">{{ error }}</p>
+  }
+  @if (message) {
+    <p class="thermal-result" role="status">{{ message }}</p>
+  }
+  <div class="thermal-actions">
+    @if (setup) {
+      <button type="button" class="primary" (click)="save()" [disabled]="sending">
+        Guardar preferencias
+      </button>
+    }
+    @if (direct) {
+      <button
+        type="button"
+        [class]="setup ? 'btn' : 'primary'"
+        (click)="print(true)"
+        [disabled]="sending"
+      >
+        <pt-icon name="printer" />{{
+          sending
+            ? 'Procesando…'
+            : setup
+              ? 'Imprimir prueba'
+              : copy
+                ? 'Imprimir copia'
+                : pulse
+                  ? 'Imprimir y abrir cajón'
+                  : 'Enviar a impresora'
+        }}
+      </button>
+    }
+    <button
+      type="button"
+      [class]="direct || setup ? 'btn' : 'primary'"
+      [disabled]="sending"
+      (click)="print(false)"
+    >
+      {{ setup ? 'Prueba con el sistema' : 'Imprimir con el sistema' }}
+    </button>
+  </div>
+</dialog>

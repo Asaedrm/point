@@ -49,8 +49,20 @@ async fn ready(State(db): State<Database>) -> Result<StatusCode, market::Error> 
     let check = async {
         tokio::try_join!(
             db.read.run(|conn| {
-                conn.prepare_cached("SELECT 1 FROM staff_sessions LIMIT 1")?
-                    .exists([])?;
+                // Re-prepare after a schema change, without scanning customer data.
+                conn.prepare_cached(
+                    "SELECT s.digest,r.cash,n.qty,l.qty,t.shift_id
+                    FROM staff_sessions s, op_receipts r INDEXED BY op_receipt_date,
+                    op_net_lines n INDEXED BY op_net_date, pos_lots l INDEXED BY pos_lots_fefo,
+                    pos_shifts t, membership_terms m, counter_sales cs, counter_counts cc,
+                    counter_moves cm, counter_flow cf, credit_accounts ca, credit_reservations cr,
+                    deposits dp, membership_rates mr, retail_products rp, retail_containers rc,
+                    supply_events se, supply_debts sd, point_tenders pt, point_returns pr,
+                    wallet_authorizations wauth, wallet_passes wpass, wallet_baskets wbask,
+                    provider_jobs pjob, provider_links plink, channel_stock cstock,
+                    channel_orders cord, channel_events cevt, channel_holds chold LIMIT 0",
+                )?
+                .exists([])?;
                 Ok(())
             }),
             db.storefront.run(|conn| {
@@ -194,7 +206,10 @@ fn app(db: Database, token: &str) -> Router {
     let mut api = Router::new()
         .merge(wallet::routes())
         .merge(identity::routes())
-        .nest("/v1/pos", auth::routes(db.clone(), pos))
+        .nest(
+            "/v1/pos",
+            auth::routes(db.clone(), pos).merge(sales::providers::public_routes()),
+        )
         .route("/v1/live/wait", post(live::wait))
         .route("/v1/push/claim", post(push::claim))
         .route("/v1/push/finish", post(push::finish))

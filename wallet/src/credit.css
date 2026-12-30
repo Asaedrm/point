@@ -1,0 +1,134 @@
+:host {
+  display: block;
+  overflow-wrap: anywhere;
+}
+p {
+  font-size: 14px;
+  line-height: 1.55;
+  margin-top: 12px;
+}
+.refresh {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--blue);
+}
+.account,
+summary,
+.movement {
+  width: 100%;
+  padding: 15px 0;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  font-weight: 620;
+}
+.account span,
+summary span:first-child {
+  flex: 1;
+}
+.account[aria-current],
+summary wi {
+  color: var(--blue);
+}
+small {
+  font-weight: 450;
+  margin-top: 3px;
+}
+.right {
+  text-align: right;
+}
+.connect,
+form,
+.items {
+  display: grid;
+  gap: 12px;
+}
+.connect p,
+form small {
+  margin: 0;
+  text-align: left;
+}
+form label {
+  font-weight: 630;
+}
+input {
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--bg);
+  text-transform: uppercase;
+  font-size: 16px;
+}
+input::placeholder {
+  text-transform: none;
+  color: var(--grey);
+}
+.summary small {
+  margin-top: 18px;
+}
+.summary strong {
+  display: block;
+  margin: 3px 0 6px;
+  color: var(--blue);
+  font-size: clamp(28px, 6vw, 36px);
+}
+.past {
+  color: var(--warning);
+}
+.problem {
+  color: var(--red);
+}
+summary {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  cursor: pointer;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+details[open] wi {
+  transform: rotate(90deg);
+}
+.items {
+  font-size: 14px;
+  background: var(--bg);
+  padding: 14px;
+  border-radius: 12px;
+  margin: 8px 0;
+}
+.items b,
+.account b {
+  white-space: nowrap;
+}
+.totals {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.movement:last-child,
+details:last-child:not([open]) summary,
+.account:last-of-type {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.link {
+  min-height: 44px;
+}
+.cases article {
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+}
+.cases article + article {
+  border-top: 1px solid var(--border);
+}
+.cases p {
+  margin: 8px 0;
+}
+form input {
+  width: 100%;
+  min-width: 0;
+}

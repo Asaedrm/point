@@ -11,7 +11,16 @@ import 'store.dart';
 import 'biometrics.dart';
 import 'team.dart';
 import 'invoice.dart';
+import 'providers.dart';
 import 'business_views.dart';
+import 'credit_views.dart';
+import 'counter_cash.dart';
+import 'counter_catalog.dart';
+import 'counter_common.dart';
+import 'counter_printer.dart';
+import 'shared_screen.dart';
+import 'business.dart';
+import 'branch_report.dart';
 import 'inventory_view.dart';
 import 'lan_register.dart';
 import 'lan_link.dart';
@@ -116,6 +125,100 @@ class _HomeState extends State<Home> {
   Future<bool>? polling;
   bool sending = false;
   RecordMap? retrying;
+  SharedScreenState? sessionGuard;
+  int openRequests = 0, badCuts = 0;
+  String? checkedCounter;
+  bool checkingCounter = false;
+
+  Future<void> counterAlerts({bool force = false}) async {
+    final pos = db.pos;
+    if (!db.hasCounter ||
+        pos == null ||
+        !db.can('prices') ||
+        pos.counterLocked ||
+        pos.locked ||
+        checkingCounter ||
+        db.shop['lanActive'] == true ||
+        pc != null) {
+      return;
+    }
+    final revision = "${db.state['cursor']}:${posDate(today())}";
+    if (!force && checkedCounter == revision) return;
+    checkingCounter = true;
+    try {
+      final requests = await pos.counterList();
+      if (!mounted || pos.counterLocked) return;
+      final report = db.isOwner ? await pos.cashList() : null;
+      if (!mounted || pos.counterLocked) return;
+      final differences = rows(report?['cuts'] ?? [])
+          .where((entry) => entry['difference'] != 0)
+          .length;
+      final pending = rows(requests['requests'] ?? []).length;
+      checkedCounter = revision;
+      if (differences != badCuts || pending != openRequests) {
+        if (differences > badCuts &&
+            db.cart.isEmpty &&
+            ModalRoute.isCurrentOf(context) == true &&
+            pos.counterDraft == null &&
+            pos.continuityDraft == null &&
+            pos.creditDraft == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Cortes con diferencia hoy en ${db.shop['name']} · $differences',
+              ),
+              action: SnackBarAction(
+                label: 'Ver cortes',
+                onPressed: () {
+                  if (mounted && !pos.counterLocked && !pos.locked) {
+                    counterPage(6);
+                  }
+                },
+              ),
+            ),
+          );
+        }
+        setState(() {
+          badCuts = differences;
+          openRequests = pending;
+        });
+      }
+    } catch (_) {
+      // A failed background read should never interrupt an in-progress sale.
+    } finally {
+      checkingCounter = false;
+    }
+  }
+
+  Future<void> switchOperator() async {
+    final leave = widget.leave;
+    if (leave == null || !mounted) return;
+    if (db.pos?.counterLocked != true) {
+      if (!await confirmCounter(
+        context,
+        '¿Cambiar de operador?',
+        'Se cerrará tu sesión. Los pendientes se conservan en tu cuenta y el siguiente operador deberá iniciar sesión.',
+        'Cerrar y cambiar',
+      )) {
+        return;
+      }
+    }
+    if (!mounted) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    await leave(true);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (db.pos != null) {
+      sessionGuard = SharedScreen.of(context);
+      sessionGuard?.attach(
+        db.pos!,
+        widget.leave == null ? null : switchOperator,
+      );
+    }
+  }
 
   void _refreshLive() {
     _deferred?.cancel();
@@ -132,7 +235,10 @@ class _HomeState extends State<Home> {
     }
     unawaited(
       pos.refresh().then((_) {
-        if (mounted) setState(() {});
+        if (mounted) {
+          setState(() {});
+          unawaited(counterAlerts());
+        }
       }),
     );
   }
@@ -140,7 +246,8 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
-    if (!db.canManage ||
+    if (db.quickDesk ||
+        !db.canReport ||
         db.pos?.recoveredCart == true ||
         db.pos?.terminalDraft != null ||
         db.pos != null && LanRegister.unresolved(db.pos!)) {
@@ -148,6 +255,7 @@ class _HomeState extends State<Home> {
     }
     invitations = widget.links?.listen(invite);
     if (db.pos != null) {
+      unawaited(counterAlerts());
       if (db.isOwner) {
         pushAlerts = MobilePush.foreground.listen((text) {
           if (mounted && !db.pos!.locked) message(text);
@@ -161,7 +269,7 @@ class _HomeState extends State<Home> {
       });
       walletTimer = Timer.periodic(const Duration(seconds: 30), (_) {
         final pos = db.pos!;
-        if (pos.queue.isNotEmpty && pos.canRetry) unawaited(pos.sync());
+        if (pos.hasReady && pos.canRetry) unawaited(pos.sync());
         _refreshLive();
       });
       return;
@@ -176,8 +284,12 @@ class _HomeState extends State<Home> {
   // An external URL may come from another app. Ask before opening the
   // camera or contacting a local device, and never interrupt checkout.
   Future<void> invite(String raw) async {
-    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
-    if (sending || pc != null) return;
+    if (!mounted ||
+        db.pos?.counterLocked == true ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    if (!db.can('sell') || sending || pc != null) return;
     final code = PairCode.parseAny(raw);
     if (code == null) {
       message(
@@ -211,6 +323,13 @@ class _HomeState extends State<Home> {
   }
 
   void sessionChanged() {
+    if (mounted &&
+        (db.pos!.creditDraft != null ||
+            db.pos!.counterDraft != null ||
+            db.pos!.continuityDraft != null) &&
+        !db.pos!.locked) {
+      setState(() {});
+    }
     if (!mounted || db.pos!.stopped || !db.pos!.locked) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || db.pos!.stopped) return;
@@ -225,6 +344,7 @@ class _HomeState extends State<Home> {
 
   @override
   void dispose() {
+    if (db.pos != null) sessionGuard?.detach(db.pos!);
     db.pos?.removeListener(sessionChanged);
     walletTimer?.cancel();
     _live?.stop();
@@ -262,7 +382,11 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> edit([RecordMap? p]) async {
-    if (!db.canManage || Till(db, pc).local) return;
+    if (!db.canOpenInventory ||
+        p == null && !db.can('prices') ||
+        Till(db, pc).local) {
+      return;
+    }
     final changed = await showPointSheet<bool>(
       context,
       builder: (_) => ProductEditor(db, p),
@@ -274,6 +398,7 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> startReturn({RecordMap? sale, String? code}) async {
+    if (!db.can('sell') || sale != null && !db.canSeeSale(sale)) return;
     focus.unfocus();
     await Navigator.push(
       context,
@@ -285,9 +410,14 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> receipt(RecordMap s) async {
+    if (!db.canSeeSale(s)) return;
     final returned = db.returned(s);
     final warranties = rows(s['lines']).any((l) => l['warrantyDays'] != null);
+    final providers = db.pos != null && db.shop['providers'] == true && db.can('sell');
     final invoice =
+        !providers &&
+        db.can('sell') &&
+        !isCreditSale(s) &&
         !posUrl.startsWith('https://') &&
         (!returned || db.invoiceFor(s) != null);
 
@@ -315,6 +445,7 @@ class _HomeState extends State<Home> {
         ),
         children: [
           ReceiptDetails(s, db: db),
+          if (db.hasCounter) printerControl(db, sale: s),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             spacing: 12,
@@ -364,6 +495,7 @@ class _HomeState extends State<Home> {
             const Divider(height: 24),
             for (final event in db.refunds(s)) ...[
               Text("Devolución · ${money(event['total'])}", style: bold(15)),
+              if (isCreditSale(s)) Text(creditRefundSummary(event)),
               if (s['method'] == 'Mixto')
                 Text(paymentSummary(paymentsOf(event, fallback: s['method']))),
               if (event['replacement'] != null &&
@@ -389,12 +521,12 @@ class _HomeState extends State<Home> {
               const SizedBox(height: 8),
             ],
             Text(
-              "Saldo · ${money(s['total'] - db.credited(s))}",
+              "${isCreditSale(s) ? 'Venta neta' : 'Saldo'} · ${money(s['total'] - db.credited(s))}",
               style: bold(16),
             ),
           ],
           if (!returned || invoice || warranties) const Divider(height: 24),
-          if (!returned)
+          if (db.can('sell') && !returned)
             action(
               icon: Icons.replay_rounded,
               label: const Text('Repetir venta'),
@@ -420,6 +552,17 @@ class _HomeState extends State<Home> {
                 );
               },
             ),
+          if (providers && (!isCreditSale(s) || db.can('credit')))
+            action(
+              icon: Icons.description_outlined,
+              label: Text(returned ? 'Revisar documentos' : 'Facturar ticket'),
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.push(context, MaterialPageRoute<void>(
+                  builder: (_) => ProviderDesk(db, initialTicket: s['id']),
+                ));
+              },
+            ),
           if (invoice)
             action(
               icon: Icons.description_outlined,
@@ -433,14 +576,18 @@ class _HomeState extends State<Home> {
                 openInvoice(context, db, s, update);
               },
             ),
-          if (!returned)
+          if (db.can('sell') &&
+              !returned &&
+              (!isCreditSale(s) || db.can('credit')))
             if (!db.open)
               Text('Abre la caja para devolver esta venta', style: context.note)
             else
               action(
                 icon: Icons.assignment_return_outlined,
                 onPressed: () => Navigator.pop(ctx, true),
-                label: const Text('Devolver o cambiar'),
+                label: Text(
+                  isCreditSale(s) ? 'Devolver productos' : 'Devolver o cambiar',
+                ),
               ),
         ],
       ),
@@ -458,7 +605,7 @@ class _HomeState extends State<Home> {
       final shops = rows(db.state['shops']);
       return PointSheet(
         title: 'Sucursal y caja',
-        footer: !db.canManage
+        footer: !db.can('tills')
             ? null
             : OutlinedButton.icon(
                 onPressed: () {
@@ -512,7 +659,10 @@ class _HomeState extends State<Home> {
   );
 
   Future<void> pair([PairCode? invitation]) async {
-    if (sending || pc != null || ModalRoute.of(context)?.isCurrent != true) {
+    if (!db.can('sell') ||
+        sending ||
+        pc != null ||
+        ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
     FocusScope.of(context).unfocus();
@@ -737,7 +887,9 @@ class _HomeState extends State<Home> {
   }
 
   void movements() {
-    final list = rows(db.shop['changes']);
+    final list = rows(db.shop['changes'])
+        .where((item) => db.pos != null || db.canSeeSale(item))
+        .toList();
     Navigator.push(
       context,
       MaterialPageRoute<void>(
@@ -763,18 +915,57 @@ class _HomeState extends State<Home> {
 
   @override
   Widget build(BuildContext context) {
+    if (db.pos?.continuityDraft != null) {
+      return ContinuityRecovery(
+        db,
+        done: () => setState(() {}),
+        leave: widget.leave,
+      );
+    }
+    if (db.pos?.counterDraft != null) {
+      return CounterRecovery(
+        db,
+        done: () => setState(() {}),
+        leave: widget.leave,
+      );
+    }
+    if (db.pos?.creditDraft != null) {
+      return CreditRecovery(
+        db.pos!,
+        done: () => setState(() {}),
+        leave: widget.leave,
+      );
+    }
     final till = Till(db, pc);
     final pending = sending ? retrying : till.pending;
     final linkLabel = pc == null ? 'Vincular con PC' : 'Desconectar PC';
     final linkAction = pc == null ? () => pair() : disconnectPC;
     final linkIcon = pc == null ? Icons.computer_outlined : Icons.link_off;
-    final low = db.canManage ? till.low : const <RecordMap>[];
+    final low = db.canOpenInventory ? till.low : const <RecordMap>[];
     final compact =
         MediaQuery.sizeOf(context).width < 350 ||
         MediaQuery.textScalerOf(context).scale(14) > 17;
-    const tabs = ['Resumen', 'Vender', 'Inventario', 'Historial', 'Más'];
-    // Preserve the destination IDs and center Vender for both role layouts.
-    final visible = db.canManage ? const [0, 2, 1, 3, 4] : const [3, 1, 4];
+    final quick = db.quickDesk && !till.local;
+    const tabs = [
+      'Resumen',
+      'Vender',
+      'Inventario',
+      'Historial',
+      'Más',
+      'Fiado',
+      'Caja',
+    ];
+    final visible = quick
+        ? [1, if (db.can('credit')) 5, 6, 4]
+        : [
+            if (db.canReport) 0,
+            if (db.canOpenInventory) 2,
+            if (!db.canReport) 3,
+            if (db.can('sell')) 1,
+            if (db.canReport) 3,
+            4,
+          ];
+    if (!visible.contains(tab) && !quick) tab = 3;
     final units = till.count;
     const icons = [
       Icons.dashboard_outlined,
@@ -782,6 +973,8 @@ class _HomeState extends State<Home> {
       Icons.inventory_2_outlined,
       Icons.receipt_long_outlined,
       Icons.more_horiz,
+      Icons.menu_book_outlined,
+      Icons.point_of_sale_outlined,
     ];
     return AbsorbPointer(
       absorbing: sending,
@@ -841,7 +1034,7 @@ class _HomeState extends State<Home> {
                 onPressed: () => showWalletSignup(context, db),
                 icon: const Icon(Icons.qr_code_rounded),
               ),
-            if (tab == 0 || tab == 1 && !till.waiting)
+            if (db.can('sell') && (tab == 0 || tab == 1 && !till.waiting))
               if (compact)
                 IconButton(
                   tooltip: linkLabel,
@@ -860,7 +1053,7 @@ class _HomeState extends State<Home> {
                     ),
                   ),
                 ),
-            if (tab == 2 && !till.local)
+            if (tab == 2 && !till.local && db.can('inventory'))
               PopupMenuButton<String>(
                 tooltip: 'Herramientas de inventario',
                 icon: const Icon(Icons.inventory_outlined),
@@ -869,28 +1062,38 @@ class _HomeState extends State<Home> {
                   await Navigator.push(
                     context,
                     MaterialPageRoute<void>(
-                      builder: (_) => action == 'conteo'
+                      builder: (_) => action == 'altas'
+                          ? CounterCatalog(db)
+                          : action == 'conteo'
                           ? StocktakePage(db, save: update)
                           : LabelsPage(db),
                     ),
                   );
                   if (mounted) setState(() {});
                 },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'conteo', child: Text('Conteo físico')),
-                  PopupMenuItem(
+                itemBuilder: (_) => [
+                  if (db.hasCounter && db.canImport)
+                    const PopupMenuItem(
+                      value: 'altas',
+                      child: Text('Importar CSV y solicitudes'),
+                    ),
+                  const PopupMenuItem(
+                    value: 'conteo',
+                    child: Text('Conteo físico'),
+                  ),
+                  const PopupMenuItem(
                     value: 'etiquetas',
                     child: Text('Etiquetas de barras'),
                   ),
                 ],
               ),
-            if (tab == 2 && !till.local)
+            if (tab == 2 && !till.local && db.can('inventory'))
               IconButton(
                 tooltip: 'Movimientos',
                 icon: const Icon(Icons.swap_horiz),
                 onPressed: movements,
               ),
-            if (db.canManage)
+            if (db.canOpenInventory)
               IconButton(
                 tooltip: 'Stock bajo',
                 onPressed: () => go(2, low: true),
@@ -943,6 +1146,96 @@ class _HomeState extends State<Home> {
                   save: update,
                   onRevoked: widget.onRevoked,
                   onSell: () => go(1),
+                  counter: !db.hasCounter || till.local
+                      ? null
+                      : Column(
+                          children: [
+                            if (db.can('sell'))
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('Vista rápida'),
+                                subtitle: const Text(
+                                  'Conserva el ticket y reduce las pestañas al vender.',
+                                ),
+                                value: quick,
+                                onChanged: (v) async {
+                                  await db.setQuickDesk(v);
+                                  if (mounted) setState(() {});
+                                },
+                              ),
+                            if (quick)
+                              Wrap(
+                                spacing: 8,
+                                children: [
+                                  if (db.canReport)
+                                    TextButton(
+                                      onPressed: () => go(0),
+                                      child: const Text('Resumen'),
+                                    ),
+                                  if (db.canOpenInventory)
+                                    TextButton(
+                                      onPressed: () => go(2),
+                                      child: const Text('Inventario'),
+                                    ),
+                                  TextButton(
+                                    onPressed: () => go(3),
+                                    child: const Text('Historial'),
+                                  ),
+                                ],
+                              ),
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.point_of_sale_outlined),
+                              title: const Text('Caja y cortes'),
+                              subtitle: badCuts > 0
+                                  ? Text(
+                                      'Cortes con diferencia hoy · $badCuts',
+                                      style: context.alertText,
+                                    )
+                                  : const Text(
+                                      'Movimientos, turnos e impresora',
+                                    ),
+                              onTap: () => counterPage(6),
+                            ),
+                            if (db.pos != null && db.shop['providers'] == true && db.can('sell'))
+                              for (final services in [true, false])
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(services ? Icons.phone_android : Icons.description_outlined),
+                                  title: Text(services ? 'Recargas y servicios' : 'Facturación'),
+                                  subtitle: const Text('Entorno de prueba'),
+                                  onTap: () => Navigator.push(context, MaterialPageRoute<void>(
+                                    builder: (_) => ProviderDesk(db, services: services),
+                                  )),
+                                ),
+                            if (db.can('sell') || db.can('prices'))
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.playlist_add),
+                                title: Text(
+                                  db.canImport
+                                      ? 'Importar CSV y solicitudes'
+                                      : 'Solicitudes de productos',
+                                ),
+                                subtitle: openRequests == 0
+                                    ? null
+                                    : Text(
+                                        'Altas pendientes · $openRequests',
+                                        style: context.alertText,
+                                      ),
+                                onTap: () => counterPage(7),
+                              ),
+                            if (widget.leave != null)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(
+                                  Icons.switch_account_outlined,
+                                ),
+                                title: const Text('Cambiar de operador'),
+                                onTap: switchOperator,
+                              ),
+                          ],
+                        ),
                   localSettings: till.local ? location : null,
                 ),
                 _ => InventoryView(
@@ -956,8 +1249,9 @@ class _HomeState extends State<Home> {
           ),
         ),
         bottomNavigationBar: NavigationBar(
-          selectedIndex: visible.indexOf(tab),
-          onDestinationSelected: (i) => go(visible[i]),
+          selectedIndex: visible.indexOf(visible.contains(tab) ? tab : 4),
+          onDestinationSelected: (i) =>
+              visible[i] >= 5 ? counterPage(visible[i]) : go(visible[i]),
           destinations: [
             for (final i in visible)
               NavigationDestination(
@@ -984,6 +1278,11 @@ class _HomeState extends State<Home> {
                           ),
                         ),
                       )
+                    : i == 4 && badCuts + openRequests > 0
+                    ? Badge.count(
+                        count: badCuts + openRequests,
+                        child: Icon(icons[i]),
+                      )
                     : Icon(icons[i]),
                 tooltip: i == 1 && tab != 1 && units > 0
                     ? 'Volver al ticket · ${till.countLabel}'
@@ -994,6 +1293,24 @@ class _HomeState extends State<Home> {
         ),
       ),
     );
+  }
+
+  Future<void> counterPage(int id) async {
+    focus.unfocus();
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => switch (id) {
+          5 => CreditBook(db),
+          7 => CounterCatalog(db),
+          _ => CashDesk(db, choose: location, allBoxes: badCuts > 0),
+        },
+      ),
+    );
+    if (mounted) {
+      setState(() {});
+      unawaited(counterAlerts(force: true));
+    }
   }
 
   Widget search(String label) => TextField(
@@ -1059,6 +1376,16 @@ class _HomeState extends State<Home> {
         .toList();
     return Column(
       children: [
+        if (!db.can('branchSales') && !till.local)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text('Mis ventas', style: bold(20)),
+          ),
+        if (!till.local && db.truncated(['sales']))
+          Text(
+            'Este dispositivo solo muestra los tickets recientes.',
+            style: context.note,
+          ),
         searchTools(
           'Ticket, producto o método de pago',
           till.local
@@ -1068,6 +1395,8 @@ class _HomeState extends State<Home> {
                       : 'Últimas 25 ventas de este celular en el turno',
                   style: context.note,
                 )
+              : !db.can('sell')
+              ? const SizedBox.shrink()
               : FilledButton.icon(
                   onPressed: () => startReturn(),
                   icon: const Icon(Icons.qr_code_scanner),
@@ -1112,7 +1441,11 @@ class _HomeState extends State<Home> {
                             ? "Cambio #${s['exchangeOf']}"
                             : s['method']}",
                       ),
-                      subtitle: Text(date(s['at'])),
+                      subtitle: Text(
+                        isCreditSale(s)
+                            ? "${date(s['at'])} · Fiado por cobrar ${money(outstanding(s))}"
+                            : date(s['at']),
+                      ),
                       trailing: Text(
                         money(s['total'] - db.credited(s)),
                         style: bold(16),
@@ -1140,8 +1473,17 @@ class Dashboard extends StatelessWidget {
     required this.edit,
   });
   @override
-  Widget build(BuildContext context) {
-    final now = today(),
+  Widget build(BuildContext context) => till.local
+      ? report(context, null, null)
+      : BranchReport<SalesDashboard>(
+          db,
+          'dashboard',
+          db.salesDashboard,
+          (data, notice) => report(context, data, notice),
+        );
+
+  Widget report(BuildContext context, SalesDashboard? data, String? notice) {
+    final now = data?.date ?? today(),
         week = now.subtract(Duration(days: now.weekday - 1)),
         month = DateTime(now.year, now.month);
     final sales =
@@ -1149,7 +1491,9 @@ class Dashboard extends StatelessWidget {
         db.history.where((s) => !db.returned(s)).map(db.netSale).toList();
     List<RecordMap> from(DateTime date) =>
         sales.where((s) => s['at'] >= date.millisecondsSinceEpoch).toList();
-    final current = from(now), gross = total(current);
+    final current = from(now),
+        gross = data?.total ?? total(current),
+        count = data?.count ?? current.length;
     final recent = from(now.subtract(const Duration(days: 6)));
     final qty = <int, int>{};
     for (final s in recent) {
@@ -1158,19 +1502,34 @@ class Dashboard extends StatelessWidget {
       }
     }
     final catalog = {for (final p in till.products) p['id']: p};
-    final leaders = qty.keys.where(catalog.containsKey).toList()
-      ..sort((a, b) => compareQty(catalog[b]!, qty[b]!, catalog[a]!, qty[a]!));
-    final dates = List.generate(7, (i) => now.subtract(Duration(days: 6 - i)));
-    final values = dates
-        .map(
-          (date) => total(
-            recent.where(
-              (s) =>
-                  today(DateTime.fromMillisecondsSinceEpoch(s['at'])) == date,
-            ),
-          ),
-        )
-        .toList();
+    final leaders = data == null
+        ? (qty.keys.where(catalog.containsKey).toList()..sort(
+            (a, b) => compareQty(catalog[b]!, qty[b]!, catalog[a]!, qty[a]!),
+          ))
+        : [for (final leader in data.leaders) leader['id'] as int];
+    if (data != null) {
+      for (final leader in data.leaders) {
+        catalog[leader['id']] ??= {...leader, 'image': ''};
+        qty[leader['id']] = leader['qty'];
+      }
+    }
+    final dates = List.generate(
+      7,
+      (i) => DateTime(now.year, now.month, now.day - 6 + i),
+    );
+    final values =
+        data?.daily ??
+        dates
+            .map(
+              (date) => total(
+                recent.where(
+                  (s) =>
+                      today(DateTime.fromMillisecondsSinceEpoch(s['at'])) ==
+                      date,
+                ),
+              ),
+            )
+            .toList();
     final high = values.reduce((a, b) => a > b ? a : b);
     Widget metric(String name, int cents) => Expanded(
       child: Column(
@@ -1202,18 +1561,25 @@ class Dashboard extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(child: Text('Resumen', style: bold(25))),
-            FilledButton.icon(
-              onPressed: onSell,
-              icon: Icon(
-                till.cart.isEmpty ? Icons.add : Icons.shopping_cart_outlined,
+            if (db.can('sell'))
+              FilledButton.icon(
+                onPressed: onSell,
+                icon: Icon(
+                  till.cart.isEmpty ? Icons.add : Icons.shopping_cart_outlined,
+                ),
+                label: Text(till.cart.isEmpty ? 'Nueva venta' : 'Continuar'),
               ),
-              label: Text(till.cart.isEmpty ? 'Nueva venta' : 'Continuar'),
-            ),
           ],
         ),
         const SizedBox(height: 16),
+        if (notice != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(notice, style: bold(14, context.warning)),
+          ),
         PanelColumns(
           first: [
+            if (db.isOwner && db.hasRetail && !till.local) SupplyActions(db),
             card([
               if (till.local)
                 Text(
@@ -1225,9 +1591,23 @@ class Dashboard extends StatelessWidget {
               Text('Ventas de hoy', style: TextStyle(color: context.muted)),
               Text(money(gross), style: bold(32)),
               Text(
-                '${current.length} ventas · Ticket promedio ${money(current.isEmpty ? 0 : (gross / current.length).round())}',
+                '$count ventas · Ticket promedio ${money(count == 0 ? 0 : (gross / count).round())}',
                 style: TextStyle(color: context.muted),
               ),
+              if (data?.payments.any(
+                    (p) => p['method'] == 'Fiado' && p['value'] > 0,
+                  ) ==
+                  true) ...[
+                const Divider(height: 24),
+                Text('Ventas de hoy por forma de pago', style: bold(15)),
+                for (final p in data!.payments)
+                  if (p['value'] > 0)
+                    Text("${p['method']} · ${money(p['value'])}"),
+                Text(
+                  'Fiado incluye saldos pendientes y condonados. Consulta la conciliación para contar el efectivo del día.',
+                  style: context.small,
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -1269,42 +1649,43 @@ class Dashboard extends StatelessWidget {
               const Divider(height: 32),
               Row(
                 children: [
-                  metric('Esta semana', total(from(week))),
+                  metric('Esta semana', data?.week ?? total(from(week))),
                   const SizedBox(width: 14),
-                  metric('Este mes', total(from(month))),
+                  metric('Este mes', data?.month ?? total(from(month))),
                 ],
               ),
             ]),
           ],
           second: [
-            card([
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Stock bajo (${till.low.length})',
-                      style: bold(18),
+            if (db.canOpenInventory)
+              card([
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Stock bajo (${till.low.length})',
+                        style: bold(18),
+                      ),
                     ),
-                  ),
-                  TextButton(
-                    onPressed: onStock,
-                    child: const Text('Ver todos'),
-                  ),
-                ],
-              ),
-              if (till.low.isEmpty) const Text('Sin alertas de stock'),
-              for (final p in till.low.take(3))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: thumbnail(p),
-                  title: Text(p['name']),
-                  trailing: Text(
-                    displayQty(p, till.available(p), pieces: true),
-                    style: bold(14, context.warning),
-                  ),
-                  onTap: till.local ? null : () => edit(p),
+                    TextButton(
+                      onPressed: onStock,
+                      child: const Text('Ver todos'),
+                    ),
+                  ],
                 ),
-            ]),
+                if (till.low.isEmpty) const Text('Sin alertas de stock'),
+                for (final p in till.low.take(3))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: thumbnail(p),
+                    title: Text(p['name']),
+                    trailing: Text(
+                      displayQty(p, till.available(p), pieces: true),
+                      style: bold(14, context.warning),
+                    ),
+                    onTap: till.local ? null : () => edit(p),
+                  ),
+              ]),
             card([
               Text('Productos más vendidos', style: bold(18)),
               Text('Últimos 7 días', style: TextStyle(color: context.muted)),
@@ -1312,10 +1693,10 @@ class Dashboard extends StatelessWidget {
               for (final id in leaders.take(5))
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: thumbnail(till.find(id)),
-                  title: Text(till.find(id)['name']),
+                  leading: thumbnail(catalog[id]!),
+                  title: Text(catalog[id]!['name']),
                   trailing: Text(
-                    displayQty(till.find(id), qty[id]!, pieces: true),
+                    displayQty(catalog[id]!, qty[id]!, pieces: true),
                   ),
                 ),
             ]),

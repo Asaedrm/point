@@ -6,7 +6,7 @@ import { savedCarts } from './register-recovery';
 
 const marker = 'point.app.transferred.v1';
 const isReplica = (key: string) =>
-  key.startsWith('point.pos.release.v1/') || key.startsWith('point.pos.v1/');
+  key.startsWith('point.pos.production.v1/') || key.startsWith('point.pos.release.v1/') || key.startsWith('point.pos.v1/');
 
 export function unfinishedWork(storage: Storage): string {
   // Check every local account, including operators currently signed out.
@@ -21,7 +21,8 @@ export function unfinishedWork(storage: Storage): string {
       if (!key || !isReplica(key)) continue;
       const saved = JSON.parse(storage.getItem(key)!);
       if (!Array.isArray(saved.queue) || !Array.isArray(saved.state?.branches)) throw Error();
-      if (saved.queue.length || saved.conflict || saved.dirty)
+      if(saved.reserves?.length) return 'Sincroniza y libera los cupos de fiado de cada cuenta antes de cambiar de aplicación.';
+      if (saved.queue.length || saved.conflict || saved.dirty || saved.creditPending || saved.counterPending)
         return 'Hay operaciones sin confirmar. Sincroniza cada cuenta pendiente desde Caja.';
       if (saved.state.recovery?.terminal)
         return 'Hay un cobro de tarjeta sin confirmar. Revisa la orden en la cuenta que la inició.';

@@ -1,5 +1,73 @@
+import 'categories.dart';
 import 'store.dart';
 import 'team.dart';
+
+// Capture both the row and its version when the operator selects it. A
+// snapshot replacement can reuse an ID, even across different branches.
+class CategorySelection {
+  final RecordMap product;
+  final int id;
+  final int? version;
+  final String? original;
+
+  CategorySelection(this.product)
+    : id = product['id'],
+      original = product['category'],
+      version = product['version'];
+}
+
+extension ProductCategories on Store {
+  int assignCategory(Iterable<CategorySelection> selection, String raw) {
+    requirePermission('prices');
+    if (selection.isEmpty || raw.trim().isEmpty) {
+      throw StateError('Selecciona productos y escribe una categoría.');
+    }
+    final active = {for (final p in products) p['id']: p};
+    final category = CategoryCatalog(
+      active.values,
+      suggestions: false,
+    ).resolve(raw);
+    final ids = <int>{};
+    final updates = <CategorySelection>[];
+    for (final s in selection) {
+      final p = active[s.id];
+      if (p == null ||
+          !identical(p, s.product) ||
+          !ids.add(s.id) ||
+          p['archived'] == true ||
+          p['category'] != s.original ||
+          p['version'] != s.version ||
+          pos != null && (s.version ?? 0) < 1) {
+        throw StateError(
+          'El inventario cambió. Selecciona de nuevo los productos.',
+        );
+      }
+      if (s.original != category) updates.add(s);
+    }
+    // Validate the entire selection before changing the first record. Use
+    // the ordinary versioned product endpoint with only the changed field.
+    for (final s in updates) {
+      if (pos != null) {
+        send('products', {
+          'id': s.id,
+          'version': s.version,
+          'category': category,
+        });
+        s.product['version'] = s.version! + 1;
+      }
+      s.product['category'] = category;
+    }
+    if (updates.isNotEmpty) {
+      logAction(
+        'Cambio de categoría',
+        updates.length == 1
+            ? '$category · 1 producto'
+            : '$category · ${updates.length} productos',
+      );
+    }
+    return updates.length;
+  }
+}
 
 enum InventoryOrder {
   catalog('Catálogo'),
@@ -25,7 +93,8 @@ class InventoryReport {
   // Never infer access to paid reports from the device's own sales history.
   // Unsynced sales use a clearly marked, local-only ranking until refreshed.
   static Future<InventoryReport> load(Store db, int days) async {
-    db.requireManagement();
+    db.requireReports();
+    db.requirePermission('inventory');
     final pos = db.pos;
     if (pos == null || pos.pending > 0) return local(db, days);
     try {
@@ -57,7 +126,8 @@ class InventoryReport {
   }
 
   static InventoryReport local(Store db, int days, {DateTime? now}) {
-    db.requireManagement();
+    db.requireReports();
+    db.requirePermission('inventory');
     final demo = db.pos == null;
     if (!demo && days > 30) days = 30;
     final report = InventoryReport._(days, demo ? 'Demo' : '', demo, !demo);

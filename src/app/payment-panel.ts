@@ -15,7 +15,7 @@ export class PaymentPanel {
   @Input({ required: true }) draft!: PaymentDraft;
   @Input({ required: true }) box!: string;
   @Input() disabled = false;
-  @Input() card: 'demo' | 'sandbox' | 'disabled' = 'demo';
+  @Input() card: 'demo' | 'sandbox' | 'live' | 'disabled' = 'demo';
   @Output() cancelPayment = new EventEmitter<void>();
   @Output() respond = new EventEmitter<boolean>();
   @Output() checkTerminal = new EventEmitter<void>();
@@ -27,7 +27,7 @@ export class PaymentPanel {
   get methods() {
     return this.card === 'demo'
       ? methods
-      : this.card === 'sandbox'
+      : this.card === 'sandbox' || this.card === 'live'
         ? ['Efectivo', 'Tarjeta']
         : ['Efectivo'];
   }

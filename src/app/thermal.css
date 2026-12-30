@@ -1,0 +1,125 @@
+:host {
+  display: block;
+  max-width: 100%;
+}
+.thermal-trigger {
+  width: 100%;
+}
+dialog {
+  text-align: left;
+  font-size: 14px;
+  font-weight: 400;
+  white-space: normal;
+}
+.thermal-heading,
+.thermal-drawer,
+.thermal-width {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.thermal-heading {
+  justify-content: space-between;
+}
+h2 {
+  font-size: 21px;
+}
+.thermal-caption,
+small,
+.thermal-destination {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+small {
+  display: block;
+  margin-top: 6px;
+}
+.thermal-drawer {
+  margin-top: 14px;
+}
+.thermal-drawer input {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  accent-color: var(--blue);
+}
+.thermal-width {
+  margin: 16px 0;
+  padding: 4px;
+  background: var(--bg);
+  border-radius: 12px;
+  gap: 4px;
+}
+.thermal-width button {
+  flex: 1;
+  height: 38px;
+  border-radius: 9px;
+  color: var(--secondary);
+}
+.thermal-width [aria-pressed='true'] {
+  background: var(--surface);
+  box-shadow: 0 1px 4px #0e1f421c;
+  color: var(--blue);
+  font-weight: 700;
+}
+.thermal-sample {
+  container-type: inline-size;
+  margin: 14px 0 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 12px;
+  overflow: auto;
+  max-height: min(32dvh, 320px);
+  border-radius: 12px;
+}
+pre {
+  font:
+    12px/1.45 ui-monospace,
+    monospace;
+  white-space: pre;
+  width: max-content;
+  min-width: 32ch;
+  color: #202536;
+  background: #fff;
+  box-shadow: 0 1px 8px #18213712;
+  padding: 14px;
+  margin: auto;
+  box-sizing: content-box;
+}
+.wide pre {
+  min-width: 48ch;
+  font-size: 11px;
+}
+@media (max-width: 450px) {
+  .thermal-sample {
+    padding: 9px 4px;
+  }
+  pre {
+    padding: 12px 6px;
+    font-size: clamp(10px, 4.85cqw, 12px);
+  }
+  .wide pre {
+    font-size: clamp(8px, 3.22cqw, 11px);
+  }
+}
+.thermal-issue,
+.thermal-result {
+  font-size: 13px;
+  margin: 10px 0;
+}
+.thermal-issue {
+  color: var(--red);
+}
+.thermal-result {
+  color: var(--green);
+}
+.thermal-actions {
+  display: grid;
+  margin-top: 16px;
+  gap: 8px;
+}
+pt-icon {
+  font-size: 18px;
+}

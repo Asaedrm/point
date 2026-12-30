@@ -64,7 +64,39 @@ async fn incomplete_ledgers_and_incompatible_versions_are_not_reinitialized() {
         "DROP TABLE pos_requests",
         "DROP TABLE mp_attempts",
         "DROP TABLE pos_sales",
-        "PRAGMA user_version=4",
+        "DROP TABLE op_receipts",
+        "DROP TABLE op_net_lines",
+        "DROP TABLE pos_lots",
+        "DROP TABLE storage_probe",
+        "DROP TABLE pos_shifts",
+        "DROP INDEX pos_shift_open",
+        "DROP TABLE membership_settlements",
+        "DROP VIEW membership_terms",
+        "DROP INDEX membership_settled_once",
+        "DROP INDEX membership_by_business",
+        "DROP INDEX op_receipt_date",
+        "DROP INDEX op_net_date",
+        "DROP INDEX pos_lots_fefo",
+        "ALTER TABLE op_receipts RENAME COLUMN nfc TO other",
+        "DROP TABLE credit_debts",
+        "DROP TABLE credit_events",
+        "DROP INDEX credit_invite",
+        "DROP TRIGGER credit_wallet_change",
+        "DROP TABLE counter_moves",
+        "DROP TABLE counter_flow",
+        "DROP TABLE counter_sales",
+        "DROP INDEX counter_pending",
+        "DROP INDEX counter_open_code",
+        "DROP TRIGGER counter_recount",
+        "DROP TABLE retail_codes",
+        "DROP TABLE retail_net",
+        "DROP INDEX supply_invoice",
+        "DROP TABLE supply_debts",
+        "DROP TABLE retail_container_events",
+        "DROP TABLE point_returns",
+        "PRAGMA user_version=12",
+        "DROP TABLE credit_consumptions",
+        "DROP INDEX credit_one_reservation",
         "PRAGMA user_version=0",
     ]
     .iter()
@@ -79,6 +111,21 @@ async fn incomplete_ledgers_and_incompatible_versions_are_not_reinitialized() {
         assert!(db::backup(&path, &copy).is_err());
         assert!(!copy.exists());
     }
+}
+
+#[tokio::test]
+async fn health_detects_a_missing_ledger_after_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("health.sqlite")).unwrap();
+    probe(&db, 204).await;
+    db.write
+        .run(|c| {
+            c.execute_batch("DROP TABLE op_receipts")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    probe(&db, 503).await;
 }
 
 #[tokio::test]
@@ -299,4 +346,20 @@ fn verify_and_backup_reject_broken_foreign_keys_even_when_pages_are_intact() {
     let dest = dir.path().join("copy.sqlite");
     assert!(db::backup(&path, &dest).is_err());
     assert!(!dest.exists());
+}
+
+#[tokio::test]
+async fn backup_rejects_a_till_without_its_open_shift() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bad.sqlite");
+    db::init(&path).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("INSERT INTO pos_tills VALUES ('a','b','Caja',1,500,500)")
+        .unwrap();
+    assert!(db::verify(&path).is_err());
+    assert!(Database::open_existing(&path).is_err());
+    let copy = dir.path().join("copy.sqlite");
+    assert!(db::backup(&path, &copy).is_err());
+    assert!(!copy.exists());
 }

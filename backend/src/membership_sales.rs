@@ -1,5 +1,5 @@
-//! Reconciled membership payments are independent of POS tickets, simulated
-//! activations and subscription permissions. Only daily totals leave the API.
+//! Payments and trials are separate. The accounting import cannot grant
+//! rights. A second, explicit operator action verifies one payment at a time.
 use super::{host::Output, platform::MERCHANTS};
 use crate::{
     auth::{Scope, now_ms},
@@ -18,7 +18,8 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
 fn authorize(scope: &Scope, query: Option<String>) -> Result<(), Error> {
-    if !support::platform(scope) {
+    if !support::platform(scope) || !(membership::sandbox() || membership::commercial_environment())
+    {
         return Err(Error::Forbidden);
     }
     if query.is_some() {
@@ -62,7 +63,20 @@ fn totals(c: &Connection, scope: &Scope, sandbox: bool) -> Result<Value, Error> 
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut result = json!({"asOf":now, "importedAt":imported_at, "sales":sales});
+    let mut result = json!({"asOf":now, "importedAt":imported_at, "sales":sales,
+        "rates":membership::rates::schedule(c,sandbox)?,
+        "reconciliationEnabled": !sandbox && membership::settlements_enabled()});
+    if !sandbox {
+        let (pending,refunds,off_rate):(i64,i64,i64)=c.prepare_cached(
+            "SELECT count(*) FILTER(WHERE p.refunded=0 AND s.id IS NULL AND p.gross=r.gross),
+                    count(*) FILTER(WHERE p.refunded>coalesce(s.confirmed_refund,0) AND p.gross=r.gross),
+                    count(*) FILTER(WHERE p.gross<>r.gross)
+             FROM membership_payments p JOIN membership_payment_rates b USING(sandbox,reference_digest,plan)
+             JOIN membership_rates r USING(sandbox,plan,version)
+             LEFT JOIN membership_settlements s USING(sandbox,reference_digest) WHERE p.sandbox=0")?
+            .query_row([],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        result["review"] = json!({"pending":pending,"refunds":refunds,"offRate":off_rate});
+    }
     if sandbox {
         let excluded = serde_json::to_string(&support::operator_tenants(scope))?;
         let trials = c
@@ -87,20 +101,36 @@ fn totals(c: &Connection, scope: &Scope, sandbox: bool) -> Result<Value, Error> 
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Import {
-    payments: Vec<Payment>,
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Import {
+    Batch { payments: Vec<Payment> },
+    Verify { reconciliation: Verification },
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Payment {
+pub(super) struct Payment {
     reference: String,
     tenant: String,
     plan: String,
     day: String,
     gross: i64,
     refunded: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Verification {
+    reference: String,
+    tenant: String,
+    plan: String,
+    paid_at: String,
+    gross: i64,
+    refunded: i64,
+    currency: String,
+    status: String,
+    confirmed: bool,
+    rate_version: Option<i64>,
 }
 
 pub(super) async fn import(
@@ -111,13 +141,32 @@ pub(super) async fn import(
 ) -> Output {
     authorize(&scope, query)?;
     // Do not return parser diagnostics containing fields from a payment file.
-    let Json(Import { payments }) = input.map_err(|_| Error::Invalid)?;
+    let payments = match input.map_err(|_| Error::Invalid)?.0 {
+        Import::Batch { payments } => payments,
+        Import::Verify { reconciliation } => {
+            if !membership::settlements_enabled() {
+                return Err(Error::Forbidden);
+            }
+            return db
+                .write
+                .run(move |c| verify(c, &scope, reconciliation, now_ms()))
+                .await;
+        }
+    };
+    validate(&payments, &scope)?;
+    // The write worker wraps the entire batch and its audit in one savepoint.
+    db.write
+        .run(move |c| reconcile(c, &scope, &payments, membership::sandbox()))
+        .await
+}
+
+fn validate(payments: &[Payment], scope: &Scope) -> Result<(), Error> {
     if !(1..=250).contains(&payments.len()) {
         return Err(Error::Invalid);
     }
     let mut seen = HashSet::new();
-    let operators = support::operator_tenants(&scope);
-    for p in &payments {
+    let operators = support::operator_tenants(scope);
+    for p in payments {
         if !(1..=128).contains(&p.reference.len())
             || !p
                 .reference
@@ -138,10 +187,128 @@ pub(super) async fn import(
             return Err(Error::Invalid);
         }
     }
-    // The write worker wraps the entire batch and its audit in one savepoint.
-    db.write
-        .run(move |c| reconcile(c, &scope, &payments, membership::sandbox()))
-        .await
+    Ok(())
+}
+
+// Live listeners follow their own tenant/branch cursor, not the platform's.
+// Do not expose references, amounts or operator identities to the business.
+fn notify_business(c: &Connection, tenant: &str, now: i64) -> Result<(), Error> {
+    c.prepare_cached(
+        "INSERT INTO audit_log(tenant,branch,user_id,role,at,action,entity)
+         SELECT tenant,id,'system','system',?,'subscription.changed','membership'
+         FROM branches WHERE tenant=?",
+    )?
+    .execute(params![now, tenant])?;
+    Ok(())
+}
+
+// Compare every accounting field inside the same write transaction as the
+// confirmation. Status and currency are derived from the MXN ledger. Neither
+// an amount nor a validity window can be chosen by the operator.
+fn verify(c: &Connection, scope: &Scope, input: Verification, now: i64) -> Output {
+    if !support::platform(scope) {
+        return Err(Error::Forbidden);
+    }
+    let p = Payment {
+        reference: input.reference,
+        tenant: input.tenant,
+        plan: input.plan,
+        day: input.paid_at,
+        gross: input.gross,
+        refunded: input.refunded,
+    };
+    validate(std::slice::from_ref(&p), scope)?;
+    let status = if p.refunded == 0 { "paid" } else { "refunded" };
+    if !input.confirmed
+        || input.currency != "MXN"
+        || input.status != status
+        || input.rate_version.unwrap_or(1) < 1
+    {
+        return Err(Error::Invalid);
+    }
+    let digest = Sha256::digest(p.reference.as_bytes());
+    // Legacy clients can confirm version 1. Once a new version applies, the
+    // operator must explicitly confirm that version for the accounting day.
+    let scheduled: (i64, i64) = c
+        .prepare_cached(
+            "SELECT gross,version FROM membership_rates WHERE sandbox=0 AND plan=? AND effective<=?
+         ORDER BY effective DESC LIMIT 1",
+        )?
+        .query_row(params![p.plan, p.day], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .ok_or(Error::Invalid)?;
+    if p.gross != scheduled.0 {
+        return Err(Error::Invalid);
+    }
+    if input.rate_version.unwrap_or(1) != scheduled.1 {
+        return Err(Error::Conflict);
+    }
+    let (paid_at, previous, starts, until, checked_refund, months) = c.prepare_cached(
+        "SELECT unixepoch(p.day)*1000,s.id,s.starts_ms,s.until_ms,s.confirmed_refund,r.months
+         FROM membership_payments p
+         JOIN membership_payment_rates b USING(sandbox,reference_digest,plan)
+         JOIN membership_rates r USING(sandbox,plan,version)
+         LEFT JOIN membership_settlements s USING(sandbox,reference_digest)
+         WHERE p.sandbox=0 AND p.reference_digest=? AND p.tenant=? AND p.plan=? AND p.day=?
+           AND p.gross=? AND p.refunded=? AND unixepoch(p.day)*1000<=? AND b.version=? AND r.gross=p.gross
+           AND EXISTS (SELECT 1 FROM staff WHERE tenant=p.tenant AND role='owner' AND active=1)",
+    )?.query_row(params![&digest[..],p.tenant,p.plan,p.day,p.gross,p.refunded,now,scheduled.1], |r| {
+        Ok((r.get::<_,i64>(0)?, r.get::<_,Option<i64>>(1)?, r.get::<_,Option<i64>>(2)?,
+            r.get::<_,Option<i64>>(3)?, r.get::<_,Option<i64>>(4)?,r.get::<_,i64>(5)?))
+    }).optional()?.ok_or(Error::Conflict)?;
+
+    let unchanged = checked_refund == Some(p.refunded);
+    let (starts, until) = if previous.is_none() && p.refunded == 0 {
+        // Require chronological confirmations. A late import cannot extend
+        // a newer payment or retroactively move an already verified term.
+        let (latest, expiry) = c
+            .prepare_cached("SELECT max(day), max(until_ms) FROM membership_terms WHERE tenant=?")?
+            .query_row([&p.tenant], |r| {
+                Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))
+            })?;
+        if latest.is_some_and(|day| day > p.day) {
+            return Err(Error::Conflict);
+        }
+        let start = paid_at.max(expiry.unwrap_or(0));
+        (Some(start), Some(membership::term_end(c, start, months)?))
+    } else {
+        (starts, until)
+    };
+    if !unchanged {
+        let id = if let Some(id) = previous {
+            // The import already revoked access. Record the human review of
+            // a larger refund without touching the prior or next term.
+            let count = c.execute(
+                "UPDATE membership_settlements SET confirmed_refund=?1,confirmed_at=?2
+                 WHERE id=?3 AND confirmed_refund<?1",
+                params![p.refunded, now, id],
+            )?;
+            if count != 1 {
+                return Err(Error::Conflict);
+            }
+            id
+        } else {
+            c.execute(
+                "INSERT INTO membership_settlements(reference_digest,starts_ms,until_ms,confirmed_refund,confirmed_at)
+                 VALUES(?,?,?,?,?)", params![&digest[..],starts,until,p.refunded,now],
+            )?;
+            c.last_insert_rowid()
+        };
+        let audit = json!({"id":id, "status":status, "plan":p.plan, "refunded":p.refunded,"rateVersion":scheduled.1});
+        scope.audit(c, "membership.verify", &audit.to_string())?;
+        if p.refunded == 0 {
+            notify_business(c, &p.tenant, now)?;
+        }
+    }
+    let (starts, until) = if p.refunded > 0 {
+        (None, None)
+    } else {
+        (starts, until)
+    };
+    let active = starts.zip(until).is_some_and(|(a, b)| a <= now && now < b);
+    Ok(Json(
+        json!({"status":status,"plan":p.plan,"rateVersion":scheduled.1,"starts":starts,"until":until,"active":active,"unchanged":unchanged}),
+    ))
 }
 
 // Only the server selects the partition. Retries and refunds are scoped to it,
@@ -183,6 +350,16 @@ fn reconcile(c: &Connection, scope: &Scope, payments: &[Payment], sandbox: bool)
                  WHERE sandbox=? AND reference_digest=?",
             )?
             .execute(params![p.refunded, now, sandbox, &digest[..]])?;
+            // The first refund revokes exactly this term, independently of
+            // whether its operator confirmation has been recorded yet.
+            if !sandbox
+                && refunded == 0
+                && c.prepare_cached(
+                    "SELECT 1 FROM membership_settlements WHERE sandbox=0 AND reference_digest=? AND confirmed_refund=0",
+                )?.exists([&digest[..]])?
+            {
+                notify_business(c, &p.tenant, now)?;
+            }
             updated += 1;
         } else {
             if !merchant.exists([&p.tenant])? {
@@ -225,6 +402,7 @@ async fn membership_sales_separate_imports_and_refunds_when_changing_server_mode
                  VALUES('shop','admin','a','owner','Dueño','owner','');",
             )?;
             let scope = Scope {
+                permissions: None,
                 tenant: "platform".into(),
                 branch: "main".into(),
                 user: "admin".into(),
@@ -263,3 +441,7 @@ async fn membership_sales_separate_imports_and_refunds_when_changing_server_mode
         .await
         .unwrap();
 }
+
+#[cfg(test)]
+#[path = "settlement_tests.rs"]
+mod settlement_tests;

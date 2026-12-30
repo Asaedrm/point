@@ -3,6 +3,7 @@ import { amount, assignReference, change, type Branch, type Line, type Sale, typ
 import { available, dateKey, pickLots, priced, restoreLots } from './phase3';
 import type { WalletLink } from '../../wallet/src/types';
 import { stamp } from './benefits-model';
+import { checkTicketLines } from './ticket-limits';
 
 type Payment = { at: number; box: string; amount: number };
 export type Layaway = {
@@ -16,6 +17,7 @@ export type Layaway = {
   status: 'Activo' | 'Liquidado' | 'Cancelado';
   ticket?: number;
   wallet?: WalletLink;
+  walletLinked?: boolean;
 };
 
 function payment(till: Till, r: Layaway, value: number) {
@@ -37,6 +39,7 @@ export function reserve(
   deposit: number,
   wallet?: WalletLink,
 ) {
+  checkTicketLines(cart);
   checkTill(b, box);
   const total = amount(cart);
   if (
@@ -141,6 +144,7 @@ export function settle(
     deposit: r.paid,
   };
   if (r.wallet) s.wallet = { token: r.wallet.token };
+  if (r.walletLinked) s.walletLinked = true;
   stamp(b, s);
   assignReference(b, s);
   payment(box, r, value);

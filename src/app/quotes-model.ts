@@ -1,4 +1,5 @@
 import { lineAmount } from './units';
+import { checkTicketLines } from './ticket-limits';
 import { amount, day, inspectHold, remaining, type Branch, type Line, type Sale } from './model';
 
 export type Quote = {
@@ -58,6 +59,7 @@ export function review(b: Branch, source: Line[]) {
   };
 }
 export function createQuote(b: Branch, cart: Line[], days: number, at = Date.now()): Quote {
+  checkTicketLines(cart);
   if (!Number.isInteger(days) || days < 1 || days > 30)
     throw Error('Elige una vigencia de 1 a 30 días.');
   if (

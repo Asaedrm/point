@@ -1,4 +1,5 @@
 import { displayQty, fromBase, scale, subtotal, toBase } from './units';
+import { defaultPermissions, effectivePermissions, permissionKeys, permissionLabels, permits, type Permission } from './permissions';
 import { CommonModule } from '@angular/common';
 import { RegisterSync, type Staff, remoteId, roleNames } from './pos-sync';
 import { isTauri, invoke } from '@tauri-apps/api/core';
@@ -123,7 +124,7 @@ export class Management {
     return operator(this.state);
   }
   get allowed() {
-    return allowed(this.me.role, this.page);
+    return allowed(this.me.role, this.page, this.me.permissions);
   }
   get products() {
     return this.b.products.filter((p) => !p.archived);
@@ -131,8 +132,9 @@ export class Management {
   product(id: number) {
     return this.b.products.find((p) => p.id === id);
   }
+  @Input() priorityLot?:number;
   get lots() {
-    return (this.b.lots ?? []).filter((l) => l.qty > 0).sort((a, b) => a.expiry.localeCompare(b.expiry));
+    return (this.b.lots ?? []).filter((l) => l.qty > 0).sort((a, b) => Number(b.id===this.priorityLot)-Number(a.id===this.priorityLot)||a.expiry.localeCompare(b.expiry));
   }
 
   ngOnChanges() {
@@ -193,10 +195,28 @@ export class Management {
     }
   }
 
+  readonly labels = permissionLabels;
+  readonly keys = permissionKeys;
+  readonly permits = permits;
+  get customAccess() {
+    const role = this.employee.role;
+    return effectivePermissions(this.employee).join() !== defaultPermissions(role).join();
+  }
+  resetAccess(role = this.employee.role) {
+    this.employee.role = role;
+    this.employee.permissions = defaultPermissions(role);
+  }
+  changePermission(key: Permission, checked: boolean) {
+    const selected = new Set(this.employee.permissions);
+    if (checked) selected.add(key);
+    else selected.delete(key);
+    this.employee.permissions = effectivePermissions({...this.employee, permissions: [...selected]});
+  }
   editEmployee(e?: Employee) {
     this.secret = '';
     this.employee = e ? { ...e } : { id: 0, name: '', role: 'Cajero', active: true };
     if (this.pos) this.employee.branch ??= remoteId(this.b);
+    this.employee.permissions = effectivePermissions(this.employee);
     this.show(e ? 'Editar empleado' : 'Nuevo empleado');
   }
   async updateEmployee() {
@@ -212,6 +232,7 @@ export class Management {
           name: e.name,
           branch: e.branch,
           active: e.active,
+          ...(e.role === 'Propietario' ? {} : {permissions: effectivePermissions(e)}),
           role: Object.keys(roleNames).find((key) => roleNames[key] === e.role),
           ...(this.secret ? { password: this.secret } : {}),
         });

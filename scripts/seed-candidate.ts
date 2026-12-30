@@ -395,7 +395,7 @@ try {
     });
     const box = 'Caja 01',
       fund = 50000;
-    await write('tills', { box, action: 'open', amount: fund });
+    let { shiftId } = await write('tills', { box, action: 'open', amount: fund });
     let shift = fund,
       total = 0;
     const baskets = [
@@ -411,6 +411,7 @@ try {
       const amount = lines.reduce((sum, one) => sum + one.qty * one.price, 0);
       const sale = await write('sales', {
         box,
+        shiftId,
         lines,
         payments: { Efectivo: amount },
         received: amount,
@@ -419,9 +420,9 @@ try {
       shift += amount;
       total += amount;
       if (turn === 3) {
-        const cut = await write('tills', { box, action: 'close', amount: shift });
+        const cut = await write('tills', { box, shiftId, action: 'close', amount: shift });
         assert.equal(cut.difference, 0);
-        await write('tills', { box, action: 'open', amount: fund });
+        ({ shiftId } = await write('tills', { box, action: 'open', amount: fund }));
         shift = fund;
       }
     }

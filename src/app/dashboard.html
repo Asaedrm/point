@@ -1,3 +1,9 @@
+@if (status()) {
+  <p class="recovery-message" role="status">
+    <span>{{ status() }}</span>
+    @if (ready) { <button type="button" class="link" (click)="refresh()">Actualizar</button> }
+  </p>
+}
 <section class="metrics" aria-label="Indicadores de ventas">
   @for (s of data.stats; track s.label; let i = $index) {
     <article class="metric panel">
@@ -97,7 +103,7 @@
   <section class="panel pay-chart">
     <div class="row">
       <h2>Métodos de pago</h2>
-      <span class="sub">Hoy</span>
+      <span class="sub">{{ confirmedDay() ? (confirmedDay() | date: 'd MMM y') : 'Hoy' }}</span>
     </div>
     <div class="donut">
       <svg viewBox="0 0 120 120" aria-hidden="true">
@@ -123,6 +129,9 @@
         <strong>{{ data.count }}</strong>Ventas
       </div>
     </div>
+    @if (data.payments.length > 4) {
+      <small>Ventas de este día con abonos actualizados. Fiado incluye saldos y condonaciones. Para ver el efectivo del turno, abre Conciliación.</small>
+    }
     @for (m of data.payments; track m.method) {
       <div class="pay-row">
         <i [style.background]="m.color"></i>{{ m.method }}<span>{{ m.pct | number: '1.0-1' }}%</span
@@ -159,15 +168,18 @@
       <h2>
         Stock bajo <span class="count">{{ low.length }}</span>
       </h2>
+      @if (showInventory) {
       <button class="link" (click)="navigate.emit('inventario')">
         Ver todos <pt-icon name="arrow-right" />
       </button>
+      }
     </div>
     <div class="rank head"><span>Producto</span><span>Stock</span><span>Mínimo</span></div>
     @for (p of low.slice(0, 5); track p.id) {
       @let count = available(branch, p);
       <button
         class="rank"
+        [disabled]="!canRestock"
         (click)="restock.emit(p)"
         [attr.aria-label]="
           'Ajustar ' + p.name + ', ' + displayQty(p, count) + (p.unit ? '' : ' unidades')

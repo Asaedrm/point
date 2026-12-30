@@ -1,3 +1,7 @@
+@if(pos?.connected && pos) {
+  <pt-operator-guard [pos]="pos" [operator]="me.name" [branch]="remoteId(shop)" [shared]="!!shop.shared"
+    [allowSwitch]="canSwitchOperator" (switchAccount)="switchOperator()" />
+}
 @if (desktop) {
   <pt-desktop-update [blocked]="updateBlocked" />
 }
@@ -37,6 +41,28 @@
       <ng-container *ngTemplateOutlet="update.trigger" />
     }
   </point-access>
+} @else if(pos && pos.counterPending && !counterBusy) {
+  <main class="terminal-transfer">
+    <section class="panel" aria-live="polite">
+      <h1>Operación pendiente de confirmar</h1>
+      <p>{{pos.counterPending.body.box ?? shop.name}} · Conservamos el intento. Consulta el resultado antes de cobrar, entregar dinero o repetir la operación.</p>
+      @if(counterError){<p class="error" role="alert">{{counterError}}</p>}
+      <button type="button" class="primary" (click)="runCounter()">Consultar y completar el mismo intento</button>
+      <button type="button" class="link" (click)="pos.logout()">Salir y conservar el intento</button>
+    </section>
+  </main>
+} @else if (pos && (pos.creditPending || creditBusy)) {
+  <main class="terminal-transfer">
+    <section class="panel" aria-live="polite">
+      <h1>{{ creditBusy ? 'Confirmando fiado…' : 'Movimiento de fiado pendiente' }}</h1>
+      <p>{{ pos.creditPending?.body?.box }} · No vuelvas a cobrar ni entregues efectivo hasta confirmar el resultado.</p>
+      @if (!creditBusy) {
+        @if (creditError) { <p class="error" role="alert">{{ creditError }}</p> }
+        <button type="button" class="primary" (click)="runCredit()">Consultar y completar el mismo intento</button>
+        <button type="button" class="link" (click)="pos.logout()">Salir y conservar el intento</button>
+      }
+    </section>
+  </main>
 } @else if(lan && pos) {
   @defer (on immediate) {
     <point-lan [pos]="pos" [context]="lan" (back)="exitLocal()" />
@@ -47,14 +73,16 @@
     <button class="btn" (click)="exitLocal()">Volver a Caja</button>
   }
 } @else {
-  <div class="shell" [class.compact]="compact" [class.drawer]="drawer">
+  <div class="shell" [attr.inert]="counterBusy ? '' : null" [class.quick-counter]="quick" [class.compact]="compact" [class.drawer]="drawer">
+    <a class="skip-content" href="#main-content" [attr.inert]="drawer ? '' : null"
+      (click)="$event.preventDefault(); mainContent.focus()">Ir al contenido principal</a>
     @if (drawer) {
-      <button class="scrim" aria-label="Cerrar menú" (click)="drawer = false"></button>
+      <button class="scrim" aria-label="Cerrar menú" (click)="hideDrawer()"></button>
     }
-    <aside>
+    <aside id="main-menu">
       <a class="brand" href="#inicio" (click)="$event.preventDefault(); go('inicio')"><img src="point.svg" alt="" />Cobrario</a>
       <nav aria-label="Principal">
-        @for (p of pages; track p[0]; let i = $index) {
+        @for (p of navigation; track p[0]; let i = $index) {
           @if (p[3] || !i) {
             <div class="group">{{ p[3] || 'Operación' }}</div>
           }
@@ -67,7 +95,7 @@
             [attr.aria-current]="page === p[0] ? 'page' : null"
             [title]="p[1]"
           >
-            <pt-icon [name]="p[2]" /><span>{{ p[1] }}</span>
+            <pt-icon [name]="p[2]" /><span>{{ quick && p[0]==='vender' ? 'Vender' : quick && p[0]==='cajas' ? 'Caja' : p[1] }}</span>
             @if (p[0] === 'pedidos' && pendingOrders) {
               <span class="count">{{ pendingOrders }}</span>
             }
@@ -95,6 +123,12 @@
             }
           </a>
         }
+        @if(quick) {
+          <button type="button" class="nav-mode" aria-label="Más módulos" (click)="open('Buscar módulo')"><pt-icon name="menu"/><span>Más</span></button>
+        }
+        <button type="button" class="nav-mode view-mode" [attr.aria-pressed]="quick" (click)="switchView()" [attr.aria-label]="quick?'Vista completa':'Vista rápida'">
+          <pt-icon name="panel-left"/><span>{{quick?'Vista completa':'Vista rápida'}}</span>
+        </button>
       </nav>
       <button type="button" class="help-entry" aria-label="Ayuda y soporte" title="Ayuda y soporte · F1" (click)="showHelp()">
         <pt-icon name="help" /><span>Ayuda y soporte</span>
@@ -115,17 +149,20 @@
         <pt-icon name="chevrons-up-down" />
       </button>
     </aside>
-    <div class="workspace" [class.selling]="page === 'vender'">
+    <div class="workspace" [class.selling]="page === 'vender'" [attr.inert]="drawer ? '' : null">
       <header>
         <button
           type="button"
           class="bare wide-only"
           aria-label="Alternar barra lateral"
+          [attr.aria-expanded]="!compact"
+          aria-controls="main-menu"
           (click)="compact = !compact"
         >
           <pt-icon name="panel-left" />
         </button>
-        <button type="button" class="bare narrow" aria-label="Abrir menú" (click)="drawer = true">
+        <button type="button" class="bare narrow" aria-label="Abrir menú" id="menu-trigger"
+          [attr.aria-expanded]="drawer" aria-controls="main-menu" (click)="showDrawer()">
           <pt-icon name="menu" />
         </button>
         <i class="divider"></i>
@@ -159,7 +196,7 @@
             <i></i>
           }
         </button>
-        @if (page !== 'vender' && page !== 'inicio') {
+        @if (can('vender') && page !== 'vender' && page !== 'inicio') {
           <button class="primary quick-sell" (click)="go('vender')">
             <pt-icon name="shopping-cart" />Vender
             @if (units) {
@@ -168,7 +205,7 @@
           </button>
         }
       </header>
-      <main>
+      <main #mainContent id="main-content" tabindex="-1" [attr.aria-label]="title">
         @if (pos) {
           <div
             class="pos-sync"
@@ -180,9 +217,12 @@
             @if (pos.conflict) {
               <span>Revisa la operación pendiente antes de continuar.</span>
             } @else if (!pos.online) {
-              <span>Los cambios guardados aquí se enviarán al reconectar. No borres los datos de Caja.</span>
+              <span>Puedes vender en efectivo con un turno listo. Para fiar sin red necesitas un cupo reservado. Los retiros, importaciones y cortes requieren conexión. No borres los datos de Caja.</span>
             } @else if (pos.partial) {
               <span>Historial reciente en este dispositivo</span>
+            }
+            @if(shop.shared){
+              <button class="link" type="button" (click)="guard?.lock()">Bloquear caja</button>
             }
             @if (desktop && pos.scope?.role === 'owner') {
               <button type="button" class="link" (click)="startLocal()">{{shop.lanActive?'Recuperar caja local':'Caja local · Plus'}}</button>
@@ -199,6 +239,22 @@
               <button type="button" class="link cases-alert" (click)="showHelp()">Pedir ayuda</button>
             }
           </div>
+          @if(pos.hasProvisional){
+            <div class="recovery-message" role="status">
+              <span>Fiado provisional pendiente de sincronizar. Conserva los datos de este equipo.
+                @if(pos.conflict){Revisa precios y existencias en el servidor. Corrige el dato y reintenta sin volver a cobrar.}
+              </span>
+              <button type="button" class="link" (click)="pos.sync(true)">Sincronizar folios</button>
+            </div>
+          }
+          @if((page==='cajas'||page==='fiado')&&reserves.length){
+            <div class="recovery-message" role="status">
+              <span>Este equipo tiene cupos reservados. Sincroniza los folios y libera cada cupo en Fiado antes del corte.</span>
+              @if(page==='fiado'){
+                <button type="button" class="link" [disabled]="!!counterBlock" (click)="refreshReserves()">Actualizar cupos</button>
+              }@else{<button type="button" class="link" (click)="go('fiado')">Revisar cupos</button>}
+            </div>
+          }
           @if (pos.cacheIssue) {
             <p class="error" role="alert">{{ pos.cacheIssue }}</p>
           }
@@ -241,19 +297,19 @@
         <div class="title row">
           <h1>{{ page === 'inicio' ? 'Resumen general' : title }}</h1>
           <div class="actions">
-            @if (page === 'inicio') {
+            @if (page === 'inicio' && !pos) {
               <span class="date"
                 ><pt-icon name="calendar-days" /><span>{{
                   today | date: "EEEE, d 'de' MMMM 'de' y"
                 }}</span></span
               >
             }
-            @if (page === 'inventario' || (page === 'ventas' && me.role !== 'Cajero')) {
-              <button class="btn export" (click)="exportCsv()">
-                <pt-icon name="download" />Exportar
+            @if (has('export') && (page === 'inventario' || page === 'ventas')) {
+              <button class="btn export" [disabled]="exporting" (click)="exportCsv()">
+                <pt-icon name="download" />{{ exporting ? 'Exportando…' : 'Exportar' }}
               </button>
             }
-            @if (page === 'ventas' || page === 'vender') {
+            @if (has('sell') && (page === 'ventas' || page === 'vender')) {
               <button
                 class="btn return-entry"
                 title="Escanear ticket para cambio o devolución"
@@ -262,9 +318,20 @@
                 <pt-icon name="scan-barcode" />Devolución o cambio
               </button>
             }
+            @if(pos&&integratedCard&&has('sell')&&(page==='ventas'||page==='cajas'||page==='conciliacion'||page==='finanzas')){
+              <button type="button" class="btn" (click)="open('Cobros con Point')"><pt-icon name="credit-card"/>Cobros con Point</button>
+            }
+            @if(pos&&shop.continuity&&has('finance')&&(page==='conciliacion'||page==='finanzas')){
+              <button class="btn" (click)="open('Cobros externos')"><pt-icon name="landmark"/>Conciliar extracto</button>
+            }
+            @if(pos&&shop.retail&&has('sell')&&(page==='vender'||page==='cajas')){
+              <button class="btn" (click)="containers()">Recibir envases</button>
+            }
             @switch (page) {
               @case ('inventario') {
-                <button class="primary" (click)="edit()"><pt-icon name="plus" />Nuevo producto</button>
+                @if (has('prices')) {
+                  <button class="primary" (click)="edit()"><pt-icon name="plus" />Nuevo producto</button>
+                }
               }
               @case ('conteo')
               @case ('etiquetas') {
@@ -312,6 +379,7 @@
               @case ('garantias')
               @case ('asistente')
               @case ('facturas')
+              @case ('servicios')
               @case ('auditoria')
               @case ('lotes')
               @case ('promociones')
@@ -339,16 +407,56 @@
                 </section>
               }
               @default {
+                @if (can('vender')) {
                 <button class="primary" [class.wide-only]="page !== 'inicio'" (click)="go('vender')">
                   <pt-icon [name]="units ? 'shopping-cart' : 'plus'" />{{
                     units ? 'Continuar venta' : 'Nueva venta'
                   }}
                 </button>
+                }
               }
             }
           </div>
         </div>
+        @if(supplyPage&&pos){
+          @for(supplyKey of [remoteId(shop)+'/'+page+'/'+supplyRevision];track supplyKey){
+            @defer(on immediate){
+              <pt-supply #planner class="panel" [pos]="pos" [shop]="shop" [till]="box" [page]="page" [selected]="supplyDetail" [blocked]="counterBlock"
+                [saving]="counterBusy" [remainingBudget]="supplyBudget" (continuePlan)="continuePlan()" [configure]="canConfigure" [error]="supplyError" (submitOrder)="submitSupply($event)"
+                (reviewPrice)="configureRetail($event)" (go)="go($event)" (follow)="followSupply($event)">
+                @if(page==='reabastecimiento'){
+                  <point-growth [ready]="pos.online&&!pos.pendingReview" [pos]="pos" [state]="state" [history]="history" [page]="page" [current]="registerCurrent"
+                    (navigate)="go($event)" (reviewOrder)="planner.forecast($event)"/>
+                }
+              </pt-supply>
+            } @loading(after 150ms){<p role="status">Consultando pendientes…</p>} @error{<p role="alert">Revisa la conexión al consultar las compras.</p>}
+          }
+        }
         @switch (page) {
+          @case ('canales') {
+            @if (pos && can('canales')) {
+              @for (channelKey of [remoteId(shop)]; track channelKey) {
+                @defer (on immediate) {
+                  <pt-channels class="panel" [pos]="pos" [shop]="shop" [blocked]="counterBlock"/>
+                } @loading (after 150ms) {<p role="status">Consultando entregas…</p>}
+                @error {<p role="alert">No se pudieron cargar las entregas. Revisa la conexión.</p>}
+              }
+            }
+          }
+          @case ('fiado') {
+            @if (pos && can('fiado')) {
+              @for (creditKey of [remoteId(shop) + '/' + creditRevision]; track creditKey) {
+                @let current = shop;
+                @defer (on immediate) {
+                  <pt-credit [pos]="pos" [store]="current.name" [branch]="remoteId(current)" [till]="box"
+                    [blocked]="creditBlock" [authorize]="authorize" [revision]="pos.snapshotRevision" [initialAccount]="creditAccount"
+                    [continuity]="current.continuity===true" (followup)="followCredit($event)"
+                    (payment)="creditPayment($event)" (proof)="proof($event)" />
+                } @loading { <p role="status">Cargando fiado…</p> }
+                @error { <p role="alert">Revisa la conexión para abrir Fiado.</p> }
+              }
+            }
+          }
           @case ('conteo')
           @case ('etiquetas') {
             @for (branch of [shop]; track branch) {
@@ -433,8 +541,10 @@
           @case ('reabastecimiento')
           @case ('tienda')
           @case ('asistente') {
+            @if(!supplyPage){
             @defer (on immediate) {
               <point-growth
+                [ready]="!pos || (pos.online && !pos.pendingReview)"
                 [pos]="pos"
                 [state]="state"
                 [history]="history"
@@ -451,15 +561,25 @@
             } @error {
               <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
             }
+            }
           }
           @case ('equipo')
           @case ('facturas')
+          @case ('servicios')
           @case ('auditoria')
           @case ('lotes')
           @case ('promociones')
           @case ('propietario') {
+            @if ((page==='facturas'||page==='servicios') && pos && shop.providers) {
+              @for (key of [remoteId(shop)+'/'+page+'/'+invoiceTicket];track key) {
+                @defer (on immediate) {
+                  <pt-providers class="panel" [pos]="pos" [shop]="shop" [till]="box" [services]="page==='servicios'"
+                    [initialTicket]="invoiceTicket" [blocked]="counterBlock" [authorize]="authorize" (go)="go($event)" />
+                } @error {<p role="alert">Vuelve a abrir esta sección con conexión.</p>}
+              }
+            } @else {
             @defer (on immediate) {
-              <point-management
+              <point-management [priorityLot]="priority?.kind==='expiry'?priority?.id:undefined"
                 [pos]="pos"
                 [state]="state"
                 [history]="history"
@@ -474,6 +594,7 @@
               <p role="status">Cargando…</p>
             } @error {
               <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
+            }
             }
           }
           @case ('apartados') {
@@ -554,9 +675,12 @@
           @case ('compras')
           @case ('finanzas')
           @case ('conciliacion') {
+            @if(!supplyPage){
             @defer (on immediate) {
               <point-operations
                 [page]="operationPage"
+                [pos]="pos"
+                [ready]="reportsReady"
                 [branch]="shop"
                 [history]="history"
                 [current]="registerCurrent"
@@ -567,19 +691,24 @@
             } @error {
               <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
             }
+            }
           }
           @case ('inicio') {
             <pt-dashboard
-              [data]="report"
+              [local]="report"
+              [pos]="pos"
+              [ready]="reportsReady"
               [low]="low"
               [branch]="shop"
+              [showInventory]="can('inventario')"
+              [canRestock]="has('inventory')"
               (period)="refresh($event)"
               (navigate)="go($event, 'low')"
               (restock)="adjust($event)"
             />
           }
           @case ('vender') {
-            <div class="pos">
+            <div class="pos" [class.large-favorites]="quick && onlyFavorites && !query">
               <section class="products">
                 <label class="search"
                   ><pt-icon name="scan-barcode" /><input
@@ -597,6 +726,7 @@
                     <button
                       class="btn"
                       [class.active]="!onlyFavorites && category === c"
+                      [attr.aria-pressed]="!onlyFavorites && category === c"
                       (click)="onlyFavorites = false; category = c; catalogLimit = catalogStep"
                     >
                       {{ c || 'Todos' }}
@@ -637,6 +767,8 @@
                         <small [class.orange]="unitsForSale <= p.min">{{
                           unitsForSale
                             ? displayQty(p, unitsForSale) + (unitsForSale === 1 ? ' disponible' : ' disponibles')
+                            : p.terminalHeld
+                              ? 'Reservado en terminal'
                             : p.pickupHeld
                               ? 'Reservado'
                               : p.stock
@@ -647,6 +779,7 @@
                       @let favorite = index.favorites.has(p.id);
                       <button
                         class="star"
+                        [disabled]="!has('favorites')"
                         role="checkbox"
                         [attr.aria-checked]="favorite"
                         [attr.aria-label]="'Favorito · ' + p.name"
@@ -666,6 +799,9 @@
                         </button>
                       } @else {
                         Sin productos que coincidan.
+                        @if(query.trim() && !ticketLocked) {
+                          <button class="link" type="button" (click)="unknown(query)">Revisar código {{query}}</button>
+                        }
                       }
                     </div>
                   }
@@ -678,8 +814,8 @@
               </section>
               <button class="primary show-cart" (click)="cartOpen = true">
                 <pt-icon name="shopping-cart" />Ver ticket ({{ units }}) · {{ money(total) }}
-                @if (shop.paused?.length) {
-                  <span class="hold-count"><pt-icon name="pause" />{{ shop.paused!.length }}</span>
+                @if (myHolds.length) {
+                  <span class="hold-count"><pt-icon name="pause" />{{ myHolds.length }}</span>
                 }
               </button>
               <section class="panel cart" [class.reveal]="cartOpen">
@@ -706,18 +842,18 @@
                     <pt-icon name="trash-2" />
                   </button>
                 </div>
-                @if (shop.paused?.length && !choosing && !ticketLocked) {
+                @if (myHolds.length && !choosing && !ticketLocked) {
                   <button class="link paused-list" (click)="open('Ventas pausadas')">
-                    <pt-icon name="clock-3" /> Ventas pausadas ({{ shop.paused!.length }})
+                    <pt-icon name="clock-3" /> Ventas pausadas ({{ myHolds.length }})
                     <pt-icon name="chevron-right" />
                   </button>
                 }
                 @if (wallet) {
                   <div class="wallet-action row">
-                    <span><pt-icon name="wallet" />Wallet vinculada</span
+                    <span><pt-icon name="wallet" />{{wallet.delegated?'Compra autorizada':'Wallet vinculada'}}</span
                     ><button class="link" (click)="resetBuyer()">Quitar</button>
                   </div>
-                } @else {
+                } @else if(!hasRetailItems){
                   <button class="wallet-action row" (click)="open('Cobrario Wallet')">
                     <span><pt-icon name="wallet" />Cobrario Wallet</span
                     ><small>{{ walletBusy ? 'Buscando…' : 'QR o celular' }} <pt-icon name="qr" /></small>
@@ -744,12 +880,19 @@
                     } @else {
                       <div class="cart-line" [attr.data-product]="l.id">
                         <div class="row">
-                          <b>{{ l.name }}</b><span>{{ money(lineAmount(l)) }}</span>
+                          <b [id]="'ticket-item-' + l.id">{{ l.name }}</b><span>{{ money(lineAmount(l)) }}</span>
                         </div>
                         @if (l.promotion) {
                           <small class="promo-note"
                             >{{ l.promotion }} · Antes {{ money(l.regularPrice!) }}{{ perUnit(l) || ' c/u' }}</small
                           >
+                        }
+                        @if(find(l.id).retail?.packs?.length&&!ticketLocked){
+                          <button type="button" class="link" (click)="editPack(l)">{{l.pack?packText(l):'Cambiar presentación'}}</button>
+                        }
+                        @if (has('discounts') && !ticketLocked && !l.pack) {
+                          <button class="link" type="button" [attr.aria-label]="'Descuento de ' + l.name"
+                            (click)="editDiscount(l)">{{ l.manualDiscount ? 'Cambiar descuento' : 'Aplicar descuento' }}</button>
                         }
                         <div class="row">
                           @if (ticketLocked) {
@@ -760,16 +903,16 @@
                             </button>
                           } @else {
                           <div class="stepper">
-                            <button aria-label="Quitar unidad" (click)="minus(l)">
+                            <button aria-label="Quitar unidad" [attr.aria-describedby]="'ticket-item-' + l.id" (click)="minus(l)">
                               <pt-icon name="minus" /></button
                             >{{ l.qty
-                            }}<button aria-label="Agregar unidad" (click)="add(find(l.id))">
+                            }}<button aria-label="Agregar unidad" [attr.aria-describedby]="'ticket-item-' + l.id" (click)="add(find(l.id))">
                               <pt-icon name="plus" />
                             </button>
                           </div>
                           }
-                          <small>{{ money(l.price) }}{{ perUnit(l) || ' c/u' }}</small
-                          ><button class="bare" aria-label="Eliminar producto" [disabled]="ticketLocked" (click)="remove(l)">
+                          <small>{{ money(l.price) }}{{ perUnit(l) || (l.pack?' por suelta':' c/u') }}</small
+                          ><button class="bare" aria-label="Eliminar producto" [attr.aria-describedby]="'ticket-item-' + l.id" [disabled]="ticketLocked" (click)="remove(l)">
                             <pt-icon name="trash-2" />
                           </button>
                         </div>
@@ -784,10 +927,15 @@
                 </div>
                 @if (cart.length && !choosing && !ticketLocked) {
                   <div class="row reserve-action">
+                    @if(wallet?.delegated){<small>Compra autorizada · Solo efectivo, con internet.</small>}
+                    @else if (!hasDiscount&&!hasRetailItems) {
                     <button class="link" (click)="newReservation()">
                       <pt-icon name="calendar-days" />Apartar
                     </button>
                     <button class="link" (click)="newQuote()"><pt-icon name="quote" />Cotizar</button>
+                    } @else {
+                      <small>{{hasRetailItems?'Paquetes, mayoreo y envases requieren venta directa.':'Para apartar o cotizar, quita el descuento manual.'}}</small>
+                    }
                     @if (savings(cart)) {
                       <b class="promo-note">Ahorro {{ money(savings(cart)) }}</b>
                     } @else if (activeReservations.length) {
@@ -813,7 +961,7 @@
                     <button
                       class="btn"
                       title="Pausar venta (F3)"
-                      [disabled]="!cart.length || ticketLocked"
+                      [disabled]="!cart.length || ticketLocked || hasRetailItems"
                       (click)="pause()"
                     >
                       <pt-icon name="pause" />Pausar
@@ -836,9 +984,16 @@
                       b.open ? 'Abierta' : 'Cerrada'
                     }}</span>
                   </div>
-                  <p>Efectivo esperado</p>
-                  <strong>{{ money(b.float + b.cash) }}</strong>
-                  <p>Fondo inicial · {{ money(b.float) }}</p>
+                  @if(b.open && (!pos || counterAvailable)){
+                    <button type="button" class="btn money-move" (click)="cashEntry(b)">
+                      <pt-icon name="arrow-left-right"/>Mover efectivo
+                    </button>
+                  }
+                  @if(b.open && counterAvailable){
+                    <p>El efectivo esperado se revela al terminar el corte.</p>
+                  } @else if(!pos && b.open){
+                    <p>Fondo inicial · {{ money(b.float) }}</p>
+                  }
                   <div class="row">
                     <button class="btn" (click)="toggle(b)">
                       {{ b.open ? 'Cerrar caja' : 'Abrir caja' }}</button><button
@@ -852,6 +1007,24 @@
                 </section>
               }
             </div>
+            <div class="counter-tools">
+              @defer(on immediate){<pt-thermal [scope]="thermalKey" [branch]="shop.name"/>}
+              @if(counterBlock){<small>{{counterBlock}}</small>}
+            </div>
+            @if(pos && counterAvailable){
+              @defer(on immediate){
+                <pt-cash-history class="panel" [selectedCut]="priority?.kind==='cut'?priority:undefined" [pos]="pos" [shop]="shop" [branches]="state.branches" [revision]="pos.snapshotRevision"
+                  (proof)="showReceipt($event)" (collect)="go('fiado')"/>
+              } @loading {<p role="status">Consultando movimientos…</p>} @error {<p role="alert">Vuelve a abrir Cajas.</p>}
+            } @else {
+            @if(!pos&&shop.localMovements?.length){
+              <section class="panel tile">
+              <h2>Movimientos de efectivo</h2>
+              @for(m of shop.localMovements;track m.id){
+                <button type="button" class="link" (click)="showLocalMovement(m)">{{m.concept}} · {{m.kind==='in'?'+':'−'}}{{money(m.amount)}}</button>
+              }
+              </section>
+            }
             <section class="panel listing">
               <h2>Cierres de caja</h2>
               <div class="scroll">
@@ -884,6 +1057,7 @@
               </div>
             </section>
           }
+          }
           @case ('sucursales') {
             <div class="tiles">
               @for (b of state.branches; track b.name; let i = $index) {
@@ -910,6 +1084,14 @@
                   <button class="btn" (click)="openSubscription()">Planes y suscripción</button>
                 }
                 <button class="btn" (click)="open('Sincronización')">Ver sincronización</button>
+                @if(counterAvailable && pos.scope?.role==='owner'){
+                  <h3>Equipo compartido · {{shop.name}}</h3>
+                  <p>Bloquea la caja después de 5 minutos de inactividad y al volver a abrirla. Para desbloquear o confirmar descuentos, ventas fiadas, retiros y gastos se necesita internet y la contraseña personal.</p>
+                  <button class="btn" type="button" [disabled]="!!counterBlock||counterBusy" (click)="counterSetting({action:'shared',enabled:!shop.shared})">
+                    {{shop.shared?'Desactivar equipo compartido':'Activar equipo compartido'}}
+                  </button>
+                  @if(counterBlock){<small>{{counterBlock}}</small>}
+                }
               </section>
               @if(pos.scope?.role==='owner'){
                 @for(branch of [profileBranch];track branch) {
@@ -962,13 +1144,25 @@
             </section>
           }
           @case ('inventario') {
+            @if(counterList.requests.length && has('prices')){
+              <section class="counter-warning" role="status">
+                <b>{{counterList.requests.length}} solicitudes de alta</b>
+                <button type="button" class="link" (click)="open('Alertas de stock')">Revisar códigos</button>
+              </section>
+            }
             <div class="inventory-links">
+              @if(canConfigure){<button class="btn" (click)="configureRetail()"><pt-icon name="package"/>Reglas de venta</button>}
+              @if(canQuickCreate && (!pos || counterAvailable)) {
+                <button type="button" class="btn" (click)="open('Importar catálogo'); refreshCounter()"><pt-icon name="download"/>Importar CSV</button>
+              }
+              @if (can('conteo')) {
               <button class="btn" (click)="go('conteo')">
                 <pt-icon name="count" />Conteo físico
                 @if (shop.stocktake?.length) {
                   <span class="count">{{ shop.stocktake?.length }}</span>
                 }
               </button>
+              }
               <button class="btn" (click)="go('etiquetas')">
                 <pt-icon name="barcode" />Etiquetas
               </button>
@@ -980,6 +1174,7 @@
               [pos]="pos"
               [ready]="!pos || (pos.online && !pos.pendingReview)"
               [owner]="me.role === 'Propietario'"
+              [access]="me"
               [(stock)]="stockFilter"
               (edit)="edit($event)"
               (adjust)="adjust($event)"
@@ -1004,6 +1199,7 @@
                   >
                     <option value="">Todos los métodos</option>
                     <option>Mixto</option>
+                    <option>Fiado</option>
                     @for (m of methods; track m) {
                       <option>{{ m }}</option>
                     }
@@ -1030,7 +1226,7 @@
                             <td>
                               <button class="link">#{{ s.id }}</button>
                             </td>
-                            <td>{{ s.at | date: 'd MMM, HH:mm' }}</td>
+                            <td>{{ (s.localAt || s.at) | date: 'd MMM, HH:mm' }}</td>
                             <td>{{ s.box }}</td>
                             <td>{{ s.method }}</td>
                             <td>
@@ -1040,7 +1236,8 @@
                               }
                             </td>
                             <td>
-                              <span class="tag" [class.neutral]="s.returned">{{ saleStatus(s) }}</span>
+                              <span class="tag" [class.neutral]="s.returned" [class.warn]="s.credit?.outstanding">{{ saleStatus(s) }}</span>
+                              @if (s.credit?.outstanding) { <small>{{ money(s.credit!.outstanding) }}</small> }
                             </td>
                           </tr>
                         } @empty {
@@ -1096,7 +1293,10 @@
   }
   <dialog
     #dialog
-    [class.returns]="modal === 'Devolución'"
+    [class.returns]="modal==='Cobros externos'||modal === 'Devolución' || modal==='Importar catálogo'"
+    [attr.aria-busy]="counterBusy"
+    [attr.inert]="counterBusy?'':null"
+
     [class.poster]="modal === 'Cartel de registro'"
     [class.cases]="modal === 'Casos de soporte'"
     (cancel)="$event.preventDefault(); close()"
@@ -1131,6 +1331,95 @@
           </button>
           <button type="button" class="link" [disabled]="transition.busy()" (click)="close()">Seguir en Caja</button>
         </div>
+      } @else if(modal==='Cobros con Point' && pos && integratedCard){
+        @defer(on immediate){<pt-card-ledger [pos]="pos" [branch]="remoteId(shop)" [test]="cardMode==='sandbox'"/>}
+        @loading {<p>Consultando cobros…</p>} @error {<p>Revisa la conexión.</p>}
+      } @else if(modal==='Importar catálogo'){
+        @defer(on immediate){
+          <pt-catalog-loader [shop]="shop" [pos]="pos" [finance]="has('finance')" [batches]="counterList.batches" [blocked]="counterBlock" (saveBatch)="applyBatch($event)"/>
+        } @loading {<p>Cargando importación…</p>} @error {<p>Revisa la conexión.</p>}
+        @if(error){<p class="error" role="alert">{{error}}</p>}
+      } @else if(modal==='Movimiento de caja'||(modal==='Cerrar caja'&&counterAvailable)){
+        <pt-cash-form [shop]="shop" [till]="till" [pos]="pos" [finance]="has('finance')" [count]="modal==='Cerrar caja'" (confirmCash)="submitCash($event)"/>
+        @if(error){<p class="error" role="alert">{{error}}</p>}
+      } @else if(modal==='Reglas de venta'&&canConfigure){
+        @defer(on immediate){
+          <pt-retail-config [shop]="shop" [id]="retailId" [blocked]="counterBlock" (submitConfig)="submitRetail($event)"/>
+        } @error {<p>Revisa la conexión.</p>}
+        @if(error){<p class="error" role="alert">{{error}}</p>}
+      } @else if(modal==='Recibir envases'&&pos){
+        @defer(on immediate){
+          <pt-container-ledger [shop]="shop" [pos]="pos" [till]="box" [ref]="containerRef" [blocked]="counterBlock" (giveBack)="submitRetail($event)"/>
+        } @error {<p>Revisa la conexión.</p>}
+        @if(error){<p class="error" role="alert">{{error}}</p>}
+      } @else if(modal==='Envases de la venta'){
+        @defer(on immediate){
+          <pt-container-charge [shop]="shop" [lines]="cart" [total]="total" (next)="prepareContainers($event)"/>
+        } @error {<p>Revisa la conexión.</p>}
+        @if(error){<p class="error" role="alert">{{error}}</p>}
+      } @else if(modal==='Cambiar presentación'&&selectedPackLine){
+        @defer(on immediate){
+          <pt-pack-editor [shop]="shop" [line]="selectedPackLine" [product]="find(selectedPackLine.id)" (changeLine)="changePack($event)"/>
+        } @error {<p>Revisa la conexión.</p>}
+      } @else if(modal==='Registrar cobro externo'&&shop.continuity&&has('sell')){
+        @defer(on immediate){
+          <pt-external-payment [total]="total" [blocked]="externalBlock" (accept)="externalPayment($event)" (back)="open('Cobrar venta')"/>
+        } @loading {<p>Cargando cobro…</p>} @error {<p>Revisa la conexión.</p>}
+        @if(error){<p class="error" role="alert">{{error}}</p>}
+      } @else if(modal==='Cobros externos'&&pos&&shop.continuity&&has('finance')){
+        @defer(on immediate){
+          <pt-statement [pos]="pos" [branch]="remoteId(shop)" [name]="shop.name" [blocked]="counterBlock" (confirmMatch)="matchStatement($event)"/>
+        } @loading {<p>Cargando extractos…</p>} @error {<p>Revisa la conexión.</p>}
+        @if(error){<p class="error" role="alert">{{error}}</p>}
+      } @else if(modal==='Fiado sin conexión'){
+        <div class="transfer-steps">
+          <button type="button" class="link" (click)="open('Cobrar venta')">‹ Volver al cobro</button>
+          <div class="row total">Total a fiar<strong>{{money(total)}}</strong></div>
+          <p>Verifica el número de cuenta con el cliente. No recibas efectivo. El ticket se confirmará al sincronizar.</p>
+          @for(r of reserves;track r.id){
+            <button type="button" class="btn" [disabled]="!!offlineCreditBlock||!!reserveBlock(r,box,total)"
+              [attr.aria-pressed]="selectedReserve===r.id" (click)="selectedReserve=r.id;error=''">
+              Cuenta #{{r.account}} · {{money(r.remaining)}} disponibles
+            </button>
+            <small>{{r.box}} · Cupo hasta {{visibleExpiry(r)|date:'dd/MM HH:mm'}} · Pago el {{r.due}}</small>
+            @if(reserveBlock(r,box,total);as warning){<small>{{warning}}</small>}
+            @if(selectedReserve===r.id){
+              <p>Folio {{reserveFolio(r.id,r.next)}} · Restarán {{money(r.remaining-total)}} del cupo de la cuenta #{{r.account}}.</p>
+              <button type="button" class="primary" [disabled]="!!offlineCreditBlock||!!reserveBlock(r,box,total)" (click)="useOfflineCredit(r.id)">Confirmar fiado provisional</button>
+            }
+          }
+          @if(error||offlineCreditBlock){<p class="error" role="alert">{{error||offlineCreditBlock}}</p>}
+        </div>
+      } @else if(modal==='Aviso preparado'){
+        <div class="transfer-steps">
+          <p>El aviso quedó preparado. Comprueba el destinatario antes de enviarlo.</p>
+          <p class="credit-proof">{{paymentProof}}</p>
+          @if(canShare){<button type="button" class="primary" (click)="shareProof()">Compartir aviso</button>}
+          <button type="button" class="btn" (click)="shareProof(true)">Copiar mensaje</button>
+          <a class="btn" target="_blank" rel="noreferrer noopener" [href]="shareWhatsApp">Abrir WhatsApp</a>
+          @if(error){<p role="alert" class="error">{{error}}</p>}
+          <button type="button" class="link" (click)="close()">Listo</button>
+        </div>
+      } @else if (modal === 'Vender fiado' && pos && can('fiado')) {
+        @defer (on immediate) {
+          <pt-credit [pos]="pos" [store]="shop.name" [branch]="remoteId(shop)" [till]="box"
+            [total]="total" [blocked]="creditBlock"
+            [tender]="payment.method === 'Efectivo' && payment.delta < 0 ? payment.received : 0"
+            (charge)="creditCharge($event)" (back)="open('Cobrar venta')" />
+        } @loading { <p role="status">Cargando cuentas…</p> }
+        @error { <p role="alert">Revisa la conexión para abrir Fiado.</p> }
+        @if (error) { <p role="alert" class="error">{{ error }}</p> }
+      } @else if (modal === 'Comprobante de fiado'||modal==='Comprobante de caja') {
+        <div class="transfer-steps">
+          <p class="credit-proof">{{ paymentProof }}</p>
+          @if(modal==='Comprobante de caja'&&proofData;as receipt){
+            @defer(on immediate){<pt-thermal [scope]="thermalKey" [branch]="shop.name" [title]="receipt.title" [lines]="receipt.lines"/>}
+          }
+          @if (canShare) { <button type="button" class="primary" (click)="shareProof()">Compartir comprobante</button> }
+          <button type="button" class="btn" (click)="shareProof(true)">Copiar comprobante</button>
+          @if (error) { <p role="alert" class="error">{{ error }}</p> }
+          <button type="button" class="link" (click)="close()">Listo</button>
+        </div>
       } @else if (modal === 'Casos de soporte' && pos) {
         @defer (on immediate) {
           <point-support [request]="accountRequest" [global]="false" [branches]="caseBranches"
@@ -1143,7 +1432,7 @@
         }
       } @else if (modal === 'Seguridad' && pos) {
         @if (hasCart) {
-          <p>Termina o pausa los carritos antes de modificar la seguridad. Al confirmar el cambio se cerrará tu sesión.</p>
+          <p>Termina o pausa los carritos antes de modificar la seguridad.</p>
         } @else {
           @defer (on immediate) {
             <point-security [request]="accountRequest" (changed)="pos.logout('revoked')" />
@@ -1354,7 +1643,7 @@
                 <ol class="pending-ops">
                   @for (item of pos.queue; track item.key) {
                     <li>
-                      <b>{{ item.path }}</b>
+                      <b>{{ item.body['credit']?.reservation ? reserveFolio(item.body['credit'].reservation,item.body['credit'].seq) : item.path }}</b>
                       {{ item.body['box'] || item.body['name'] || item.body['action'] }}
                       @if (item.body['received']) {
                         · {{ money(item.body['received']) }}
@@ -1372,7 +1661,19 @@
                   Guardar copia de pendientes
                 </button>
               }
-              @if (pos.conflict && !terminal) {
+              @if (pos.staleReview && !terminal) {
+                <button type="button" class="btn" (click)="withdrawReview()">
+                  Retirar solo la conciliación rechazada
+                </button>
+              } @else if (pos.largeSale && !terminal) {
+                <button type="button" class="btn" (click)="resolveLargeSale()">
+                  Conciliar solo el ticket rechazado
+                </button>
+              } @else if (pos.openingConflict && !terminal) {
+                <button type="button" class="btn" (click)="reviewOpening()">
+                  Revisar movimiento de otro turno
+                </button>
+              } @else if (pos.conflict && !terminal && !pos.hasProvisional) {
                 <button type="button" class="link danger" (click)="resolveConflict()">
                   Descartar pendientes y recargar
                 </button>
@@ -1382,6 +1683,12 @@
               }
               <button type="button" class="btn" (click)="open('Seguridad')">Seguridad</button>
               <button type="button" class="btn" (click)="showCases()">Ayuda y mis casos</button>
+              @if(shop.shared){
+                <p>Equipo compartido. La caja se bloquea después de cinco minutos sin actividad.</p>
+                <button type="button" class="btn" (click)="guard?.lock()">Bloquear caja</button>
+              }
+              <button type="button" class="btn" [disabled]="!canSwitchOperator" (click)="switchOperator()">Cambiar de operador</button>
+              <small>Tu sesión se cerrará. El siguiente operador entra con su propia cuenta. Solo tú podrás recuperar tus tickets pendientes.</small>
               <button type="button" class="link" (click)="signOut()">Cerrar sesión</button>
             } @else {
               <p>Elige un perfil de prueba para explorar sus permisos. Este cambio es local.</p>
@@ -1529,6 +1836,21 @@
             }
           }
           @case ('Alertas de stock') {
+            @if(discrepancies.length){
+              <p class="error" role="alert">Hay {{discrepancies.length}} cierres con diferencia hoy en {{shop.name}}.</p>
+              <button type="button" class="link" (click)="go('cajas')">Revisar cierres de hoy</button>
+            }
+            @if(has('prices')&&counterList.requests.length){
+              <h3>Altas solicitadas</h3>
+              @for(req of counterList.requests;track req.id) {
+                <p><b>{{req.code}}</b> · {{req.actor}} · {{req.at|date:'dd/MM, HH:mm'}}</p>
+                <div class="counter-tools">
+                  @if(canQuickCreate){<button type="button" class="btn" (click)="unknown(req.code,true)">Dar de alta</button>}
+                  @else{<button type="button" class="link" (click)="edit();product.code=req.code">Crear sin stock</button>}
+                  <button type="button" class="link" (click)="counterSetting({action:'dismiss',id:req.id})">Descartar solicitud</button>
+                </div>
+              }
+            }
             @if (can('propietario') && pendingRequests) {
               <button type="button" class="link" (click)="go('propietario')">
                 {{ pendingRequests }} solicitudes por revisar
@@ -1540,7 +1862,7 @@
               </button>
             }
             @for (p of low; track p.id) {
-              <button type="button" class="option" [disabled]="!can('inventario')" (click)="adjust(p)">
+              <button type="button" class="option" [disabled]="!has('inventory')" (click)="adjust(p)">
                 {{ p.name }}<span class="tag warn">{{ displayQty(p, available(shop,p)) }} / {{ displayQty(p,p.min) }}{{ p.unit ? '' : ' uds.' }}</span>
               </button>
             } @empty {
@@ -1552,6 +1874,21 @@
               </button>
             }
           }
+          @case ('Descuento manual') {
+            @if (discountLine; as line) {
+              <b>{{ line.name }}</b>
+              <label>Descuento (%)
+                <input name="discount" data-focus type="number" min="0" max="99" step="1"
+                  [(ngModel)]="discountPercent" required />
+              </label>
+              <small>Se aplica al precio vigente después de las promociones. Usa 0 para quitarlo.</small>
+              @if (discountedLine; as preview) {
+                <div class="row"><span>Importe de {{ displayQty(preview, preview.qty) }} {{ preview.unit ? '' : 'uds.' }}</span>
+                  <b>{{ money(lineAmount(preview)) }}</b></div>
+              }
+              <button class="primary">{{ discountPercent === 0 ? 'Quitar descuento' : 'Aplicar descuento' }}</button>
+            }
+          }
           @case ('Venta a granel') {
             @let measured = measuredLine;
             @let stock = available(shop, product);
@@ -1559,6 +1896,12 @@
               <b>{{ product.name }}</b>
               <span>{{ money(measured?.price ?? product.price) }}{{ perUnit(product) }}</span>
             </div>
+            <div class="measure-options sale-mode" role="group" aria-label="Forma de venta">
+              <button type="button" [attr.aria-pressed]="measureMode==='qty'" (click)="byMeasure('qty')">Cantidad</button>
+              <button type="button" [attr.aria-pressed]="measureMode==='amount'" (click)="byMeasure('amount')">Por importe</button>
+              @if(product.unit==='kg'){<button type="button" [attr.aria-pressed]="measureMode==='scale'" (click)="byMeasure('scale')">Báscula</button>}
+            </div>
+            @if(measureMode==='qty'){
             <div class="quantity-entry">
               <label>Cantidad
                 <input data-focus type="number" name="measure" inputmode="decimal" required
@@ -1570,6 +1913,12 @@
                 <button type="button" [attr.aria-pressed]="smallUnit" (click)="setMeasureScale(true)">{{ minorUnit }}</button>
               </div>
             </div>
+            }@else if(measureMode==='amount'){
+              <label>Importe solicitado en pesos<input name="targetAmount" type="number" [(ngModel)]="requested" step=".01" min=".01" inputmode="decimal" required/></label>
+              @if(roundedAmount){<small role="status">Se redondeó al {{minorUnit==='g'?'gramo':'mililitro'}} más cercano. Confirma el importe final.</small>}
+            }@else{
+              <pt-scale-reader (weight)="measureInput=$event"/>
+            }
             <div class="row">
               <small>Disponible · {{ displayQty(product, stock) }}</small>
               @if (measured) {
@@ -1584,7 +1933,31 @@
             <div class="row measured-total" aria-live="polite">
               <span>Importe</span><strong>{{ money(measured ? lineAmount(measured) : 0) }}</strong>
             </div>
-            <button class="primary">{{ editingMeasure ? 'Actualizar cantidad' : 'Agregar al ticket' }}</button>
+            <button class="primary" [disabled]="measureMode==='scale'&&!measured">{{ editingMeasure ? 'Actualizar cantidad' : 'Agregar al ticket' }}</button>
+          }
+          @case ('Código sin registrar')
+          @case ('Alta solicitada'){
+            <div class="code-label"><pt-icon name="barcode"/><b>{{pendingCode}}</b></div>
+            @if(canQuickCreate){
+              <label>Nombre<input name="name" data-focus required maxlength="100" [(ngModel)]="product.name" autocomplete="off"/></label>
+              <div class="pair">
+                <label>Precio{{perUnit(product)}}<input name="price" type="number" min="0.01" step="0.01" inputmode="decimal" [(ngModel)]="product.price" required/></label>
+                <label>Unidad<select name="unit" [(ngModel)]="product.unit"><option [ngValue]="undefined">Pieza</option><option value="kg">Kilogramo</option><option value="L">Litro</option></select></label>
+              </div>
+              <label>Existencia inicial {{product.unit??'en piezas'}}<input name="stock" type="number" required [step]="product.unit?0.001:1" [min]="product.unit?0.001:1" [(ngModel)]="product.stock"/></label>
+              <small>Incluye la cantidad que vas a vender. La venta descontará el producto al cobrar.</small>
+              <details>
+                <summary>Más datos del producto</summary>
+                @if(has('finance')){<label>Costo{{perUnit(product)}}<input type="number" name="cost" min="0" step="0.01" [(ngModel)]="product.cost"/></label>}
+                <label>Categoría<input name="category" maxlength="100" [(ngModel)]="product.category" [placeholder]="suggestedCategory||'Sin categoría'"/></label>
+              </details>
+              <button class="primary" type="submit">{{modal==='Alta solicitada'?'Guardar producto':product.unit?'Guardar y elegir cantidad':'Guardar y agregar al ticket'}}</button>
+            } @else {
+              <p>El encargado puede registrar este código y su existencia inicial. Tu ticket se conserva.</p>
+              @if(!pos||counterAvailable){<button class="primary" type="button" (click)="counterSetting({action:'request',code:pendingCode})">Avisar al encargado</button>}
+            }
+            @if(pos&&counterAvailable){<button type="button" class="link" (click)="refreshScan()">Ya lo registraron · Volver a buscar</button>}
+            <button type="button" class="btn" (click)="close()">Seguir sin agregar</button>
           }
           @case ('Nuevo producto')
           @case ('Editar producto') {
@@ -1619,6 +1992,7 @@
               [(value)]="product.category"
             />
             <div class="pair">
+              @if (has('finance')) {
               <label
                 >Costo{{ perUnit(product) }}<input
                   type="number"
@@ -1628,6 +2002,7 @@
                   min="0"
                   step=".01"
               /></label>
+              }
               <label
                 >Precio{{ perUnit(product) }}<input
                   type="number"
@@ -1648,7 +2023,7 @@
                   [(ngModel)]="product.stock"
                   required
                   min="0"
-                  [disabled]="!!product.id"
+                  [disabled]="!!product.id || !has('inventory')"
               /></label>
               <label
                 >Stock mínimo{{ product.unit ? ' (' + product.unit + ')' : '' }}<input type="number" [step]="product.unit ? 0.001 : 1" name="min" [(ngModel)]="product.min" required min="0"
@@ -1670,7 +2045,7 @@
                 <option>Entrada</option>
                 <option>Salida</option>
                 <option>Conteo</option>
-                @if (state.branches.length > 1) {
+                @if (can('sucursales') && state.branches.length > 1) {
                   <option [disabled]="!product.code">{{ product.code ? 'Traspaso' : 'Traspaso · requiere código' }}</option>
                 }
               </select></label
@@ -1735,7 +2110,7 @@
             @if (cart.length) {
               <p>Al reanudar otra venta, el ticket actual quedará en pausa.</p>
             }
-            @for (t of shop.paused; track t.id) {
+            @for (t of myHolds; track t.id) {
               @let info = inspectHold(shop, t);
               <section class="held">
                 <div class="row">
@@ -1789,15 +2164,20 @@
           @case ('Cobrar venta') {
             @if (payment.stage === 'edit') {
               <div class="row total">
-                Total a cobrar<strong>{{ money(total) }}</strong>
+                Total a cobrar<strong>{{ money(chargeTotal) }}</strong>
               </div>
+              @if(hasContainers){
+                <small>Venta {{money(total)}} + depósito {{money(depositTotal)}} · Solo efectivo</small>
+                <button type="button" class="link" (click)="open('Envases de la venta')">Revisar envases</button>
+              }
+              @if(!hasRetailItems){
               <section class="buyer">
                 @if (wallet) {
                   <div class="row">
-                    <b>Wallet vinculada</b
+                    <b>{{wallet.delegated?'Compra autorizada':'Wallet vinculada'}}</b
                     ><button class="link" type="button" (click)="resetBuyer()">Quitar</button>
                   </div>
-                  <small>Se enviará el ticket a su cuenta de Cobrario Wallet.</small>
+                  <small>{{wallet.delegated?'Solo efectivo. El ticket y los puntos corresponden al titular. Espera la confirmación.':'Se enviará el ticket a su cuenta de Cobrario Wallet.'}}</small>
                 } @else if (enteringPhone) {
                   <div class="row">
                     <b>Buscar en Cobrario Wallet</b>
@@ -1836,10 +2216,11 @@
                   </button>
                 }
               </section>
+              }
             }
             <pt-payment
               [draft]="payment"
-              [card]="pos?.card ?? 'demo'"
+              [card]="hasRetailItems||wallet?.delegated?'disabled':cardMode"
               [box]="box.name"
               [disabled]="walletBusy"
               (checkTerminal)="restoreTerminal()"
@@ -1847,11 +2228,28 @@
               (respond)="respond($event)"
               (cancelPayment)="cancelPayment()"
             />
+            @if(!wallet?.delegated&&!hasContainers&&pos&&shop.continuity&&payment.stage==='edit'&&!payment.pending&&!terminal&&!useReserve){
+              <button type="button" class="btn" [disabled]="!!externalBlock" (click)="open('Registrar cobro externo')">
+                <pt-icon name="landmark"/>Transferencia o terminal externa
+              </button>
+              @if(externalBlock&&!creditBlock){<small>{{externalBlock}}</small>}
+            }
+            @if(!hasRetailItems&&useReserve&&payment.stage==='edit'&&!payment.pending&&!terminal){
+              <button type="button" class="btn" [disabled]="!!offlineCreditBlock" (click)="selectedReserve=undefined;open('Fiado sin conexión')">Usar cupo sin conexión</button>
+              @if(offlineCreditBlock){<small>{{offlineCreditBlock}}</small>}
+            } @else if (!hasContainers && can('fiado') && payment.stage === 'edit' && !payment.pending && !terminal) {
+              <button type="button" class="btn" [disabled]="!canChargeCredit" (click)="openCredit()">
+                <pt-icon name="document" />Vender fiado
+              </button>
+              @if (wallet || enteringPhone) {
+                <small>Para fiar, quita la Wallet del cobro. El propietario puede vincularla con un código en Fiado.</small>
+              } @else if (creditBlock || payment.unavailable) {
+                <small>{{ creditBlock || 'Revisa la terminal antes de fiar.' }}</small>
+              }
+            }
           }
           @case ('Cerrar caja') {
-            <div class="row">
-              {{ till.name }} · Esperado <b>{{ money(till.float + till.cash) }}</b>
-            </div>
+            <p>{{till.name}} · Incluye el fondo inicial.</p>
             <label
               >Efectivo contado<input
                 data-focus
@@ -2007,7 +2405,7 @@
                     {{ cents(deposit ?? 0) === balance ? 'Liquidar y entregar' : 'Registrar abono' }}
                   </button>
                 }
-                @if (me.role !== 'Cajero' && box.open) {
+                @if (has('refunds') && box.open) {
                   <button type="button" class="link danger" (click)="open('Cancelar apartado')">
                     Cancelar apartado
                   </button>
@@ -2025,7 +2423,7 @@
               } @else {
                 <div class="row">
                   <span class="tag" [class.neutral]="s.returned">{{ saleStatus(s) }}</span>{{
-                    s.at | date: 'd MMM y, HH:mm'
+                    (s.localAt || s.at) | date: 'd MMM y, HH:mm'
                   }}
                 </div>
                 <div>{{ shop.name }} · {{ s.box }}</div>
@@ -2052,17 +2450,39 @@
                 <div class="receipt">
                   @for (l of s.lines; track l.id) {
                     <div class="row">
-                      <span>{{ displayQty(l, l.qty) }} × {{ l.name }}</span
+                      <span>{{ displayQty(l, l.qty) }} × {{ l.name }}@if(l.pack){<small>{{packText(l)}}</small>}</span
                       ><b>{{ money(lineAmount(l)) }}</b>
                     </div>
                   }
                 </div>
                 <div class="row total">
-                  Total · {{ s.method }}<strong>{{ money(s.total) }}</strong>
+                  Total · {{ s.method }}<strong>{{ money(s.total+(s.depositTotal??0)) }}</strong>
                 </div>
+                @if(s.containers?.length){
+                  <div class="row"><span>Productos</span><b>{{money(s.total)}}</b></div>
+                  <div class="row"><span>Depósito adicional</span><b>{{money(s.depositTotal??0)}}</b></div>
+                  @for(c of s.containers;track c.id){
+                    <small>{{c.name}} · {{c.returned}} entregados · {{c.paid}} con depósito · {{c.pending}} pendientes</small>
+                  }
+                  @if(pos&&shop.retail&&has('sell')){<button type="button" class="link" (click)="containers(s.ref)">Recibir envases del ticket</button>}
+                }
                 @if (savings(s.lines)) {
                   <div class="row promo-note">
                     <span>Ahorro en promociones</span><b>{{ money(savings(s.lines)) }}</b>
+                  </div>
+                }
+                @if(s.external;as proof){<small>Verificación manual · {{proof.method==='Transferencia'?'Transferencia':'Terminal externa'}} · {{proof.reference}}</small>}
+                @if (s.credit; as credit) {
+                  @if(credit.provisional){<small>Folio provisional {{credit.provisional}} · Sincronizado</small>}
+                  <div class="receipt">
+                    <div class="row"><span>Efectivo al entregar</span><b>{{ money(s.received) }}</b></div>
+                    <div class="row"><span>Abonos posteriores</span><b>{{ money((s.payments?.['Efectivo'] ?? 0) - s.received) }}</b></div>
+                    @if (credit.waived) { <div class="row"><span>Condonado</span><b>{{ money(credit.waived) }}</b></div> }
+                    <div class="row"><span>Saldo del ticket</span><strong>{{ money(credit.outstanding) }}</strong></div>
+                    @if (credit.outstanding) { <small>Vence el {{ credit.due | date:'dd/MM/yyyy' }}</small> }
+                    @if (can('fiado')) {
+                      <button class="link" type="button" (click)="seeAccount(credit.id)">Consultar cuenta de fiado</button>
+                    }
                   </div>
                 }
                 @if (s.layawayId) {
@@ -2081,7 +2501,7 @@
                   </div>
                 }
                 @if (s.paymentRef) {
-                  <small>Autorización simulada · {{ s.paymentRef }}</small>
+                  <small>{{ s.paymentRef.startsWith('MP-') ? 'Orden Point' : 'Autorización simulada' }} · {{ s.paymentRef }}</small>
                 }
                 @if (s.exchangeOf) {
                   <p>Cambio del ticket #{{ s.exchangeOf }} · A favor {{ money(s.allowance!) }}</p>
@@ -2091,7 +2511,7 @@
                   >
                 } @else if (s.method === methods[0] || s.received > s.total) {
                   <div class="row">
-                    Recibido {{ money(s.received) }}<b>Cambio {{ money(s.received - s.total) }}</b>
+                    Recibido {{ money(s.received+(s.depositTotal??0)) }}<b class="ticket-change">Cambio {{ money(s.received - s.total) }}</b>
                   </div>
                 }
                 @if (credited(s)) {
@@ -2104,6 +2524,11 @@
                         >{{ event.at | date: 'dd/MM/yyyy, HH:mm' }} · {{ event.box }} ·
                         {{ money(event.total) }}</small
                       >
+                      @if (s.credit) {
+                        <small>Reducción de deuda {{ money((event.creditReduction ?? 0) - (event.waivedReduction ?? 0)) }}
+                          @if (event.waivedReduction) { · Condonado revertido {{ money(event.waivedReduction) }} }
+                          · Efectivo devuelto {{ money(event.payments?.['Efectivo'] ?? 0) }}</small>
+                      }
                       @if (s.method === 'Mixto' && event.payments) {
                         @for (entry of event.payments | keyvalue; track entry.key) {
                           <div class="row">
@@ -2131,12 +2556,12 @@
                     <span>Cobrario Wallet</span><b>+{{ rewardPoints(s) }} pts</b>
                   </div>
                 }
-                @if (coverage(s).length) {
+                @if (can('garantias') && coverage(s).length) {
                   <button type="button" class="link" (click)="warranty(s)">
                     <pt-icon name="shield" />Ver garantías
                   </button>
                 }
-                @if (!s.returned) {
+                @if (!s.returned && has('sell')&&!specialSale(s)) {
                   <button type="button" class="btn" (click)="reviewSale(s)">
                     <pt-icon name="repeat" />Repetir venta
                   </button>
@@ -2145,16 +2570,27 @@
                 <button type="button" class="primary" (click)="share(s)">
                   <pt-icon name="scan-barcode" />Mostrar QR del ticket
                 </button>
+                @defer(on immediate){
+                  <pt-thermal [scope]="thermalKey" [branch]="shop.name" [sale]="pos?.confirmedSale(shop,s)??s"
+                    [fresh]="freshSale===s" [reserveDrawer]="pos && freshSale===s?reserveDrawer:undefined"/>
+                }
                 <div class="row no-print">
-                  @if (!s.returned) {
-                    @if (!release) {
+                  @if (pos && shop.providers && has('sell') && (!s.credit || can('fiado'))) {
+                    <button type="button" class="link" (click)="invoice(s)">
+                      <pt-icon name="document" />{{s.returned ? 'Revisar documentos' : 'Facturar ticket'}}
+                    </button>
+                  }
+                  @if (!s.returned && has('sell')) {
+                    @if (!release && !(pos && shop.providers)) {
                       <button type="button" class="link" (click)="invoice(s)">
                         <pt-icon name="document" />Facturar ticket
                       </button>
                     }
-                    <button type="button" class="link danger" (click)="startReturn(s)">
-                      Devolver o cambiar
-                    </button>
+                    @if (!s.credit || can('fiado')) {
+                      <button type="button" class="link danger" (click)="startReturn(s)">
+                        {{ s.credit||s.external||specialSale(s) ? 'Devolver productos' : 'Devolver o cambiar' }}
+                      </button>
+                    }
                   }
                 </div>
               }

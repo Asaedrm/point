@@ -35,14 +35,19 @@ globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: Request
 }, localFetch);
 const base = mkdtempSync(join(tmpdir(), 'cobrario-caja-'));
 const inbox = join(base, 'correo');
-let deliveries = 0;
+let deliveries = 0,
+  confirmations = 0;
 nodemailer.createTransport = ((config: any) => ({
   async sendMail(mail: any) {
     assert.equal(config.host, 'smtp-relay.brevo.com');
     assert.ok(config.requireTLS && config.tls.rejectUnauthorized);
     assert.equal(mail.to, email);
     assert.equal(mail.from.address, 'cobrario@example.test');
-    const code = mail.text.match(/^\d{6}\b/)?.[0];
+    const code = mail.text.match(/^\d{6}$/m)?.[0];
+    if (!code && mail.subject.includes('contraseña cambió')) {
+      confirmations++;
+      return;
+    }
     assert.ok(code);
     writeFileSync(inbox, code, { flag: 'wx', mode: 0o600 });
     deliveries++;
@@ -117,7 +122,10 @@ try {
     stderr: 'inherit',
   });
   process.exitCode = await browser.exited;
-  if (process.exitCode === 0) assert.equal(deliveries, 1, 'Solo debe enviarse un correo.');
+  if (process.exitCode === 0) {
+    assert.equal(deliveries, 1, 'Solo debe enviarse un código.');
+    assert.equal(confirmations, 1, 'El cambio de contraseña debe avisarse al correo verificado.');
+  }
 } finally {
   for (const close of teardown) close();
   if (api && api.api.exitCode === null) {

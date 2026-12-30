@@ -1,8 +1,8 @@
 // Production Angular bundle only. Every network request is answered locally.
 const assert = require('node:assert/strict');
-const { join } = require('node:path');
+const { join, resolve } = require('node:path');
 const { chromium } = require('playwright-core');
-const root = join(process.cwd(), process.env.POINT_POS_ACCESS_BUILD || 'dist/release/point/browser');
+const root = resolve(process.env.POINT_POS_ACCESS_BUILD || 'dist/release/point/browser');
 const origin = 'https://caja.cobrario.com';
 const gateway = 'https://api.cobrario.com';
 const login = { tenant: 'bazar', login: 'ana' };
@@ -21,8 +21,9 @@ const providers = {
     const page = await context.newPage();
     const errors = [];
     const calls = [];
-    let config = { verification: true, google: true, apple: true, legacy: false };
+    let config = { verification: true, recoveryKey: true, google: true, apple: true, legacy: false };
     let invalid = false;
+    let mailDown = false;
     page.setDefaultTimeout(4500);
     page.on('pageerror', (e) => errors.push(e.message));
     await context.route('**/*', (route) => {
@@ -37,7 +38,7 @@ const providers = {
       }
       const headers = {
         'Access-Control-Allow-Origin': origin,
-        'Access-Control-Allow-Headers': 'Content-Type, X-Point-Binding',
+        'Access-Control-Allow-Headers': 'Content-Type,X-Point-Environment, X-Point-Binding',
         'Access-Control-Allow-Methods': 'POST, OPTIONS',
         'Access-Control-Allow-Credentials': 'true',
       };
@@ -48,10 +49,11 @@ const providers = {
       const json = (value, status = 200) => route.fulfill({ json: value, status, headers });
       if (path === 'identity') {
         if (data.action === 'config') return json(config);
-        if (data.action === 'send') return json({ challenge: 'test-' + data.purpose });
+        if (data.action === 'send')
+          return mailDown ? json({}, 503) : json({ challenge: 'test-' + data.purpose });
         if (data.action === 'social')
           return json({ request: 'provider-' + data.provider, url: providers[data.provider] });
-        if (data.action === 'reset' || data.action === 'link')
+        if (['reset', 'reset-key', 'link'].includes(data.action))
           return invalid ? json({}, 401) : json({ ok: true });
       }
       return json({}, 401);
@@ -62,7 +64,17 @@ const providers = {
     };
     const click = (name) => page.getByRole('button', { name, exact: true }).click();
     const submit = () => page.locator('.pos-entry .primary').click();
-    const check = async (name) => {
+    const checkMismatch = async (proof) => {
+      const before = calls.length;
+      await fill({ confirmPassword: password + ' ' });
+      await submit();
+      await page.getByText(/Las contraseñas no coinciden/).waitFor();
+      assert.equal(calls.length, before);
+      for (const [fieldName, value] of Object.entries(proof))
+        assert.equal(await field(fieldName).inputValue(), value);
+      await fill({ confirmPassword: password });
+    };
+    const check = async (name, preview = name) => {
       assert.equal(new URL(page.url()).hash, '#' + name);
       const title = await page.locator('point-access h1').textContent();
       assert.ok(title.trim());
@@ -75,7 +87,7 @@ const providers = {
         );
         if (process.env.POINT_POS_ACCESS_PREVIEWS && (width === 1360 || width === 320)) {
           await page.screenshot({
-            path: join(process.env.POINT_POS_ACCESS_PREVIEWS, name + '-' + width + '.png'),
+            path: join(process.env.POINT_POS_ACCESS_PREVIEWS, preview + '-' + width + '.png'),
             fullPage: true,
           });
         }
@@ -126,14 +138,16 @@ const providers = {
       await fill({ ...codes, password });
       assert.deepEqual(calls.at(-1).data, { action: 'send', purpose: action, ...signup });
       if (action === 'reset') {
+        await checkMismatch(codes);
         invalid = true;
         await submit();
-        await page.getByRole('alert').waitFor();
+        await page.getByText(/Los códigos o los datos de acceso/).waitFor();
         assert.equal(new URL(page.url()).hash, '#recuperar');
         assert.equal(await field('password').inputValue(), '');
+        assert.equal(await field('confirmPassword').inputValue(), '');
         invalid = false;
-        await fill({ password });
-      }
+        await fill({ password, confirmPassword: password });
+      } else assert.equal(await field('confirmPassword').count(), 0);
       await submit();
       await page.locator('.success').waitFor();
       assert.deepEqual(calls.at(-1).data, {
@@ -159,6 +173,56 @@ const providers = {
       assert.equal(await field('password').inputValue(), '');
     }
     assert.equal(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])), '[{},{}]');
+    const useKey = () => click('Usar mi clave de recuperación');
+    const recoveryKey = ['ABCDEF12', '34567890', 'abcdef12', '34567890'].join('-');
+    await click('¿Olvidaste tu contraseña?');
+    await fill(signup);
+    await submit();
+    await fill({ ...codes, password, confirmPassword: password });
+    await useKey();
+    await field('recoveryKey').waitFor();
+    assert.equal(await field('password').inputValue(), '');
+    assert.equal(await field('confirmPassword').inputValue(), '');
+    assert.equal(await field('emailCode').count(), 0);
+    await fill({ recoveryKey, password });
+    await click('Recuperar por correo');
+    mailDown = true;
+    await submit();
+    await page
+      .getByRole('alert')
+      .filter({ hasText: /Si guardaste una clave de recuperación/ })
+      .waitFor();
+    await useKey();
+    await check('recuperar', 'clave');
+    assert.equal(await field('recoveryKey').inputValue(), '');
+    assert.equal(await field('email').count(), 0);
+    await fill({ recoveryKey: '123456', password, confirmPassword: password });
+    const before = calls.length;
+    await submit();
+    await page.getByRole('alert').waitFor();
+    assert.equal(calls.length, before);
+    await fill({ recoveryKey });
+    await checkMismatch({ recoveryKey });
+    invalid = true;
+    await submit();
+    await page.getByText(/vigente y sin usar/).waitFor();
+    assert.equal(await field('recoveryKey').inputValue(), '');
+    assert.equal(await field('password').inputValue(), '');
+    assert.equal(await field('confirmPassword').inputValue(), '');
+    assert.deepEqual(calls.at(-1).data, { ...login, action: 'reset-key', recoveryKey, password });
+    invalid = false;
+    config = { verification: false, recoveryKey: true };
+    await page.reload();
+    await field('recoveryKey').waitFor();
+    await check('recuperar', 'sin-correo');
+    const keyOnly = { ...login, recoveryKey: recoveryKey.replaceAll('-', ''), password };
+    await fill({ ...keyOnly, confirmPassword: password });
+    await submit();
+    await page.getByText(/genera otra clave de recuperación/).waitFor();
+    assert.deepEqual(calls.at(-1).data, { ...keyOnly, action: 'reset-key' });
+    assert.equal(new URL(page.url()).hash, '#login');
+    assert.equal(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])), '[{},{}]');
+    console.log('OK · Clave de recuperación tras el envío, ante un fallo y sin correo configurado.');
     config = { verification: false, legacy: true };
     await page.reload();
     await click('Crear un negocio');

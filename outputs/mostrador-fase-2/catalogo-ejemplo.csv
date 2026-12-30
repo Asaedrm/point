@@ -1,0 +1,4 @@
+codigo,nombre,categoria,precio,costo,stock,minimo,unidad
+00123,Pan,Panadería,8.50,5.00,15,2,pza
+00456,Arroz,Abarrotes,32.00,25.00,5.250,1,kg
+00789,Leche,Bebidas,26.00,20.00,10,2,L

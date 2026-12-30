@@ -24,10 +24,10 @@ if (
 
 process.umask(0o077);
 process.env.POINT_RELEASE = '1';
-const { api, env } = await startApi({ database, requireExisting: true });
+const { api, env } = await startApi({ database, requireExisting: true, liveCards: true });
 try {
   const port = Number(env.POINT_API_PORT);
-  const bridge = rustBridge(port, env.POINT_API_TOKEN, true);
+  const bridge = rustBridge(port, env.POINT_API_TOKEN, true, undefined, undefined, true);
   const live = liveBridge(port, env.POINT_API_TOKEN, true);
   const server = Bun.serve({
     hostname: '0.0.0.0',

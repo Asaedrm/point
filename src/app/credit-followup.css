@@ -1,0 +1,37 @@
+:host,
+.case {
+  display: grid;
+  gap: 10px;
+}
+.case {
+  padding-block: 12px;
+  border-block: 1px solid var(--border);
+}
+textarea {
+  font: inherit;
+  padding: 10px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+}
+.hours {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.hours label,
+.hours input {
+  min-width: 0;
+  width: 100%;
+}
+button {
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+  min-height: 38px;
+}

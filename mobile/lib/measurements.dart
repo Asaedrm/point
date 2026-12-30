@@ -44,11 +44,19 @@ int? parseQty(RecordMap item, String input) {
       (parts.length == 1 ? 0 : int.parse(parts.last.padRight(3, '0')));
 }
 
-int lineAmount(RecordMap item, int qty, int cents) => switch (item['unit']) {
-  null => qty * cents,
-  'kg' || 'L' => (qty * cents + 500) ~/ 1000,
-  _ => throw StateError('Unidad de venta desconocida. Actualiza Cobrario.'),
-};
+int lineAmount(RecordMap item, int qty, int cents) {
+  if (item['pack'] case final RecordMap pack) {
+    final int size = pack['size'];
+    final units = qty.clamp(0, packedUnits(pack));
+    return (qty - units) * cents +
+        (units * (pack['price'] as int) + size ~/ 2) ~/ size;
+  }
+  return switch (item['unit']) {
+    null => qty * cents,
+    'kg' || 'L' => (qty * cents + 500) ~/ 1000,
+    _ => throw StateError('Unidad de venta desconocida. Actualiza Cobrario.'),
+  };
+}
 
 int refundAmount(RecordMap item, int left, int returning) =>
     lineAmount(item, left, item['price']) -

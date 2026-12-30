@@ -192,15 +192,33 @@ void main() {
     );
     newer['at'] = afterDays(-15).millisecondsSinceEpoch;
     expect(db.warrantyStatus(newer, item), 'Vigente');
+    // The last valid instant can be on the next calendar day on this phone.
+    item['warrantyDate'] = '2027-01-03';
+    item['warrantyUntil'] = DateTime.now().millisecondsSinceEpoch - 1;
+    expect(warrantyDate(newer, item), '03/01/2027');
+    expect(db.warrantyStatus(newer, item), 'Vencida');
+    item['warrantyUntil'] = DateTime.now().millisecondsSinceEpoch + 60000;
+    expect(db.warrantyStatus(newer, item), 'Vigente');
+    item.remove('warrantyDate');
+    item.remove('warrantyUntil');
     db.switchOperator(3);
     expect(() => db.configureWarranty(p, 10, 'Cubre'), throwsStateError);
     expect(() => db.configureRewards(true, 200, 20, p), throwsStateError);
+    expect(db.warrantyTicket('#9002'), isNull);
+    expect(
+      () => db.openClaim(newer, item, warrantyReasons.first),
+      throwsStateError,
+    );
+    db.switchOperator(1);
     db.openClaim(newer, item, warrantyReasons.first);
     expect(
       () => db.openClaim(newer, item, warrantyReasons.first),
       throwsStateError,
     );
-    expect(() => db.resolveClaim(db.claims.single, true), throwsStateError);
+    final claim = db.claims.single;
+    db.switchOperator(3);
+    expect(db.claims, isEmpty);
+    expect(() => db.resolveClaim(claim, true), throwsStateError);
     db.switchOperator(2);
     db.resolveClaim(db.claims.single, true);
     expect(db.claims.single['status'], 'Resuelta');

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'store.dart';
+import 'shared_screen.dart';
 
 const _brand = Color(0xff2859eb);
 
@@ -81,6 +82,7 @@ class _PointAppearanceState extends State<PointAppearance> {
     theme: lightTheme,
     darkTheme: darkTheme,
     themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+    builder: (context, child) => SharedScreen(child: child!),
     home: widget.home,
   );
 }

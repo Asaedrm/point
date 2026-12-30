@@ -3,6 +3,7 @@ use crate::db::backup;
 
 fn user(tenant: &str) -> (Scope, HeaderMap) {
     let scope = Scope {
+        permissions: None,
         tenant: tenant.into(),
         branch: "centro".into(),
         user: "ana".into(),

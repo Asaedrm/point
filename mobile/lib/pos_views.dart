@@ -58,6 +58,7 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
       return;
     }
     if (state != AppLifecycleState.paused ||
+        db?.sharedRegister == true ||
         api == null ||
         !vault.enabled ||
         lock != null) {
@@ -211,12 +212,22 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
       await run(() => startSession(api));
     } else {
       await run(() async {
-        if (mode == _AccessMode.reset) await vault.clear();
-        notice = mode == _AccessMode.reset
-            ? 'Contraseña actualizada. Entra con tu nueva contraseña.'
-            : options?.emailOnly == true
-            ? 'Correo verificado. Ya puedes entrar.'
-            : 'Correo y celular verificados. Ya puedes entrar.';
+        if (mode == _AccessMode.reset) {
+          notice = options?.recoveryKey == true
+              ? 'Contraseña actualizada. Entra y genera una nueva clave de recuperación en Más → Mi cuenta.'
+              : 'Contraseña actualizada. Entra con tu nueva contraseña.';
+          try {
+            await vault.clear();
+          } catch (_) {
+            // The password change and remote session revocation already succeeded.
+            error =
+                'No se pudo borrar la sesión protegida de este dispositivo.';
+          }
+        } else {
+          notice = options?.emailOnly == true
+              ? 'Correo verificado. Ya puedes entrar.'
+              : 'Correo y celular verificados. Ya puedes entrar.';
+        }
       });
     }
   }
@@ -401,6 +412,11 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
       profile = null;
       protect = available == true;
       password.clear();
+      if (old?.sharedRegister == true) {
+        login.clear();
+        otp.clear();
+        twoFactor = false;
+      }
     });
     unawaited(loadOptions());
     try {
@@ -549,7 +565,7 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
                     child: const Text('Volver al acceso'),
                   ),
                 ],
-                if (config?.verification == true)
+                if (config?.canReset == true)
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
@@ -625,8 +641,10 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
               ),
             ),
           if (!config.canRegister && !base.isStaging)
-            const _AccessMessage(
-              'El registro y la recuperación no están disponibles en este servidor.',
+            _AccessMessage(
+              config.canReset
+                  ? 'El registro no está disponible en este servidor.'
+                  : 'El registro y la recuperación no están disponibles en este servidor.',
               warning: true,
             ),
         ] else if (!loadingOptions)
@@ -672,6 +690,22 @@ class _SyncBar extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(detail),
+            if (pos.store.hasCounter && !till.local) ...[
+              const SizedBox(height: 12),
+              Text(
+                pos.store.continuity
+                    ? 'Sin internet puedes cobrar en efectivo y usar el cupo de fiado reservado en este equipo. Los pagos externos, el fiado normal, las importaciones, los movimientos y el corte requieren conexión.'
+                    : 'Sin red puedes seguir cobrando en efectivo con la sesión abierta y el catálogo guardado. Fiado, importaciones, movimientos y corte requieren conexión.',
+              ),
+              for (final p in pos.provisionalSales)
+                Text(
+                  "Folio provisional ${provisionalFolio(p['body']['credit'])} · ${money(provisionalAmount(p['body']))}",
+                ),
+              if (pos.store.sharedRegister)
+                const Text(
+                  'Los descuentos y el desbloqueo también requieren internet en un equipo compartido.',
+                ),
+            ],
             if (till.local)
               const Text(
                 'Si ya cerraste el turno en la PC, actualiza con internet para volver a vender desde el celular.',
@@ -684,15 +718,31 @@ class _SyncBar extends StatelessWidget {
                 'En Vender abre Cobrar para revisar el intento original. Evita cobrar de nuevo o entregar la mercancía sin confirmación.',
               ),
             ],
+            if (pos.staleReview case final review?) ...[
+              const SizedBox(height: 12),
+              Text(
+                "Conciliación sin registrar · ${review['date']} · ${review['box'] ?? 'Todas las cajas'}",
+              ),
+              Text(paymentSummary(Map<String, int>.from(review['actual']))),
+            ],
             if (count > 0) ...[
               const SizedBox(height: 12),
               const Text(
                 'Los cambios quedan en este dispositivo hasta confirmarse con la misma cuenta y sucursal.',
               ),
-              for (final e in pos.queue.take(12))
+              for (final e in pos.queue.take(12)) ...[
+                const SizedBox(height: 8),
                 Text(
-                  "${e['path']} · ${e['body']['action'] ?? e['body']['name'] ?? e['body']['ref'] ?? ''}",
+                  "${e['review'] == null ? '' : 'En revisión · '}${e['path']} · ${e['body']['action'] ?? e['body']['name'] ?? e['body']['box'] ?? ''}",
                 ),
+                if (e['body']['ref'] case final String ref) SelectableText(ref),
+                if (e['body']['payments'] case final Map amounts)
+                  Text(paymentSummary(Map<String, int>.from(amounts))),
+                if (e['body']['amount'] case final int amount)
+                  Text(money(amount)),
+                if (e['body']['shiftId'] case final String shift)
+                  SelectableText('Turno $shift'),
+              ],
               if (count > 12) Text('Y ${count - 12} operaciones más'),
             ],
           ],
@@ -745,7 +795,11 @@ class _SyncBar extends StatelessWidget {
       final offline = pos.failure == 503 && !active;
       final connected = till.pc != null;
       final terminal = pos.terminalDraft != null;
-      final warning = pos.storageFailed || terminal || pos.error != null;
+      final warning =
+          pos.storageFailed ||
+          terminal ||
+          pos.error != null ||
+          pos.reviewMessage != null;
       final status = sending
           ? 'Confirmando cobro…'
           : pos.storageFailed
@@ -760,6 +814,10 @@ class _SyncBar extends StatelessWidget {
           ? count == 0
                 ? 'Sin conexión'
                 : 'Sin conexión · $count pendiente${count == 1 ? '' : 's'}'
+          : pos.staleReview != null
+          ? 'Revisar conciliación'
+          : pos.held.isNotEmpty
+          ? '${pos.held.length} en revisión'
           : count > 0
           ? '$count pendiente${count == 1 ? '' : 's'}'
           : active
@@ -772,16 +830,21 @@ class _SyncBar extends StatelessWidget {
       final detail = pos.storageFailed
           ? 'No cierres la app. Libera espacio y pulsa Actualizar y reintentar.'
           : terminal
-          ? 'Abre Cobrar y consulta la orden antes de continuar.'
+          ? pos.store.can('sell')
+                ? 'Abre Cobrar y consulta la orden antes de continuar.'
+                : 'Pide al propietario que revise el cobro pendiente.'
           : connected
           ? 'Cobros en efectivo'
           : till.waiting && !active && count == 0
           ? 'Vincula la PC para vender.'
           : offline
-          ? 'Puedes vender en esta sesión. Reintentaremos al recuperar la red.'
+          ? pos.store.can('sell')
+                ? 'Puedes vender en esta sesión. Reintentaremos al recuperar la red.'
+                : 'Actualizaremos los datos cuando vuelva la conexión.'
           : pos.recoveredCart && pos.error == null
           ? 'Revisa precios y stock de la copia local. Vuelve a vincular la Wallet si corresponde.'
           : pos.error ??
+                pos.reviewMessage ??
                 ((pos.store.state['truncated'] as List).isNotEmpty
                     ? 'Historial reciente · totales parciales'
                     : pos.store.actor);
@@ -929,6 +992,12 @@ class _PosLocationState extends State<_PosLocation> {
                     ? 'Elige una contraseña distinta'
                     : null,
               ),
+              if (widget.db.pos!.profile['recoveryKey'] is bool) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Este cambio invalida tu clave de recuperación. Genera una nueva en Más → Mi cuenta.',
+                ),
+              ],
             ],
           ),
         ),
@@ -1058,37 +1127,60 @@ class _PosLocationState extends State<_PosLocation> {
                 Navigator.pop(context);
               },
             ),
-        if (!till.local && db.canManage && enabled) ...[
+        if (!till.local && db.can('tills') && enabled) ...[
           TextButton.icon(
             onPressed: createTill,
             icon: const Icon(Icons.add),
             label: const Text('Nueva caja'),
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: amount,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: db.open ? 'Efectivo contado' : 'Fondo de apertura',
-              prefixText: r'$ ',
-              errorText: warning,
-              errorMaxLines: 3,
+          if (db.hasCounter && db.open)
+            FilledButton(
+              onPressed: () async {
+                await Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(builder: (_) => CashDesk(db)),
+                );
+                if (context.mounted) {
+                  widget.update();
+                  Navigator.pop(context);
+                }
+              },
+              child: Text('Contar y cerrar ${db.till}'),
+            )
+          else ...[
+            TextField(
+              controller: amount,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: db.open ? 'Efectivo contado' : 'Fondo de apertura',
+                prefixText: r'$ ',
+                errorText: warning,
+                errorMaxLines: 3,
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: () {
-              if (!RegExp(r'^\d{1,9}([.,]\d{1,2})?$')
-                  .hasMatch(amount.text.trim())) {
-                setState(() => warning = 'Revisa el importe');
-                return;
-              }
-              db.toggleTill(asCents(amount.text.trim()));
-              widget.update();
-              Navigator.pop(context);
-            },
-            child: Text('${db.open ? 'Cerrar' : 'Abrir'} ${db.till}'),
-          ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () {
+                if (!RegExp(r'^\d{1,9}([.,]\d{1,2})?$')
+                    .hasMatch(amount.text.trim())) {
+                  setState(() => warning = 'Revisa el importe');
+                  return;
+                }
+                try {
+                  db.toggleTill(asCents(amount.text.trim()));
+                } on StateError catch (e) {
+                  setState(() => warning = e.message);
+                  return;
+                }
+                widget.update();
+                Navigator.pop(context);
+              },
+              child: Text('${db.open ? 'Cerrar' : 'Abrir'} ${db.till}'),
+            ),
+          ],
         ],
         const SizedBox(height: 8),
         TextButton.icon(

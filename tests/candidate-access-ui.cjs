@@ -240,6 +240,10 @@ function otp(secret, offset) {
     assert(await hasSessionCookie());
     await readProfile();
     await security.getByText(/Activa\. Al iniciar sesión/).waitFor();
+    await click('Generar clave de recuperación');
+    await security.getByText(/Usa un código nuevo de tu autenticador/).waitFor();
+    assert(await field('point-security', 'otp').evaluate((input) => input.required));
+    await security.getByRole('button', { name: 'Cancelar' }).click();
     console.log(
       'OK · Alta TOTP con QR, cierre de sesión, desafío sin sesión y acceso completo con autenticador.',
     );
@@ -253,6 +257,32 @@ function otp(secret, offset) {
     const single = await request('login', () => click('Iniciar sesión'));
     assert((await single.json()).scope.tenant === tenant);
     await signedIn.waitFor();
+    await readProfile();
+    const generate = async () => {
+      await click('Generar clave de recuperación');
+      await fill({ password }, 'point-security');
+      const generated = await request('recovery-key', () => click('Generar nueva clave'));
+      assert(!(await generated.headerValue('set-cookie')));
+      const key = await security.locator('code.key').textContent();
+      assert(/^[a-f\d]{8}(?:-[a-f\d]{8}){3}$/i.test(key));
+      assert(
+        !(await page.evaluate((k) => JSON.stringify([localStorage, sessionStorage]).includes(k), key)),
+      );
+      await fit('Clave de recuperación');
+      await click('Ya guardé mi clave');
+      await security.locator('code.key').waitFor({ state: 'detached' });
+      return key;
+    };
+    const firstKey = await generate();
+    await click('Renovar clave');
+    await security.getByText(/La clave anterior dejará/).waitFor();
+    await security.getByRole('button', { name: 'Cancelar' }).click();
+    await click('Revocar clave');
+    await fill({ password }, 'point-security');
+    await request('recovery-key', () => click('Confirmar revocación'));
+    await security.getByText('Clave revocada.').waitFor();
+    const recoveryKey = await generate();
+    assert(recoveryKey !== firstKey && (await hasSessionCookie()));
     await click('Cambiar operador');
     const [finished] = await Promise.all([
       page.waitForEvent('requestfinished', (r) => r.url() === api + 'logout' && r.method() === 'POST'),
@@ -282,6 +312,25 @@ function otp(secret, offset) {
     assert(!(await context.cookies(api)).some((c) => c.name.startsWith('point_admin_')));
     assert(await restricted.evaluate(() => sessionStorage.getItem('point.platform.binding') === null));
     console.log('OK · Admin rechaza al propietario sin emitir sesión ni abrir Soporte.');
+    await click('¿Olvidaste tu contraseña?');
+    await click('Usar mi clave de recuperación');
+    const replacement = randomUUID();
+    await fill({ tenant, login, recoveryKey, password: replacement, confirmPassword: password });
+    await click('Guardar contraseña');
+    await page.getByText(/Las contraseñas no coinciden/).waitFor();
+    await fill({ confirmPassword: replacement });
+    const reset = await request('identity', () => click('Guardar contraseña'));
+    assert.deepEqual(await reset.json(), { ok: true });
+    await page.getByText(/genera otra clave de recuperación/).waitFor();
+    await noSession();
+    assert(!(await hasSessionCookie()));
+    await fill({ tenant, login, password: replacement });
+    await request('login', () => click('Iniciar sesión'));
+    await signedIn.waitFor();
+    await readProfile();
+    await security.getByRole('button', { name: 'Generar clave de recuperación' }).waitFor();
+    assert.equal(await security.locator('code.key').count(), 0);
+    console.log('OK · Generación, revocación y recuperación sin solicitar un código al correo.');
     assert.deepEqual(issues, []);
     console.log('OK · Sin excepciones ni errores inesperados en el recorrido.');
   } finally {

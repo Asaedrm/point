@@ -9,6 +9,8 @@ import {
   ChangeDetectorRef,
   OnChanges,
 } from '@angular/core';
+import { permits } from './permissions';
+import { operator } from './phase3';
 import { FormsModule } from '@angular/forms';
 import { isTauri } from '@tauri-apps/api/core';
 import { initial, money, normalized, type Product } from './model';
@@ -47,6 +49,7 @@ export class Stocktake implements OnChanges {
   @Input({ required: true }) current!: (state: ReturnType<typeof initial>) => boolean;
   @Output() changed = new EventEmitter<string>();
   @Output() notify = new EventEmitter<string>();
+  get allowEdit() { return permits(operator(this.state), 'prices'); }
   @Output() editProduct = new EventEmitter<Product>();
   @ViewChild('confirm') dialog!: ElementRef<HTMLDialogElement>;
   @ViewChild('entry') entry!: ElementRef<HTMLInputElement>;
@@ -77,6 +80,7 @@ export class Stocktake implements OnChanges {
     return this.page === 'etiquetas';
   }
   get counts() {
+    if (this.labels) return { rows: [], counted: '', differences: '', blocked: true, adjustments: 0 };
     return reviewCount(this.state);
   }
   get total() {

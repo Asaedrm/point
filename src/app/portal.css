@@ -90,3 +90,59 @@ label.confirmation {
     white-space: normal;
   }
 }
+
+.credit-proof {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  padding: 14px 0;
+  line-height: 1.9;
+  border-block: 1px dashed var(--border);
+  user-select: text;
+}
+.nav-mode {
+  justify-content:flex-start;
+  padding:10px 14px;
+  gap:12px;
+  color:var(--secondary);
+  border-radius:8px;
+  text-align:left;
+}
+.nav-mode:hover{background:var(--pale);color:var(--blue)}
+.view-mode{font-size:13px;border-top:1px solid var(--border);margin-top:8px}
+.quick-counter nav a,.quick-counter nav button:not(.view-mode){font-weight:650;font-size:16px;min-height:54px}
+.counter-tools,.counter-warning,.code-label {
+  display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-block:12px
+}
+.counter-warning,.code-label{
+  border:1px solid var(--border);padding:12px;background:var(--pale);border-radius:10px;
+  overflow-wrap:anywhere
+}
+.code-label b{font-size:20px;letter-spacing:.04em;max-width:100%;user-select:all}
+.money-move{align-self:start}
+.ticket-change{font-size:clamp(17px,4vw,24px);color:var(--green)}
+.large-favorites .item b{font-size:17px;font-weight:650}
+.large-favorites .item span{font-size:20px;color:var(--blue)}
+.large-favorites .item:not(:has(img)) > pt-icon{display:none}
+.large-favorites .item{min-height:132px;justify-content:center}
+.large-favorites .item b{padding-right:24px}
+@media(min-width:1000px){
+  .compact .nav-mode{justify-content:center;padding-inline:0}
+  .compact .nav-mode span{display:none}
+  .large-favorites .catalog {grid-template-columns:repeat(auto-fill,minmax(min(186px,100%),1fr))}
+}
+@media(max-width:480px){
+  .large-favorites .item b{font-size:15px}
+  .large-favorites .item span{font-size:17px}
+}
+
+.measure-options.sale-mode button {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  padding: 4px 2px;
+  height: auto;
+  min-height: 42px;
+  font-size: 14px;
+  white-space: normal;
+}
+@media(max-width:360px){.measure-options.sale-mode button{font-size:12px}}

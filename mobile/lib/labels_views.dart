@@ -16,7 +16,7 @@ bool wideLabel(String code) =>
     code.length > 22 && !RegExp(r'^[0-9]+$').hasMatch(code);
 
 Future<Uint8List> labelsPdf(Store db, Map<int, int> copies) async {
-  db.requireManagement();
+  db.requirePermission('inventory');
   final total = copies.values.fold<int>(0, (a, b) => a + b);
   if (total < 1 || total > 500 || copies.values.any((n) => n < 1 || n > 100)) {
     throw StateError(
@@ -163,7 +163,7 @@ class _LabelsState extends State<LabelsPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.db.canManage) {
+    if (!widget.db.can('inventory')) {
       return Scaffold(appBar: AppBar(title: const Text('Acceso restringido')));
     }
     final products = widget.db.products

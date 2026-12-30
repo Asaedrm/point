@@ -63,7 +63,9 @@
         }
         @case ('recuperar') {
           <div class="caption">Recupera el acceso</div>
-          <p>Necesitarás acceso al correo que verificaste en Cobrario.</p>
+          <p>
+            Al cambiar tu contraseña se cerrarán tus sesiones. Si usas un autenticador, seguirá activo.
+          </p>
         }
         @case ('vincular') {
           <div class="caption">Protege tu cuenta</div>
@@ -122,7 +124,17 @@
               </p>
             }
             @case ('recuperar') {
-              <p>Indica tu cuenta y los datos de contacto que verificaste al registrarte.</p>
+              @if (usingKey) {
+                <p>
+                  @if (!config?.verification) {
+                    El envío de correo no está disponible.
+                  }
+                  Usa la clave de un solo uso que guardaste en Seguridad. Si activaste el autenticador,
+                  necesitarás su código al iniciar sesión.
+                </p>
+              } @else {
+                <p>Indica tu cuenta y los datos de contacto que verificaste al registrarte.</p>
+              }
             }
             @case ('vincular') {
               <p>
@@ -139,7 +151,7 @@
       }
       @if (supported) {
         <form (ngSubmit)="submit()" ngNativeValidate [attr.aria-busy]="busy">
-          <fieldset [disabled]="busy">
+          <fieldset [disabled]="busy || (configuring && usingKey)">
             @if (social) {
               @if (!desktop) {
                 <a [href]="social.url" class="link" rel="noopener noreferrer" target="_blank"
@@ -280,7 +292,22 @@
                     [(ngModel)]="login"
                   />
                 </label>
-                @if (page !== 'login' && config?.verification) {
+                @if (usingKey) {
+                  <label>
+                    Clave de recuperación
+                    <input
+                      type="password"
+                      name="recoveryKey"
+                      autocomplete="one-time-code"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      required
+                      maxlength="64"
+                      [(ngModel)]="recoveryKey"
+                    />
+                    <small>32 caracteres, con o sin guiones.</small>
+                  </label>
+                } @else if (page !== 'login' && config?.verification) {
                   <label
                     >Correo electrónico
                     <input
@@ -312,7 +339,9 @@
                 }
               }
             }
-            @if (!social && (page === 'login' || challenge || (page === 'registro' && legacy))) {
+            @if (
+              !social && (page === 'login' || challenge || usingKey || (page === 'registro' && legacy))
+            ) {
               @let current = page === 'login' || page === 'vincular';
               <div class="password">
                 <label for="pos-password">{{
@@ -347,6 +376,21 @@
                   <small>Usa una frase de al menos 15 caracteres.</small>
                 }
               </div>
+              @if (page === 'recuperar') {
+                <label>
+                  Confirma la nueva contraseña
+                  <input
+                    name="confirmPassword"
+                    type="password"
+                    autocomplete="new-password"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    required
+                    maxlength="256"
+                    [(ngModel)]="confirmPassword"
+                  />
+                </label>
+              }
               @if (page === 'login') {
                 <button type="button" class="link forgot" (click)="navigate('recuperar')">
                   ¿Olvidaste tu contraseña?
@@ -367,7 +411,12 @@
               <button type="button" class="link" (click)="previous()">Volver al acceso</button>
             }
             @if (error || pos.loginError) {
-              <p role="alert" class="error">{{ error || pos.loginError }}</p>
+              <p role="alert" class="error">
+                {{ error || pos.loginError }}
+                @if (page === 'recuperar' && config?.recoveryKey && !usingKey && !challenge) {
+                  Si guardaste una clave de recuperación, puedes usarla ahora.
+                }
+              </p>
             }
             <button type="submit" class="primary">
               {{ button }}
@@ -375,6 +424,17 @@
                 <pt-icon name="arrow-right" />
               }
             </button>
+            @if (page === 'recuperar' && config?.recoveryKey) {
+              @if (config?.verification) {
+                <button class="link" type="button" (click)="switchRecovery()">
+                  {{ usingKey ? 'Recuperar por correo' : 'Usar mi clave de recuperación' }}
+                </button>
+              } @else {
+                <button class="link" type="button" [disabled]="configuring" (click)="configure()">
+                  Volver a comprobar el correo
+                </button>
+              }
+            }
             @if (stage || social) {
               <button type="button" class="link" (click)="previous()">
                 {{ social ? 'Volver a la contraseña' : 'Modificar datos' }}

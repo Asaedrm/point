@@ -1,5 +1,12 @@
 part of 'business_views.dart';
 
+String _walletPickup(RecordMap order) {
+  final int at = order['window'];
+  final end = DateTime.fromMillisecondsSinceEpoch(at + 1800000);
+  final until = "${end.hour.toString().padLeft(2, '0')}:${end.minute.toString().padLeft(2, '0')}";
+  return "${order['repeated'] == true ? 'Recompra' : 'Wallet'} · Recoger ${date(at)} – $until";
+}
+
 class _PickupVerifier extends StatefulWidget {
   final Store db;
   final PickupCounter counter;
@@ -469,22 +476,25 @@ class _StoreSettingsState extends State<StoreSettings> {
                                 'El propietario puede personalizar la tienda.',
                                 style: context.note,
                               ),
-                            OutlinedButton.icon(
-                              onPressed: busy
-                                  ? null
-                                  : () async {
-                                      await Navigator.push<void>(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) =>
-                                              ShopStats(db.pos!.api, name.text),
-                                        ),
-                                      );
-                                      if (mounted) await reload();
-                                    },
-                              icon: const Icon(Icons.insights_outlined),
-                              label: const Text('Estadísticas de tienda'),
-                            ),
+                            if (db.canReport)
+                              OutlinedButton.icon(
+                                onPressed: busy
+                                    ? null
+                                    : () async {
+                                        await Navigator.push<void>(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) => ShopStats(
+                                              db.pos!.api,
+                                              name.text,
+                                            ),
+                                          ),
+                                        );
+                                        if (mounted) await reload();
+                                      },
+                                icon: const Icon(Icons.insights_outlined),
+                                label: const Text('Estadísticas de tienda'),
+                              ),
                           ]),
                           _gap,
                         ],
@@ -992,6 +1002,8 @@ class _PickupState extends State<_PickupPage> {
       title: 'Pedido ${pickupCode(order)}',
       builder: (ctx, refresh) => [
         Text("${order['channel']} · ${order['status']}", style: context.note),
+        if (order['window'] is int)
+          Text("${_walletPickup(order)} · ${order['pickup']}"),
         _gap,
         for (final l in lines) ...[
           _item("${displayQty(l, l['qty'])} × ${l['name']}", money(l['total'])),
@@ -1016,6 +1028,8 @@ class _PickupState extends State<_PickupPage> {
         if (active) ...[
           if (error != null)
             Text(error, style: bold(15, context.warning))
+          else if (updated != null && order['window'] != null)
+            const Text('Cambió el precio. Cancela el pedido para que el comprador confirme de nuevo en Wallet.')
           else if (updated != null) ...[
             Text(
               'Los precios cambiaron. Confirma el nuevo total con quien hizo el pedido.',
@@ -1027,7 +1041,12 @@ class _PickupState extends State<_PickupPage> {
               onPressed: () => Navigator.pop(ctx, 'price'),
               child: const Text('Actualizar precios'),
             ),
-          ] else if (next == pickupStates.last) ...[
+          ] else if (next == pickupStates.last && !db.can('sell'))
+            Text(
+              'Pide a una persona con permiso de venta que cobre este pedido.',
+              style: context.note,
+            )
+          else if (next == pickupStates.last) ...[
             if (counter != null && db.open)
               _PickupVerifier(db, counter, () => refresh(() {})),
             Text(
@@ -1143,6 +1162,7 @@ class _PickupState extends State<_PickupPage> {
         )
         .toList();
     final pending = db.pickups.where((o) => o['pending'] == true).length;
+    final repeated = orders.where((o) => o['repeated'] == true && o['status'] != 'Cancelado').length;
     return Scaffold(
       appBar: AppBar(title: const Text(pickupTitle)),
       body: SafeArea(
@@ -1172,6 +1192,8 @@ class _PickupState extends State<_PickupPage> {
                     icon: const Icon(Icons.sync),
                     label: Text(busy ? 'Actualizando…' : 'Traer pedidos'),
                   ),
+                  if (repeated > 0)
+                    Text('Recompras en la lista · $repeated sin cancelados', style: context.note),
                   if (pending > 0)
                     Text(
                       'Estados sin enviar · $pending',
@@ -1257,6 +1279,8 @@ class _PickupState extends State<_PickupPage> {
                           ],
                         ),
                         _item(order['channel'], money(order['total'])),
+                        if (order['window'] is int)
+                          Text(_walletPickup(order)),
                         Text(date(order['at']), style: context.note),
                         const Divider(height: 22),
                         Row(

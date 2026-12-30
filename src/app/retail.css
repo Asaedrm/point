@@ -1,0 +1,51 @@
+:host {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.two {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.set {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--subtle);
+  min-width: 0;
+}
+button.record {
+  text-align: left;
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  width: 100%;
+  color: inherit;
+}
+button.record:hover {
+  background: var(--subtle);
+}
+button.link {
+  justify-self: start;
+}
+button.btn,
+button.primary {
+  max-width: 100%;
+  height: auto;
+  min-height: 42px;
+  white-space: normal;
+}
+@media (max-width: 440px) {
+  .two {
+    gap: 8px;
+    align-items: end;
+  }
+  .two label {
+    font-size: 13px;
+  }
+  .two input {
+    padding-inline: 8px;
+  }
+}

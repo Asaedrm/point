@@ -142,6 +142,10 @@ async fn warranty_and_points_follow_only_cumulative_refunds() {
     )
     .await;
     let original = json!({"token":link["token"],"ticket":receipt()});
+    let mut forged = original.clone();
+    forged["ticket"]["lines"][0]["warrantyUntil"] = json!(1_999_999_999_999_i64);
+    forged["ticket"]["lines"][0]["warrantyDate"] = json!("2033-05-18");
+    post(&app, "deliver", forged, 400).await;
     post(&app, "deliver", original.clone(), 200).await;
     post(
         &app,

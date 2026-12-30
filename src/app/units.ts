@@ -1,7 +1,8 @@
 // Storage and sync use integers. Prices are always MXN cents per selling unit.
 export type Measure = 'kg' | 'L';
 export type Measured = { unit?: Measure };
-export type PricedQuantity = Measured & { qty: number; price: number };
+export type PackLine = {code:string;size:number;count:number;price:number;name?:string};
+export type PricedQuantity = Measured & { qty: number; price: number;pack?: PackLine };
 export const scale = (item: Measured) => (item.unit ? 1000 : 1);
 export const fromBase = (item: Measured, qty: number) => qty / scale(item);
 export const displayQty = (item: Measured, qty: number) =>
@@ -24,9 +25,15 @@ export function subtotal(item: Measured, qty: number, cents: number) {
   // Split large values so qty * cents never loses a half-cent to float precision.
   return Math.floor(cents / 1000) * qty + Math.floor(((cents % 1000) * qty + 500) / 1000);
 }
-export const lineAmount = (line: PricedQuantity) => subtotal(line, line.qty, line.price);
+export function remainingAmount(line:PricedQuantity,left:number) {
+  if(!line.pack)return subtotal(line,left,line.price);
+  const {count,size,price}=line.pack;
+  const packed=Math.min(left,count*size);
+  return (left-packed)*line.price+Math.floor(packed/size)*price+Number((BigInt(packed%size)*BigInt(price)+BigInt(Math.floor(size/2)))/BigInt(size));
+}
+export const lineAmount = (line: PricedQuantity) => remainingAmount(line,line.qty);
 export const refundValue = (line: PricedQuantity, left: number, qty: number) =>
-  subtotal(line, left, line.price) - subtotal(line, left - qty, line.price);
+  remainingAmount(line,left)-remainingAmount(line,left-qty);
 
 export function sameBarcode(a: string, b: string) {
   const key = (s: string) => (/^0[0-9]{12}$/.test(s) ? s.slice(1) : s);

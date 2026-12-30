@@ -12,14 +12,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'wallet.dart';
 import 'biometrics.dart';
+import 'categories.dart';
 import 'team.dart';
+import 'lan_register.dart' show LanRegister;
 
 part 'retail.dart';
+part 'retail_stock.dart';
 part 'measurements.dart';
 part 'benefits.dart';
 part 'pos.dart';
 part 'pos_live.dart';
 part 'pos_snapshot.dart';
+part 'credit.dart';
+part 'counter.dart';
+part 'delegated.dart';
+part 'continuity.dart';
 
 typedef RecordMap = Map<String, dynamic>;
 const methods = ['Efectivo', 'Tarjeta', 'Transferencia', 'NFC'];
@@ -79,6 +86,7 @@ RecordMap line(RecordMap p, int qty) => {
   for (final key in [
     'unit',
     'regularPrice',
+    'manualDiscount',
     'promotion',
     'warrantyDays',
     'warrantyTerms',
@@ -147,13 +155,15 @@ String phoneKey(String raw) {
   return '';
 }
 
+String? _barcodeAlias(String code) => RegExp(r'^0[0-9]{12}$').hasMatch(code)
+    ? code.substring(1)
+    : RegExp(r'^[0-9]{12}$').hasMatch(code)
+    ? '0$code'
+    : null;
+
 RecordMap? lookupProduct(Iterable<RecordMap> products, String code) {
   if (code.trim().isEmpty) return null;
-  final other = RegExp(r'^0[0-9]{12}$').hasMatch(code)
-      ? code.substring(1)
-      : RegExp(r'^[0-9]{12}$').hasMatch(code)
-      ? '0$code'
-      : null;
+  final other = _barcodeAlias(code);
   return products.where((p) => p['code'] == code).firstOrNull ??
       (other == null
           ? null
@@ -167,6 +177,8 @@ class Store {
   late final List<List<RecordMap>> demo;
   static const key = 'point.v1';
   final cart = <int, int>{};
+  final discounts = <int, int>{};
+  final packs = <int, RecordMap>{};
   final walletUpdates = ValueNotifier(0);
   final WalletApi walletApi;
   final PosSync? pos;
@@ -200,8 +212,15 @@ class Store {
     {'value': value, if (pos == null) 'merchant': await merchantId()},
   );
 
+  bool get delegatedBuyer => wallet?['delegated'] == 'purchase';
   void chooseWallet(RecordMap? link) {
-    wallet = link == null ? null : {'token': link['token']};
+    if (link?['delegated'] == 'gift') {
+      throw StateError('Usa un QR de canje en Recompensas.');
+    }
+    wallet = link == null ? null : {
+      'token': link['token'],
+      'delegated': ?link['delegated'],
+    };
     walletUpdates.value++;
   }
 
@@ -359,8 +378,20 @@ class Store {
   RecordMap get shop => state['shops'][branch];
   String tillAt(int index) => shop['tills']?[index] ?? 'Caja 0${index + 1}';
   String get till => tillAt(box);
+  // A till name can be reopened by another device. Persist the opening ID
+  // at the time of the operation, never infer it when replaying the outbox.
+  String requireShift() {
+    final id = shop['shifts']?[till];
+    if (!open || id is! String || id.isEmpty) {
+      throw StateError(
+        'Actualiza la caja para verificar el turno antes de continuar.',
+      );
+    }
+    return id;
+  }
+
   void createTill(String raw) {
-    requireManagement();
+    requirePermission('tills');
     final name = raw.trim();
     final tills = shop['tills'] as List;
     if (name.isEmpty ||
@@ -404,15 +435,29 @@ class Store {
   }
 
   void toggleTill(int cents) {
-    requireManagement();
+    requirePermission('tills');
     if (cents < 0 || cart.isNotEmpty) {
       throw StateError('Revisa el importe o el ticket actual.');
     }
+    final id = pos == null
+        ? null
+        : open
+        ? requireShift()
+        : _randomId();
     send('tills', {
       'action': open ? 'close' : 'open',
       'box': till,
+      'shiftId': ?id,
       'amount': cents,
     });
+    if (id != null) {
+      final shifts = shop['shifts'] ??= <String, dynamic>{};
+      if (open) {
+        shifts.remove(till);
+      } else {
+        shifts[till] = id;
+      }
+    }
     shop['open'][box] = !open;
     if (!open) {
       for (final r in approvals.where(
@@ -430,7 +475,13 @@ class Store {
   List<RecordMap> get low =>
       products.where((p) => available(p) <= p['min']).toList()
         ..sort((a, b) => compareQty(a, available(a), b, available(b)));
-  List<RecordMap> get history => [...rows(shop['sales']), ...demo[branch]];
+  List<RecordMap> get history => [
+    if (can('branchSales')) ...[
+      ...rows(shop['sales']),
+      ...demo[branch],
+    ] else
+      ...rows(shop['sales']).where((sale) => sale['sellerId'] == sellerId),
+  ];
   bool returned(RecordMap s) => shop['returns'].contains(s['id']);
   Iterable<RecordMap> get allProducts =>
       products.followedBy(rows(shop['archived'] ?? []));
@@ -440,11 +491,68 @@ class Store {
     (p) => p['id'] == id,
     orElse: () => rows(shop['archived'] ?? []).firstWhere((p) => p['id'] == id),
   );
+  RecordMap cartLine(RecordMap product, int quantity, {int? percent}) {
+    final item = retailLine(product, quantity, quote(product, quantity));
+    final int discount = percent ?? discounts[product['id']] ?? 0;
+    if (discount == 0) return item;
+    if (!can('discounts')) throw StateError('Descuento no autorizado.');
+    if (discount < 1 || discount > 99) {
+      throw StateError('Usa un porcentaje entre 1 y 99.');
+    }
+    final int rounded = (item['price'] * (100 - discount) + 50) ~/ 100;
+    final price = rounded > 0 ? rounded : 1;
+    return {
+      ...item,
+      'regularPrice': product['price'],
+      'price': price,
+      'manualDiscount': discount,
+      'total': lineAmount(item, quantity, price),
+    };
+  }
+
+  void setDiscount(int id, int percent) {
+    requirePermission('sell');
+    requirePermission('discounts');
+    if (pos?.terminalDraft != null || cart[id] == null) {
+      throw StateError('No se puede modificar este ticket.');
+    }
+    final item = cartLine(find(id), cart[id]!, percent: percent);
+    if (percent > 0 && packs.containsKey(id)) {
+      throw StateError(
+        'Quita el paquete antes de aplicar un descuento manual.',
+      );
+    }
+    final floor = priceFloor(find(id), item['price']);
+    if (percent > 0 && floor != null) throw StateError(floor);
+    if (item['total'] < 1) throw StateError('El importe mínimo es un centavo.');
+    if (percent == 0) {
+      discounts.remove(id);
+    } else {
+      discounts[id] = percent;
+    }
+  }
+
   List<RecordMap> get lines =>
-      cart.entries.map((e) => quote(find(e.key), e.value)).toList();
+      cart.entries.map((e) => cartLine(find(e.key), e.value)).toList();
   void editProduct(RecordMap? existing, RecordMap data) {
-    requireManagement();
+    pos?.requireActive();
     final creating = existing == null;
+    if (creating) requirePermission('prices');
+    if (!creating &&
+        (existing['archived'] == true || !products.contains(existing))) {
+      throw StateError('El inventario cambió. Vuelve a abrir el producto.');
+    }
+    if (creating ||
+        data.containsKey('category') &&
+            data['category'] != existing['category']) {
+      data = {
+        ...data,
+        'category': CategoryCatalog(
+          products,
+          suggestions: false,
+        ).resolve(data['category'] ?? ''),
+      };
+    }
     final unit = data['unit'];
     if (![null, 'kg', 'L'].contains(unit) ||
         existing != null && existing['unit'] != unit) {
@@ -474,10 +582,18 @@ class Store {
     final int stock = data['stock'];
     final int delta = stock - p['stock'] as int;
     final updates = <String, dynamic>{
-      if (code != p['code']) 'code': code,
-      for (final k in ['name', 'unit', 'category', 'price', 'cost', 'min'])
+      if (creating || code != (p['code'] ?? '')) 'code': code,
+      if (data.containsKey('category') && data['category'] != p['category'])
+        'category': data['category'],
+      for (final k in ['name', 'unit', 'price', 'cost', 'min'])
         if (data[k] != p[k]) k: data[k],
     };
+    if (creating && !can('finance') && updates['cost'] == 0) {
+      updates.remove('cost');
+    }
+    if (updates.isNotEmpty) requirePermission('prices');
+    if (updates.containsKey('cost')) requirePermission('finance');
+    if (delta != 0) requirePermission('inventory');
     if ((measured(data) || pos != null) &&
         (stock > 999999 || data['min'] > 999999)) {
       throw StateError('La cantidad excede el máximo.');
@@ -523,6 +639,7 @@ class Store {
     p['stock'] += delta;
     if (pos != null) p['version']++;
     shop['changes'].insert(0, <String, dynamic>{
+      'sellerId': sellerId,
       'name': p['name'],
       'delta': delta,
       'unit': ?p['unit'],
@@ -531,7 +648,16 @@ class Store {
     });
   }
 
+  void checkLineCount(int count) {
+    if (count > maxTicketLines) {
+      throw StateError(
+        'Máximo $maxTicketLines productos distintos por ticket. Divide la venta antes de cobrar.',
+      );
+    }
+  }
+
   void setMeasuredQuantity(RecordMap p, int qty) {
+    requirePermission('sell');
     if (!products.contains(p) ||
         !measured(p) ||
         qty <= 0 ||
@@ -539,27 +665,45 @@ class Store {
         qty > available(p)) {
       throw StateError('Revisa la cantidad y las existencias.');
     }
-    if (quote(p, qty)['total'] < 1) {
+    if (cartLine(p, qty)['total'] < 1) {
       throw StateError('El importe mínimo es un centavo.');
     }
+    if (!cart.containsKey(p['id'])) checkLineCount(cart.length + 1);
     cart[p['id']] = qty;
   }
 
   bool add(RecordMap p) {
+    requirePermission('sell');
     if (measured(p)) throw StateError('Indica el peso o volumen.');
     final id = p['id'], qty = cart[id] ?? 0;
     if (qty >= available(p)) return false;
+    if (qty == 0) checkLineCount(cart.length + 1);
     cart[id] = qty + 1;
     return true;
   }
 
-  List<RecordMap> get paused => rows(shop['paused'] ??= <RecordMap>[]);
+  List<RecordMap> get _paused => rows(shop['paused'] ??= <RecordMap>[]);
+  List<RecordMap> get paused =>
+      can('branchSales') ? _paused : _paused.where(canSeeSale).toList();
+
+  void discardPaused(RecordMap draft) {
+    requirePermission('sell');
+    if (!paused.contains(draft)) {
+      throw StateError('Venta en pausa no disponible.');
+    }
+    send('paused', {'action': 'discard', 'id': draft['id']});
+    _paused.remove(draft);
+  }
 
   int pauseSale() {
+    requirePermission('sell');
+    checkBasicTicket();
     if (cart.isEmpty) throw StateError('El ticket está vacío');
+    checkLineCount(cart.length);
     final int id = nextId((shop['pausedCounter'] ?? 0) + 1);
     final items = lines;
-    paused.insert(0, <String, dynamic>{
+    _paused.insert(0, <String, dynamic>{
+      'sellerId': sellerId,
       'id': id,
       'at': DateTime.now().millisecondsSinceEpoch,
       'box': till,
@@ -576,6 +720,7 @@ class Store {
     shop['pausedCounter'] = id;
     logAction('Venta pausada', 'P$id · ${money(total(items))}');
     chooseWallet(null);
+    discounts.clear();
     cart.clear();
     return id;
   }
@@ -592,7 +737,14 @@ class Store {
       if (product == null) continue;
       final usable = available(product);
       if (usable <= 0) continue;
-      items.add(quote(product, item['qty'] > usable ? usable : item['qty']));
+      final int discount = can('discounts') ? item['manualDiscount'] ?? 0 : 0;
+      items.add(
+        cartLine(
+          product,
+          item['qty'] > usable ? usable : item['qty'],
+          percent: discount,
+        ),
+      );
     }
     return items;
   }
@@ -608,16 +760,21 @@ class Store {
   }
 
   void resumeSale(RecordMap draft, {bool acceptChanges = false}) {
+    requirePermission('sell');
     if (cart.isNotEmpty || wallet != null) {
       throw StateError('Pausa el ticket actual o quita la Wallet vinculada.');
     }
     final items = refreshedLines(draft);
     if (items.isEmpty) throw StateError('Sin existencias para esta venta.');
+    checkLineCount(items.length);
     if (!acceptChanges && draftChanged(draft, items)) {
       throw StateError('Confirma precios y cantidades antes de retomar.');
     }
     for (final item in items) {
       cart[item['id']] = item['qty'];
+      if (item['manualDiscount'] case final int value) {
+        discounts[item['id']] = value;
+      }
     }
     chooseWallet(
       draft['wallet'] ??
@@ -626,8 +783,30 @@ class Store {
               : null),
     );
     send('paused', {'action': 'resume', 'id': draft['id']});
-    paused.remove(draft);
+    _paused.remove(draft);
     logAction('Venta retomada', "P${draft['id']} · ${money(total(items))}");
+  }
+
+  // Run before starting a terminal charge as well as before changing stock.
+  void checkCheckout(
+    Map<String, int> applied,
+    int received, {
+    String? paymentRef,
+  }) {
+    checkLineCount(cart.length);
+    if (pos == null) return;
+    pos!.requireActive();
+    checkPosBody({
+      'requestId': '0' * 32,
+      'ref': '0' * 35,
+      'box': till,
+      'shiftId': requireShift(),
+      'lines': posLines(lines),
+      'payments': applied,
+      'paymentRef': ?paymentRef,
+      'received': received,
+      if (wallet != null) 'walletToken': wallet!['token'],
+    });
   }
 
   RecordMap sell(
@@ -636,26 +815,42 @@ class Store {
     Map<String, int>? payments,
     String? paymentRef,
   }) {
+    requirePermission('sell');
+    checkBasicTicket();
+    if (hasRetail) verifyRetail();
+    if (sharedRegister && discounts.isNotEmpty) {
+      throw StateError('Confirma el descuento con internet antes de cobrar.');
+    }
+    if (pos?.counterDraft != null || pos?._creditBusy == true) {
+      throw StateError('Confirma el movimiento anterior antes de cobrar.');
+    }
+    if (pos?.creditDraft != null) {
+      throw StateError('Confirma el movimiento de fiado antes de cobrar.');
+    }
     final pending = pos?.terminalDraft;
+    final items = lines;
+    final applied = payments ?? {method: total(items)};
     if (pos?.recoveryIssue case final issue?) throw StateError(issue);
     if (pending != null &&
         (pending['order'] == null ||
             paymentRef != "MP-${pending['order']}" ||
             pending['amount'] != total(lines) ||
             jsonEncode(pending['lines']) != jsonEncode(pos!.terminalLines) ||
-            method != 'Tarjeta')) {
+            pending['state'] != 'approved' ||
+            (pending['card']??pending['amount'])!=applied['Tarjeta'] ||
+            (pending['box']!=null && (pending['box']!=till || pending['shiftId']!=requireShift())) ||
+            applied.keys.any((k)=>k!='Tarjeta'&&k!='Efectivo'))) {
       throw StateError('Consulta el cobro pendiente antes de volver a cobrar.');
     }
     if (paymentRef != null &&
         history.any((sale) => sale['paymentRef'] == paymentRef)) {
       throw StateError('Esta orden ya tiene un ticket. Sincroniza la caja.');
     }
-    final items = lines;
-    final applied = payments ?? {method: total(items)};
     if (method != (applied.length > 1 ? 'Mixto' : applied.keys.firstOrNull)) {
       throw StateError('Revisa las formas de pago');
     }
-    final ticket = _post(items, applied, received);
+    checkCheckout(applied, received, paymentRef: paymentRef);
+    final ticket = _post(items, applied, received, terminal: pending != null);
     if (paymentRef != null) ticket['paymentRef'] = paymentRef;
     logAction(
       'Venta',
@@ -673,6 +868,7 @@ class Store {
     _linkDelivery(ticket, wallet);
     if (pending != null) state.remove('terminalDraft');
     chooseWallet(null);
+    discounts.clear();
     cart.clear();
     return ticket;
   }
@@ -692,6 +888,7 @@ class Store {
   // A remote order has its own contents and optional delivery route, independent
   // of the in-progress counter sale. Recheck every line before touching stock.
   RecordMap sellOrder(List<RecordMap> items, {RecordMap? delivery}) {
+    requirePermission('sell');
     final seen = <int>{};
     final lines = <RecordMap>[];
     for (final proposed in items) {
@@ -719,8 +916,11 @@ class Store {
     Map<String, int> applied,
     int received, {
     RecordMap? reservation,
+    bool terminal = false,
   }) {
     pos?.requireActive();
+    if (pos != null) requireShift();
+    checkLineCount(items.length);
     if (shop['lanActive'] == true) {
       throw StateError('Vincula la caja local para registrar esta venta.');
     }
@@ -737,13 +937,19 @@ class Store {
               l['total'] < 1 ||
               l['unit'] != find(l['id'])['unit'] ||
               l['total'] != lineAmount(l, l['qty'], l['price']) ||
-              (reservation == null && l['qty'] > available(find(l['id']))),
+              (reservation == null &&
+                  l['qty'] >
+                      available(find(l['id'])) +
+                          (terminal
+                              ? find(l['id'])['ownTerminalHeld'] as int? ?? 0
+                              : 0)),
         )) {
       throw StateError('Revisa la caja, el pago y las existencias');
     }
     final id = nextId(9001 + (shop['sales'] as List).length);
     final ticket = <String, dynamic>{
       'id': id,
+      'sellerId': sellerId,
       'at': DateTime.now().millisecondsSinceEpoch,
       'lines': items,
       'method': applied.length > 1 ? 'Mixto' : applied.keys.single,
@@ -760,6 +966,15 @@ class Store {
     if (pos != null) ticket['ref'] = ref;
     if (reservation == null) {
       for (final l in items) {
+        if (terminal) {
+          final p = find(l['id']);
+          final int held = p['ownTerminalHeld'] ?? 0;
+          if (held > 0) {
+            p['pickupHeld'] -= held;
+            p['terminalHeld'] -= held;
+            p['ownTerminalHeld'] = 0;
+          }
+        }
         _consume(l, 'Venta #$id');
       }
     }
@@ -768,6 +983,15 @@ class Store {
   }
 
   RecordMap exchange(RecordMap sale, Map<int, int> picked, Map<int, int> next) {
+    requirePermission('sell');
+    if (retailTicket(sale) || sale['paymentRef']?.toString().startsWith('MP-')==true) {
+      throw StateError('Devuelve la mercancía y registra una venta nueva.');
+    }
+    if (isExternalSale(sale)) {
+      throw StateError(
+        'Devuelve el importe por el banco o la terminal externa.',
+      );
+    }
     final items = <RecordMap>[];
     for (final e in next.entries) {
       final p = find(e.key);
@@ -781,6 +1005,7 @@ class Store {
       items.add(replacement);
     }
     if (items.isEmpty) throw StateError('Escanea un producto nuevo');
+    checkLineCount(items.length);
     final expectedCredited = credited(sale);
     final event = refund(sale, picked, true);
     final price = total(items);
@@ -881,6 +1106,11 @@ class Store {
     Map<int, int>? quantities,
     bool replacing = false,
   ]) {
+    if (isCreditSale(s)) {
+      throw StateError(
+        'La devolución del fiado requiere confirmación en línea.',
+      );
+    }
     if (!open || returned(s)) {
       throw StateError('Caja cerrada o ticket devuelto');
     }
@@ -914,6 +1144,8 @@ class Store {
         quantities != null && selected.length != quantities.length) {
       throw StateError('Selecciona productos del ticket');
     }
+    if (pos != null) requireShift();
+    checkLineCount(selected.length);
     final event = <String, dynamic>{
       'at': DateTime.now().millisecondsSinceEpoch,
       'box': till,

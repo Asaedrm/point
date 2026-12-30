@@ -37,7 +37,7 @@ class Till {
       lookupProduct(pc?.products.values ?? db.products, code);
 
   RecordMap quote(RecordMap p, int qty) {
-    if (pc == null) return db.quote(p, qty);
+    if (pc == null) return db.cartLine(p, qty);
     final price = LanRegister.unitPrice(p, qty);
     final int regular = p['price'];
     return {

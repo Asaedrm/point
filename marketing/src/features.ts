@@ -7,6 +7,7 @@ export const places = {
   business: ['App web'],
   wallet: ['Wallet web'],
   access: ['Web', 'Móvil', 'Wallet web'],
+  support: ['Web', 'Escritorio', 'Wallet web'],
 } as const;
 export const tiers = ['Todos los planes', 'Pro y Plus', 'Solo Plus'] as const;
 const feature = (
@@ -358,8 +359,8 @@ export const groups = [
       ),
       feature(
         'Ayuda y seguimiento',
-        'Entra en Ayuda para abrir un caso y recibir la respuesta de Cobrario en tu cuenta.',
-        { place: 'access', keywords: 'soporte caso contacto solicitar ayuda' },
+        'Abre Ayuda en la aplicación web, en escritorio o en Wallet web para crear un caso y consultar la respuesta. Desde el celular puedes entrar por el navegador.',
+        { place: 'support', keywords: 'soporte caso contacto solicitar ayuda' },
       ),
     ],
   },
@@ -382,9 +383,14 @@ export const groups = [
         { status: 'Simulación', keywords: 'chat pedidos' },
       ),
       feature(
-        'Registro y recuperación de cuenta',
-        'El acceso público está limitado a cuentas de prueba existentes. Las altas públicas y la verificación externa por SMS, correo, Google, Apple o llaves de acceso no están habilitadas.',
-        { status: 'Desactivado', place: 'access', keywords: 'identidad passkey contraseña' },
+        'Registro y recuperación de negocios',
+        'El alta de un negocio por correo requiere un destinatario autorizado en el piloto. Para recuperar el acceso, usa tu clave de recuperación o el correo si está habilitado.',
+        { status: 'Acceso restringido', place: 'pos', keywords: 'identidad contraseña' },
+      ),
+      feature(
+        'Acceso a Wallet',
+        'Usa una cuenta de prueba habilitada. Las opciones de verificación por correo, SMS, Google, Apple o llave de acceso dependen de la configuración del entorno.',
+        { status: 'Acceso restringido', place: 'wallet', keywords: 'identidad passkey contraseña' },
       ),
     ],
   },

@@ -11,6 +11,7 @@ import 'store.dart';
 import 'theme.dart';
 import 'team.dart';
 import 'ticket.dart';
+import 'credit_views.dart';
 
 const _title = TextStyle(fontSize: 16, fontWeight: FontWeight.w700);
 
@@ -341,6 +342,32 @@ class _ReturnsState extends State<Returns> {
 
   Future<void> confirm() async {
     if (saving || completed != null || picked.isEmpty || !db.open) return;
+    if (isCreditSale(sale!)) {
+      final original = sale!;
+      setState(() {
+        saving = true;
+        warning = null;
+      });
+      try {
+        final result = await db.pos!.returnCredit(original, picked);
+        if (!mounted) return;
+        setState(() {
+          completed = result['refund'];
+          sale = db.lookupReceipt(original['ref']) ?? original;
+        });
+        HapticFeedback.mediumImpact();
+      } catch (e) {
+        if (!mounted) return;
+        if (db.pos?.creditDraft != null) {
+          Navigator.of(context).popUntil((route) => route.isFirst);
+        } else {
+          setState(() => warning = creditError(e));
+        }
+      } finally {
+        if (mounted) setState(() => saving = false);
+      }
+      return;
+    }
     final snapshot = jsonEncode(db.state);
     setState(() {
       saving = true;
@@ -351,6 +378,11 @@ class _ReturnsState extends State<Returns> {
           ? db.exchange(sale!, picked, next)
           : db.refund(sale!, picked);
       if (!await db.save()) throw StateError('Sin almacenamiento');
+      if (isExternalSale(sale!) ||
+          retailTicket(sale!) ||
+          sale!['paymentRef']?.toString().startsWith('MP-') == true) {
+        await db.pos?.sync();
+      }
       if (!mounted) return;
       HapticFeedback.mediumImpact();
       setState(() => completed = result);
@@ -473,6 +505,15 @@ class _ReturnsState extends State<Returns> {
 
   Widget finish(RecordMap s) {
     final done = completed;
+    final pos = db.pos;
+    final pendingOnline =
+        (isExternalSale(s) ||
+            retailTicket(s) ||
+            s['paymentRef']?.toString().startsWith('MP-') == true) &&
+        pos != null &&
+        [...pos.queue, ...pos.held].any(
+          (p) => p['path'] == 'refunds' && p['body']['ref'] == db.reference(s),
+        );
     final int? delta = done?['difference'];
     final hasExchange = db.refunds(s).any((e) => e['replacement'] != null);
     final amount = delta?.abs() ?? done?['total'] ?? s['total'];
@@ -481,11 +522,17 @@ class _ReturnsState extends State<Returns> {
         padding: const EdgeInsets.all(26),
         child: Column(
           children: [
-            Icon(Icons.check_circle_rounded, color: context.success, size: 62),
+            Icon(
+              pendingOnline ? Icons.sync : Icons.check_circle_rounded,
+              color: pendingOnline ? context.accent : context.success,
+              size: 62,
+            ),
             const SizedBox(height: 14),
             Text(
               delta != null
                   ? 'Cambio registrado'
+                  : pendingOnline
+                  ? 'Devolución pendiente de sincronizar'
                   : done == null
                   ? hasExchange
                         ? 'Ticket ya procesado'
@@ -513,8 +560,25 @@ class _ReturnsState extends State<Returns> {
                   : 'Se reintegraron $units unidades al inventario.',
               textAlign: TextAlign.center,
             ),
+            if (pendingOnline)
+              const Text(
+                'Sincroniza y comprueba el ticket en la sucursal antes de devolver dinero. No repitas la operación.',
+                textAlign: TextAlign.center,
+              ),
             if (done != null) ...[
               const SizedBox(height: 8),
+              if (isCreditSale(s))
+                Text(creditRefundSummary(done), textAlign: TextAlign.center),
+              if (s['paymentRef']?.toString().startsWith('MP-') == true &&
+                  !pendingOnline)
+                const Text(
+                  'Comprueba si hay un reembolso pendiente en Más → Cobros con Point.',
+                ),
+              if (isExternalSale(s) && !pendingOnline)
+                Text(
+                  "Devuelve ${money(amount)} por el banco o la terminal externa una sola vez. Cobrario solo registra la devolución.",
+                  textAlign: TextAlign.center,
+                ),
               if (s['method'] == 'Mixto' && delta != 0)
                 Text(
                   paymentSummary(
@@ -529,7 +593,15 @@ class _ReturnsState extends State<Returns> {
                   "Entrega ${next.entries.map((e) => "${displayQty(db.find(e.key), e.value)} × ${db.find(e.key)['name']}").join(' · ')}",
                   textAlign: TextAlign.center,
                 ),
-              Text('Operación simulada · ${db.till}', style: context.small),
+              Text(
+                isCreditSale(s) ||
+                        isExternalSale(s) ||
+                        retailTicket(s) ||
+                        s['paymentRef']?.toString().startsWith('MP-') == true
+                    ? db.till
+                    : 'Operación simulada · ${db.till}',
+                style: context.small,
+              ),
               if (!db.returned(s))
                 Text(
                   "Saldo de la compra · ${money(s['total'] - db.credited(s))}",
@@ -697,6 +769,9 @@ class _ReturnsState extends State<Returns> {
 
   Widget details(RecordMap s) {
     final original = money(s['total']), prior = db.credited(s);
+    final fiado = isCreditSale(s);
+    final reduction = value.clamp(0, outstanding(s));
+    final waivedReduction = (value - reduction).clamp(0, waived(s));
     final when = DateFormat('dd/MM/yyyy · HH:mm')
         .format(DateTime.fromMillisecondsSinceEpoch(s['at']));
     return Column(
@@ -733,20 +808,46 @@ class _ReturnsState extends State<Returns> {
               for (final e in db.refunds(s))
                 if (e['replacement'] != null) replacementLink(e),
               const SizedBox(height: 14),
-              SegmentedButton<bool>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Devolución')),
-                  ButtonSegment(value: true, label: Text('Cambio')),
-                ],
-                selected: {swapping},
-                onSelectionChanged: saving
-                    ? null
-                    : (v) => setState(() {
-                        swapping = v.first;
-                        warning = null;
-                      }),
-              ),
+              if (s['containers'] != null)
+                Text(
+                  'El depósito se reembolsa por separado al recibir el envase. Usa Envases con el folio de este ticket.',
+                  style: context.alertText,
+                ),
+              if (rows(s['lines']).any((p) => p['pack'] != null))
+                Text(
+                  'Se devuelven primero las piezas sueltas y después las del paquete. El último reembolso ajusta el redondeo.',
+                  style: context.note,
+                ),
+              if (fiado)
+                Text(
+                  'El importe reduce primero la deuda, después la parte condonada. Solo se devuelve en efectivo lo cobrado. Confirma con internet antes de entregar dinero.',
+                  style: context.alertText,
+                )
+              else if (s['paymentRef']?.toString().startsWith('MP-') == true)
+                Text(
+                  'Devuelve solo el efectivo indicado. Después de confirmar abre Más → Cobros con Point para completar la parte de tarjeta.',
+                  style: context.alertText,
+                )
+              else if (isExternalSale(s))
+                Text(
+                  'Registra aquí la devolución y regresa el dinero por el banco o la terminal. No entregues efectivo. Se conserva la referencia del cobro original.',
+                  style: context.alertText,
+                )
+              else if (!retailTicket(s))
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Devolución')),
+                    ButtonSegment(value: true, label: Text('Cambio')),
+                  ],
+                  selected: {swapping},
+                  onSelectionChanged: saving
+                      ? null
+                      : (v) => setState(() {
+                          swapping = v.first;
+                          warning = null;
+                        }),
+                ),
               const SizedBox(height: 14),
               Text(
                 swapping
@@ -811,7 +912,9 @@ class _ReturnsState extends State<Returns> {
                   children: [
                     Expanded(
                       child: Text(
-                        swapping
+                        fiado
+                            ? 'Valor de la devolución'
+                            : swapping
                             ? "Valor a favor"
                             : "Reembolso · ${s['method']}",
                         style: context.small,
@@ -824,6 +927,17 @@ class _ReturnsState extends State<Returns> {
                   Text(
                     paymentSummary(db.refundPayments(s, value)),
                     style: context.small,
+                  ),
+                if (fiado && units > 0)
+                  Text(
+                    creditRefundSummary({
+                      'creditReduction': reduction + waivedReduction,
+                      'waivedReduction': waivedReduction,
+                      'payments': {
+                        'Efectivo': value - reduction - waivedReduction,
+                      },
+                    }),
+                    style: context.alertText,
                   ),
                 const SizedBox(height: 8),
                 FilledButton(
@@ -869,11 +983,23 @@ class _ReturnsState extends State<Returns> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(scanning ? 'Cambio de productos' : 'Devolución o cambio'),
+          title: Text(
+            s != null && isCreditSale(s)
+                ? 'Devolución de fiado'
+                : scanning
+                ? 'Cambio de productos'
+                : 'Devolución o cambio',
+          ),
         ),
         body: SafeArea(
           child: s == null
               ? scanner()
+              : isCreditSale(s) && (db.pos == null || !db.can('credit'))
+              ? const Center(
+                  child: Text(
+                    'El propietario debe autorizar el acceso a fiado.',
+                  ),
+                )
               : completed != null || db.returned(s)
               ? finish(s)
               : (!saving || picked.isEmpty) && !db.canRefund(s)

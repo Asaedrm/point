@@ -44,7 +44,7 @@ try {
     password: uid(),
   });
   auth['X-Point-Session'] = login.session;
-  await pos('tills', { requestId: uid(), box: 'Caja', action: 'open', amount: 0 });
+  const { shiftId } = await pos('tills', { requestId: uid(), box: 'Caja', action: 'open', amount: 0 });
   const lines = [];
   for (let i = 0; i < 5; i++) {
     const { id } = await pos('products', {
@@ -67,6 +67,7 @@ try {
         const sale = await pos('sales', {
           requestId: uid(),
           box: 'Caja',
+          shiftId,
           lines,
           payments: { Efectivo: 5000 },
           received: 5000,

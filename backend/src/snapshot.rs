@@ -1,5 +1,11 @@
 //! The branch cursor and every collection are read from one SQLite snapshot.
-use crate::{auth::Scope, db::Database, market::Error};
+use crate::{
+    auth::Scope,
+    db::Database,
+    market::Error,
+    operations::{DOCUMENT_ACCESS, access},
+    sales::MOVEMENT_ACCESS,
+};
 use axum::{
     Extension, Json, Router,
     extract::{Query, State},
@@ -97,10 +103,6 @@ impl Budget {
 }
 
 fn project(c: &Connection, s: &Scope, cursor: i64) -> Result<Value> {
-    let cashier = s.role == "cashier";
-    if !cashier {
-        s.require_management()?;
-    }
     let mut budget = Budget::default();
     let name: String = c
         .prepare_cached("SELECT name FROM branches WHERE tenant=? AND id=?")?
@@ -109,6 +111,10 @@ fn project(c: &Connection, s: &Scope, cursor: i64) -> Result<Value> {
         .ok_or(Error::NotFound)?;
     let mut branch = json!({
         "name":name, "remoteId":s.branch,"demo":0,
+        "shared":crate::sales::counter::shared(c,s)?,
+        "continuity":true,
+        "retail":true,
+        "providers":crate::sales::providers::enabled(&s.tenant),
         "returns":{},"refunds":{},"references":{},
         "changes":[],"cuts":[],"waste":[],"stocktake":[],
         "operations":{"orders":[],"expenses":[],"reviews":[],"suppliers":[]}
@@ -132,7 +138,7 @@ fn project(c: &Connection, s: &Scope, cursor: i64) -> Result<Value> {
     } else {
         vec![]
     };
-    redact(&mut branch, cashier);
+    redact(&mut branch, !s.can("finance"), s.role != "owner");
     let mut response = json!({"cursor":cursor,
         "limits":{"sales":SALES,"history":HISTORY,"liveBytes":LIVE_BYTES,"historyBytes":RECENT_BYTES},
         "truncated":budget.truncated});
@@ -142,7 +148,7 @@ fn project(c: &Connection, s: &Scope, cursor: i64) -> Result<Value> {
     Ok(response)
 }
 
-fn redact(value: &mut Value, cashier: bool) {
+fn redact(value: &mut Value, hide_costs: bool, hide_till: bool) {
     match value {
         Value::Object(map) => {
             if map.get("unit").is_some_and(Value::is_null) {
@@ -158,18 +164,22 @@ fn redact(value: &mut Value, cashier: bool) {
             ] {
                 map.remove(key);
             }
-            if cashier {
-                for key in ["cost", "cash", "float", "allocations"] {
-                    map.remove(key);
-                }
+            if hide_costs {
+                map.remove("cost");
+                map.remove("minMargin");
+                map.remove("allocations");
+            }
+            if hide_till {
+                map.remove("cash");
+                map.remove("float");
             }
             for child in map.values_mut() {
-                redact(child, cashier);
+                redact(child, hide_costs, hide_till);
             }
         }
         Value::Array(items) => {
             for child in items {
-                redact(child, cashier);
+                redact(child, hide_costs, hide_till);
             }
         }
         _ => {}
@@ -177,38 +187,62 @@ fn redact(value: &mut Value, cashier: bool) {
 }
 
 fn inventory(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> Result<()> {
-    let cashier = s.role == "cashier";
+    let active_only = !(s.can("prices") || s.can("inventory"));
     let mut boxes=budget.collect(c,"boxes",None,
-        "SELECT json_object('name',name,'open',json(iif(open,'true','false')),'float',float,'cash',cash)
-         FROM pos_tills WHERE tenant=? AND branch=? ORDER BY name",params![s.tenant,s.branch])?;
+        "SELECT json_patch(json_object('name',name,'open',json(iif(open,'true','false')),'float',float,'cash',cash),
+             json_object('shiftId',shift_id))
+         FROM pos_tills LEFT JOIN (SELECT tenant,branch,name,shift_id FROM pos_shifts WHERE cut_id IS NULL)
+         USING(tenant,branch,name) WHERE tenant=? AND branch=? ORDER BY name",params![s.tenant,s.branch])?;
     if boxes.is_empty() {
         boxes.push(json!({"name":"Caja 01","open":false,"float":0,"cash":0}));
     }
     b["boxes"] = Value::Array(boxes);
+    // pickupHeld remains the total unavailable to new sales for older
+    // clients. The two terminal counters are subsets, never extra holds.
     b["products"]=Value::Array(budget.collect(c,"products",None,
-        "SELECT json_object('id',id,'name',name,'code',code,'category',category,'image',image,'unit',unit,
-          'pickupHeld',coalesce((SELECT sum(qty) FROM pickup_holds h WHERE h.product=pos_products.id AND h.expires IS NULL),0),
-          'stock',stock,'min',min,'price',price,'cost',cost,'archived',json(iif(archived,'true','false')),'version',version)
-         FROM pos_products WHERE tenant=? AND branch=? AND (?=0 OR archived=0) ORDER BY id",
-         params![s.tenant,s.branch,cashier])?);
+        "WITH terminal AS MATERIALIZED (
+           SELECT product,sum(qty) AS held,sum(qty) FILTER(WHERE actor=?4) AS own
+           FROM terminal_holds WHERE tenant=?1 AND branch=?2 GROUP BY product
+         )
+         SELECT json_object('id',id,'name',name,'code',code,'category',category,'image',image,'unit',unit,
+          'pickupHeld',coalesce((SELECT sum(qty) FROM inventory_holds h WHERE h.product=pos_products.id AND h.expires IS NULL),0),
+          'terminalHeld',coalesce(held,0),'ownTerminalHeld',coalesce(own,0),
+          'stock',stock,'min',min,'price',price,'cost',cost,'archived',json(iif(archived,'true','false')),'version',version,
+          'retail',json((SELECT body FROM retail_products WHERE product=pos_products.id)))
+         FROM pos_products LEFT JOIN terminal ON product=id WHERE tenant=?1 AND branch=?2 AND (?3=0 OR archived=0) ORDER BY id",
+         params![s.tenant,s.branch,active_only,s.user])?);
     // Even a lot reduced to zero may identify an allocation in a layaway.
     b["lots"]=Value::Array(budget.collect(c,"lots",None,
         "SELECT json_object('id',l.id,'productId',l.product,'code',l.code,'expiry',l.expiry,'qty',l.qty,'cost',l.cost,'unit',p.unit)
          FROM pos_lots l JOIN pos_products p ON p.tenant=l.tenant AND p.branch=l.branch AND p.id=l.product
          WHERE l.tenant=? AND l.branch=? AND (?=0 OR p.archived=0) ORDER BY l.expiry,l.id",
-         params![s.tenant,s.branch,cashier])?);
+         params![s.tenant,s.branch,active_only])?);
     b["promotions"]=Value::Array(budget.collect(c,"promotions",None,
         "SELECT json_object('id',m.id,'name',m.name,'productId',m.product,'min',m.min,'percent',m.percent,
          'start',m.start,'end',m.end,'active',json(iif(m.active,'true','false')))
          FROM pos_promotions m JOIN pos_products p ON p.id=m.product AND p.tenant=m.tenant AND p.branch=m.branch
          WHERE m.tenant=? AND m.branch=? AND (?=0 OR (m.active=1 AND p.archived=0)) ORDER BY m.id DESC",
-         params![s.tenant,s.branch,cashier])?);
-    let paused=budget.collect(c,"paused",None,
-        "SELECT json_object('id',id,'box',box,'at',at,'lines',json(lines),'walletLinked',json(iif(wallet IS NULL,'false','true')))
-         FROM pos_paused WHERE tenant=? AND branch=? ORDER BY id DESC",params![s.tenant,s.branch])?;
+         params![s.tenant,s.branch,!s.can("promotions")])?);
+    let paused = if s.can("sell") {
+        budget.collect(c,"paused",None,
+        "SELECT json_object('id',id,'sellerId',seller,'box',box,'at',at,'lines',json(lines),'walletLinked',json(iif(wallet IS NULL,'false','true')))
+         FROM pos_paused WHERE tenant=? AND branch=? AND (? OR seller=?) ORDER BY id DESC",params![s.tenant,s.branch,s.can("branchSales"),s.user])?
+    } else {
+        vec![]
+    };
     b["lastPause"] = json!(paused.first().and_then(|v| v["id"].as_i64()).unwrap_or(0));
     b["paused"] = Value::Array(paused);
-    if cashier {
+    if s.can("tills") {
+        b["cuts"] = Value::Array(budget.collect(
+            c,
+            "cuts",
+            Some(HISTORY),
+            "SELECT json_object('id',id,'at',at,'name',name,'expected',expected,'count',count)
+         FROM pos_cuts WHERE tenant=? AND branch=? AND (? OR actor=?) ORDER BY id DESC",
+            params![s.tenant, s.branch, s.role == "owner", s.user],
+        )?);
+    }
+    if !s.can("inventory") {
         return Ok(());
     }
     b["stocktake"]=Value::Array(budget.collect(c,"stocktake",None,
@@ -217,23 +251,15 @@ fn inventory(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> R
          FROM pos_counts t JOIN pos_products p ON p.tenant=t.tenant AND p.branch=t.branch AND p.id=t.product
          WHERE t.tenant=? AND t.branch=? ORDER BY t.product",params![s.tenant,s.branch])?);
     b["changes"]=Value::Array(budget.collect(c,"changes",Some(HISTORY),
-        "SELECT json_object('id',m.id,'at',m.at,'name',p.name,'qty',m.qty,'reason',m.reason,'productId',m.product,'unit',p.unit)
+        &format!("SELECT json_object('id',m.id,'at',m.at,'name',p.name,'qty',m.qty,'reason',m.reason,'productId',m.product,'unit',p.unit)
          FROM pos_movements m JOIN pos_products p ON p.tenant=m.tenant AND p.branch=m.branch AND p.id=m.product
-         WHERE m.tenant=? AND m.branch=? ORDER BY m.id DESC",params![s.tenant,s.branch])?);
+         WHERE m.tenant=? AND m.branch=? AND {MOVEMENT_ACCESS} ORDER BY m.id DESC"),params![s.tenant,s.branch,s.can("branchSales"),s.user])?);
     b["waste"]=Value::Array(budget.collect(c,"waste",Some(HISTORY),
         "SELECT json_object('at',m.at,'name',p.name,'productId',m.product,'lot',coalesce(l.code,''),
              'qty',-m.qty,'cost',m.cost,'reason',m.reason,'unit',p.unit)
          FROM pos_movements m JOIN pos_products p ON p.tenant=m.tenant AND p.branch=m.branch AND p.id=m.product
          LEFT JOIN pos_lots l ON l.tenant=m.tenant AND l.branch=m.branch AND l.id=m.lot
          WHERE m.tenant=? AND m.branch=? AND m.waste=1 ORDER BY m.id DESC",params![s.tenant,s.branch])?);
-    b["cuts"] = Value::Array(budget.collect(
-        c,
-        "cuts",
-        Some(HISTORY),
-        "SELECT json_object('id',id,'at',at,'name',name,'expected',expected,'count',count)
-         FROM pos_cuts WHERE tenant=? AND branch=? ORDER BY id DESC",
-        params![s.tenant, s.branch],
-    )?);
     Ok(())
 }
 
@@ -249,8 +275,9 @@ fn approvals(c: &Connection, s: &Scope, budget: &mut Budget) -> Result<Vec<Value
              FROM pos_approvals a JOIN branches b ON b.tenant=a.tenant AND b.id=a.branch
              LEFT JOIN staff u ON u.tenant=a.tenant AND u.id=a.actor
              WHERE a.tenant=? AND a.branch=? AND (? OR a.actor=?)
+               AND (? OR EXISTS(SELECT 1 FROM pos_sales t WHERE t.id=a.ticket AND t.tenant=a.tenant AND t.branch=a.branch AND t.seller=a.actor))
                AND (a.status IN ('Pendiente','Aprobada'))=? ORDER BY a.id DESC",
-            params![s.tenant, s.branch, s.role == "owner", s.user, live],
+            params![s.tenant, s.branch, s.role == "owner", s.user, s.can("branchSales"), live],
         )?;
         all.extend(items);
     }
@@ -290,7 +317,7 @@ fn documents(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> R
         ("expenses", "expenses", true, false),
         ("reviews", "reviews", true, false),
     ] {
-        if manager && s.role == "cashier" {
+        if access(s, kind, false).is_err() {
             continue;
         }
         let path = if manager {
@@ -304,10 +331,10 @@ fn documents(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> R
                 continue;
             }
             let rows=budget.collect(c,&path,(!live).then_some(HISTORY),
-                "SELECT body FROM op_documents WHERE tenant=?1 AND branch=?2 AND kind=?3 AND
-                (CASE WHEN ?4 THEN 1 WHEN kind='quotes' THEN json_extract(body,'$.until')>=date(?5/1000,'unixepoch','localtime')
-                 WHEN status IN ('En revisión','Activo','Pendiente') THEN 1 ELSE 0 END)=?6 ORDER BY id DESC",
-                params![s.tenant,s.branch,kind,all_live,today,live])?;
+                &format!("SELECT body FROM op_documents d WHERE tenant=?1 AND branch=?2 AND kind=?3 AND {DOCUMENT_ACCESS} AND
+                (CASE WHEN ?6 THEN 1 WHEN kind='quotes' THEN json_extract(body,'$.until')>=date(?7/1000,'unixepoch','localtime')
+                 WHEN status IN ('En revisión','Activo','Pendiente') THEN 1 ELSE 0 END)=?8 ORDER BY id DESC"),
+                params![s.tenant,s.branch,kind,s.can("branchSales"),s.user,all_live,today,live])?;
             docs.extend(rows);
         }
         newest(&mut docs);
@@ -359,21 +386,46 @@ fn sales(
             required.insert(id);
         }
     }
-    let mut sales=budget.collect(c,"sales",Some(SALES),
-        "SELECT json_set(t.body,'$.walletLinked',json(iif(w.ticket IS NULL,'false','true')))
-         FROM pos_sales t LEFT JOIN pos_wallet_links w ON w.tenant=t.tenant AND w.branch=t.branch AND w.ticket=t.id
-         WHERE t.tenant=? AND t.branch=? ORDER BY t.id DESC",params![s.tenant,s.branch])?;
+    // Keep the seller equality directly indexable even on large branches.
+    let projection = crate::sales::RECEIPT_SELECT;
+    let mut sales = if s.can("branchSales") {
+        budget.collect(
+            c,
+            "sales",
+            Some(SALES),
+            &format!("{projection} ORDER BY t.id DESC"),
+            params![s.tenant, s.branch],
+        )?
+    } else {
+        budget.collect(
+            c,
+            "sales",
+            Some(SALES),
+            &format!("{projection} AND t.seller=?3 ORDER BY t.id DESC"),
+            params![s.tenant, s.branch, s.user],
+        )?
+    };
     for sale in &sales {
         if let Some(id) = sale["id"].as_i64() {
             required.remove(&id);
         }
     }
     if !required.is_empty() {
-        sales.extend(budget.collect(c,"sales",None,
-            "SELECT json_set(t.body,'$.walletLinked',json(iif(w.ticket IS NULL,'false','true')))
-             FROM pos_sales t LEFT JOIN pos_wallet_links w ON w.tenant=t.tenant AND w.branch=t.branch AND w.ticket=t.id
-             WHERE t.tenant=? AND t.branch=? AND t.id IN (SELECT value FROM json_each(?))",
-            params![s.tenant,s.branch,serde_json::to_string(&required)?])?);
+        sales.extend(budget.collect(
+            c,
+            "sales",
+            None,
+            &format!(
+                "{projection} AND t.id IN (SELECT value FROM json_each(?3)) AND (?4 OR t.seller=?5)"
+            ),
+            params![
+                s.tenant,
+                s.branch,
+                serde_json::to_string(&required)?,
+                s.can("branchSales"),
+                s.user
+            ],
+        )?);
         newest(&mut sales);
     }
     for sale in &sales {
@@ -408,7 +460,15 @@ fn orders(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> Resu
     if let Some(code) = code {
         store["code"] = json!(code);
     }
+    if !s.can("store") {
+        store = json!({"version":0,"open":false,"hidden":[],"pickup":"","published":false,
+            "receiptNote":store["receiptNote"].as_str().unwrap_or_default()});
+    }
     b["storefront"] = store;
+    if !s.can("orders") {
+        b["customerOrders"] = json!([]);
+        return Ok(());
+    }
     let tickets: HashMap<_, _> = b["sales"]
         .as_array()
         .into_iter()
@@ -421,9 +481,12 @@ fn orders(c: &Connection, s: &Scope, b: &mut Value, budget: &mut Budget) -> Resu
             "SELECT json_set(o.body,'$.id',o.seq,'$.externalId',o.id,'$.total',
              (SELECT sum(CASE WHEN value->>'unit' IS NULL THEN (value->>'qty')*(value->>'price')
                  ELSE ((value->>'qty')*(value->>'price')+500)/1000 END) FROM json_each(o.body,'$.lines')))
-             FROM orders o WHERE o.code=(SELECT code FROM branch_publications WHERE tenant=? AND branch=?)
-              AND (o.status NOT IN ('Entregado','Cancelado'))=? ORDER BY o.seq DESC",
-              params![s.tenant,s.branch,live])?);
+             FROM orders o WHERE o.code=(SELECT code FROM branch_publications WHERE tenant=?1 AND branch=?2)
+              AND (o.status NOT IN ('Entregado','Cancelado'))=?3
+              AND (?4 OR o.status<>'Entregado' OR EXISTS(SELECT 1 FROM pos_sales t
+                    WHERE t.tenant=?1 AND t.branch=?2 AND t.seller=?5 AND json_extract(t.body,'$.orderId')=o.id))
+              ORDER BY o.seq DESC",
+              params![s.tenant,s.branch,live,s.can("branchSales"),s.user])?);
     }
     for item in &mut items {
         if let Some(id) = item["externalId"].as_str().and_then(|key| tickets.get(key)) {

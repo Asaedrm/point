@@ -7,6 +7,7 @@ const areas: Record<string, Topic> = {
   cotizaciones: 'sales',
   pedidos: 'orders',
   apartados: 'sales',
+  fiado: 'sales',
   facturas: 'reports',
   cajas: 'pos',
   inventario: 'stock',

@@ -1,10 +1,32 @@
 # Cobrario
 
-[Informe de Tienda personalizada](INFORME-PLUS-STAGING.md) · [Plan de salida a producción](ROAD-TO-PRODUCTION.md) · [Estado y pruebas pendientes](PRODUCCION.md) · [Despliegue de staging](deploy/staging/README.md)
+[CI/CD y actualizaciones de escritorio](deploy/ci/README.md) · [Portales de staging](INFORME-PORTALES-STAGING.md) · [Informe de Tienda personalizada](INFORME-PLUS-STAGING.md) · [Plan de salida a producción](ROAD-TO-PRODUCTION.md) · [Estado y pruebas pendientes](PRODUCCION.md) · [Despliegue de staging](deploy/staging/README.md)
 
 Punto de venta en español para comercios con varias cajas y sucursales. El [backend Rust](backend/README.md) comparte caja, inventario, compras, reportes, tienda y Wallet mediante SQLite. En el modo conectado la web, Tauri y Flutter conservan una copia local y una cola de cambios para operar sin red durante la sesión. Los importes se guardan en centavos de MXN.
 
-**Esta revisión está en pruebas.** Usa comercios ficticios y pagos simulados. Los destinos configurados son [portada](https://cobrario.com/), [Caja](https://caja.cobrario.com/), [Wallet](https://wallet.cobrario.com/), [Admin](https://admin.cobrario.com/) y [estado de la API](https://api.cobrario.com/readyz). Comprueba el entorno y la versión instalada antes de usar estos enlaces. La [portada](marketing/) se compila con Astro.
+**Esta revisión está en pruebas.** Usa comercios ficticios y pagos simulados. Los negocios entran por [App](https://app.cobrario.com/). Los equipos que aún operan en [Caja](https://caja.cobrario.com/) conservan el acceso para sincronizar y consultar comprobantes. El [cambio voluntario por terminal](ACCESO.md#cambio-voluntario-de-caja-a-app) empieza con una sucursal piloto.
+
+[Admin](https://admin.cobrario.com/) está reservado al titular de Cobrario. Los compradores entran en [Wallet](https://wallet.cobrario.com/). Comprueba el [estado de la API](https://api.cobrario.com/readyz) y la versión instalada antes de usar los enlaces. La [portada](https://cobrario.com/) se compila con [Astro](marketing/).
+
+## Integraciones y recompra
+
+La [guía de la fase 5](INTEGRACIONES.md) explica el pago mixto con Point, las pruebas de facturación y servicios, la recompra en Wallet, los permisos de compra y las reservas por canal. Incluye las condiciones para habilitar cada proveedor y las [capturas de Caja y Wallet](outputs/integraciones-fase-5/).
+
+## Fiado por sucursal
+
+El propietario puede activar **Fiado** en cada sucursal desde Caja o la app móvil. El cliente puede comprar y abonar sin celular. Si desea consultar su cuenta en Cobrario Wallet, el dueño le entrega un código de un solo uso. El registro de movimientos requiere conexión. Consulta la [guía de fiado](FIADO.md) y las [fases del punto de venta](PLAN-POS.md).
+
+## Mostrador y cierre de caja
+
+La [guía de mostrador](MOSTRADOR.md) explica la vista rápida, el alta al escanear, la [carga inicial por CSV](outputs/mostrador-fase-2/catalogo-ejemplo.csv), el corte por denominación, los retiros, los gastos de caja y el historial de fiado. Incluye las instrucciones para equipos compartidos, impresora térmica y cajón. Antes de actualizar una instalación con datos sigue el [procedimiento de migración a SQLite v11](deploy/ci/README.md#actualizar-a-sqlite-v11).
+
+## Inventario y resurtido
+
+La [guía de la fase 4](INVENTARIO.md) muestra cómo vender paquetes sin duplicar productos, recibir envases y pesar por importe. Para elegir qué comprar con el dinero disponible, registrar entregas incompletas y revisar vencimientos, sigue la [guía de compras](COMPRAS.md).
+
+## Cobro y continuidad
+
+La [guía de la fase 3](COBRO.md) muestra cómo registrar transferencias y pagos con terminal externa, [cotejar un extracto CSV](outputs/cobro-fase-3/extracto-ejemplo.csv), atender aclaraciones en Wallet, preparar recordatorios y reservar cupo para fiar sin internet. La [conciliación de membresías](backend/MEMBERSHIPS.md) conserva la tarifa y vigencia de cada pago.
 
 ## Probar el candidato local
 
@@ -13,7 +35,8 @@ Sigue la [preparación del candidato](admin/SOPORTE.md#candidato-local) para cre
 1. Abre [Caja](http://127.0.0.1:4601/) con la propietaria de La Veracruzana, que tiene Plus. Revisa su sucursal y las existencias. En **Tienda en línea** comprueba qué artículos se han publicado.
 2. En otro navegador abre el enlace de la tienda y prepara un pedido. Comprueba que el enlace de Papel y Tinta muestra la pausa de Esencial. También puedes usar [Wallet](http://127.0.0.1:4603/) con la cuenta de comprador para probar la entrega de tickets.
 3. En **Pedidos** acepta y prepara el pedido. Al recoger, comprueba el folio y escanea cada unidad antes de cobrar en efectivo. Verifica que exista un ticket y que el stock se haya descontado una sola vez.
-4. Abre [Admin](http://127.0.0.1:4604/) con el propietario para crear una solicitud de soporte y, en otro perfil, con el operador para responderla. Comprueba que el comercio solo vea la conversación pública de su caso.
+4. En **Mi negocio** revisa las ventas por sucursal. Abre **Ayuda y soporte → Pedir ayuda** y envía un caso de prueba. Desde Wallet usa **Ayuda y mis casos → Abrir caso** para enviar otro como comprador.
+5. En otro perfil abre [Admin](http://127.0.0.1:4604/) con la cuenta de plataforma. Completa el [primer ingreso del titular](ACCESO.md#primer-ingreso-del-titular) con el autenticador de pruebas y conserva los códigos del candidato. Revisa **Resumen** y responde en **Soporte**. Comprueba que cada solicitante recibe su propia respuesta y que las notas internas solo aparecen en Admin.
 
 El [estado del candidato](http://127.0.0.1:4602/readyz) debe indicar `local-staging`. El servidor local usa enlaces de tienda de Wallet. Los [subdominios públicos](deploy/staging/wildcard/README.md) requieren una configuración distinta en el servidor remoto.
 
@@ -21,7 +44,7 @@ El [estado del candidato](http://127.0.0.1:4602/readyz) debe indicar `local-stag
 
 Consulta el [plan de evolución](EVOLUCION.md) para los niveles Esencial, Pro y Plus, las pruebas del VPS, la proyección de los 200 GB y las condiciones del piloto. En **Inventario** puedes combinar categoría, existencias y ventas netas. En Pro y Plus selecciona un día y una hora en las gráficas. Los filtros se reflejan en el CSV.
 
-Con las suscripciones de prueba habilitadas, el propietario administra su plan desde **Configuración → Planes y suscripción** en Caja o **Más → Suscripción** en Flutter. Admin muestra la comparación de sucursales de Plus y permite gestionar cupones a la cuenta autorizada de plataforma. Las activaciones se simulan sin cargos. Consulta la [guía de pruebas](deploy/staging/README.md#probar-suscripciones).
+Con las suscripciones de prueba habilitadas, el propietario administra su plan desde **Configuración → Planes y suscripción** en Caja o **Más → Suscripción** en Flutter. En **Mi negocio**, el propietario con Plus compara las ventas netas de sus sucursales en 7, 30, 90 o 365 días. Solo el titular de plataforma gestiona campañas de cupones de prueba en Admin. Las activaciones se simulan sin cargos. Consulta la [guía de pruebas](deploy/staging/README.md#probar-suscripciones).
 
 En **Avisos del negocio** el propietario puede activar las [notificaciones de Firebase](NOTIFICACIONES.md) en las plataformas configuradas. Esencial incluye 300 envíos de pedidos por mes, Pro amplía a 3 000 y agrega stock bajo, y Plus llega a 12 000 con cortes y devoluciones. El cupo se comparte por negocio y cada envío a un dispositivo cuenta una vez. El permiso termina para esa sesión al salir o al vencer. En Tauri se indica cómo activarlas desde el navegador.
 
@@ -31,7 +54,7 @@ Para vender desde una Mac y un Android sin internet en Plus, abre **Caja local �
 
 ## Acceso y registro
 
-El alta pública de negocios pide nombre, sucursal, dirección privada y correo. Brevo envía un código de seis dígitos. El propietario puede añadir ubicación aproximada con permiso o usar solo la dirección. El personal activa la verificación opcional en dos pasos con una aplicación autenticadora en **Configuración** y el operador lo hace en **Admin → Seguridad**.
+El alta pública de negocios pide nombre, sucursal, dirección privada y correo. Brevo envía un código de seis dígitos. El propietario puede añadir ubicación aproximada con permiso o usar solo la dirección. La verificación en dos pasos es opcional para el personal del comercio en **Configuración** y obligatoria para el titular de Admin.
 
 Wallet conserva su cuenta de comprador con celular y PIN. Su verificación utiliza correo y SMS cuando están habilitados ambos proveedores. La [guía de acceso](ACCESO.md) explica cómo reproducir el registro de Caja por correo con códigos locales, configurar TOTP y probar recuperación, biometría y llaves de acceso. `bun run check:identity` comprueba la configuración sin contactar a los proveedores.
 
@@ -39,7 +62,7 @@ Wallet conserva su cuenta de comprador con celular y PIN. Su verificación utili
 
 **Solo Plus vigente habilita la tienda, el catálogo público y los pedidos nuevos en línea.** La suscripción cubre todas las sucursales del negocio. Cada una puede personalizar colores, logotipo, portada, horarios y datos públicos, y tiene su propio catálogo, QR, estadísticas e indicaciones de recogida. Al vencer Plus se conservan el diseño, los pedidos anteriores, los nombres reservados y el inventario. El sistema reserva un alias como `laveracruzana.cobrario.com` y mantiene el enlace de Wallet mientras se verifica su DNS, certificado y proxy. Los cambios confirmados llegan por WebSocket. Un pedido nuevo aparta stock en la web durante 15 minutos. Al aceptar el pedido la reserva también se aplica a las cajas conectadas. El inventario físico baja al cobrar. Consulta el [flujo de publicación y escaneo](deploy/staging/SHOPS.md).
 
-La terminal virtual de Mercado Pago Point México se usa en pruebas autorizadas. La distribución normal opera en efectivo. Consulta los [resultados del entorno de pruebas y los requisitos antes de cobrar con tarjeta](PRODUCCION.md#mercado-pago-en-méxico).
+La terminal virtual de Mercado Pago Point México se usa en pruebas autorizadas. El [conector para terminal física](INTEGRACIONES.md) está desactivado por defecto y pendiente de validación en tienda. La distribución normal admite efectivo, fiado habilitado y [registro de pagos externos](COBRO.md) verificados manualmente. Consulta los [resultados del entorno de pruebas y los requisitos antes de cobrar con tarjeta](PRODUCCION.md#mercado-pago-en-méxico).
 
 ## Tema claro y oscuro
 
@@ -85,7 +108,11 @@ Desde la raíz, ejecuta `bun install --frozen-lockfile`. La web usa Angular 21 y
 
 ## Cobrario Admin
 
-Con `bun run start:rust`, abre el [panel de propietario](http://localhost:4304) y usa la cuenta de tu negocio. Las ventas y los indicadores se actualizan por WebSocket. La compilación conectada de staging tiene una app web instalable desde un navegador compatible. El operador autorizado mediante `POINT_SUPER_ADMIN` puede consultar diagnósticos auditados, administrar cupones de prueba y responder casos. El propietario conserva el acceso a su negocio. Consulta la [guía de soporte y administración](admin/SOPORTE.md).
+El [Admin conectado](http://localhost:4304/) de `bun run start:rust` requiere una [cuenta privada de plataforma](admin/SOPORTE.md#permiso-de-plataforma-y-descuentos) y una clave `POINT_TOTP_KEY` estable. Para probarlo con una cuenta ya creada, usa el [candidato local](admin/SOPORTE.md#candidato-local) en el puerto 4604. La compilación de staging permite instalar la app desde un navegador compatible.
+
+El superadmin autorizado mediante `POINT_SUPER_ADMIN` entra en el [Resumen de plataforma](admin/SOPORTE.md#resumen-de-plataforma). Puede consultar membresías por plan, sucursales, estado de las tiendas en línea y gráficas de visitas y pedidos de 30, 90 o 180 días. En **Operación de Cobrario** consulta ventas netas sincronizadas, totales de Wallet y atención por canal. También puede gestionar tiendas, responder casos, consultar diagnósticos auditados y administrar cupones de prueba cuando estén habilitados.
+
+El [mapa interno por estado](admin/SOPORTE.md#mapa-interno-por-estado) está desactivado por defecto. Solo cuenta negocios que autorizan participar desde [Configuración de Caja](ACCESO.md#participación-en-el-mapa) y muestra rangos a partir de cinco negocios distintos por entidad. La dirección y las coordenadas privadas quedan fuera del cálculo.
 
 ### Demostración independiente de Admin
 
@@ -102,11 +129,15 @@ Las pruebas de cálculo de esta demostración se ejecutan con `bun test tests/ad
 
 Inicia `bun run start:rust` y abre [la caja](http://localhost:4301). Pulsa **Crear un negocio**. Abre **Caja 01** en **Cajas**, registra un producto con existencias en **Inventario** y cóbralo en **Punto de venta**. En otra sesión entra con la misma cuenta y comprueba que la venta se actualiza por WebSocket. **Actualizar** permite repetir la consulta. La demo previa permanece separada y no se importa automáticamente.
 
-Consulta la [guía de operación sin conexión y resolución de conflictos](backend/README.md#operación-sin-conexión). Los recorridos de demostración siguientes emplean los puertos 4200 y 4203.
+Ante un corte de luz, una terminal sin respuesta o un ticket pendiente, consulta la [guía de recuperación para caja y soporte](CONTINUIDAD.md). La [guía de sincronización](backend/README.md#operación-sin-conexión) detalla la resolución de conflictos. Los recorridos de demostración siguientes emplean los puertos 4200 y 4203.
+
+## Ayuda y atención de casos
+
+En web y escritorio, **F1** o **Ayuda y soporte** abre la guía del módulo actual. El propietario y el personal conectado pueden enviar un caso y consultar respuestas desde el negocio. Los compradores usan **Ayuda y mis casos** en Wallet. Solo el titular gestiona la bandeja de ambos canales en [Admin → Soporte](https://admin.cobrario.com/#soporte). Consulta la [guía de soporte](admin/SOPORTE.md#guías-de-ayuda-y-seguimiento) y el [plan del piloto](PLAN-SEPARACION-PORTALES-COBRARIO.md).
 
 ## Fase 5 · Caja e inventario
 
-La caja web y Tauri mantienen el acceso a **Punto de venta** al recorrer el menú lateral. En ventanas estrechas usa **Vender** en la cabecera. Desde el resumen usa **Nueva venta** o **Continuar venta**. **F2** vuelve al lector y **F4** inicia el cobro. En Flutter el carrito azul de la barra inferior muestra las unidades pendientes al salir de la venta. El ticket activo sigue en memoria. Usa **Pausar** para conservarlo entre reinicios.
+La caja web y Tauri mantienen el acceso a **Punto de venta** al recorrer el menú lateral. En ventanas estrechas usa **Vender** en la cabecera. Desde el resumen usa **Nueva venta** o **Continuar venta**. **F2** vuelve al lector y **F4** inicia el cobro. En Flutter el carrito azul de la barra inferior muestra las unidades pendientes al salir de la venta. La caja web, el escritorio y Flutter conectado guardan los productos del carrito activo en el equipo. Usa **Pausar** para dejar una venta pendiente de forma intencional.
 
 ### Caja en pantallas grandes y tablets
 
@@ -125,8 +156,11 @@ En catálogos grandes, la caja web muestra 36 productos por bloque. La búsqueda
 
 Usa un perfil de propietario o encargado. Los accesos están en **Inventario** y en el menú lateral o **Más**.
 
-- **Etiquetas de barras** genera un PDF A4 con nombre, precio y código Code 128. Elige hasta 100 copias por producto y 500 en total. Imprime al 100 % en etiquetas de 95 × 34 mm. Los códigos alfanuméricos largos usan 190 × 34 mm.
-- **Conteo físico** suma una unidad por lectura. En web usa un lector que envíe Enter, en Tauri también puedes usar el teléfono como lector con **Vincular con PC** y en Flutter puedes abrir la cámara. Puedes introducir una cantidad exacta, incluso cero. Un campo sin contar deja el stock intacto. El borrador se guarda por sucursal. Revisa las diferencias antes de confirmar. Si cambiaron las existencias o el código, vuelve a contar ese producto. Los ajustes respetan los lotes y quedan en Movimientos.
+- En **Nuevo producto** deja el código vacío para vender por nombre. Para usar el lector, captura un código existente o pulsa **Generar** y guarda. Los códigos generados son de uso interno, con 13 dígitos, prefijo 2 y dígito de control. También se comprueban artículos archivados. Cada sucursal mantiene su propio catálogo.
+- Elige **Pieza**, **Kilogramo** o **Litro** al crear el producto. Para proteger su historial, la unidad queda fija al guardar. Captura precios y costos por pieza, kg o L. Para vender 375 g en Caja web o escritorio, selecciona el producto y escribe 0.375 kg o elige g e introduce 375. Para vender 250 ml en Flutter, indica 0.250 L. Se admiten hasta tres decimales y un máximo de 999.999 kg o L por artículo y sucursal.
+- En **Inventario → Existencias** filtra artículos sin código, a granel o por unidad. La venta por nombre funciona aunque haya varios artículos sin código. Para vincular sucursales en un traspaso se requiere código. La tienda con entrega por escaneo publica solo piezas con código. La caja LAN admite venta por pieza.
+- En **Etiquetas de barras**, web y escritorio permiten asignar un código faltante, editar el encabezado, mostrar u ocultar nombre y precio, elegir las guías de corte y descargar el PDF. Elige hasta 100 copias por producto y 500 en total. Imprime al 100 % en A4 de 95 × 34 mm o 190 × 34 mm, o en rollo térmico de 58 × 40 mm si el código cabe. Flutter conserva el formato A4. La impresión utiliza Code 128 y muestra el código legible.
+- **Conteo físico** suma una unidad por lectura en productos por pieza. En granel, captura la cantidad indicada en pantalla. La web usa kg o L y Flutter usa g o ml. En web usa un lector que envíe Enter, en Tauri también puedes usar el teléfono como lector con **Vincular con PC** y en Flutter puedes abrir la cámara. Puedes introducir una cantidad exacta, incluso cero. Un campo sin contar deja el stock intacto. El borrador se guarda por sucursal. Revisa las diferencias antes de confirmar. Si cambiaron las existencias o el código, vuelve a contar ese producto. Los ajustes respetan los lotes y quedan en Movimientos.
 
 ## Fase 4 · Ventas y fidelización
 
@@ -156,19 +190,19 @@ En **Reabastecimiento** elige 7, 14 o 30 días. La sugerencia usa el promedio di
 
 ## Fase 3 · Control de la tienda
 
-En web y escritorio usa el menú lateral. En Android e iOS abre **Más**. Los datos de cada instalación se guardan en el dispositivo. Cada perfil de prueba comparte los movimientos de sus sucursales con los demás perfiles de esa instalación. El cambio de perfil y las autorizaciones son simulaciones locales sin autenticación real.
+En web y escritorio usa el menú lateral. En Android e iOS abre **Más**. Los datos de cada instalación se guardan en el dispositivo. El propietario puede [personalizar los permisos de cada empleado](ACCESO.md#permisos-del-personal). Los cajeros consultan sus ventas con independencia de la caja que hayan utilizado. El cambio de perfil y las autorizaciones son simulaciones locales sin autenticación real.
 
 ### Prueba de caja en dos minutos
 
 1. En [Promociones](http://localhost:4200/#promociones) crea una oferta de 25 % para **Refresco Cola 600 ml** desde dos unidades, vigente hoy. Escanea dos veces `7501000000012` en **Vender**. Con los precios de la demo el total baja de $40 a $30. Quita una unidad y comprueba que vuelve a $20. Si coinciden ofertas, se aplica el mayor descuento válido.
 2. Vuelve a agregar la segunda unidad. Si deseas recibir el ticket en Wallet, vincúlala antes de reservar. Pulsa **Apartar** en el ticket, o **Cobrar → Apartar** en Flutter, elige la fecha de entrega e ingresa $5. El apartado conserva el precio y retira las unidades de la venta. **Pausar** conserva el carrito con el stock disponible para otros compradores.
-3. En [Apartados](http://localhost:4200/#apartados) localiza el folio, abona $10 y liquida los $15 restantes. Cada abono se concilia en la caja y el día que lo recibió. El ticket se genera al entregar y muestra el ahorro y los abonos. Los anticipos, abonos y cancelaciones se simulan en efectivo. Cancelar requiere un encargado o propietario y reintegra las existencias y lo pagado.
+3. En [Apartados](http://localhost:4200/#apartados) localiza el folio, abona $10 y liquida los $15 restantes. Cada abono se concilia en la caja y el día que lo recibió. El ticket se genera al entregar y muestra el ahorro y los abonos. Los anticipos, abonos y cancelaciones se simulan en efectivo. Cancelar requiere permisos de venta y devolución directa. Reintegra las existencias y lo pagado.
 4. Abre el ticket en **Historial → Facturar ticket** o elige una compra en [Facturación](http://localhost:4200/#facturas). Usa datos ficticios. El primer PDF muestra el receptor. El registro comercial guarda solo folio, ticket, fecha e importe. Las copias posteriores omiten los datos del receptor. En macOS el PDF se guarda en Descargas. La factura de demostración carece de validez fiscal y no se timbra ante el SAT.
 
 ### Supervisión y existencias
 
 - En [Equipo](http://localhost:4200/#equipo) crea o desactiva perfiles. Pulsa tu nombre al pie del menú o **Más → Cambiar operador** en móvil. Ana Martínez es propietaria, Omar Luna es encargado y Sofía Cruz es cajera.
-- Con Sofía solicita una devolución o cambio. Cambia a Ana y abre [Modo propietario](http://localhost:4200/#propietario) para comparar sucursales, revisar alertas y resolver la solicitud. Regresa a Sofía y abre el mismo ticket en la misma sucursal y caja. La autorización se consume al confirmar. Revisa los movimientos en [Auditoría](http://localhost:4200/#auditoria).
+- Con Sofía cobra una venta y solicita una devolución o cambio de ese ticket. Cambia a Ana y abre [Modo propietario](http://localhost:4200/#propietario) para comparar sucursales, revisar alertas y resolver la solicitud. Regresa a Sofía y abre el mismo ticket en la misma sucursal y caja. La autorización se consume al confirmar. Revisa los movimientos en [Auditoría](http://localhost:4200/#auditoria).
 - En [Lotes y mermas](http://localhost:4200/#lotes) asigna unidades del stock existente a un lote. Cobrario avisa cuando faltan siete días o menos, utiliza primero los lotes con vencimiento más próximo y bloquea las unidades vencidas. Para un apartado exige vigencia hasta la entrega. Registrar una merma descuenta unidades y refleja el costo en **Finanzas**.
 
 ## Fase 2 · Operación comercial
@@ -301,4 +335,4 @@ python3 -B tests/secret-guard.py
 
 El control de commit revisa el índice. El de push revisa cada referencia saliente, incluidos los mensajes y las versiones intermedias. Las pruebas crean repositorios temporales y usan valores ficticios. Mantén las credenciales en archivos privados ignorados y deja vacíos los valores sensibles de `.env.example`.
 
-GitHub Actions ejecuta Gitleaks después de recibir cada push y en los pull requests. La compilación y el despliegue requieren que pase. Los hooks se activan por copia de trabajo y pueden omitirse. Si una credencial llega al remoto, revócala y reemplázala. Borrarla en el siguiente commit conserva la versión anterior. Para investigar un aviso usa la regla, el archivo y la línea, sin publicar el valor. Las excepciones deben limitarse a valores de prueba verificados y sus rutas.
+GitHub Actions ejecuta Gitleaks después de recibir cada push y en los pull requests. Las compilaciones corren en paralelo. El despliegue requiere que pasen Gitleaks y las pruebas de los dos perfiles. Los hooks se activan por copia de trabajo y pueden omitirse. Si una credencial llega al remoto, revócala y reemplázala. Borrarla en el siguiente commit conserva la versión anterior. Para investigar un aviso usa la regla, el archivo y la línea, sin publicar el valor. Las excepciones deben limitarse a valores de prueba verificados y sus rutas.

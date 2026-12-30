@@ -31,7 +31,7 @@
           Personalizar tienda
         </button>
       }
-      @if (eligible) {
+      @if (eligible && canReport) {
         <button
           type="button"
           [disabled]="busy || !!uploading"
@@ -42,9 +42,11 @@
         </button>
       }
     </div>
-    <button type="button" class="link" [disabled]="busy || !!uploading" (click)="goToOrders()">
-      Ver pedidos <pt-icon name="arrow-right" />
-    </button>
+    @if (pos.permits('orders')) {
+      <button type="button" class="link" [disabled]="busy || !!uploading" (click)="goToOrders()">
+        Ver pedidos <pt-icon name="arrow-right" />
+      </button>
+    }
   </div>
   @if (shop.status === 'suspended') {
     <section class="panel paused">
@@ -56,7 +58,7 @@
       </p>
       <button class="btn" type="button" (click)="reload()">Actualizar estado</button>
     </section>
-  } @else if (tab === 'stats' && eligible) {
+  } @else if (tab === 'stats' && eligible && canReport) {
     @defer (on immediate) {
       <point-shop-stats [shop]="branch.name" [request]="stats" />
     } @loading (after 150ms) {

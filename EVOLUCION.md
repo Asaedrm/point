@@ -10,7 +10,7 @@ Esta versión se publicó y se verificó en staging el 27 de diciembre de 2026 U
 | --- | --- | --- |
 | Esencial | Saber qué reponer y cobrar aun si falla internet | Caja web, escritorio y móvil, escaneo, lector local, venta en efectivo durante la sesión, categorías, búsqueda, stock bajo, más y menos vendidos, 7 o 30 días |
 | Pro | Decidir cuánto preparar y a qué hora cubrir el mostrador | Todo lo anterior, hasta 90 días, desglose de unidades por producto, día de la semana y hora e informe PDF |
-| Plus | Coordinar varias tiendas y detectar temporadas | Todo lo anterior, hasta 365 días, comparación de ventas netas entre sucursales en Admin y caja local compartida entre escritorio y Android |
+| Plus | Coordinar varias tiendas y detectar temporadas | Todo lo anterior, hasta 365 días, comparación de ventas netas entre sucursales en **Mi negocio** y caja local compartida entre escritorio y Android |
 
 El precio cubre el negocio. El rol sigue determinando qué datos puede ver cada empleado. Los periodos limitan la consulta de inventario. Al volver a Esencial se conservan tickets y existencias.
 
@@ -47,7 +47,7 @@ Permitir guardar el producto sin interrumpir el cobro. El celular conserva la cl
 
 La generación de PDF es viable desde Pro porque el archivo se compone en el dispositivo y no necesita almacenamiento permanente en el VPS. En web y Mac, **Inventario → Informe PDF** consulta ventas netas, devoluciones, tickets con saldo y ticket promedio de la sucursal. Distingue los totales de la tienda del análisis de unidades filtradas por producto, día y hora. En Android se comparte el informe de inventario filtrado. Se necesita una consulta actual del plan y de los datos. Pro permite hasta 90 días y Plus hasta 365. Se mantienen los tickets básicos sin costo. Las consultas del resumen y del detalle son independientes, por lo que para conciliar se recomienda generar el informe después de sincronizar y terminar el turno.
 
-Para el piloto conviene medir cuántos usuarios terminan su primer informe, si repiten a la semana siguiente y si lo usan para definir compras. Una posible ampliación de Plus sería comparar sucursales en el mismo PDF. La comparación actual está en Admin.
+Para el piloto conviene medir cuántos usuarios terminan su primer informe, si repiten a la semana siguiente y si lo usan para definir compras. Una posible ampliación de Plus sería comparar sucursales en el mismo PDF. La comparación actual está en **Mi negocio** en la aplicación del comercio.
 
 ## Qué midieron las pruebas de rendimiento
 

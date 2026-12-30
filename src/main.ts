@@ -20,7 +20,9 @@ function startupFailure() {
   notice.append(title, details, retry);
   root.replaceChildren(notice);
 }
-if (location.hash.startsWith('#ticket/')) {
+if (location.hash.startsWith('#autofactura/')) {
+  import('./app/self-invoice').then(m => bootstrapApplication(m.SelfInvoice)).catch(startupFailure);
+} else if (location.hash.startsWith('#ticket/')) {
   import('./app/ticket-web').then((m) => m.displayReceipt()).catch(startupFailure);
 } else {
   registerLocaleData(es);

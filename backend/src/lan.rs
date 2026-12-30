@@ -1,8 +1,8 @@
 // One online reservation per branch. While the host owns the branch, ordinary
 // writes are fenced even if a stale client missed its live update.
 use super::{
-    Action, MAX, Result, amount, apply_cash, cart_on, check, execute, id, lines, number, save_sale,
-    text,
+    Action, CartMode, MAX, Result, amount, apply_cash, check, execute, id, lines, number,
+    price_cart, save_sale, text,
 };
 use crate::{
     auth::{Scope, now_ms},
@@ -90,6 +90,7 @@ fn shift(c: &Connection, s: &Scope, v: &Value) -> Result<Shift> {
     .ok_or(Error::Conflict)
 }
 fn open(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
+    super::continuity::guard(c, s, None)?;
     let session = hex(&v["session"])?;
     let proof = Sha256::digest(hex(&v["secret"])?.as_bytes());
     let name = text(&v["box"], 100)?;
@@ -99,6 +100,9 @@ fn open(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         if plan != "Plus" {
             return Err(Error::Forbidden);
         }
+        // The LAN lock prevents ordinary closes only after it exists. A
+        // delayed preparation must not fence a later opening by box name.
+        super::require_shift(c, s, name, v)?;
         // Do not fence out the cashier who still has to finish a terminal
         // payment, or export those units to an offline host.
         if c.prepare_cached("SELECT 1 FROM terminal_holds WHERE tenant=? AND branch=?")?
@@ -114,6 +118,10 @@ fn open(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
             SELECT ?,tenant,branch,?,?,name,?,?,? FROM pos_tills WHERE tenant=? AND branch=? AND name=? AND open=1",
             params![session,s.user,&proof[..],now,deadline,today,s.tenant,s.branch,name])?)?;
         s.audit(c, "lan.open", session)?;
+    } else if v.get("shiftId").is_some() {
+        // A v4 host may still be recovering a lost response to an opening
+        // accepted before migration. Its durable session+proof must match.
+        super::require_shift(c, s, name, v)?;
     }
     // Retrying a lost opening response is safe only before the first upload.
     let lock = shift(c, s, v)?;
@@ -124,10 +132,12 @@ fn open(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     let mut bytes = 0;
     let mut stmt=c.prepare_cached("SELECT p.id,p.name,p.code,p.category,p.price,
         max(0,p.stock-COALESCE((SELECT sum(l.qty) FROM pos_lots l WHERE l.tenant=p.tenant AND l.branch=p.branch AND l.product=p.id AND l.expiry<?3),0)
-        -coalesce((SELECT sum(qty) FROM pickup_holds WHERE product=p.id AND expires IS NULL),0)),
+        -coalesce((SELECT sum(qty) FROM inventory_holds WHERE product=p.id AND expires IS NULL),0)),
         (SELECT json_group_array(json_object('min',m.min,'price',max(1,(p.price*(100-m.percent)+50)/100)))
         FROM pos_promotions m WHERE m.tenant=p.tenant AND m.branch=p.branch AND m.product=p.id AND active=1 AND start<=?3 AND end>=?3)
-        FROM pos_products p WHERE p.tenant=?1 AND p.branch=?2 AND archived=0 AND p.unit IS NULL ORDER BY p.name,p.id")?;
+        FROM pos_products p WHERE p.tenant=?1 AND p.branch=?2 AND archived=0 AND p.unit IS NULL
+        AND NOT EXISTS (SELECT 1 FROM retail_products r WHERE r.product=p.id)
+        ORDER BY p.name,p.id")?;
     let mut rows = stmt.query(params![s.tenant, s.branch, lock.date])?;
     while let Some(r) = rows.next()? {
         let tiers: Value = serde_json::from_str(&r.get::<_, String>(6)?)?;
@@ -140,7 +150,7 @@ fn open(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         items.push(item);
     }
     Ok(
-        json!({"session":session,"box":name,"opened":lock.opened,"deadline":lock.deadline,
+        json!({"session":session,"box":name,"shiftId":v["shiftId"],"opened":lock.opened,"deadline":lock.deadline,
         "now":now,"products":items}),
     )
 }
@@ -148,7 +158,7 @@ fn ingest(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     let mut input = v.clone();
     let key = hex(&v["requestId"])?;
     input["requestId"] = json!(format!("lan-{key}"));
-    execute(c, s, "/lan/sale", post_sale, &input)
+    execute(c, s, "/lan/sale", post_sale, &input, None)
 }
 fn post_sale(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     let lock = shift(c, s, v)?;
@@ -167,7 +177,14 @@ fn post_sale(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     };
     let total = amount(lines(&v["lines"])?)?;
     let received = number(&v["received"], total, MAX)?;
-    let draft = cart_on(c, s, &v["lines"], Some((&lock.date, "Venta")), &lock.date)?;
+    let draft = price_cart(
+        c,
+        s,
+        &v["lines"],
+        Some((&lock.date, "Venta")),
+        &lock.date,
+        CartMode::Lan,
+    )?;
     if draft["total"] != total
         || lines(&draft["lines"])?
             .iter()

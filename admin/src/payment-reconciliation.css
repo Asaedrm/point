@@ -1,0 +1,23 @@
+dialog {
+  background: var(--surface, Canvas);
+}
+input:not([type='checkbox']),
+select {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 10px;
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: inherit;
+  background: var(--subtle);
+}
+.accept {
+  grid-template-columns: 24px 1fr;
+  gap: 8px;
+  align-items: center;
+}
+.accept input {
+  height: 22px;
+  accent-color: var(--blue);
+}

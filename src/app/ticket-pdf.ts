@@ -1,8 +1,11 @@
+import { production } from '../build-profile';
 import { type Measure, displayQty, fromBase, subtotal } from './units';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
-import type { Sale } from './model';
+import { rewardPoints, type Sale } from './model';
 import { savings } from './phase3';
-import { expires } from '../../wallet/src/types';
+import { warrantyCalendar, warrantyPeriod } from '../../wallet/src/types';
+
+export const receiptCaption = production ? 'Ticket de venta · No es factura' : 'Comprobante de demostración';
 
 // Include only the information printed on the customer's copy.
 export function receipt(s: Sale, branch: string) {
@@ -13,14 +16,26 @@ export function receipt(s: Sale, branch: string) {
       ? 0
       : l.qty -
         (s.refunds ?? []).reduce((n, r) => n + (r.lines.find((x) => x.id === l.id)?.qty ?? 0), 0);
-    return qty ? [{ index, qty, until: expires(s.at, l.warrantyDays), terms: l.warrantyTerms }] : [];
+    if (!qty) return [];
+    return [
+      {
+        index,
+        qty,
+        until: warrantyPeriod(s.at, l).end,
+        terms: l.warrantyTerms,
+        ...(l.warrantyDate && { date: l.warrantyDate }),
+      },
+    ];
   });
-  const points =
-    s.wallet && s.rewardStep && !s.returned
-      ? Math.floor((s.total - (s.refunds ?? []).reduce((n, r) => n + r.total, 0)) / s.rewardStep)
-      : 0;
+  const points = rewardPoints(s);
+  const packs=s.lines.flatMap((l,index)=>l.pack?[{index,count:l.pack.count,size:l.pack.size,price:l.pack.price}]:[]);
+  const bottles=s.containers?.reduce((t,c)=>({paid:t.paid+c.paid,pending:t.pending+c.pending,deposit:t.deposit+c.paid*c.deposit}),{paid:0,pending:0,deposit:0});
   return {
     number: s.id,
+    ...(packs.length?{packs}:{}),
+    ...(bottles?{bottles}:{}),
+    // A printed copy never exposes the account ID, alias or balance on other tickets.
+    ...(s.credit ? {credit: { due: s.credit.due, outstanding: s.credit.outstanding, waived: s.credit.waived ?? 0 }} : {}),
     ...(points ? { points } : {}),
     ...(warranties.length ? { warranties } : {}),
     ...(saved ? { savings: saved } : {}),
@@ -31,7 +46,7 @@ export function receipt(s: Sale, branch: string) {
     credited: s.returned ? s.total : (s.refunds?.reduce((n, r) => n + r.total, 0) ?? 0),
     branch,
     box: s.box,
-    paid: !s.returned,
+    paid: !s.returned && !s.credit?.outstanding && !s.credit?.waived,
     date: new Intl.DateTimeFormat('es-MX', {
       day: '2-digit',
       month: '2-digit',
@@ -51,8 +66,13 @@ export function receipt(s: Sale, branch: string) {
 export type Receipt = ReturnType<typeof receipt> & { printedName?: string };
 const mxn = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 export const price = (cents: number) => mxn.format(cents / 100);
+function itemTotal(r:Receipt,index:number){
+  const [,qty,price,unit]=r.items[index];
+  const pack=r.packs?.find(p=>p.index===index);
+  return pack?pack.count*pack.price+(qty-pack.count*pack.size)*price:subtotal({unit},qty,price);
+}
 export const sum = (r: Receipt) =>
-  r.items.reduce((n, [, qty, cents, unit]) => n + subtotal({ unit }, qty, cents), 0);
+  r.items.reduce((n, _,i) => n + itemTotal(r,i), 0);
 export async function makePdf(r: Receipt) {
   const doc = await PDFDocument.create();
   doc.setTitle('Cobrario · Ticket #' + r.number);
@@ -67,14 +87,23 @@ export async function makePdf(r: Receipt) {
   const clean = (s: string) => s.replace(/[^\x20-\x7e\xa0-\xff]/gu, ' ');
   const total = sum(r);
   const parts = Object.entries(r.payments ?? {});
+  if(r.bottles)parts.push(['Productos',total],['Depósito de envases · '+r.bottles.paid+' con depósito, '+r.bottles.pending+' pendientes',r.bottles.deposit]);
   if (r.points) parts.push(['Cobrario Wallet', r.points]);
   if (r.savings) parts.push(['Ahorro en promociones', r.savings]);
   if (r.layawayId && r.deposit)
     parts.push(['Apartado A' + r.layawayId + '   ·   Abonos previos', r.deposit]);
-  const returned = r.credited ?? (!r.paid ? total : 0);
-  const status = !r.paid ? 'Devuelto' : returned ? 'Parcial' : 'Pagado';
-  const tint = !r.paid ? 0x59657b : returned ? 0xa05211 : 0x08785c;
-  const bg = !r.paid ? 0xeef1f6 : returned ? 0xffefd9 : 0xe5f7ef;
+  const returned = r.credited ?? (!r.paid && !r.credit ? total : 0);
+  if (r.credit) {
+    parts.push(['Efectivo al entregar', r.received]);
+    parts.push(['Efectivo neto con abonos', total - returned - r.credit.waived - r.credit.outstanding]);
+    if (r.credit.waived) parts.push(['Condonado', r.credit.waived]);
+    parts.push(['Saldo del ticket al emitir esta copia', r.credit.outstanding]);
+  }
+  const refunded = returned === total;
+  const status = refunded ? 'Devuelto' : r.credit?.outstanding ? 'Por cobrar'
+    : r.credit?.waived ? 'Con ajuste' : returned ? 'Parcial' : 'Pagado';
+  const tint = refunded ? 0x59657b : returned || !r.paid ? 0xa05211 : 0x08785c;
+  const bg = refunded ? 0xeef1f6 : returned || !r.paid ? 0xffefd9 : 0xe5f7ef;
   const qr = r.ref
     ? await doc.embedPng(
         await (
@@ -103,6 +132,7 @@ export async function makePdf(r: Receipt) {
   }
   type Row = {
     label: string[];
+    amount:number;pack:boolean;
     qty: number;
     unit: number;
     measure?: Measure;
@@ -119,7 +149,7 @@ export async function makePdf(r: Receipt) {
             displayQty({ unit: measure }, w.qty) +
             (measure ? '' : w.qty === 1 ? ' ud.' : ' uds.') +
             ' hasta el ' +
-            new Date(w.until).toLocaleDateString('es-MX', {
+            new Date(warrantyCalendar(w.until, w.date)).toLocaleDateString('es-MX', {
               day: 'numeric',
               month: 'long',
               year: 'numeric',
@@ -127,9 +157,14 @@ export async function makePdf(r: Receipt) {
           ...wrap(w.terms, 365),
         ]
       : [];
+    const pack=r.packs?.find(p=>p.index===idx);
+    if(pack){
+      const loose=qty-pack.size*pack.count;
+      notes.push(...wrap(pack.count+' paquete(s) de '+pack.size+' × '+price(pack.price)+(loose?' + '+loose+' suelta(s) × '+price(unit):''),365));
+    }
     const height = 18 + label.length * 13 + notes.length * 12;
     if (pages.at(-1)!.height + height > 300) pages.push({ rows: [], height: 0 });
-    pages.at(-1)!.rows.push({ label, qty, unit, measure, height, notes });
+    pages.at(-1)!.rows.push({ label, qty, unit, measure, height, notes,amount:itemTotal(r,idx),pack:!!pack });
     pages.at(-1)!.height += height;
   }
   for (const [index, group] of pages.entries()) {
@@ -207,9 +242,9 @@ export async function makePdf(r: Receipt) {
         ),
       );
       text(String(fromBase({ unit: row.measure }, row.qty)), 219, y + 19, 10.5, normal, muted, true, 33);
-      text(price(row.unit), 301, y + 19, 10.5, normal, muted, true, 77);
+      text(row.pack?'—':price(row.unit), 301, y + 19, 10.5, normal, muted, true, 77);
       text(
-        price(subtotal({ unit: row.measure }, row.qty, row.unit)),
+        price(row.amount),
         394,
         y + 19,
         11,
@@ -226,7 +261,7 @@ export async function makePdf(r: Receipt) {
       rect(26, y, 368, 48, hex(0xedf3ff));
       text('Total', 39, y + 29, 15, bold);
       text('MXN', 84, y + 29, 9, bold, muted);
-      text(price(total), 380, y + 31, 22, bold, blue, true, 239);
+      text(price(total+(r.bottles?.deposit??0)), 380, y + 31, 22, bold, blue, true, 239);
       y += 69;
       text('Forma de pago', 26, y, 10, normal, muted);
       text(r.method, 394, y, 11, bold, navy, true);
@@ -243,7 +278,9 @@ export async function makePdf(r: Receipt) {
           true,
         );
       }
-      if (r.exchangeOf && r.allowance !== undefined) {
+      if (r.credit?.outstanding) {
+        text('Vence el ' + r.credit.due.split('-').reverse().join('/'), 26, y + 19, 10, bold, navy);
+      } else if (r.exchangeOf && r.allowance !== undefined) {
         const delta = total - r.allowance;
         text(
           'Cambio de #' + r.exchangeOf + '   ·   ' + price(r.allowance),
@@ -271,7 +308,7 @@ export async function makePdf(r: Receipt) {
         text('Liquidación al entregar', 26, y + 19, 10, bold, navy);
         text(price(total - r.deposit), 394, y + 19, 11, bold, blue, true);
       } else if (r.method === 'Efectivo' || (r.payments && r.received > total)) {
-        text('Recibido   ' + price(r.received), 26, y + 19, 10, normal, muted);
+        text('Recibido   ' + price(r.received+(r.bottles?.deposit??0)), 26, y + 19, 10, normal, muted);
         text('Cambio   ' + price(r.received - total), 394, y + 19, 10, normal, muted, true);
       }
       if (returned) {
@@ -284,7 +321,7 @@ export async function makePdf(r: Receipt) {
         for (let i = 0; i < 46; i++) rect(26 + i * 8, y, 4, 0.8);
         page.drawImage(qr, { x: 24, y: height - y - 111, width: 100, height: 100 });
         text(
-          r.warranties?.length ? 'Garantías, cambios y devoluciones' : 'Cambios y devoluciones',
+          r.credit ? 'Consulta del ticket' : r.warranties?.length ? 'Garantías, cambios y devoluciones' : 'Cambios y devoluciones',
           138,
           y + 39,
           14,
@@ -295,7 +332,7 @@ export async function makePdf(r: Receipt) {
         );
         text('Muestra este QR en la tienda para localizar', 138, y + 57, 10, normal, muted);
         text(
-          r.warranties?.length
+          r.credit ? 'tu compra y revisar el saldo actual.' : r.warranties?.length
             ? 'tu compra y revisar tu cobertura.'
             : 'tu compra y cambiar o devolver productos.',
           138,
@@ -310,7 +347,7 @@ export async function makePdf(r: Receipt) {
       text('Continúa en la siguiente página', 26, y + 13, 10, normal, muted);
     }
     rule(height - 37);
-    text('Comprobante de demostración  ·  MXN', 26, height - 18, 9, normal, muted);
+    text(receiptCaption + '  ·  MXN', 26, height - 18, 9, normal, muted);
     text(index + 1 + ' / ' + pages.length, 394, height - 18, 9, bold, muted, true);
   }
   return doc.save();

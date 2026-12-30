@@ -27,6 +27,7 @@
       <option value="L">Litros</option>
       <option value="piece">Piezas</option>
     </select>
+    @if (canReport) {
     <select [(ngModel)]="order" aria-label="Orden de productos">
       <option value="catalog">Orden del catálogo</option>
       <option value="most">Más vendidos</option>
@@ -42,6 +43,7 @@
         }
       }
     </select>
+    }
   </div>
   @if (loading()) {
     <div class="summary" role="status">Consultando ventas de {{ shop().name }}…</div>
@@ -96,6 +98,7 @@
       </div>
     }
     <div class="summary">
+      @if (canReport) {
       <b role="status"
         >{{ sales.items.length }} {{ sales.items.length === 1 ? 'producto' : 'productos' }} ·
         {{ sales.units }}
@@ -122,7 +125,7 @@
       } @else if (catalog().length) {
         <span>Selecciona una barra para filtrar por día u hora local.</span>
       }
-      @if (data().advanced && sales.items.length && !classifying()) {
+      @if (has('export') && data().advanced && sales.items.length && !classifying()) {
         <button
           class="link"
           title="Incluye ventas de toda la sucursal y métricas de los productos filtrados"
@@ -132,7 +135,10 @@
           <pt-icon name="download" />{{ generating() ? 'Generando PDF…' : 'Informe PDF' }}
         </button>
       }
-      @if (sales.items.length && !classifying()) {
+      } @else {
+        <b role="status">{{ sales.items.length }} {{ sales.items.length === 1 ? 'producto' : 'productos' }}</b>
+      }
+      @if (has('prices') && sales.items.length && !classifying()) {
         <button class="link" (click)="classifying.set(true)">Asignar categoría</button>
       }
     </div>
@@ -180,6 +186,7 @@
         <tr>
           <th>Producto</th>
           <th>Categoría</th>
+          @if (canReport) {
           <th
             [attr.aria-sort]="
               order() === 'most' ? 'descending' : order() === 'least' ? 'ascending' : 'none'
@@ -192,7 +199,8 @@
               }
             </button>
           </th>
-          <th>Costo</th>
+          }
+          @if (has('finance')) { <th>Costo</th> }
           <th>Precio</th>
           <th>Stock</th>
           <th>Mínimo</th>
@@ -223,7 +231,7 @@
                   {{ p.name }}
                   @if (p.code) {
                     <small>{{ p.code }}</small>
-                  } @else {
+                  } @else if (has('prices')) {
                     <button class="link" (click)="edit.emit(p)" title="Asignar código de barras">
                       Sin código
                     </button>
@@ -232,8 +240,12 @@
               </div>
             </td>
             <td>{{ p.category }}</td>
-            <td class="sold">{{ loading() ? '—' : displayQty(p, item.sold) }}<small>vendidas</small></td>
-            <td data-label="Costo">{{ money(p.cost) }}{{ perUnit(p) }}</td>
+            @if (canReport) {
+              <td class="sold">{{ loading() ? '—' : displayQty(p, item.sold) }}<small>vendidas</small></td>
+            }
+            @if (has('finance')) {
+              <td data-label="Costo">{{ money(p.cost) }}{{ perUnit(p) }}</td>
+            }
             <td data-label="Precio">
               <b>{{ money(p.price) }}{{ perUnit(p) }}</b>
             </td>
@@ -248,10 +260,14 @@
             <td data-label="Mínimo">{{ displayQty(p, p.min) }}</td>
             <td>
               <div class="actions">
-                <button class="link" (click)="adjust.emit(p)">Ajustar</button>
-                <button class="bare" aria-label="Editar producto" (click)="edit.emit(p)">
-                  <pt-icon name="pencil" />
-                </button>
+                @if (has('inventory')) {
+                  <button class="link" (click)="adjust.emit(p)">Ajustar</button>
+                }
+                @if (has('prices')) {
+                  <button class="bare" aria-label="Editar producto" (click)="edit.emit(p)">
+                    <pt-icon name="pencil" />
+                  </button>
+                }
               </div>
             </td>
           </tr>

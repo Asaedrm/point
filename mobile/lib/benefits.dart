@@ -9,6 +9,9 @@ String _randomId() {
 }
 
 DateTime warrantyEnd(RecordMap sale, RecordMap item) {
+  // A store calendar date must not roll over with the phone's time zone.
+  final date = item['warrantyDate'];
+  if (date is String) return DateTime.parse(date);
   final at = DateTime.fromMillisecondsSinceEpoch(sale['at']);
   return DateTime(at.year, at.month, at.day + (item['warrantyDays'] as int));
 }
@@ -39,7 +42,8 @@ class RewardBalance {
   final String _token;
   final int _branch, points;
   bool _used = false;
-  RewardBalance._(this._token, this._branch, this.points);
+  final (int?, int, String?) _rule;
+  RewardBalance._(this._token, this._branch, this.points, this._rule);
 }
 
 extension Benefits on Store {
@@ -55,10 +59,16 @@ extension Benefits on Store {
   List<RecordMap> get redemptions =>
       rows(shop['redemptions'] ??= <RecordMap>[]);
   RecordMap? get pendingRedemption => shop['pendingRedemption'];
-  List<RecordMap> get claims => rows(shop['claims'] ??= <RecordMap>[]);
+  (int?, int, String?) get _rule => (
+    rewards['product'] as int?,
+    rewards['threshold'] as int,
+    rewards['version'] as String?,
+  );
+  List<RecordMap> get _claims => rows(shop['claims'] ??= <RecordMap>[]);
+  List<RecordMap> get claims => visibleDocuments(_claims);
 
   void configureRewards(bool enabled, int step, int threshold, RecordMap p) {
-    requireManagement();
+    requirePermission('promotions');
     if (pendingRedemption != null) {
       throw StateError('Primero confirma el canje pendiente.');
     }
@@ -119,6 +129,9 @@ extension Benefits on Store {
     }
     await _checkPending();
     final link = await resolveWallet(value.trim());
+    if (link?['delegated'] == 'purchase') {
+      throw StateError('Este QR es para comprar. Pide un QR nuevo para canjear.');
+    }
     final token = link?['token'];
     if (token is! String || token.isEmpty) {
       throw StateError('Wallet no encontrada.');
@@ -128,28 +141,31 @@ extension Benefits on Store {
     if (points is! int || location != branch) {
       throw StateError('Vuelve a consultar el saldo de esta sucursal.');
     }
-    return RewardBalance._(token, location, points);
+    return RewardBalance._(token, location, points, _rule);
   }
 
   // Persist one anonymous request before sending it. If the reply gets lost,
   // the same id must be retried, even after closing and reopening the app.
   Future<int> redeemReward([RewardBalance? balance]) async {
+    requirePermission('sell');
     if (_redeeming) throw StateError('Ya hay un canje en curso.');
     _redeeming = true;
     final current = shop;
     try {
       final existing = pendingRedemption;
       final product = gift;
-      if (product == null || available(product) < 1) {
-        throw StateError('El regalo no tiene unidades vigentes.');
-      }
-      if (available(product) <= (cart[product['id']] ?? 0)) {
-        throw StateError('Termina o pausa la venta que usa estas unidades.');
-      }
-      if (product['name'].length > 100) {
-        throw StateError(
-          'El nombre del regalo no puede superar 100 caracteres.',
-        );
+      if (existing == null || pos == null) {
+        if (product == null || available(product) < 1) {
+          throw StateError('El regalo no tiene unidades vigentes.');
+        }
+        if (available(product) <= (cart[product['id']] ?? 0)) {
+          throw StateError('Termina o pausa la venta que usa estas unidades.');
+        }
+        if (product['name'].length > 100) {
+          throw StateError(
+            'El nombre del regalo no puede superar 100 caracteres.',
+          );
+        }
       }
       if (existing == null) {
         if (!rewards['enabled'] ||
@@ -162,13 +178,23 @@ extension Benefits on Store {
           throw StateError('Faltan puntos para este regalo.');
         }
         await _checkPending();
-        if (current != shop) throw StateError('Cambió la sucursal.');
+        if (current != shop || balance._rule != _rule || product != gift) {
+          throw StateError(
+            'La recompensa cambió. Consulta el saldo y confirma el regalo de nuevo.',
+          );
+        }
         balance._used = true;
         current['pendingRedemption'] = <String, dynamic>{
           'id': _randomId(),
           'token': balance._token,
-          'product': product['name'],
+          'product': product!['name'],
           'points': rewards['threshold'],
+          if (pos != null) ...{
+            'productId': pos!._resolve({
+              'productId': product['id'],
+            })['productId'],
+            'ruleVersion': rewards['version'] ?? 'legacy',
+          },
           'shop': current['name'],
         };
         if (!await save()) {
@@ -193,32 +219,44 @@ extension Benefits on Store {
       }
       if (result!['ok'] != true) {
         current.remove('pendingRedemption');
+        if (pos != null) state['dirty'] = true;
         await save();
+        if (pos != null && !pos!.refreshing) await pos!.refresh();
         throw StateError(
-          pos == null
-              ? 'Saldo insuficiente. Consulta los puntos de nuevo.'
-              : 'Canje rechazado. Actualiza los puntos y el stock.',
+          pos == null ? 'Saldo insuficiente. Consulta los puntos de nuevo.' : 'Canje rechazado. Verifica el regalo, el saldo y las existencias antes de volver a confirmar.',
         );
       }
-      if (available(product) < 1) {
+      if (pos == null && (product == null || available(product) < 1)) {
         throw StateError('Revisa el stock antes de completar este canje.');
       }
       final before = jsonEncode(state);
       try {
+        final RecordMap? confirmed = result['receipt'];
         final receipt = <String, dynamic>{
-          'id': request['id'],
-          'at': DateTime.now().millisecondsSinceEpoch,
-          'product': request['product'],
-          'cost': product['cost'],
-          'points': request['points'],
+          'id': confirmed?['redemption'] ?? request['id'],
+          'at': confirmed?['at'] ?? DateTime.now().millisecondsSinceEpoch,
+          'product': confirmed?['product'] ?? request['product'],
+          'cost': confirmed == null ? product!['cost'] : confirmed['cost'],
+          'points': confirmed?['points'] ?? request['points'],
           'box': till,
         };
-        _consume(line(product, 1), 'Canje de puntos · $till');
-        redemptions.insert(0, receipt);
-        logAction(
-          'Canje de puntos',
-          "${receipt['product']} · ${receipt['points']} pts.",
-        );
+        // A refresh after a lost reply may already include this redemption.
+        // Never deduct the currently configured gift on an old replay.
+        if (!redemptions.any((r) => r['id'] == receipt['id'])) {
+          if (product != null &&
+              available(product) > 0 &&
+              (confirmed == null ||
+                  pos!._resolve({'productId': product['id']})['productId'] ==
+                      confirmed['productId'])) {
+            _consume(line(product, 1), 'Canje de puntos · $till');
+          }
+          redemptions.insert(0, receipt);
+          logAction(
+            'Canje de puntos',
+            "${receipt['product']} · ${receipt['points']} pts.",
+          );
+        }
+        if (pos != null) state['dirty'] = true;
         current.remove('pendingRedemption');
         if (!await save()) {
           throw StateError('No se pudo guardar el canje. Vuelve a intentarlo.');
@@ -236,7 +274,7 @@ extension Benefits on Store {
   }
 
   void configureWarranty(RecordMap p, int days, String terms) {
-    requireManagement();
+    requirePermission('promotions');
     terms = terms.trim();
     if (!products.contains(p) ||
         days < 0 ||
@@ -285,10 +323,17 @@ extension Benefits on Store {
     if (item['warrantyDays'] == null) return 'Sin garantía';
     if (remaining(ticket, item) < 1) return 'Devuelto';
     if (activeClaim(ticket, item) != null) return 'En revisión';
+    final until = item['warrantyUntil'];
+    if (until is int) {
+      return DateTime.now().millisecondsSinceEpoch > until
+          ? 'Vencida'
+          : 'Vigente';
+    }
     return warrantyEnd(ticket, item).isBefore(today()) ? 'Vencida' : 'Vigente';
   }
 
   void openClaim(RecordMap ticket, RecordMap item, String reason) {
+    requirePermission('sell');
     if (!history.contains(ticket) ||
         !rows(ticket['lines']).contains(item) ||
         !warrantyReasons.contains(reason) ||
@@ -297,8 +342,8 @@ extension Benefits on Store {
         'Verifica que la garantía esté vigente y selecciona el motivo.',
       );
     }
-    claims.insert(0, <String, dynamic>{
-      'id': nextId(claims.length + 1),
+    _claims.insert(0, <String, dynamic>{
+      'id': nextId(_claims.length + 1),
       'ticket': ticket['id'],
       'product': item['id'],
       'name': item['name'],
@@ -322,7 +367,7 @@ extension Benefits on Store {
   }
 
   void resolveClaim(RecordMap claim, bool accepted) {
-    requireManagement();
+    requirePermission('promotions');
     if (!claims.contains(claim) || claim['status'] != 'Abierta') {
       throw StateError(
         'La solicitud ya se atendió o corresponde a otra sucursal.',

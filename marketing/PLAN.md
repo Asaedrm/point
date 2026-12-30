@@ -20,7 +20,7 @@ El límite comercial más importante es el acceso. Mientras el alta pública sig
 | --- | --- | --- | --- |
 | Tienda de abarrotes, cafetería o mostrador | ¿Cuántas piezas me quedan después de la venta? | Esencial gratis. Venta, devolución, avisos de existencias y ranking de 7 o 30 días. | Probar una venta |
 | Dueño que prepara el pedido semanal | ¿Qué productos se venden más los viernes por la tarde? | Pro por $79 MXN al mes por negocio. Hasta 90 días de ventas por producto, día y hora e informes PDF. | Explorar Pro |
-| Propietario de varias tiendas | ¿Qué sucursal cambió respecto de la semana pasada? | Plus por $149 MXN al mes por negocio. Hasta 365 días y comparación de sucursales en Admin. | Explorar Plus |
+| Propietario de varias tiendas | ¿Qué sucursal cambió respecto de la semana pasada? | Plus por $149 MXN al mes por negocio. Hasta 365 días y comparación de sucursales en **Mi negocio**. | Explorar Plus |
 
 Los importes son hipótesis del [plan del piloto](../EVOLUCION.md). En el entorno de prueba cada activación es simulada, cubre el negocio y vuelve a Esencial al vencer. La caja compartida entre Mac y Android sigue en pruebas. La instalación web conserva los requisitos de acceso de Caja. La lectura con la cámara corresponde a la app móvil nativa.
 

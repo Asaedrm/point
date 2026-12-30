@@ -289,7 +289,7 @@ class _StocktakeState extends State<StocktakePage> {
 
   @override
   Widget build(BuildContext context) {
-    if (!db.canManage) {
+    if (!db.can('inventory')) {
       return Scaffold(appBar: AppBar(title: const Text('Acceso restringido')));
     }
     final counted = db.counted;

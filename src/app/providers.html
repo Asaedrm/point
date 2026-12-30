@@ -1,0 +1,367 @@
+<div class="notice">
+  <div>
+    <strong>Entorno de prueba</strong>
+    <p>
+      {{
+        services
+          ? 'Solo referencias ficticias. No se envía dinero.'
+          : 'XML sin timbrado ni valor fiscal. Usa solo datos ficticios.'
+      }}
+    </p>
+  </div>
+  <button class="btn" [disabled]="busy" (click)="load(detail?.ticket)">Actualizar</button>
+</div>
+@if (blocked) {
+  <p>{{ blocked }}</p>
+}
+@if (error) {
+  <p role="alert">{{ error }}</p>
+}
+@if (message) {
+  <p role="status">{{ message }}</p>
+}
+@if (busy) {
+  <small aria-live="polite">Consultando…</small>
+}
+@if (proof) {
+  <section class="well">
+    <pre>{{ proof }}</pre>
+    <div class="buttons">
+      <button class="btn" (click)="copy(proof)">Copiar comprobante</button
+      ><button class="link" (click)="proof = ''">Cerrar</button>
+    </div>
+  </section>
+}
+@if (xml; as doc) {
+  <section class="well">
+    <h3>XML de prueba #{{ doc.id }}</h3>
+    <pre>{{ doc.xml }}</pre>
+    <div class="buttons">
+      <button class="primary" (click)="download()">Descargar XML</button
+      ><button class="btn" (click)="copy(doc.xml)">Copiar XML</button
+      ><button class="link" (click)="xml = undefined">Cerrar</button>
+    </div>
+  </section>
+}
+@if (summary?.enabled) {
+  @if (services) {
+    @if (summary?.account; as a) {
+      <div class="stats">
+        <div>
+          <small>Disponible</small><strong>{{ money(a.available) }}</strong>
+        </div>
+        <div>
+          <small>En consulta</small><strong>{{ money(a.reserved) }}</strong>
+        </div>
+        <div>
+          <small>Por cobrar</small><strong>{{ money(a.toCollect) }}</strong>
+        </div>
+        <div>
+          <small>Margen neto</small><strong>{{ money(a.margin) }}</strong>
+        </div>
+      </div>
+      <details>
+        <summary>Cómo se calcula el margen</summary>
+        <p>
+          Fondeado {{ money(a.funded) }} · Costo de fondeo {{ money(a.fees) }} · Operaciones rechazadas
+          {{ a.failed }}
+        </p>
+        <p>
+          Efectivo registrado {{ money(a.collected) }} menos consumos confirmados {{ money(a.spent) }} y
+          costos de fondeo. Falta descontar gastos de atención.
+        </p>
+      </details>
+    }
+    <div class="twin">
+      <div class="flow">
+        @if (review; as q) {
+          <h2>
+            Confirmar
+            {{ q.action === 'bill' ? 'pago de agua' : q.action === 'fund' ? 'fondeo' : 'recarga' }}
+          </h2>
+          <div class="well">
+            <strong>{{ q.reference }}</strong><span
+              >Importe {{ money(q.amount) }} · Comisión {{ money(q.fee) }}</span
+            >
+            <h2>
+              {{
+                q.cash ? 'Total a recibir ' + money(q.cash) : 'Costo total ' + money(q.amount + q.fee)
+              }}
+            </h2>
+            <p>
+              {{
+                q.cash
+                  ? 'Aparta el efectivo. Regístralo solo al recibir el folio de prueba.'
+                  : 'El saldo simulado se acredita sin modificar la caja.'
+              }}
+            </p>
+          </div>
+          <div class="buttons">
+            <button
+              class="primary"
+              [disabled]="locked || (!ready && q.action !== 'fund')"
+              (click)="service()"
+            >
+              Confirmar simulación</button
+            ><button class="btn" [disabled]="busy" (click)="review = undefined">Corregir</button>
+          </div>
+        } @else {
+          <label
+            >Operación<select
+              name="kind"
+              [ngModel]="kind"
+              (ngModelChange)="changeKind($event)"
+              [disabled]="busy"
+            >
+              <option value="topup">Recarga celular</option>
+              <option value="bill">Pago de agua</option>
+              @if (summary?.owner) {
+                <option value="fund">Fondear saldo de prueba</option>
+              }
+            </select></label
+          >
+          <div class="fields">
+            <label
+              >{{ kind === 'topup' ? 'Celular de prueba' : 'Referencia única'
+              }}<input
+                autocomplete="off"
+                name="serviceTarget"
+                [(ngModel)]="reference"
+                [maxLength]="kind === 'topup' ? 10 : 50"
+                [placeholder]="kind === 'topup' ? '5500001234' : 'PRUEBA-001'"
+            /></label>
+            @if (kind === 'topup') {
+              <label
+                >Importe<select name="serviceAmount" [(ngModel)]="amount">
+                  @for (a of amounts; track a) {
+                    <option [ngValue]="a">{{ money(a * 100) }}</option>
+                  }
+                </select></label
+              >
+            } @else {
+              <label
+                >Importe en pesos<input
+                  name="serviceAmount"
+                  [(ngModel)]="amount"
+                  type="number"
+                  min="10"
+                  max="10000"
+                  step=".01"
+              /></label>
+            }
+            @if (kind === 'fund') {
+              <label
+                >Costo de fondeo<input
+                  name="serviceFee"
+                  [(ngModel)]="fee"
+                  type="number"
+                  min="0"
+                  step=".01"
+              /></label>
+            }
+          </div>
+          <small>{{
+            kind === 'topup'
+              ? 'Usa 550000 y cuatro dígitos. Una recarga por número cada 30 minutos.'
+              : kind === 'bill'
+                ? 'Referencia PRUEBA- y tres dígitos o más. Comisión de $5.00.'
+                : 'Usa un folio distinto de al menos seis letras o números. Importe entre $10 y $10,000.'
+          }}</small>
+          <label
+            >Respuesta de prueba<select name="scenario" [(ngModel)]="scenario">
+              <option value="ok">Aceptada</option>
+              <option value="pending">Pendiente de consulta</option>
+              <option value="rejected">Rechazada</option>
+            </select></label
+          >
+          @if (!ready && kind !== 'fund') {
+            <button class="btn" (click)="go.emit('cajas')">Abre una caja para continuar</button>
+          } @else {
+            <button class="primary" [disabled]="locked || !quote" (click)="reviewService()">
+              Revisar operación
+            </button>
+          }
+        }
+      </div>
+      <div class="well">
+        <h3>Control de efectivo</h3>
+        <p>
+          Verifica el folio en el historial. Si falta la respuesta, consulta la misma operación. Nunca
+          repitas el pago para verificarlo.
+        </p>
+        <p>El efectivo registrado aparece como entrada de caja, separado de las ventas.</p>
+        @if (collecting.length) {
+          <strong>Pendientes de registrar en caja · {{ collecting.length }}</strong>
+        }
+      </div>
+    </div>
+  } @else {
+    <div class="buttons">
+      <label
+        >Número de ticket<input
+          name="fiscalTicket"
+          type="number"
+          min="1"
+          [(ngModel)]="ticket"
+          (keydown.enter)="ticket && load(ticket)" /></label
+      ><button class="btn" [disabled]="busy || !ticket || ticket < 1" (click)="load(ticket)">
+        Buscar ticket
+      </button>
+      @if (detail) {
+        <button class="link" (click)="load()">Ver todos</button>
+      } @else {
+        <button class="link" (click)="go.emit('ventas')">Elegir de ventas</button>
+      }
+    </div>
+    @if (detail; as d) {
+      <h2>Ticket #{{ d.ticket }} · {{ money(d.amount) }}</h2>
+      <small
+        >{{
+          d.credit
+            ? 'Pago diferido · Registra los abonos en Fiado y vuelve aquí para documentarlos.'
+            : 'Contado'
+        }}
+        {{ d.returned ? '· Devuelto' : '' }}</small
+      >
+      @if (d.waived) {
+        <p class="notice">Hay {{ money(d.waived) }} condonados. Revisa el ajuste con tu asesor.</p>
+      }
+      @if (d.review.length) {
+        <p role="alert">
+          Hay abonos revertidos. Revisa la cancelación de los documentos #{{ d.review.join(', #') }}.
+        </p>
+      }
+      @if (!d.active && !d.returned && !pending) {
+        <section class="well">
+          @if (d.selfService) {
+            @if (link; as k) {
+              <h3>Autofactura · Un uso hasta las {{ k.expires | date: 'HH:mm' }}</h3>
+              <img [src]="k.qr" alt="QR para autofactura de este ticket" />
+              <label
+                >Enlace privado<input readonly [value]="k.url" (click)="$any($event.target).select()"
+              /></label>
+              <div class="buttons">
+                <button class="btn" (click)="copy(k.url)">Copiar enlace</button
+                ><button class="link" (click)="link = undefined">Ocultar</button>
+              </div>
+            } @else {
+              <div>
+                <h3>El cliente captura sus datos</h3>
+                <p>El enlace privado dura 15 minutos. Crear otro invalida el anterior.</p>
+              </div>
+            }
+            <div class="buttons">
+              <button class="btn" [disabled]="locked" (click)="submit('link', { ticket: d.ticket })">
+                Generar enlace de autofactura</button
+              ><button class="link" [disabled]="locked" (click)="submit('revoke', { ticket: d.ticket })">
+                Invalidar enlace
+              </button>
+            </div>
+          }
+          <h3>Facturar en caja</h3>
+          <pt-receiver [value]="receiver" />
+          <div>
+            <button
+              class="primary"
+              [disabled]="locked"
+              (click)="submit('invoice', { ticket: d.ticket, receiver })"
+            >
+              Generar XML de prueba
+            </button>
+          </div>
+        </section>
+      }
+      @for (t of d.tasks; track t.action + t.event) {
+        <div class="record">
+          <div>
+            <strong>{{ t.label }} · {{ money(t.amount) }}</strong
+            ><small>{{ t.at | date: 'dd MMM y, HH:mm' }}</small>
+          </div>
+          <button class="btn" [disabled]="locked" (click)="issuePart(t)">
+            {{ t.action === 'refund' ? 'Generar nota de devolución' : 'Documentar pago' }}
+          </button>
+        </div>
+      }
+    }
+  }
+  <h3>{{ services ? 'Historial de operaciones' : 'Documentos de prueba' }}</h3>
+  @for (j of jobs; track j.id) {
+    <div class="record">
+      <div>
+        <strong>#{{ j.id }} · {{ j.label }} · {{ money(j.cash || j.amount) }}</strong>
+        <small
+          >{{ state(j) }} · {{ j.at | date: 'dd MMM y, HH:mm' }}
+          @if (j.ticket) {
+            · Ticket #{{ j.ticket }}
+          }
+        </small>
+        @if (j.folio) {
+          <small>{{ j.folio }}</small>
+        }
+      </div>
+      <div class="buttons">
+        @if (j.ticket && !detail) {
+          <button class="link" (click)="load(j.ticket)">Ver ticket</button>
+        }
+        @if (j.state === 'pending') {
+          <button class="btn" [disabled]="locked" (click)="submit('lookup', { id: j.id })">
+            Consultar resultado
+          </button>
+        }
+        @if (j.state === 'accepted') {
+          @if (j.ticket) {
+            <button class="btn" [disabled]="busy" (click)="document(j)">Ver XML</button>
+            @if (detail && summary?.owner && !j.cancelledBy && j.action !== 'cancel') {
+              <button
+                class="link"
+                [disabled]="locked"
+                (click)="cancel = j; reason = '02'; replacement = ''"
+              >
+                Solicitar cancelación
+              </button>
+            }
+          } @else if (j.cash && !j.movement) {
+            <button class="primary" [disabled]="locked || !ready" (click)="collect(j)">
+              Recibí {{ money(j.cash) }} en {{ till.name }}
+            </button>
+          } @else {
+            <button class="btn" (click)="showReceipt(j)">Comprobante</button>
+          }
+        }
+      </div>
+    </div>
+    @if (cancel === j) {
+      <div class="well">
+        <h3>Cancelar documento #{{ j.id }}</h3>
+        <small>Cancela primero sus notas y pagos. Esto no devuelve productos ni modifica la caja.</small>
+        <label
+          >Motivo<select [(ngModel)]="reason">
+            <option value="01">01 · Error con sustitución</option>
+            <option value="02">02 · Error sin relación</option>
+            <option value="03">03 · Operación no realizada</option>
+            <option value="04">04 · Operación incluida en global</option>
+          </select></label
+        >
+        @if (reason === '01') {
+          <label
+            >Folio sustituto de prueba<input [(ngModel)]="replacement" placeholder="PRUEBA-000001"
+          /></label>
+        }
+        <div class="buttons">
+          <button
+            class="btn"
+            [disabled]="locked"
+            (click)="submit('cancel', { ticket: j.ticket, parent: j.id, reason, replacement })"
+          >
+            Confirmar cancelación</button
+          ><button class="link" (click)="cancel = undefined">Conservar</button>
+        </div>
+      </div>
+    }
+  } @empty {
+    <p>Sin registros en esta vista.</p>
+  }
+  @if (summary?.next && !detail) {
+    <button class="btn" [disabled]="busy" (click)="more()">Ver anteriores</button>
+  }
+}

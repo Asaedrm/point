@@ -11,6 +11,7 @@ fn client(db: &Database, tenant: &str, role: &str) -> Router {
 
 fn client_as(db: &Database, tenant: &str, role: &str, user: &str) -> Router {
     let scope = Scope {
+        permissions: None,
         tenant: tenant.into(),
         branch: "main".into(),
         role: role.into(),
@@ -429,6 +430,7 @@ fn dedicated_accounts_need_the_complete_pair_and_owner_role() {
         &invalid
     ));
     let mut scope = Scope {
+        permissions: None,
         tenant: "platform".into(),
         role: "owner".into(),
         user: AGENT_A.into(),
@@ -454,7 +456,7 @@ async fn retired_agents_are_excluded_and_open_assignments_recovered_once() {
     let case = call(&merchant, "/support/create", issue(), 200).await;
     db.write.run(|c| {
         c.execute("INSERT INTO staff(tenant,id,branch,login,name,role,hash) VALUES('platform',?,'main','support','staff','owner','secret-token')",[AGENT_A])?;
-        let old=Scope{tenant:"platform".into(),role:"owner".into(),user:AGENT_A.into(),branch:"main".into()};
+        let old=Scope{permissions:None,tenant:"platform".into(),role:"owner".into(),user:AGENT_A.into(),branch:"main".into()};
         assert!(matches!(crate::auth::issue(c,old),Err(Error::Forbidden)));
         c.execute("INSERT INTO support_routing SELECT id,1,1,'platform',?,'legacy','claim',created FROM support_cases",[AGENT_A])?;
         recover_assignments(c)?;
@@ -496,6 +498,7 @@ async fn employees_are_scoped_by_author_and_current_branch_and_have_personal_rec
     let admin = client(&db, "platform", "owner");
     let moved = routes()
         .layer(Extension(Scope {
+            permissions: None,
             tenant: "cafe".into(),
             branch: "north".into(),
             role: "cashier".into(),

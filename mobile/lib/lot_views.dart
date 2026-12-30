@@ -3,7 +3,8 @@ part of 'stock_tools.dart';
 class LotsPage extends StatefulWidget {
   final Store db;
   final VoidCallback save;
-  const LotsPage(this.db, {super.key, required this.save});
+  final int? focusId;
+  const LotsPage(this.db, {super.key, required this.save, this.focusId});
   @override
   State<LotsPage> createState() => _LotsPageState();
 }
@@ -98,7 +99,7 @@ class _LotsPageState extends State<LotsPage> {
       context,
       title: 'Registrar merma',
       builder: (ctx, refresh) {
-        final int cost = selected?['cost'] ?? p['cost'];
+        final int cost = selected?['cost'] ?? p['cost'] ?? 0;
         final int max = selected?['qty'] ?? free;
         return [
           Text(p['name'], style: context.note),
@@ -151,11 +152,12 @@ class _LotsPageState extends State<LotsPage> {
             ),
             maxLength: 120,
           ),
-          _pair(
-            'Pérdida a costo',
-            money(lineAmount(p, _quantity(qty), cost)),
-            color: context.warning,
-          ),
+          if (db.can('finance'))
+            _pair(
+              'Pérdida a costo',
+              money(lineAmount(p, _quantity(qty), cost)),
+              color: context.warning,
+            ),
           if (error != null) Text(error!, style: context.errorText),
           _gap,
           FilledButton(
@@ -238,7 +240,15 @@ class _LotsPageState extends State<LotsPage> {
   @override
   Widget build(BuildContext context) {
     final current = db.lots.where((l) => l['qty'] > 0).toList()
-      ..sort((a, b) => a['expires'].compareTo(b['expires']));
+      ..sort(
+        (a, b) => a['id'] == b['id']
+            ? 0
+            : a['id'] == widget.focusId
+            ? -1
+            : b['id'] == widget.focusId
+            ? 1
+            : a['expires'].compareTo(b['expires']),
+      );
     final blocked = current
         .where((l) => l['expires'] < today().millisecondsSinceEpoch)
         .length;
@@ -265,11 +275,12 @@ class _LotsPageState extends State<LotsPage> {
                 label: const Text('Registrar merma'),
               ),
               _gap,
-              _pair(
-                'Pérdida acumulada',
-                money(total(db.losses)),
-                color: context.warning,
-              ),
+              if (db.can('finance'))
+                _pair(
+                  'Pérdida acumulada',
+                  money(total(db.losses)),
+                  color: context.warning,
+                ),
               _gap,
               if (db.losses.isEmpty)
                 Text(
@@ -278,7 +289,10 @@ class _LotsPageState extends State<LotsPage> {
                 ),
               for (final loss in db.losses)
                 _panel([
-                  _pair(loss['name'], money(loss['total'])),
+                  _pair(
+                    loss['name'],
+                    db.can('finance') ? money(loss['total']) : '',
+                  ),
                   Text(
                     "${displayQty(loss, loss['qty'], pieces: true)} · ${loss['reason']}",
                     style: bold(15),

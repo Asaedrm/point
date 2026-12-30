@@ -1,7 +1,7 @@
 // Offline configuration check. Do not print secret values, contact a provider,
 // send a code, create an application or alter the local database.
 import { isAbsolute } from 'node:path';
-import { brevoConfig, twilioConfig } from './identity-codes';
+import { brevoConfig, fallbackConfig, twilioConfig } from './identity-codes';
 import { socialLogins } from './identity-social';
 
 const env = process.env;
@@ -20,6 +20,8 @@ if (Bun.argv.includes('--wallet') && !twilioConfig(env))
     'Twilio necesita Account SID (AC), API Key SID (SK), secreto y número SMS internacional.',
   );
 if (!brevoConfig(env)) failures.push('Brevo necesita credenciales SMTP y un remitente verificado.');
+if ((env.POINT_MAIL_FALLBACK || env.POINT_RESEND_KEY) && !fallbackConfig(env))
+  failures.push('Para habilitar el respaldo configura POINT_MAIL_FALLBACK=resend y POINT_RESEND_KEY.');
 const { enabled } = socialLogins(true);
 if (Bun.argv.includes('--social') && !enabled.google)
   failures.push('Google necesita el ID de cliente OAuth web y su secreto.');

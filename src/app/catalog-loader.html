@@ -1,0 +1,119 @@
+<p>Agrega hasta 500 productos nuevos a {{ shop.name }}. Los códigos existentes se conservan.</p>
+<button type="button" class="btn" (click)="download()">Descargar plantilla CSV</button>
+<small
+  >En la hoja de cálculo usa texto para los códigos con ceros iniciales. Escribe los importes en pesos
+  sin símbolo. Usa pieza, kg o L y guarda en CSV UTF-8.</small
+>
+<label
+  >Seleccionar CSV
+  <input
+    #file
+    type="file"
+    accept=".csv,text/csv"
+    [disabled]="busy"
+    (click)="file.value = ''"
+    (change)="read(file.files?.[0])"
+  />
+</label>
+@if (busy) {
+  <p role="status">Revisando filas y existencias…</p>
+}
+@if (problem) {
+  <p class="error" role="alert">{{ problem }}</p>
+}
+@if (errors.length) {
+  <p role="alert" class="error">
+    Hay {{ errors.length }} errores. Corrige el archivo y vuelve a elegirlo. No se ha importado ningún
+    producto.
+  </p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Errores por fila">
+    @for (e of errors; track $index) {
+      <p>
+        <b>Fila {{ e.row + 1 }}</b> · {{ e.message }}
+      </p>
+    }
+  </div>
+}
+@if (rows.length) {
+  <b>Vista previa · {{ rows.length }} productos</b>
+  <div class="scroll" role="region" aria-label="Vista previa" tabindex="0">
+    <table>
+      <thead>
+        <tr>
+          <th>Fila</th>
+          <th>Código</th>
+          <th>Nombre</th>
+          <th>Precio</th>
+          @if (finance) {
+            <th>Costo</th>
+          }
+          <th>Inicial</th>
+          <th>Mínimo</th>
+          <th>Categoría</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (r of rows.slice(0, limit); track $index) {
+          <tr>
+            <td>{{ $index + 2 }}</td>
+            <td>{{ r.code }}</td>
+            <td>{{ r.name }}</td>
+            <td>{{ r.price > 0 ? money(r.price) : '—' }}</td>
+            @if (finance) {
+              <td>{{ r.cost! >= 0 ? money(r.cost!) : '—' }}</td>
+            }
+            <td>{{ display(r, r.stock) }}</td>
+            <td>{{ display(r, r.min) }}</td>
+            <td>{{ r.category }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @if (limit < rows.length) {
+    <button class="link" type="button" (click)="limit = rows.length">Ver todas las filas</button>
+  }
+  <button
+    type="button"
+    class="primary"
+    [disabled]="busy || !checked || !!blocked"
+    (click)="saveBatch.emit({ action: 'import', rows })"
+  >
+    Importar {{ rows.length }} productos
+  </button>
+}
+@if (blocked) {
+  <small>{{ blocked }}</small>
+}
+@if (batches.length) {
+  <h3>Últimas importaciones</h3>
+  @for (batch of batches; track batch.id) {
+    <div class="record">
+      <div>
+        <b>Lote #{{ batch.id }} · {{ batch.count }} productos</b
+        ><small>{{ batch.at | date: 'dd/MM/yyyy, HH:mm' }} · {{ batch.actor }}</small>
+      </div>
+      @if (batch.undone) {
+        <small>Revertida</small>
+      } @else if (undo === batch.id) {
+        <p>
+          Se quitarán solo los productos del lote #{{ batch.id }}. No se puede revertir un lote que ya
+          tuvo movimientos o cambios.
+        </p>
+        <button
+          type="button"
+          class="btn danger"
+          [disabled]="!!blocked || busy"
+          (click)="saveBatch.emit({ action: 'undo', id: batch.id })"
+        >
+          Confirmar reversión
+        </button>
+        <button type="button" class="link" (click)="undo = 0">Cancelar</button>
+      } @else {
+        <button type="button" class="link" [disabled]="busy || !!blocked" (click)="undo = batch.id">
+          Revertir lote
+        </button>
+      }
+    </div>
+  }
+}

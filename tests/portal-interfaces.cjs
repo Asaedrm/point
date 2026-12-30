@@ -104,10 +104,12 @@ async function widths(page, view) {
       const headers = {
         'Access-Control-Allow-Origin': origin,
         'Access-Control-Allow-Credentials': 'true',
-        'Access-Control-Allow-Headers': 'Content-Type, X-Point-Binding, X-Point-Branch',
+        'Access-Control-Allow-Headers': 'Content-Type,X-Point-Environment, X-Point-Binding, X-Point-Branch',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       };
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (url.pathname.startsWith('/api/pos/'))
+        assert.equal(req.headers()['x-point-environment'], 'production');
       const data = req.postDataJSON();
       const json = (value, status = 200) => route.fulfill({ json: value, status, headers });
       const scope = { tenant: 'pruebas', branch: branch.remoteId, role, user: 'test' };
@@ -122,6 +124,8 @@ async function widths(page, view) {
           return json({ scope, name: 'Alex', branches: [{ id: branch.remoteId, name: branch.name }] });
         case 'staff':
           return json({ staff: [{ id: 'test', role, name: 'Alex', active: true }] });
+        case 'insights':
+          return json(require('./dashboard-fixture.cjs')(req));
         case 'snapshot':
           return json({ cursor: 1, branch, requests: [], audit: [], truncated: [] });
         case 'overview': {

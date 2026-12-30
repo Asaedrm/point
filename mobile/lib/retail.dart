@@ -9,7 +9,11 @@ int savings(Iterable<RecordMap> lines) => lines.fold<int>(
   0,
   (value, item) =>
       value +
-      lineAmount(item, item['qty'], item['regularPrice'] ?? item['price']) -
+      lineAmount(
+        {'unit': ?item['unit']},
+        item['qty'],
+        item['regularPrice'] ?? item['price'],
+      ) -
       lineAmount(item, item['qty'], item['price']),
 );
 
@@ -17,7 +21,8 @@ extension Retail on Store {
   List<RecordMap> get promotions => rows(shop['promotions'] ??= <RecordMap>[]);
   List<RecordMap> get lots => rows(shop['lots'] ??= <RecordMap>[]);
   List<RecordMap> get losses => rows(shop['losses'] ??= <RecordMap>[]);
-  List<RecordMap> get layaways => rows(shop['layaways'] ??= <RecordMap>[]);
+  List<RecordMap> get _layaways => rows(shop['layaways'] ??= <RecordMap>[]);
+  List<RecordMap> get layaways => visibleDocuments(_layaways);
   List<RecordMap> get advances => rows(shop['advances'] ??= <RecordMap>[]);
   List<RecordMap> get openLayaways =>
       layaways.where((l) => l['status'] == 'Activo').toList();
@@ -42,7 +47,7 @@ extension Retail on Store {
     String label = '',
     RecordMap? existing,
   }) {
-    requireManagement();
+    requirePermission('promotions');
     if (!products.contains(p) ||
         percent < 1 ||
         percent > 99 ||
@@ -88,7 +93,7 @@ extension Retail on Store {
   }
 
   void togglePromotion(RecordMap offer) {
-    requireManagement();
+    requirePermission('promotions');
     if (!promotions.contains(offer)) {
       throw StateError('Promoción no disponible.');
     }
@@ -143,7 +148,7 @@ extension Retail on Store {
   }
 
   void assignLot(RecordMap p, String code, int qty, DateTime expires) {
-    requireManagement();
+    requirePermission('inventory');
     code = code.trim().toUpperCase();
     if (!products.contains(p) ||
         code.isEmpty ||
@@ -182,7 +187,7 @@ extension Retail on Store {
   }
 
   void recordLoss(RecordMap p, int qty, String reason, {RecordMap? lot}) {
-    requireManagement();
+    requirePermission('inventory');
     if (!products.contains(p) ||
         qty < 1 ||
         reason.trim().isEmpty ||
@@ -196,7 +201,7 @@ extension Retail on Store {
               qty > lot['qty']) {
       throw StateError('La cantidad supera las existencias elegidas.');
     }
-    final int cost = lot?['cost'] ?? p['cost'];
+    final int cost = lot?['cost'] ?? p['cost'] ?? 0;
     if (lot != null) lot['qty'] -= qty;
     final entry = <String, dynamic>{
       'at': DateTime.now().millisecondsSinceEpoch,
@@ -285,10 +290,17 @@ extension Retail on Store {
   }
 
   RecordMap reserve(int deposit, DateTime due) {
+    requirePermission('sell');
+    checkBasicTicket();
+    if (discounts.isNotEmpty) {
+      throw StateError('Quita los descuentos manuales para apartar.');
+    }
     if (pos?.recoveryIssue case final issue?) throw StateError(issue);
     if (pos?.terminalDraft != null) {
       throw StateError('Consulta el cobro pendiente antes de apartar.');
     }
+    if (pos != null) requireShift();
+    checkLineCount(cart.length);
     final items = lines;
     final amount = total(items);
     if (!open ||
@@ -307,7 +319,7 @@ extension Retail on Store {
       }
     }
     final order = <String, dynamic>{
-      'id': nextId(layaways.length + 1),
+      'id': nextId(_layaways.length + 1),
       'at': DateTime.now().millisecondsSinceEpoch,
       'due': today(due).millisecondsSinceEpoch,
       'status': 'Activo',
@@ -319,7 +331,7 @@ extension Retail on Store {
     for (final item in items) {
       _consume(item, "Apartado A${order['id']}", through: due);
     }
-    layaways.insert(0, order);
+    _layaways.insert(0, order);
     send('layaways', {
       'lines': posLines(items),
       'box': till,
@@ -340,9 +352,11 @@ extension Retail on Store {
   );
 
   void _checkOrder(RecordMap order, {bool cancel = false}) {
+    requirePermission('sell');
     if (!open || !layaways.contains(order) || order['status'] != 'Activo') {
       throw StateError('Caja cerrada o apartado ya procesado.');
     }
+    if (pos != null) requireShift();
     if (!cancel && expiredReservation(order)) {
       throw StateError('Hay unidades vencidas. Cancela y registra la merma.');
     }
@@ -368,7 +382,7 @@ extension Retail on Store {
   }
 
   void cancelLayaway(RecordMap order) {
-    requireManagement();
+    requirePermission('refunds');
     _checkOrder(order, cancel: true);
     for (final item in rows(order['lines'])) {
       _restore(item, 0, item['qty'], "Cancelación A${order['id']}");

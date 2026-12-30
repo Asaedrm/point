@@ -11,6 +11,7 @@ import {
   paymentsOf,
 } from './model';
 import type { Supplier } from './operations-model';
+import { checkTicketLines, exceedsPosBytes, maxTicketLines } from './ticket-limits';
 
 export type PosCommand = {
   branch: string;
@@ -18,6 +19,57 @@ export type PosCommand = {
   body: Record<string, any>;
   creates?: { kind: string; local: number };
 };
+
+export const usesShift = (path: string, body: PosCommand['body']) =>
+  ['sales', 'refunds', 'layaways'].includes(path) ||
+  (path === 'tills' && body['action'] === 'close') ||
+  (path === 'approvals' && body['action'] === 'request');
+
+// Only independent cash sales and a final count can be separated from a stale
+// opening. Never detach payments, pickup deliveries, refunds or Wallet debits.
+export function canReviewOpening(queue: readonly PosCommand[]) {
+  const [first, ...later] = queue;
+  if (!first || !first.body['box']) return false;
+  const { body, branch, creates } = first;
+  if (first.path === 'tills')
+    return body['action'] === 'close' && later.every((op) => op.branch !== branch);
+  if (
+    first.path !== 'sales' || !/^PT1[A-F0-9]{32}$/i.test(body['ref']) ||
+    !body['payments']?.Efectivo || Object.keys(body['payments']).length !== 1 ||
+    body['walletToken'] || body['paymentRef'] || body['orderId']
+  ) return false;
+  return later.every((op) => op.branch !== branch ||
+    (op.path === 'tills' && op.body['action'] === 'close' && op.body['box'] === body['box'] &&
+      op.body['shiftId'] === body['shiftId']) ||
+    (op.path === 'sales' && op.body['ref'] !== body['ref'] &&
+      (!creates || op.creates?.local !== creates.local)));
+}
+
+export function otherOpening(op: PosCommand, registers: unknown) {
+  const boxes = (registers as { boxes?: {name: string; open: boolean; shiftId?: string}[] })?.boxes;
+  if (!Array.isArray(boxes)) return false;
+  const matches = boxes.filter((box) => box?.name === op.body['box']);
+  if (matches.length !== 1) return false;
+  const box = matches[0];
+  return box.open === false || (box.open === true && typeof box.shiftId === 'string' &&
+    box.shiftId.length >= 8 && box.shiftId !== op.body['shiftId']);
+}
+
+// A rejected legacy sale can be reconciled individually only when no charge,
+// delivery, close or dependent command could be left behind by skipping it.
+export function canReconcileLargeSale(queue: readonly PosCommand[]) {
+  const [first, ...later] = queue;
+  if (!first || first.path !== 'sales') return false;
+  const { body, branch, creates } = first;
+  if (
+    !body['ref'] || !body['payments']?.Efectivo || Object.keys(body['payments']).length !== 1 ||
+    body['paymentRef'] || body['orderId'] ||
+    !(body['lines']?.length > maxTicketLines || exceedsPosBytes(body))
+  ) return false;
+  return later.every((op) => op.branch !== branch ||
+    (op.path === 'sales' && op.body['ref'] !== body['ref'] &&
+      (!creates || op.creates?.local !== creates.local)));
+}
 
 type State = ReturnType<typeof initial>;
 type Versioned = { version?: number };
@@ -32,7 +84,7 @@ function byId<T extends { id: number }>(list: T[] = []) {
   return map;
 }
 const lines = (items: Line[]) =>
-  items.map(({ id, qty, price, unit }) => ({ id, qty, price, ...unitField({ unit }) }));
+  items.map(({ id, qty, price, unit, manualDiscount }) => ({ id, qty, price, ...unitField({ unit }), ...(manualDiscount ? {manualDiscount} : {}) }));
 const wallet = (doc: { wallet?: { token: string } }) =>
   doc.wallet?.token ? { walletToken: doc.wallet.token } : {};
 const productFields = ['name', 'code', 'category', 'image', 'cost', 'price', 'min'] as const;
@@ -50,6 +102,7 @@ class BranchDiff {
   private readonly movements = new Map<number, number>();
   private readonly managed = new Set<number>();
   private readonly refs = new Map<number, string>();
+  private readonly shifts = new Map<string, string>();
 
   constructor(
     readonly branch: string,
@@ -60,9 +113,19 @@ class BranchDiff {
     this.products = byId(current.products);
     this.oldProducts = byId(old.products);
     this.sales = byId(current.sales);
+    for (const till of old.boxes)
+      if (till.open && till.shiftId) this.shifts.set(till.name, till.shiftId);
   }
 
   private send(path: string, body: PosCommand['body'], local?: number, kind = path) {
+    if (usesShift(path, body)) {
+      // Bind at creation. A retry must never resolve the box by its current name.
+      const shiftId = this.shifts.get(body['box']);
+      if (!shiftId) throw Error('Sincroniza la caja para identificar el turno antes de registrar movimientos.');
+      body['shiftId'] = shiftId;
+    }
+    if (body['lines']) checkTicketLines(body['lines']);
+    if (body['replacement']) checkTicketLines(body['replacement']);
     const command: PosCommand = { branch: this.branch, path, body };
     if (local !== undefined) command.creates = { kind, local };
     this.commands.push(command);
@@ -123,15 +186,21 @@ class BranchDiff {
 
   private tills() {
     const prior = new Map(this.old.boxes.map((box) => [box.name, box]));
-    for (const { name: box, open, float } of this.current.boxes) {
+    for (const till of this.current.boxes) {
+      const { name: box, open, float } = till;
       const before = prior.get(box);
       if (before?.open === open) continue;
-      if (open) this.send('tills', { action: 'open', box, amount: float });
-      else if (!before) this.send('tills', { action: 'create', box });
+      if (open) {
+        const shiftId = installationId();
+        this.shifts.set(box, shiftId);
+        this.updates.push(() => { till.shiftId = shiftId; });
+        this.send('tills', { action: 'open', box, amount: float, shiftId });
+      } else if (!before) this.send('tills', { action: 'create', box });
       else {
         const cut = this.current.cuts.find((c) => c.name === box);
         if (!cut) throw Error('Falta el conteo de cierre de caja.');
         this.send('tills', { action: 'close', box, amount: cut.count });
+        this.updates.push(() => { delete till.shiftId; });
       }
     }
   }
@@ -340,10 +409,11 @@ class BranchDiff {
     }
     for (const { amount, category, concept } of additions(old?.expenses, data.expenses))
       this.send('expenses', { amount, category, concept });
-    for (const { date, box, actual } of additions(old?.reviews, data.reviews))
+    for (const { date, box, actual, expected } of additions(old?.reviews, data.reviews))
       this.send('reviews', {
         date,
         ...(box ? { box } : {}),
+        expected: Object.fromEntries(methods.map((m) => [m, expected[m] ?? 0])),
         actual: Object.fromEntries(methods.map((m) => [m, actual[m]])),
       });
   }

@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:printing/printing.dart';
 
+import 'categories.dart';
+import 'category_field.dart';
 import 'inventory.dart';
 import 'inventory_pdf.dart';
 import 'store.dart';
@@ -27,7 +29,11 @@ class InventoryView extends StatefulWidget {
 
 class _InventoryViewState extends State<InventoryView> {
   Store get db => widget.till.db;
+  bool get metrics => db.canReport && db.can('inventory');
   final search = TextEditingController();
+  final selected = <int, CategorySelection>{};
+  String category = '';
+  bool selecting = false;
   late bool low = widget.low;
   InventoryOrder order = InventoryOrder.catalog;
   int days = 30;
@@ -45,6 +51,10 @@ class _InventoryViewState extends State<InventoryView> {
   @override
   void didUpdateWidget(InventoryView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (source != db.shop || widget.till.local || !db.can('prices')) {
+      selecting = false;
+      selected.clear();
+    }
     if (widget.till.local) return;
     if (source != db.shop ||
         (!loading &&
@@ -66,7 +76,7 @@ class _InventoryViewState extends State<InventoryView> {
   Future<void> load() async {
     source = db.shop;
     final token = ++revision;
-    if (widget.till.local || db.products.isEmpty) {
+    if (!metrics || widget.till.local || db.products.isEmpty) {
       report = null;
       loading = false;
       return;
@@ -86,6 +96,94 @@ class _InventoryViewState extends State<InventoryView> {
       report = next;
       days = next?.days ?? 30;
     });
+  }
+
+  void toggle(RecordMap product) {
+    setState(() {
+      if (selected.remove(product['id']) == null) {
+        selected[product['id']] = CategorySelection(product);
+      }
+    });
+  }
+
+  Future<void> assign() async {
+    FocusScope.of(context).unfocus();
+    final batch = selected.values.toList();
+    final form = GlobalKey<FormState>();
+    String value = '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Asignar categoría'),
+        scrollable: true,
+        content: Form(
+          key: form,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                batch.length == 1
+                    ? 'Se actualizará un producto.'
+                    : 'Se actualizarán ${batch.length} productos.',
+              ),
+              for (final s in batch.take(5))
+                Text(
+                  '• ${s.product['name']}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              if (batch.length > 5) Text('Y ${batch.length - 5} más'),
+              const SizedBox(height: 16),
+              CategoryField(
+                CategoryCatalog(db.products, suggestions: false),
+                required: true,
+                onSaved: (name) => value = name,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (!form.currentState!.validate()) return;
+              form.currentState!.save();
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('Aplicar'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || widget.till.local) return;
+    String message;
+    try {
+      final changed = db.assignCategory(batch, value);
+      if (changed == 0) {
+        message = 'Los productos ya tienen esa categoría.';
+      } else if (!await db.save()) {
+        message = 'No se pudo guardar en el dispositivo. Libera espacio y vuelve a sincronizar.';
+      } else {
+        message = (db.pos?.pending ?? 0) > 0
+            ? 'Categoría guardada en el teléfono. Sincronización pendiente.'
+            : changed == 1
+            ? 'Categoría actualizada en un producto.'
+            : 'Categoría actualizada en $changed productos.';
+      }
+    } on StateError catch (e) {
+      message = e.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      selecting = false;
+      selected.clear();
+      category = '';
+    });
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> trends(List<RecordMap> products, String name) async {
@@ -118,7 +216,7 @@ class _InventoryViewState extends State<InventoryView> {
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => _Trends(data, products, name, db.shop['name']),
+          builder: (_) => _Trends(data, products, name, db.shop['name'], db),
         ),
       );
       return;
@@ -198,15 +296,29 @@ class _InventoryViewState extends State<InventoryView> {
   Widget build(BuildContext context) {
     final till = widget.till;
     final all = till.products;
-    final q = search.text.trim().toLowerCase();
+    final q = inventoryKey(search.text);
+    final categories = {
+      '': 'Todas las categorías',
+      for (final option in CategoryCatalog(all, suggestions: false).options)
+        categoryKey(option): option,
+    };
+    final active = categories.containsKey(category) ? category : '';
     final products = (low ? till.low : all)
-        .where((p) => "${p['name']} ${p['code']}".toLowerCase().contains(q))
+        .where((p) => active.isEmpty || categoryKey(p['category']) == active)
+        .where(
+          (p) =>
+              q.isEmpty ||
+              inventoryKey(
+                "${p['name']} ${p['code']} ${p['category'] ?? uncategorized}",
+              ).contains(q),
+        )
         .toList();
     final data = report;
     data?.sort(products, order);
     final name = [
       if (q.isNotEmpty) search.text.trim(),
       if (low) 'Stock bajo',
+      if (active.isNotEmpty) categories[active]!,
     ].join(' · ');
     final daysOptions = [
       7,
@@ -236,7 +348,7 @@ class _InventoryViewState extends State<InventoryView> {
                     Expanded(
                       child: TextField(
                         controller: search,
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) => setState(selected.clear),
                         textInputAction: TextInputAction.search,
                         decoration: InputDecoration(
                           hintText: 'Nombre o código',
@@ -244,14 +356,17 @@ class _InventoryViewState extends State<InventoryView> {
                           suffixIcon: q.isEmpty
                               ? null
                               : IconButton(
-                                  onPressed: () => setState(search.clear),
+                                  onPressed: () => setState(() {
+                                    search.clear();
+                                    selected.clear();
+                                  }),
                                   icon: const Icon(Icons.clear),
                                   tooltip: 'Borrar búsqueda',
                                 ),
                         ),
                       ),
                     ),
-                    if (!till.local)
+                    if (!till.local && db.can('prices') && !selecting)
                       TextButton.icon(
                         onPressed: () => widget.edit(),
                         icon: const Icon(Icons.add),
@@ -268,13 +383,62 @@ class _InventoryViewState extends State<InventoryView> {
                     FilterChip(
                       selected: low,
                       label: const Text('Stock bajo'),
-                      onSelected: (v) => setState(() => low = v),
+                      onSelected: (v) => setState(() {
+                        selected.clear();
+                        low = v;
+                      }),
                     ),
-                    if (!till.local)
+                    if (categories.length > 1)
+                      picker(
+                        'Categoría',
+                        active,
+                        categories,
+                        (v) => setState(() {
+                          selected.clear();
+                          category = v;
+                        }),
+                      ),
+                    if (!till.local && db.can('prices') && all.isNotEmpty)
+                      ActionChip(
+                        label: Text(selecting ? 'Cancelar' : 'Categorías'),
+                        avatar: Icon(
+                          selecting ? Icons.close : Icons.label_outline,
+                        ),
+                        onPressed: () => setState(() {
+                          selected.clear();
+                          selecting = !selecting;
+                        }),
+                      ),
+                    if (selecting) ...[
+                      TextButton(
+                        onPressed: products.isEmpty
+                            ? null
+                            : () => setState(() {
+                                if (selected.length == products.length) {
+                                  selected.clear();
+                                } else {
+                                  for (final p in products) {
+                                    selected[p['id']] = CategorySelection(p);
+                                  }
+                                }
+                              }),
+                        child: Text(
+                          selected.isNotEmpty &&
+                                  selected.length == products.length
+                              ? 'Quitar selección'
+                              : 'Seleccionar visibles',
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed: selected.isEmpty ? null : assign,
+                        child: Text('Asignar (${selected.length})'),
+                      ),
+                    ],
+                    if (!till.local && metrics)
                       picker('Orden de productos', order, {
                         for (final o in InventoryOrder.values) o: o.label,
                       }, (v) => setState(() => order = v)),
-                    if (!till.local)
+                    if (!till.local && metrics)
                       picker(
                         'Periodo de ventas',
                         days,
@@ -316,7 +480,7 @@ class _InventoryViewState extends State<InventoryView> {
                       'Datos locales parciales. Sincroniza para actualizar.',
                       style: context.alertText,
                     ),
-                ] else if (!loading && all.isNotEmpty)
+                ] else if (metrics && !loading && all.isNotEmpty)
                   Text(
                     'Vuelve a ingresar para ver tus métricas.',
                     style: context.alertText,
@@ -337,9 +501,18 @@ class _InventoryViewState extends State<InventoryView> {
             itemBuilder: (_, i) {
               final p = products[i];
               final available = till.available(p);
+              final code = p['code'].isEmpty ? 'Sin código' : p['code'];
+              final stock = available < p['stock']
+                  ? "${displayQty(p, available)} de ${displayQty(p, p['stock'])} disponibles"
+                  : displayQty(p, p['stock'], pieces: true);
               return ListTile(
                 tileColor: context.surface,
-                leading: thumbnail(p),
+                leading: selecting
+                    ? Checkbox(
+                        value: selected.containsKey(p['id']),
+                        onChanged: (_) => toggle(p),
+                      )
+                    : thumbnail(p),
                 title: Text(
                   p['name'],
                   style: bold(15),
@@ -347,9 +520,7 @@ class _InventoryViewState extends State<InventoryView> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
-                  available < p['stock']
-                      ? "${p['code'].isEmpty ? 'Sin código' : p['code']} · ${displayQty(p, available)} de ${displayQty(p, p['stock'])} disponibles"
-                      : "${p['code'].isEmpty ? 'Sin código' : p['code']} · ${displayQty(p, p['stock'], pieces: true)}",
+                  "$code · $stock · ${p['category'] ?? uncategorized}",
                   style: TextStyle(
                     color: available <= p['min']
                         ? context.warning
@@ -358,7 +529,7 @@ class _InventoryViewState extends State<InventoryView> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: data == null
+                trailing: data == null || selecting
                     ? null
                     : SizedBox(
                         width: 74,
@@ -384,7 +555,11 @@ class _InventoryViewState extends State<InventoryView> {
                           ),
                         ),
                       ),
-                onTap: till.local ? null : () => widget.edit(p),
+                onTap: till.local
+                    ? null
+                    : selecting
+                    ? () => toggle(p)
+                    : () => widget.edit(p),
               );
             },
           ),
@@ -397,7 +572,8 @@ class _Trends extends StatefulWidget {
   final InventoryReport report;
   final List<RecordMap> products;
   final String name, branch;
-  const _Trends(this.report, this.products, this.name, this.branch);
+  final Store db;
+  const _Trends(this.report, this.products, this.name, this.branch, this.db);
 
   @override
   State<_Trends> createState() => _TrendsState();
@@ -408,7 +584,11 @@ class _TrendsState extends State<_Trends> {
   bool exporting = false;
 
   Future<void> share() async {
-    if (exporting) return;
+    if (exporting ||
+        !widget.db.can('export') ||
+        widget.db.pos?.locked == true) {
+      return;
+    }
     setState(() => exporting = true);
     try {
       final pdf = await inventoryPdf(
@@ -521,11 +701,12 @@ class _TrendsState extends State<_Trends> {
       appBar: AppBar(
         title: const Text('Días y horas'),
         actions: [
-          IconButton(
-            onPressed: exporting ? null : share,
-            icon: const Icon(Icons.picture_as_pdf_outlined),
-            tooltip: 'Compartir métricas en PDF',
-          ),
+          if (widget.db.can('export'))
+            IconButton(
+              onPressed: exporting ? null : share,
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              tooltip: 'Compartir métricas en PDF',
+            ),
         ],
       ),
       body: SafeArea(

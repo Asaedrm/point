@@ -52,6 +52,57 @@ void main() {
     expect(copy.audit.first['shop'], 'Sucursal Centro');
   });
 
+  test('Los permisos y los tickets de la demo se separan por vendedor en una caja compartida', () async {
+    db.demo[0].clear();
+    db.add(db.find(1));
+    final first = db.sell('Efectivo', 2000);
+    db.add(db.find(1));
+    db.pauseSale();
+    final ownerDraft = db.paused.single;
+    db.saveEmployee(
+      'Sofía Cruz',
+      cashierRole,
+      employee: db.team[2],
+      permissions: ['sell', 'discounts', 'branchSales'],
+    );
+    db.switchOperator(3);
+    expect(db.history, isEmpty);
+    expect(db.paused, isEmpty);
+    expect(db.can('orders'), isFalse);
+    expect(db.can('discounts'), isTrue);
+    expect(db.can('branchSales'), isFalse);
+    expect(() => db.refund(first), throwsStateError);
+    expect(() => db.discardPaused(ownerDraft), throwsStateError);
+    db.add(db.find(1));
+    db.setDiscount(1, 25);
+    final mine = db.sell('Efectivo', 1500);
+    db.add(db.find(1));
+    db.pauseSale();
+    expect(db.paused.single['sellerId'], 3);
+    expect(db.history.single, mine);
+    db.switchOperator(2);
+    expect(db.history, hasLength(2));
+    expect(db.paused, hasLength(2));
+    db.switchOperator(1);
+    db.saveEmployee(
+      'Omar Luna',
+      managerRole,
+      employee: db.team[1],
+      permissions: [],
+    );
+    db.switchOperator(2);
+    expect(db.history, isEmpty);
+    expect(db.paused, isEmpty);
+    expect(() => db.add(db.find(1)), throwsStateError);
+    await db.save();
+    final copy = Store(db.prefs, db.catalog);
+    expect(copy.can('branchSales'), isFalse);
+    expect(copy.history, isEmpty);
+    copy.switchOperator(3);
+    expect(copy.history.single['total'], 1500);
+    expect(copy.can('discounts'), isTrue);
+  });
+
   test('La autorización de un solo uso se consume tras validar la devolución del mismo cajero y ticket', () async {
     db.switchOperator(3);
     db.add(db.find(1));
@@ -94,6 +145,9 @@ void main() {
     final sale = db.sell('Efectivo', 4000);
     db.refund(sale, {1: 1});
     db.switchOperator(3);
+    expect(db.history, isEmpty);
+    expect(() => db.issueInvoice(sale), throwsStateError);
+    db.switchOperator(2);
     final invoice = db.issueInvoice(sale);
     expect(invoice['total'], 2000);
     expect(invoice['lines'].single['qty'], 1);

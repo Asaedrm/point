@@ -67,24 +67,46 @@ pub fn enabled(c: &Connection, s: &Scope) -> Result<bool, Error> {
     )
 }
 
-// A recovery code authorizes only a new enrollment. The previous authenticator
-// remains in force until the owner has proved possession of its replacement.
-pub(crate) fn recover_admin(c: &Connection, s: &Scope, code: &str) -> Result<(), Error> {
-    if !crate::support::platform(s) || !enabled(c, s)? || code.len() > 64 {
+fn new_recovery_secret() -> Result<(String, [u8; 32]), Error> {
+    let mut raw = [0u8; 16];
+    OsRng
+        .try_fill_bytes(&mut raw)
+        .map_err(|_| Error::Internal)?;
+    let display = raw
+        .chunks_exact(4)
+        .map(|bytes| HEXLOWER.encode(bytes))
+        .collect::<Vec<_>>()
+        .join("-");
+    Ok((display, Sha256::digest(raw).into()))
+}
+
+pub(crate) fn recovery_digest(code: &str) -> Result<[u8; 32], Error> {
+    if code.len() > 64 {
         return Err(Error::Unauthorized);
-    }
-    if !available() {
-        return Err(Error::Busy);
     }
     let normalized = code.trim().replace('-', "").to_ascii_lowercase();
     let raw = HEXLOWER
         .decode(normalized.as_bytes())
         .map_err(|_| Error::Unauthorized)?;
-    if raw.len() != 16
-        || c.execute(
-            "DELETE FROM admin_recovery_codes WHERE tenant=? AND user_id=? AND digest=?",
-            params![s.tenant, s.user, &Sha256::digest(raw)[..]],
-        )? != 1
+    if raw.len() != 16 {
+        return Err(Error::Unauthorized);
+    }
+    Ok(Sha256::digest(raw).into())
+}
+
+// A recovery code authorizes only a new enrollment. The previous authenticator
+// remains in force until the owner has proved possession of its replacement.
+pub(crate) fn recover_admin(c: &Connection, s: &Scope, code: &str) -> Result<(), Error> {
+    if !crate::support::platform(s) || !enabled(c, s)? {
+        return Err(Error::Unauthorized);
+    }
+    if !available() {
+        return Err(Error::Busy);
+    }
+    if c.execute(
+        "DELETE FROM admin_recovery_codes WHERE tenant=? AND user_id=? AND digest=?",
+        params![s.tenant, s.user, recovery_digest(code)?],
+    )? != 1
     {
         return Err(Error::Unauthorized);
     }
@@ -101,17 +123,9 @@ fn recovery_codes(c: &Connection, s: &Scope) -> Result<Vec<String>, Error> {
     let mut insert =
         c.prepare_cached("INSERT INTO admin_recovery_codes(tenant,user_id,digest) VALUES(?,?,?)")?;
     for _ in 0..8 {
-        let mut raw = [0u8; 16];
-        OsRng
-            .try_fill_bytes(&mut raw)
-            .map_err(|_| Error::Internal)?;
-        insert.execute(params![s.tenant, s.user, &Sha256::digest(raw)[..]])?;
-        codes.push(
-            raw.chunks_exact(4)
-                .map(|bytes| HEXLOWER.encode(bytes))
-                .collect::<Vec<_>>()
-                .join("-"),
-        );
+        let (code, digest) = new_recovery_secret()?;
+        insert.execute(params![s.tenant, s.user, digest])?;
+        codes.push(code);
     }
     Ok(codes)
 }
@@ -176,6 +190,74 @@ pub struct Action {
     password: String,
     otp: Option<String>,
 }
+
+pub(crate) async fn reauthenticate(
+    db: &Database,
+    s: &Scope,
+    password: String,
+) -> Result<(String, String), Error> {
+    if password.len() > 256 {
+        return Err(Error::Invalid);
+    }
+    reserve(db, s).await?;
+    let copy = s.clone();
+    let (hash, login): (String, String) = db
+        .read
+        .run(move |c| {
+            Ok(c.query_row(
+                "SELECT hash,login FROM staff WHERE tenant=? AND id=? AND active=1",
+                [copy.tenant, copy.user],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .await?;
+    if !auth::verify_password(password, hash.clone()).await? {
+        return Err(Error::Unauthorized);
+    }
+    Ok((hash, login))
+}
+
+pub async fn manage_recovery_key(
+    State(db): State<Database>,
+    Extension(s): Extension<Scope>,
+    Json(a): Json<Action>,
+) -> Result<Json<Value>, Error> {
+    if !matches!(a.action.as_str(), "generate" | "revoke") {
+        return Err(Error::Invalid);
+    }
+    let (hash, _) = reauthenticate(&db, &s, a.password).await?;
+    db.write
+        .run(move |c| {
+            if !c
+                .prepare_cached(
+                    "SELECT 1 FROM staff WHERE tenant=? AND id=? AND hash=? AND active=1",
+                )?
+                .exists([&s.tenant, &s.user, &hash])?
+            {
+                return Err(Error::Unauthorized);
+            }
+            if enabled(c, &s)? {
+                consume(c, &s, &a.otp.ok_or(Error::Unauthorized)?, false)?;
+            }
+            if a.action == "revoke" {
+                c.execute(
+                    "DELETE FROM staff_recovery_keys WHERE tenant=? AND user_id=?",
+                    [&s.tenant, &s.user],
+                )?;
+                s.audit(c, "recovery.revoke", &s.user)?;
+                return Ok(Json(json!({"ok":true})));
+            }
+            let (key, digest) = new_recovery_secret()?;
+            c.execute(
+                "INSERT OR REPLACE INTO staff_recovery_keys(tenant,user_id,digest) VALUES(?,?,?)",
+                params![s.tenant, s.user, digest],
+            )?;
+            s.audit(c, "recovery.generate", &s.user)?;
+            Ok(Json(json!({"ok":true, "recoveryKey":key})))
+        })
+        .await
+}
+
 pub async fn change(
     State(db): State<Database>,
     Extension(s): Extension<Scope>,
@@ -188,8 +270,7 @@ pub async fn change(
     if !matches!(
         a.action.as_str(),
         "begin" | "enable" | "disable" | "regenerate"
-    ) || a.password.len() > 256
-    {
+    ) {
         return Err(Error::Invalid);
     }
     let admin_session = match (
@@ -201,21 +282,7 @@ pub async fn change(
         (true, false, "regenerate") | (false, false, "begin" | "enable" | "disable") => None,
         _ => return Err(Error::Forbidden),
     };
-    reserve(&db, &s).await?;
-    let copy = s.clone();
-    let (hash, login): (String, String) = db
-        .read
-        .run(move |c| {
-            Ok(c.query_row(
-                "SELECT hash,login FROM staff WHERE tenant=? AND id=? AND active=1",
-                [copy.tenant, copy.user],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?)
-        })
-        .await?;
-    if !auth::verify_password(a.password, hash.clone()).await? {
-        return Err(Error::Unauthorized);
-    }
+    let (hash, login) = reauthenticate(&db, &s, a.password).await?;
     db.write.run(move |c| {
         if !c.prepare_cached("SELECT 1 FROM staff WHERE tenant=? AND id=? AND hash=? AND active=1")?.exists([&s.tenant,&s.user,&hash])?{return Err(Error::Unauthorized);}
         if a.action=="regenerate" {

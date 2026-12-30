@@ -1,0 +1,133 @@
+@if (product; as p) {
+  <button class="link" type="button" (click)="choose()">‹ Elegir otro producto</button>
+  <div>
+    <h3>{{ p.name }}</h3>
+    <small>{{ p.code }} · Precio {{ money(p.price) }} · Costo {{ money(p.cost) }}</small>
+  </div>
+  @if (p.unit) {
+    <label
+      >PLU de la báscula<input
+        name="plu"
+        inputmode="numeric"
+        maxlength="5"
+        [(ngModel)]="data.plu"
+        placeholder="Ej. 00032"
+    /></label>
+    <small
+      >Usa cinco dígitos. EAN-13 con prefijo 20 para gramos o ml y 21 para centavos. Deja vacío si no
+      usas etiquetas de peso variable.</small
+    >
+  } @else {
+    <div class="record">
+      <h3>Presentaciones</h3>
+      <button class="btn" type="button" [disabled]="data.packs.length >= 12" (click)="add()">
+        Agregar paquete
+      </button>
+    </div>
+    @for (a of data.packs; track $index; let i = $index) {
+      <div class="set">
+        <div class="two">
+          <label>Nombre<input name="packName{{ i }}" maxlength="40" [(ngModel)]="a.name" /></label>
+          <label
+            >Piezas<input
+              name="packSize{{ i }}"
+              type="number"
+              inputmode="numeric"
+              min="2"
+              max="999999"
+              [(ngModel)]="a.size"
+          /></label>
+          <label
+            >Código del paquete<input
+              name="packCode{{ i }}"
+              maxlength="80"
+              [(ngModel)]="a.code"
+              (keydown.enter)="$event.preventDefault()"
+          /></label>
+          <label
+            >Precio del paquete<input
+              name="packPrice{{ i }}"
+              type="number"
+              inputmode="decimal"
+              min=".01"
+              step=".01"
+              [(ngModel)]="a.price"
+          /></label>
+        </div>
+        <button class="link danger" type="button" (click)="data.packs.splice(i, 1)">
+          Quitar presentación
+        </button>
+      </div>
+    } @empty {
+      <small
+        >Los paquetes usan las existencias del producto. Captura el código y el precio del paquete
+        completo.</small
+      >
+    }
+    <h3>Mayoreo</h3>
+    <div class="two">
+      <label
+        >Desde cuántas piezas<input
+          type="number"
+          name="wholesaleQty"
+          min="0"
+          [(ngModel)]="data.wholesaleQty"
+      /></label>
+      <label
+        >Precio por pieza<input
+          type="number"
+          name="wholesalePrice"
+          step=".01"
+          [(ngModel)]="data.wholesalePrice"
+      /></label>
+    </div>
+    <small
+      >El umbral incluye las piezas de los paquetes. A las sueltas se aplica el menor precio entre
+      promoción y mayoreo. Deja ambos en cero para desactivarlo.</small
+    >
+    <label
+      >Depósito por envase<input
+        type="number"
+        name="depositUnit"
+        step=".01"
+        min="0"
+        [(ngModel)]="data.deposit"
+    /></label>
+    <small>Usa cero si el producto no es retornable. Cada pieza requiere un envase.</small>
+  }
+  <label
+    >Margen mínimo sobre venta (%)<input
+      type="number"
+      name="minMargin"
+      step="1"
+      min="0"
+      max="99"
+      [(ngModel)]="data.minMargin"
+  /></label>
+  <small>Usa 0 para desactivar el piso de margen.</small>
+  @if (problem || blocked) {
+    <p role="alert" class="error">{{ problem || blocked }}</p>
+  }
+  <button type="button" class="primary" [disabled]="!!blocked || !p.version" (click)="save()">
+    Guardar reglas de venta
+  </button>
+} @else {
+  <label
+    >Busca un producto<input
+      data-focus
+      type="search"
+      name="retailQuery"
+      placeholder="Nombre, código o PLU"
+      [(ngModel)]="query"
+  /></label>
+  @for (p of products; track p.id) {
+    <button type="button" class="record" (click)="choose(p)">
+      <span
+        ><b>{{ p.name }}</b
+        ><small>{{ p.code }}</small></span
+      ><small>{{ p.unit || 'Pieza' }} ›</small>
+    </button>
+  } @empty {
+    <small>Sin productos. Crea uno en Inventario.</small>
+  }
+}

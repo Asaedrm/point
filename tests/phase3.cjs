@@ -6,6 +6,18 @@ const catalog = require('../mobile/assets/catalog.json');
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const p = await browser.newPage({ viewport: { width: 1280, height: 810 } });
+  if (process.argv[2]) {
+    const { resolve } = require('node:path');
+    const { existsSync } = require('node:fs');
+    const root = resolve(process.argv[2]);
+    await p.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      const path = resolve(root, url.pathname.slice(1) || 'index.html');
+      return url.origin === 'http://localhost:4200' && path.startsWith(root + '/') && existsSync(path)
+        ? route.fulfill({ path })
+        : route.abort();
+    });
+  }
   p.setDefaultTimeout(5800);
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
@@ -39,6 +51,18 @@ const catalog = require('../mobile/assets/catalog.json');
     );
   };
   try {
+    await visit('equipo');
+    await button('Editar a Omar Luna');
+    await p.locator('dialog[open] [data-permission="branchSales"]').uncheck();
+    await button('Guardar empleado');
+    await p.locator('button.profile').click();
+    await staff('Omar Luna');
+    await p.waitForURL('**/#vender');
+    await p.goto('http://localhost:4200/#inicio');
+    await p.waitForURL('**/#vender');
+    assert.equal(await p.locator('nav [href="#inicio"]').count(), 0);
+    await p.locator('button.profile').click();
+    await staff('Ana Martínez');
     await visit('promociones');
     await button('Nueva promoción');
     await field('promo').fill('Dúo de refrescos');
@@ -65,6 +89,8 @@ const catalog = require('../mobile/assets/catalog.json');
     assert.equal((await store()).boxes[0].cash, cash + 500);
     assert.equal((await store()).sales.length, 0);
     await p.reload();
+    await p.locator('button.profile').click();
+    await staff('Sofía Cruz');
     await visit('apartados');
     await p.locator('button.reserve-row').waitFor();
     await shot('apartados');
@@ -89,6 +115,9 @@ const catalog = require('../mobile/assets/catalog.json');
     assert.equal(b.sales[0].total, 3000);
     assert.equal(b.boxes[0].cash, cash + 3000);
     assert.equal(b.products[0].stock, 60);
+    assert.equal(b.sales[0].sellerId, '3');
+    await p.locator('button.profile').click();
+    await staff('Ana Martínez');
     await visit('vender');
     await enter();
     await button('Apartar');
@@ -151,6 +180,7 @@ const catalog = require('../mobile/assets/catalog.json');
   }
   async function enterTicket() {
     await visit('ventas');
+    assert.equal(await p.getByRole('button', { name: '#8999', exact: true }).count(), 0);
     await button('#9001');
     await button('Devolver o cambiar');
   }

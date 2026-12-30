@@ -134,7 +134,12 @@ async function benchmark(products: number) {
       });
       items.push({ id: p.id, price: p.price, qty: 1 });
     }
-    await pos('tills', { requestId: installationId(), action: 'open', box: 'Caja', amount: 0 });
+    const { shiftId } = await pos('tills', {
+      requestId: installationId(),
+      action: 'open',
+      box: 'Caja',
+      amount: 0,
+    });
     const db = new Database(file);
     try {
       baseline = bytes(file, db);
@@ -144,6 +149,7 @@ async function benchmark(products: number) {
         return {
           requestId: installationId(),
           box: 'Caja',
+          shiftId,
           lines,
           received: total,
           payments: { Efectivo: total },

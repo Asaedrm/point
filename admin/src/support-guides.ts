@@ -82,7 +82,7 @@ export const guides = {
   staff: {
     name: 'Equipo, permisos y sucursales',
     title: 'Falta una función para un integrante del equipo',
-    help: 'Desde una cuenta de propietario revisa en Equipo que el usuario esté activo y tenga asignada la sucursal correcta. Verifica su rol y las autorizaciones pendientes. Consulta Auditoría para identificar cambios recientes.',
+    help: 'Desde una cuenta de propietario revisa en Equipo que el usuario esté activo y tenga asignada la sucursal correcta. Revisa el rol y los permisos individuales. Tras guardar, pide a la persona que vuelva a entrar. El cajero solo ve sus ventas.',
     ask: 'Indica el rol, la sucursal y qué acción no aparece. Omite nombres y accesos del personal.',
   },
   devices: {

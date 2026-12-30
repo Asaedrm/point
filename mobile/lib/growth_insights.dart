@@ -12,19 +12,19 @@ class _ForecastPage extends StatefulWidget {
 class _ForecastState extends State<_ForecastPage> {
   Store get db => widget.db;
   late int days = widget.days;
-  late List<Forecast> records = db.forecast(days);
+  int revision = 0;
   final selected = <int, int>{};
   late String supplier = db.suppliers.first['name'];
   bool all = false;
   bool submitted = false;
   void project(int horizon) {
     days = horizon;
-    records = db.forecast(days);
+    revision++;
     selected.clear();
   }
 
   int amount(Forecast f) => selected[f.id] ?? f.suggested;
-  List<RecordMap> get draft => [
+  List<RecordMap> draft(List<Forecast> records) => [
     for (final f in records)
       if (amount(f) > 0) purchaseLine(f.product, amount(f), f.product['cost']),
   ];
@@ -87,8 +87,9 @@ class _ForecastState extends State<_ForecastPage> {
     if (changed != null && mounted) setState(() => selected[f.id] = changed);
   }
 
-  Future<void> review() async {
-    final items = draft;
+  Future<void> review(List<Forecast> records) async {
+    final source = db.shop;
+    final items = draft(records);
     if (items.isEmpty || submitted) return;
     if (db.suppliers.isEmpty) {
       final added = await _newSupplier(context, db, widget.save);
@@ -132,6 +133,14 @@ class _ForecastState extends State<_ForecastPage> {
     if (!mounted || confirmed != true || submitted) return;
     submitted = true;
     try {
+      if (db.pos != null &&
+          (!identical(source, db.shop) ||
+              db.pos!.pending != 0 ||
+              db.pos!.storageFailed)) {
+        throw StateError(
+          'Cambió la sucursal o hay movimientos pendientes. Actualiza y revisa el pedido.',
+        );
+      }
       db.placeOrder(supplier, items);
       widget.save();
       setState(() => project(days));
@@ -162,11 +171,18 @@ class _ForecastState extends State<_ForecastPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => BranchReport<List<Forecast>>(
+    db,
+    (days, revision),
+    () => db.fullForecast(days),
+    (complete, notice) => projection(complete ?? db.forecast(days), notice),
+  );
+
+  Widget projection(List<Forecast> records, String? notice) {
     final visible = records
         .where((f) => all || f.suggested > 0 || amount(f) > 0)
         .toList();
-    final items = draft;
+    final items = draft(records);
     final units = items.fold<int>(0, (sum, l) => sum + (l['qty'] as int));
     return Scaffold(
       appBar: AppBar(
@@ -192,6 +208,20 @@ class _ForecastState extends State<_ForecastPage> {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (notice != null) ...[
+                          Text(
+                            'Pronóstico parcial. $notice',
+                            style: bold(14, context.warning),
+                          ),
+                          TextButton(
+                            onPressed: () => setState(() => revision++),
+                            child: const Text('Actualizar pronóstico'),
+                          ),
+                        ] else if (records.length < db.products.length)
+                          Text(
+                            'Se muestran los 500 productos prioritarios de ${db.products.length}.',
+                            style: context.note,
+                          ),
                         Text('Días de cobertura', style: bold(16)),
                         const SizedBox(height: 6),
                         SegmentedButton<int>(
@@ -232,15 +262,17 @@ class _ForecastState extends State<_ForecastPage> {
                               onSelected: (v) => setState(() => all = v),
                             ),
                             TextButton(
-                              onPressed: () => setState(() {
-                                if (items.isNotEmpty) {
-                                  for (final f in records) {
-                                    selected[f.id] = 0;
-                                  }
-                                } else {
-                                  selected.clear();
-                                }
-                              }),
+                              onPressed: notice != null
+                                  ? null
+                                  : () => setState(() {
+                                      if (items.isNotEmpty) {
+                                        for (final f in records) {
+                                          selected[f.id] = 0;
+                                        }
+                                      } else {
+                                        selected.clear();
+                                      }
+                                    }),
                               child: Text(
                                 items.isEmpty
                                     ? 'Usar sugerencias'
@@ -269,7 +301,7 @@ class _ForecastState extends State<_ForecastPage> {
                       clipBehavior: Clip.antiAlias,
                       borderRadius: BorderRadius.circular(16),
                       child: InkWell(
-                        onTap: () => edit(f),
+                        onTap: notice == null ? () => edit(f) : null,
                         child: Padding(
                           padding: const EdgeInsets.all(14),
                           child: Column(
@@ -289,11 +321,15 @@ class _ForecastState extends State<_ForecastPage> {
                                     semanticLabel:
                                         'Incluir ${f.product['name']}',
                                     value: qty > 0,
-                                    onChanged: (v) => setState(
-                                      () => selected[f.id] = v == true
-                                          ? (f.suggested > 0 ? f.suggested : 1)
-                                          : 0,
-                                    ),
+                                    onChanged: notice != null
+                                        ? null
+                                        : (v) => setState(
+                                            () => selected[f.id] = v == true
+                                                ? (f.suggested > 0
+                                                      ? f.suggested
+                                                      : 1)
+                                                : 0,
+                                          ),
                                   ),
                                 ],
                               ),
@@ -334,7 +370,9 @@ class _ForecastState extends State<_ForecastPage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: FilledButton(
-                onPressed: items.isEmpty ? null : review,
+                onPressed: items.isEmpty || notice != null
+                    ? null
+                    : () => review(records),
                 child: Text('Revisar compra · ${money(total(items))}'),
               ),
             ),
@@ -429,6 +467,17 @@ class _AdvisorState extends State<_AdvisorPage> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
             Text(db.shop['name'], style: bold(21)),
+            if (db.truncated([
+              'sales',
+              'expenses',
+              'gifts',
+              'waste',
+              'layaways',
+            ]))
+              Text(
+                'Respuestas parciales basadas en el historial reciente del dispositivo.',
+                style: bold(14, context.warning),
+              ),
             Text(
               'IA simulada · Cálculos locales con datos de esta sucursal.',
               style: context.note,

@@ -86,6 +86,9 @@
     </button>
     }
     @if (store?.open) {
+    @if(canShare && t.status==='Entregado' && t.channel==='Tienda en línea'){
+      <button class="primary wide" [disabled]="busy" (click)="transfer(t.id)">Repetir en Wallet</button>
+    }
     <button class="back" [disabled]="busy" (click)="ticket = undefined; load()">
       Volver al catálogo
     </button>
@@ -239,6 +242,13 @@
       <h2>Tu pedido</h2>
       <button (click)="basket.close()" [disabled]="busy" aria-label="Cerrar"><wi name="close" /></button>
     </div>
+    @if(sharedUrl){
+      <p>El carrito pasó a Wallet. Cualquier persona con este enlace puede revisar los productos y enviar un solo pedido dentro de 24 horas.</p>
+      <input type="text" readonly #url [value]="sharedUrl" aria-label="Enlace del carrito" (focus)="url.select()"/>
+      <button class="primary wide" (click)="copyShare()">{{copied?'Enlace copiado':'Copiar enlace'}}</button>
+      <a class="back" [href]="sharedUrl">Abrir en mi Wallet</a>
+      @if(error){<p role="alert" class="warning">{{error}}</p>}
+    } @else {
     @for (l of lines; track l.id) {
     <div class="sum"><span>{{ l.qty }} × {{ l.name }}</span><b>{{ money(l.qty * l.price) }}</b></div>
     } @if (saved) {
@@ -275,7 +285,15 @@
     <button class="primary wide" [disabled]="busy" (click)="place()">
       {{ busy ? 'Enviando…' : channel === 'WhatsApp' ? 'Simular envío por WhatsApp' : 'Enviar pedido' }}
     </button>
+    @if(canShare && channel==='Tienda en línea'){
+      <details>
+        <summary>Compartir carrito</summary>
+        <p>Se moverán los productos a un enlace de un solo uso. Tú u otra persona podrán confirmar en Wallet, sin compartir el historial ni reservar todavía.</p>
+        <button class="back" [disabled]="busy" (click)="transfer()">Crear enlace de Wallet</button>
+      </details>
+    }
     }
     <button class="back" (click)="basket.close()" [disabled]="busy">Seguir comprando</button>
+    }
   </div>
 </dialog>

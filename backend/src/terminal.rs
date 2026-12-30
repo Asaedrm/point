@@ -33,7 +33,8 @@ pub struct Approval {
 }
 
 // Preserve the existing digest and external idempotency key for orders
-// already in flight. Compare the canonical lines as well, including units.
+// already in flight. Canonical lines must also match the original units and
+// discounts, even when two percentages round to the same amount.
 struct Basket {
     digest: Vec<u8>,
     lines: String,
@@ -61,6 +62,12 @@ fn basket(lines: &Value) -> Result<Basket, Error> {
             }
             item["unit"] = unit.clone();
         }
+        if let Some(discount) = l.get("manualDiscount") {
+            if !discount.as_i64().is_some_and(|n| (1..=99).contains(&n)) {
+                return Err(Error::Invalid);
+            }
+            item["manualDiscount"] = discount.clone();
+        }
         items.push(item);
     }
     Ok(Basket {
@@ -71,6 +78,12 @@ fn basket(lines: &Value) -> Result<Basket, Error> {
 
 // In the staging image the verified sandbox seller is limited to the seeded
 // business. Normal release never starts with the trial flag or this tenant.
+pub(crate) fn live() -> bool {
+    std::env::var("POINT_CARD_ORDERS").as_deref() == Ok("1")
+        && std::env::var("POINT_RELEASE").as_deref() == Ok("1")
+        && !crate::wallet::demo_enabled()
+}
+
 pub fn pilot(s: &Scope) -> bool {
     pilot_tenant(
         &s.tenant,
@@ -95,7 +108,7 @@ pub async fn approve(
     Extension(s): Extension<Scope>,
     Json(data): Json<Approval>,
 ) -> Result<Json<Value>, Error> {
-    if !(crate::wallet::demo_enabled() || pilot(&s)) {
+    if !(crate::wallet::demo_enabled() || pilot(&s) || live()) {
         return Err(Error::Forbidden);
     }
     db.write
@@ -116,9 +129,13 @@ fn confirm(c: &Connection, s: &Scope, data: &Approval, now: i64) -> Result<Value
         return Err(Error::Conflict);
     }
     let items = basket(&data.lines)?;
-    if data.amount <= 0 || sales::quote(c, s, &data.lines)?["total"] != data.amount {
+    if data.amount <= 0 || !terminal_quote(&sales::checkout_quote(c, s, &data.lines)?, data.amount)
+    {
         return Err(Error::Conflict);
     }
+    let pending = c.prepare_cached(
+        "SELECT 1 FROM mp_attempts WHERE tenant=? AND branch=? AND actor=? AND attempt=? AND state='pending'"
+    )?.exists(params![s.tenant, s.branch, s.user, data.attempt])?;
     let matched = c.execute(
         "UPDATE mp_attempts SET state='approved',updated=? WHERE tenant=? AND branch=? AND actor=?
          AND attempt=? AND provider_id=? AND amount=? AND basket=? AND lines=?
@@ -161,15 +178,32 @@ fn confirm(c: &Connection, s: &Scope, data: &Approval, now: i64) -> Result<Value
     if changed != 1 {
         return Err(Error::Conflict);
     }
+    if pending {
+        s.audit(c, "terminal.approved", "terminal")?;
+    }
     Ok(json!({"order":data.order,"state":"approved"}))
 }
 
+fn require_charge(s: &Scope, lines: &Value) -> Result<(), Error> {
+    s.require("sell")?;
+    if lines.as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|line| line.get("manualDiscount").is_some())
+    }) {
+        s.require("discounts")?;
+    }
+    Ok(())
+}
+
 pub fn settle(c: &Connection, s: &Scope, sale: &Value, total: i64) -> Result<(), Error> {
+    require_charge(s, &sale["lines"])?;
     let Some(order) = sale["paymentRef"]
         .as_str()
         .and_then(|r| r.strip_prefix("MP-"))
     else {
         if sale["payments"]["Tarjeta"].is_number()
+            && sale.get("external").is_none()
             && std::env::var("POINT_MP_TENANT").as_deref() == Ok(&s.tenant)
         {
             return Err(Error::Forbidden);
@@ -177,7 +211,9 @@ pub fn settle(c: &Connection, s: &Scope, sale: &Value, total: i64) -> Result<(),
         // A direct fallback for the same basket while a terminal result is
         // unknown risks double collection. Offline receipts already have a
         // folio and may predate this attempt, even for identical products.
-        if sale.get("ref").is_none() && sale.get("orderId").is_none() {
+        if (sale.get("ref").is_none() || sale.get("external").is_some())
+            && sale.get("orderId").is_none()
+        {
             let open: Option<String> = c
                 .prepare_cached(
                     "SELECT lines FROM mp_attempts WHERE tenant=? AND branch=? AND actor=?
@@ -195,7 +231,7 @@ pub fn settle(c: &Connection, s: &Scope, sale: &Value, total: i64) -> Result<(),
     };
     let items = basket(&sale["lines"])?;
     let now = now_ms();
-    if sale["payments"]["Tarjeta"] != total || !valid_order(order) {
+    if !valid_order(order) || !sales::point_sales::matches(c, s, sale, order, total)? {
         return Err(Error::Conflict);
     }
     // A newer verified rejection (including a refund) makes this approval
@@ -247,13 +283,33 @@ pub struct Attempt {
 pub async fn attempt(
     State(db): State<Database>,
     Extension(s): Extension<Scope>,
-    Json(v): Json<Attempt>,
+    Json(mut data): Json<Value>,
 ) -> Result<Json<Value>, Error> {
-    if !(crate::wallet::demo_enabled() || pilot(&s)) {
+    if !(crate::wallet::demo_enabled() || pilot(&s) || live()) {
         return Err(Error::Forbidden);
     }
+    let fields = data
+        .as_object_mut()
+        .and_then(|m| m.remove("tender"))
+        .unwrap_or(Value::Null);
+    if live()
+        && !fields["account"]
+            .as_str()
+            .is_some_and(|a| a.starts_with("live-"))
+    {
+        return Err(Error::Forbidden);
+    }
+    let v: Attempt = serde_json::from_value(data).map_err(|_| Error::Invalid)?;
     db.write
-        .metric(move |c| reserve(c, &s, v, now_ms()))
+        .run(move |c| {
+            let amount=v.amount;
+            let attempted=v.attempt.clone();
+            let new=v.state.is_none() && !c.prepare_cached("SELECT 1 FROM mp_attempts WHERE tenant=? AND branch=? AND actor=? AND state IN ('pending','approved')")?.exists(params![s.tenant,s.branch,s.user])?;
+            let result=reserve(c,&s,v,now_ms())?;
+            let attempt=result["attempt"].as_str().unwrap_or(&attempted);
+            sales::point_sales::bind(c,&s,attempt,amount,&fields,new)?;
+            Ok(result)
+        })
         .await
         .map(Json)
 }
@@ -270,6 +326,7 @@ fn can_start_charge(c: &Connection, s: &Scope) -> Result<(), Error> {
 }
 
 fn reserve(c: &Connection, s: &Scope, v: Attempt, now: i64) -> Result<Value, Error> {
+    require_charge(s, &v.lines)?;
     if !crate::catalog::valid_id(&v.attempt)
         || v.amount <= 0
         || v.order.as_ref().is_some_and(|o| !valid_order(o))
@@ -313,6 +370,9 @@ fn reserve(c: &Connection, s: &Scope, v: Attempt, now: i64) -> Result<Value, Err
         )?.exists(params![s.tenant, s.branch, s.user, v.attempt, order, items.digest, v.amount, items.lines, state])? {
             return Err(Error::Conflict);
         }
+        if changed == 1 && state == "rejected" {
+            s.audit(c, "terminal.release", "terminal")?;
+        }
         return Ok(json!({"ok":true, "first":changed==1}));
     }
     // A delayed retry with an old key must not attach to a later purchase
@@ -354,7 +414,10 @@ fn reserve(c: &Connection, s: &Scope, v: Attempt, now: i64) -> Result<Value, Err
     can_start_charge(c, s)?;
     // Include confirmed pickup holds before initiating the external charge.
     if v.order.is_some()
-        || sales::quote_request(c, s, &json!({"lines":v.lines}))?["total"] != v.amount
+        || !terminal_quote(
+            &sales::quote_request(c, s, &json!({"lines":v.lines}))?,
+            v.amount,
+        )
     {
         return Err(Error::Conflict);
     }
@@ -365,6 +428,7 @@ fn reserve(c: &Connection, s: &Scope, v: Attempt, now: i64) -> Result<Value, Err
     )? != 1 {
         return Err(Error::Conflict);
     }
+    s.audit(c, "terminal.hold", "terminal")?;
     Ok(json!({"attempt":v.attempt,"order":null,"checkedAt":now}))
 }
 
@@ -372,15 +436,17 @@ pub async fn pending(
     State(db): State<Database>,
     Extension(s): Extension<Scope>,
 ) -> Result<Json<Value>, Error> {
-    if !(crate::wallet::demo_enabled() || pilot(&s)) {
+    s.require("sell")?;
+    if !(crate::wallet::demo_enabled() || pilot(&s) || live()) {
         return Err(Error::Forbidden);
     }
     db.read
         .run(move |c| {
             let result = c
                 .prepare_cached(
-                    "SELECT json_object('attempt',attempt,'order',provider_id,'created',created,
-            'amount',amount,'lines',json(lines),'state',state) FROM mp_attempts
+                    "SELECT json_patch(json_object('attempt',attempt,'order',provider_id,'created',created,
+            'amount',amount,'lines',json(lines),'state',state),coalesce((SELECT json_object('card',t.card,'box',t.box,'shiftId',t.shift_id)
+            FROM point_tenders t WHERE t.tenant=a.tenant AND t.branch=a.branch AND t.actor=a.actor AND t.attempt=a.attempt),'{}')) FROM mp_attempts a
             WHERE tenant=? AND branch=? AND actor=? AND state IN ('pending','approved')",
                 )?
                 .query_row(params![s.tenant, s.branch, s.user], |r| {
@@ -399,6 +465,17 @@ pub async fn pending(
 // state, leaving the operator to revalidate through the regular POS flow.
 #[derive(Clone)]
 struct EventAccess(Option<String>);
+
+fn terminal_quote(quote: &Value, amount: i64) -> bool {
+    quote["total"] == amount
+        && quote["lines"].as_array().is_some_and(|lines| {
+            lines.iter().all(|l| {
+                l.get("containerDeposit").is_none()
+                    && l.get("pack").is_none()
+                    && l.get("retail").is_none()
+            })
+        })
+}
 
 impl EventAccess {
     fn new(tenant: Option<String>, demo: bool, trials: bool, release: bool) -> Self {
@@ -450,7 +527,7 @@ async fn event(
         return db
             .write
             .metric(move |c| {
-                c.prepare_cached(
+                let added = c.prepare_cached(
                     "INSERT INTO mp_point_events(provider_id,event_id,tenant,at,state,local_state)
                  SELECT provider_id,?1,tenant,?2,?3,state FROM mp_attempts
                  WHERE tenant=?4 AND provider_id=?5
@@ -463,6 +540,16 @@ async fn event(
                     tenant,
                     data.order
                 ])?;
+                // A late positive observation can restore an expired hold.
+                // Invalidate the branch cursor without exposing provider IDs.
+                if added == 1 && state == "approved" {
+                    c.execute(
+                        "INSERT INTO audit_log(tenant,branch,user_id,role,at,action,entity)
+                         SELECT tenant,branch,'system','system',?,'terminal.observed','terminal'
+                         FROM mp_attempts WHERE tenant=? AND provider_id=? AND state='pending'",
+                        params![now_ms(), tenant, data.order],
+                    )?;
+                }
                 Ok(Json(json!({"ok":true})))
             })
             .await;
@@ -471,7 +558,8 @@ async fn event(
         let draft=c.prepare_cached(
             "SELECT json_object(
                 'scope',json_object('tenant',a.tenant,'branch',a.branch,'user',a.actor),
-                'draft',json_object('attempt',a.attempt,'amount',a.amount,'order',a.provider_id,'lines',json(a.lines)))
+                'draft',json_object('attempt',a.attempt,'amount',coalesce((SELECT t.card FROM point_tenders t
+                   WHERE t.tenant=a.tenant AND t.branch=a.branch AND t.actor=a.actor AND t.attempt=a.attempt),a.amount),'order',a.provider_id,'lines',json(a.lines)))
              FROM mp_attempts a WHERE a.tenant=?1 AND a.provider_id=?2
                AND NOT EXISTS(SELECT 1 FROM mp_point_events e WHERE e.provider_id=a.provider_id AND e.event_id=?3)"
         )?.query_row(params![tenant,data.order,data.event],|r|r.get::<_,String>(0)).optional()?;
@@ -616,4 +704,50 @@ mod event_tests {
             Ok(())
         }).await.unwrap();
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn discounted_terminal_attempt_revalidates_rights_and_keeps_the_exact_line_on_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("discount.sqlite")).unwrap();
+    db.write.run(|c| {
+        c.execute_batch(
+            "INSERT INTO branches(tenant,id,name) VALUES('shop','a','Centro');
+             INSERT INTO pos_tills VALUES('shop','a','Caja',1,0,0);
+             INSERT INTO pos_shifts VALUES('shop','a','Caja','shift-001',NULL);
+             INSERT INTO pos_products(tenant,branch,name,code,barcode,category,image,stock,price,cost,min)
+             VALUES('shop','a','Pan','1','1','Panadería','',5,10,4,0);"
+        )?;
+        let mut cashier = Scope {
+            tenant: "shop".into(), branch: "a".into(), role: "cashier".into(), user: "staff".into(),
+            permissions: Some(vec!["sell".into()]),
+        };
+        let lines = json!([{"id":1,"qty":1,"price":9,"manualDiscount":10}]);
+        let start = || Attempt {
+            attempt: "a".repeat(32), amount: 9, lines: lines.clone(), order: None, state: None,
+        };
+        let now = now_ms();
+        assert!(matches!(reserve(c, &cashier, start(), now), Err(Error::Forbidden)));
+        cashier.permissions = Some(vec!["sell".into(), "discounts".into()]);
+        reserve(c, &cashier, start(), now)?;
+        let order = "ORD1234567890";
+        reserve(c, &cashier, Attempt{ order: Some(order.into()), state: Some("pending".into()), ..start() }, now)?;
+        let mut approval = Approval{
+            attempt: start().attempt, amount: 9, lines: lines.clone(), order: order.into(), checked_at: now,
+        };
+        // A different percentage that rounds to the same nine cents is still
+        // a different cart and cannot be used to confirm the pending order.
+        approval.lines[0]["manualDiscount"] = json!(11);
+        assert!(matches!(confirm(c, &cashier, &approval, now), Err(Error::Conflict)));
+        approval.lines = lines.clone();
+        confirm(c, &cashier, &approval, now)?;
+        let sale = json!({"paymentRef":format!("MP-{order}"), "payments":{"Tarjeta":9}, "lines":lines});
+        let mut revoked = cashier.clone();
+        revoked.permissions = Some(vec!["sell".into()]);
+        assert!(matches!(reserve(c, &revoked, start(), now), Err(Error::Forbidden)));
+        assert!(matches!(confirm(c, &revoked, &approval, now), Err(Error::Forbidden)));
+        assert!(matches!(settle(c, &revoked, &sale, 9), Err(Error::Forbidden)));
+        settle(c, &cashier, &sale, 9)
+    }).await.unwrap();
 }

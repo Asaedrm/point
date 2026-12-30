@@ -15,10 +15,11 @@ import {
   type Period,
 } from './membership-report';
 import { PaymentImport } from './payment-import';
+import { PaymentReconciliation } from './payment-reconciliation';
 
 @Component({
   selector: 'point-membership-sales',
-  imports: [Icon, PaymentImport],
+  imports: [Icon, PaymentImport, PaymentReconciliation],
   templateUrl: './membership-sales.html',
   styleUrl: './membership-sales.css',
 })

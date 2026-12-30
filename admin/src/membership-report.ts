@@ -5,15 +5,42 @@ type Sale = Pick<Payment, 'plan' | 'day' | 'gross' | 'refunded'> & { payments: n
 type Trial = Pick<Payment, 'plan' | 'day'> & { activations: number; due: number; coupons: number };
 
 export type ImportResult = { inserted: number; updated: number; unchanged: number };
+export type Rate = {
+  plan: Plan;
+  version: number;
+  effective: string;
+  gross: number;
+  months: number;
+};
+export type Reconciliation = Omit<Payment, 'day'> & {
+  paidAt: string;
+  rateVersion: number;
+  currency: 'MXN';
+  status: 'paid' | 'refunded';
+  confirmed: true;
+};
+export type SettlementResult = Pick<Reconciliation, 'status' | 'plan' | 'rateVersion'> & {
+  starts: number | null;
+  until: number | null;
+  active: boolean;
+  unchanged: boolean;
+};
 export type SalesRequest = {
   (path: 'platform/membership-sales'): Promise<MembershipReport>;
   (path: 'platform/membership-sales', body: { payments: Payment[] }): Promise<ImportResult>;
+  (
+    path: 'platform/membership-sales',
+    body: { reconciliation: Reconciliation },
+  ): Promise<SettlementResult>;
 };
 export type MembershipReport = {
   asOf: number;
   importedAt: number | null;
   sales: Sale[];
   trials?: Trial[];
+  reconciliationEnabled?: boolean;
+  rates?: Rate[];
+  review?: { pending: number; refunds: number; offRate: number };
 };
 
 export const periods = [

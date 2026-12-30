@@ -1,0 +1,91 @@
+@if (row; as c) {
+  <button type="button" class="link" (click)="choose()">‹ Volver a los envases</button>
+  <h3>Ticket #{{ c.ticket }} · {{ c.name }}</h3>
+  <small>Depósito {{ money(c.deposit) }} por envase · {{ till.name }}</small>
+  @if (!review) {
+    @if (c.paid) {
+      <label
+        >Recibir con depósito · hasta {{ c.paid
+        }}<input
+          type="number"
+          name="refundPaid"
+          [disabled]="!canRefund"
+          min="0"
+          [max]="c.paid"
+          [(ngModel)]="paid"
+      /></label>
+      @if (!canRefund) {
+        <small>Para devolver un depósito se requiere permiso de devoluciones.</small>
+      }
+    }
+    @if (c.pending) {
+      <label
+        >Recibir sin depósito · hasta {{ c.pending
+        }}<input type="number" name="refundPending" min="0" [max]="c.pending" [(ngModel)]="pending"
+      /></label>
+    }
+    @if (!till.open || !till.shiftId) {
+      <p>Abre una caja antes de recibir envases.</p>
+    }
+    @if (blocked) {
+      <p class="error" role="alert">{{ blocked }}</p>
+    }
+    <button class="btn" type="button" [disabled]="!valid" (click)="review = true">
+      Revisar recepción
+    </button>
+  } @else {
+    <p>
+      Recibes {{ paid + pending }} envases. Quedarán {{ c.paid - paid }} con depósito y
+      {{ c.pending - pending }} sin depósito.
+    </p>
+    <div class="total-count">
+      <span>Devolver en efectivo</span><b>{{ money(c.deposit * paid) }}</b>
+    </div>
+    <button type="button" class="primary" [disabled]="!valid" (click)="submit()">
+      Confirmar recepción de envases
+    </button>
+    <button type="button" class="link" (click)="review = false">Editar cantidades</button>
+  }
+} @else {
+  <label
+    >Folio del ticket<input
+      name="containerRef"
+      data-focus
+      [(ngModel)]="ref"
+      placeholder="Escanea un ticket o deja vacío"
+      (keydown.enter)="$event.preventDefault(); read()"
+  /></label>
+  <button type="button" class="btn" [disabled]="busy" (click)="read()">Consultar envases</button>
+  @if (result; as data) {
+    <dl>
+      <div>
+        <dt>Depósitos por devolver</dt>
+        <dd>{{ money(data.liability) }}</dd>
+      </div>
+      <div>
+        <dt>Pendientes sin depósito</dt>
+        <dd>{{ data.pending }}</dd>
+      </div>
+    </dl>
+    <small
+      >Confirma el ticket del cliente. Los depósitos se devuelven por separado de los productos.</small
+    >
+    @for (c of data.containers; track c.ref + '-' + c.id) {
+      <button class="record" type="button" (click)="choose(c)">
+        <div>
+          <b>Ticket #{{ c.ticket }} · {{ c.name }}</b
+          ><small
+            >{{ c.at | date: 'dd/MM/yy HH:mm' }} · {{ c.paid }} con depósito · {{ c.pending }} sin
+            depósito</small
+          >
+        </div>
+        <b>{{ money(c.paid * c.deposit) }} ›</b>
+      </button>
+    } @empty {
+      <p>Sin envases pendientes.</p>
+    }
+  }
+  @if (problem) {
+    <p class="error" role="alert">{{ problem }}</p>
+  }
+}

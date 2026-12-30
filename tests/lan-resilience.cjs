@@ -46,7 +46,7 @@ const api = {
       const headers = {
         'Access-Control-Allow-Origin': origin,
         'Access-Control-Allow-Credentials': 'true',
-        'Access-Control-Allow-Headers': 'Content-Type, X-Point-Binding, X-Point-Branch',
+        'Access-Control-Allow-Headers': 'Content-Type,X-Point-Environment, X-Point-Binding, X-Point-Branch',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       };
       return req.method() === 'OPTIONS'

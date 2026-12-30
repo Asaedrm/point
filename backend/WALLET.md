@@ -2,6 +2,12 @@
 
 La API guarda las cuentas, sesiones, vínculos de caja, comprobantes, garantías y canjes en la misma base SQLite que el punto de venta. Una venta autenticada, la actualización de existencias y su entrega a Wallet comparten la misma transacción. En el modo de demostración con la caja local, el cliente conserva la entrega pendiente y la reintenta.
 
+## Aclaraciones y autorización de avisos
+
+En `POST /v1/credit`, `dispute` usa `id`, `version`, `ticket` y `question`. El ticket debe pertenecer a la cuenta vinculada. También se admite la referencia del saldo inicial de papel. Una aclaración abierta pausa los avisos sin alterar el adeudo. La consulta de historial devuelve los folios de esa Wallet y la respuesta del comercio. Al cambiar de Wallet, el nuevo vínculo no hereda las conversaciones del anterior.
+
+Para autorizar o revocar avisos, `consent` usa `id`, `version` y `enabled`. Al quitar el vínculo se revoca el permiso. El aviso se prepara individualmente en la tienda. El acceso a [Mis fiados](../COBRO.md) exige la sesión vinculada.
+
 ## Probar
 
 1. Ejecuta `bun run start:rust` desde la raíz. Abre [Wallet](http://localhost:4303/#registro) y regístrate con un teléfono ficticio, un PIN de seis dígitos y un nombre.

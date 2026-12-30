@@ -25,9 +25,11 @@ impl Fixture {
             INSERT INTO pos_promotions(tenant,branch,product,name,min,percent,start,end,active) VALUES ('a','1',1,'Oferta',3,5,'2000-01-01','2099-01-01',1);
             INSERT INTO pos_counts VALUES('a','1',1,1,7,6,'111');
             INSERT INTO pos_tills VALUES ('a','1','Caja 1',1,500,400);
+            INSERT INTO pos_shifts VALUES ('a','1','Caja 1','shift-001',NULL);
             INSERT INTO pos_paused(tenant,branch,box,at,lines,wallet) VALUES('a','1','Caja 1',1,'[{"id":1,"qty":1,"name":"Fruta","cost":55,"price":100}]','secret-link');
             INSERT INTO pos_sales(tenant,branch,at,ref,body,total) VALUES
              ('a','1',2,'ref','{"id":1,"at":2,"box":"Caja 1","ref":"ref","lines":[{"id":1,"cost":55,"price":100,"qty":2}],"refunds":[{"total":100,"lines":[{"id":1,"cost":55,"qty":1}]}],"total":200}',200);
+            UPDATE pos_sales SET seller='cash' WHERE id=1;
             INSERT INTO pos_wallet_links VALUES('a','1',1,'secret-link');
             INSERT INTO pos_approvals(tenant,branch,actor,box,ticket,at,status) VALUES
               ('a','1','cash','Caja 1',1,456,'Pendiente'),('a','1','another','Caja 1',1,456,'Aprobada');
@@ -52,12 +54,16 @@ impl Fixture {
     }
     async fn snapshot(&self, role: &str, branch: &str, path: &str) -> Value {
         let s = Scope {
+            permissions: None,
             tenant: "a".into(),
             branch: branch.into(),
             user: "cash".into(),
             role: role.into(),
         };
-        let router = routes().layer(Extension(s)).with_state(self.db.clone());
+        let router = routes()
+            .merge(crate::operations::routes())
+            .layer(Extension(s))
+            .with_state(self.db.clone());
         let resp = router
             .oneshot(Request::get(path).body(Body::empty()).unwrap())
             .await
@@ -81,6 +87,7 @@ async fn branch_snapshot_follows_cursor_and_maps_remote_ids() {
     assert_eq!(b["products"][0]["version"], 1);
     assert_eq!(b["stocktake"][0]["expected"], 7);
     assert_eq!(b["boxes"][0]["open"], true);
+    assert_eq!(b["boxes"][0]["shiftId"], "shift-001");
     assert_eq!(b["promotions"][0]["active"], true);
     assert_eq!(b["favorites"], json!([1]));
     assert_eq!(b["policies"][0]["terms"], "Garantía");
@@ -156,4 +163,80 @@ async fn complete_inventory_and_open_approvals_survive_history_limit() {
     assert_eq!(sales.len(), 501);
     assert_eq!(sales.last().unwrap()["id"], 1);
     assert_eq!(result["truncated"], json!(["sales"]));
+}
+
+#[tokio::test]
+async fn snapshot_deducts_terminal_and_pickup_once_and_scopes_the_operators_own_hold() {
+    let fixture = Fixture::new().await;
+    fixture.db.write.run(|c|{
+        c.execute("INSERT INTO pickup_holds(code,order_id,product,qty,expires) VALUES('test','public-order',1,1,NULL)",[])?;
+        for (actor,qty,attempt) in [("cash",1,"a"),("other",2,"b")] {
+            c.execute("INSERT INTO mp_attempts(tenant,branch,actor,attempt,amount,basket,lines,created,updated,state)
+              VALUES('a','1',?1,?2,?3,x'00',?4,?5,?5,'pending')",
+              params![actor,attempt.repeat(32),qty*100,json!([{"id":1,"qty":qty,"price":100}]).to_string(),crate::auth::now_ms()])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    for (state, held, own) in [
+        ("pending", 3, 1),
+        ("expired", 0, 0),
+        ("approved", 3, 1),
+        ("settled", 0, 0),
+    ] {
+        fixture
+            .db
+            .write
+            .run(move |c| {
+                if state == "expired" {
+                    c.execute("UPDATE mp_attempts SET created=1", [])?;
+                } else {
+                    c.execute("UPDATE mp_attempts SET state=?", [state])?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let snapshot = fixture.snapshot("cashier", "1", "/snapshot").await;
+        let product = &snapshot["branch"]["products"][0];
+        assert_eq!(product["stock"], 7);
+        assert_eq!(product["pickupHeld"], 1 + held);
+        assert_eq!(product["terminalHeld"], held);
+        assert_eq!(product["ownTerminalHeld"], own);
+        assert_eq!(snapshot["branch"]["boxes"][0]["shiftId"], "shift-001");
+        assert!(!snapshot.to_string().contains(&"a".repeat(32)));
+    }
+}
+
+#[tokio::test]
+async fn byte_limited_history_does_not_truncate_current_balances_or_open_approvals() {
+    let fixture = Fixture::new().await;
+    fixture.db.write.run(|c|{
+        // Thirty-two payloads of 128 KiB plus their metadata already exceed
+        // 4 MiB, well before the limit of 500 tickets is reached.
+        c.execute_batch(
+            "WITH RECURSIVE seq(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM seq WHERE n<33)
+             INSERT INTO pos_sales(id,tenant,branch,ref,at,body,total)
+               SELECT n,'a','1','bytes-'||n,unixepoch()*1000,
+               json_object('id',n,'at',unixepoch()*1000,'ref','bytes-'||n,'box','Caja 1',
+                 'total',100,'testPadding',printf('%*s',131072,'x')),100 FROM seq;
+             INSERT INTO op_receipts SELECT tenant,branch,at,'Caja 1',100,0,0,0,0 FROM pos_sales WHERE id>=2;
+             INSERT INTO op_net_lines SELECT tenant,branch,id,at,1,'Fruta',1,100,55 FROM pos_sales WHERE id>=2;
+             UPDATE pos_tills SET cash=cash+3200 WHERE tenant='a' AND branch='1' AND name='Caja 1';")?;
+        Ok(())
+    }).await.unwrap();
+    let report = fixture.snapshot("owner", "1", "/snapshot").await;
+    assert_eq!(report["truncated"], json!(["sales"]));
+    let tickets = report["branch"]["sales"].as_array().unwrap();
+    assert_eq!(tickets.len(), 32);
+    assert_eq!(tickets.last().unwrap()["id"], 1);
+    assert!(tickets.iter().all(|s| s["id"] != 2));
+    assert_eq!(report["branch"]["boxes"][0]["cash"], 3600);
+    assert_eq!(
+        fixture.snapshot("owner", "1", "/finance").await["revenue"],
+        3200
+    );
+    assert_eq!(
+        fixture.snapshot("owner", "1", "/reconcile").await["expected"]["Efectivo"],
+        3200
+    );
 }

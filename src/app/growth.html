@@ -15,6 +15,7 @@
             >{{ activeOrders.length }}
             {{ activeOrders.length === 1 ? 'pedido abierto' : 'pedidos abiertos' }}</b
           ><small>Recogida en tienda · Efectivo al entregar</small>
+          @if(repeatedInView){<small>Recompras en la lista · {{repeatedInView}} sin cancelados</small>}
         </div>
         <div class="actions">
           <button class="btn" (click)="receive()" [disabled]="busy">
@@ -54,6 +55,7 @@
             <div>
               <b>{{ o.lines[0].name }}{{ o.lines.length > 1 ? ' + ' + (o.lines.length - 1) : '' }}</b>
               <small>{{ o.channel }}{{ o.ticket ? ' · Ticket #' + o.ticket : '' }}</small>
+              @if(o.window){<small>{{o.repeated?'Recompra':'Wallet'}} · {{o.window|date:'d MMM, HH:mm'}} – {{o.window+1800000|date:'HH:mm'}}</small>}
             </div>
             <span
               class="tag"
@@ -71,7 +73,7 @@
               <pt-icon name="shopping-bag" />
               <h2>Sin pedidos por recoger</h2>
               <p>Aquí aparecerán los pedidos enviados desde tu tienda en línea.</p>
-              @if (meRole !== 'Cajero') {
+              @if (has('store')) {
                 <button class="link" (click)="navigate.emit('tienda')">
                   Abrir tienda en línea<pt-icon name="arrow-right" />
                 </button>
@@ -204,6 +206,13 @@
       }
     }
     @case ('reabastecimiento') {
+      @if (forecastNotice) {
+        <p role="status">{{ forecastNotice }}
+          @if (ready) { <button type="button" class="link" (click)="refresh()">Actualizar pronóstico</button> }
+        </p>
+      } @else if (pos && products.length > rows.length) {
+        <p role="status">Se muestran los 500 productos prioritarios de {{ products.length }}.</p>
+      }
       <div class="row toolbar">
         <div class="actions">
           <select
@@ -219,7 +228,7 @@
             Ver compras<pt-icon name="arrow-right" />
           </button>
         </div>
-        <button class="primary" (click)="propose()" [disabled]="!suggestions.length">
+        <button class="primary" (click)="propose()" [disabled]="!canPropose || !suggestions.length">
           <pt-icon name="shopping-cart" />Revisar pedido
         </button>
       </div>
@@ -267,6 +276,7 @@
             @if (r.suggested) {
               <button
                 class="link"
+                [disabled]="!canPropose"
                 (click)="propose(r)"
                 [attr.aria-label]="'Pedir ' + displayQty(r.p, r.suggested) + ' de ' + r.p.name"
               >
@@ -287,7 +297,9 @@
           <div class="head row">
             <div>
               <h2>{{ b.name }}</h2>
-              <small>Respuestas calculadas con datos locales</small>
+              <small>{{ pos && (!ready || pos.partial)
+                ? 'Respuestas parciales con datos locales. Comprueba los informes antes de decidir.'
+                : 'Respuestas calculadas con datos locales' }}</small>
             </div>
             @if (chat.length) {
               <button class="link" (click)="chat = []; question = ''">Limpiar</button>
@@ -482,6 +494,7 @@
         <div class="row">
           <div>
             <b>{{ o.channel }}</b><small>{{ o.at | date: 'd MMM y, HH:mm' }}</small>
+            @if(o.window){<small>{{o.repeated?'Recompra':'Wallet'}} · Recoger {{o.window|date:'d MMM, HH:mm'}} – {{o.window+1800000|date:'HH:mm'}} · {{o.pickup}}</small>}
           </div>
           <span class="tag" [class.neutral]="finished(o)">{{ o.status }}</span>
         </div>
@@ -521,6 +534,8 @@
           @let check = review(b, o);
           @if (check.error) {
             <p class="error">{{ check.error }}</p>
+          } @else if (check.changed && o.window) {
+            <p class="error">El precio cambió. Cancela el pedido para que el comprador confirme el nuevo total en Wallet.</p>
           } @else if (check.changed) {
             <p>
               El total cambió a <b>{{ money(amount(check.lines)) }}</b>. Confírmalo con el comprador
@@ -528,7 +543,9 @@
             </p>
             <button class="primary" (click)="changePrice()">Actualizar precios</button>
           } @else if (o.status === 'Listo') {
-            @if (till.open) {
+            @if (!has('sell')) {
+              <p>Una persona con permiso para vender debe cobrar y entregar este pedido.</p>
+            } @else if (till.open) {
               @if (counter) {
                 <form class="verify" (ngSubmit)="verifyField(scanInput)">
                   <label for="pickup-code">Escanea cada unidad del pedido</label>

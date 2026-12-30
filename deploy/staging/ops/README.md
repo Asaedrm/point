@@ -1,15 +1,21 @@
 # Operación del piloto Plus
 
-## Estado del 27 de diciembre de 2026 UTC
+## Estado del 29 de diciembre de 2026 UTC
 
 Las unidades de systemd se instalaron en el VPS de staging. Se ejecutaron los dos servicios y se comprobaron ambos temporizadores. La copia se cifra en el VPS con el certificado público del destinatario. La llave privada para restaurar permanece en la Mac de despliegue. Los avisos operativos quedan en el diario local. Falta definir quién los recibirá fuera del servidor y dónde replicar automáticamente las copias.
 
 | Unidad | Frecuencia | Qué hace |
 |---|---|---|
-| `cobrario-staging-health.timer` | Cada 5 minutos | Comprueba HTTPS con estado 200 en API, Caja, Admin, Wallet y ambos alias. Comprueba salud de los dos contenedores, memoria por contenedor y disco de /data por debajo del 85 %, y copia cifrada reciente dentro de 27 h. |
+| `cobrario-staging-health.timer` | Cada 5 minutos | Comprueba HTTPS con estado 200 en API, App, Caja, Admin, Wallet y ambos alias. Comprueba salud de los dos contenedores, memoria por contenedor y disco de /data por debajo del 85 %, y copia cifrada reciente dentro de 27 h. |
 | `cobrario-staging-backup.timer` | 04:10 UTC, persistente | Crea una copia saneada de SQLite, cifra con CMS AES-256-GCM, publica el archivo terminado y registra SHA-256. Rota los archivos de la tarea con más de 30 días completos según find -mtime +30. |
 
 Los nombres de contenedores, montajes y dominios son exclusivos de staging. Si se recrean los servicios en Coolify hay que verificar esas referencias y la IP del proxy antes de reanudar la supervisión. El estado 200 de un alias indica que cargó el cliente web. Para comprobar si el catálogo debe estar disponible se usa `verify-pilot.ts --domains`.
+
+### Cambios que requieren reinstalar las tareas
+
+La revisión del repositorio añade controles que todavía deben instalarse y comprobarse en el VPS. La tarea de copia comprueba la base y el espacio libre en ambos destinos. Publica cada `pilot-*.cms` sin reemplazar archivos y guarda un `.cms.sha256` junto a él. La comprobación de salud verifica la copia más reciente, su huella y la hora UTC del nombre, además del certificado, el volumen de datos y el de archivos. Una copia vacía, dañada o con fecha futura o de hace más de 27 horas genera un error. Instala los dos scripts juntos y ejecuta una primera copia antes de comprobar la salud. Las copias antiguas sin huella adjunta se conservan para revisión manual.
+
+La rotación de esta revisión solo retira archivos propios con huella verificada cuando superan la antigüedad indicada arriba y queda al menos una copia anterior verificada además de la nueva. Revisa las instantáneas sin cifrar y los archivos parciales después de una caída abrupta. Conserva la última copia sana y sus llaves. Una copia sin terminar nunca sustituye a otra. La réplica externa y el aviso de indisponibilidad del VPS siguen pendientes de configurar.
 
 ## Consulta y prueba operativa
 

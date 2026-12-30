@@ -176,12 +176,12 @@ class _WarrantyPageState extends State<WarrantyPage> {
         if (pending != null) ...[
           _gap,
           Text("G${pending['id']} · ${pending['reason']}", style: bold(14)),
-          if (db.canManage)
+          if (db.can('promotions'))
             TextButton(
               onPressed: () => resolve(pending),
               child: const Text('Atender solicitud'),
             ),
-        ] else if (status == 'Vigente')
+        ] else if (status == 'Vigente' && db.can('sell'))
           OutlinedButton(
             onPressed: () => request(ticket, item),
             child: const Text('Solicitar garantía'),
@@ -279,7 +279,7 @@ class _WarrantyPageState extends State<WarrantyPage> {
               }),
               child: const Text('Ver ticket'),
             ),
-            if (db.canManage && claim['status'] == 'Abierta')
+            if (db.can('promotions') && claim['status'] == 'Abierta')
               TextButton(
                 onPressed: () => resolve(claim),
                 child: const Text('Atender solicitud'),
@@ -333,7 +333,7 @@ class _WarrantyPageState extends State<WarrantyPage> {
             segments: [
               const ButtonSegment(value: 0, label: Text('Ticket')),
               const ButtonSegment(value: 1, label: Text('Solicitudes')),
-              if (db.canManage)
+              if (db.can('promotions'))
                 const ButtonSegment(value: 2, label: Text('Productos')),
             ],
             selected: {tab},
@@ -347,7 +347,7 @@ class _WarrantyPageState extends State<WarrantyPage> {
             ...ticketTab()
           else if (tab == 1)
             ...claimsTab()
-          else if (db.canManage)
+          else if (db.can('promotions'))
             ...rulesTab(),
         ],
       ),

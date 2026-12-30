@@ -1,0 +1,187 @@
+@if (error) {
+<p role="alert" class="warning">{{error}}</p>
+} @if (message) {
+<p role="status" class="notice">{{message}}</p>
+} @if (loading) {
+<p role="status">Consultando la tienda…</p>
+} @if (pending;as key){
+<button class="primary" [disabled]="loading" (click)="open(key)">Comprobar pedido</button>
+} @else if (received;as received) { @let o=received.order;
+<section class="paper">
+  <div class="split">
+    <h2>{{received.shop}}</h2>
+    <b class="accent">{{o.status}}</b>
+  </div>
+  <div class="highlight">
+    <small>Folio para recoger</small><strong>{{orderCode(o.id)}}</strong>
+    <p>{{window(o.window)}} · {{o.pickup}}</p>
+  </div>
+  @for (l of o.lines;track l.id){
+  <div class="split"><span>{{l.qty}} × {{l.name}}</span><b>{{money(l.price*l.qty)}}</b></div>
+  }
+  <hr />
+  <div class="split"><b>Total</b><strong>{{money(orderTotal(o.lines))}}</strong></div>
+  @if (o.status==='Entregado'){
+  <button class="primary" [disabled]="loading" (click)="repeat(undefined,received.key)">
+    Repetir pedido
+  </button>
+  } @else if (o.status!=='Cancelado'){
+  <p>
+    Espera a que la tienda marque el pedido como listo. Paga en efectivo al recoger para recibir el
+    ticket y los puntos que correspondan en esta Wallet.
+  </p>
+  <button class="primary" [disabled]="loading" (click)="open(received.key)">Actualizar estado</button>
+  }
+</section>
+} @else if (basket;as b) {
+<section class="paper">
+  <div class="split">
+    <h2>{{b.shop}}</h2>
+    <button class="link" [disabled]="loading" (click)="open(b.key)">Actualizar carrito</button>
+  </div>
+  <p>
+    {{b.shared?'Carrito compartido. Solo se puede enviar una vez.':'Revisa las cantidades y los precios
+    de hoy.'}} La tienda reservará los productos cuando envíes tu pedido.
+  </p>
+  @for(c of choices;track c.old.id){ @let product=this.product(c);
+  <hr />
+  <div class="stack">
+    <div class="split">
+      <h3>{{c.old.name}}</h3>
+      @if(product){<b>{{money(price(c)*c.qty)}}</b>}
+    </div>
+    <small
+      >Original · {{displayQty(c.old,c.old.qty)}} × {{money(c.old.price)}}{{c.old.unit?' por
+      '+c.old.unit:''}}</small
+    >
+    @if(c.selected===-1){
+    <p class="warning">No disponible en esta tienda. Elige un sustituto o quítalo.</p>
+    }
+    <div class="choices">
+      <label
+        >Producto
+        <select [disabled]="loading" [(ngModel)]="c.selected" (ngModelChange)="change(c)">
+          <option [ngValue]="-1" disabled>Elige una opción</option>
+          <option [ngValue]="0">Quitar del pedido</option>
+          @for(p of b.products;track p.id){
+          <option [ngValue]="p.id">{{p.name}} · {{money(p.price)}}</option>
+          }
+        </select>
+      </label>
+      @if(product){
+      <label
+        >Cantidad<input
+          type="number"
+          min="1"
+          [max]="product.stock"
+          [disabled]="loading"
+          [(ngModel)]="c.qty"
+          (ngModelChange)="change(c)"
+      /></label>
+      }
+    </div>
+    @if (product) {
+    <small>{{product.stock}} disponibles · Hoy {{money(price(c))}} por unidad</small>
+    @if(c.qty>product.stock){
+    <p class="warning">Hay menos unidades. Reduce la cantidad o cambia el producto.</p>
+    } @if(duplicate(c)){
+    <p class="warning">Ya está en el pedido. Suma las cantidades en un solo renglón.</p>
+    } @if(price(c)!==c.old.price&&c.selected===c.old.id){
+    <p class="notice">El precio cambió de {{money(c.old.price)}} a {{money(price(c))}}.</p>
+    } } @if(changed(c)&&c.selected!==-1){
+    <label class="check"
+      ><input
+        type="checkbox"
+        [disabled]="loading"
+        [(ngModel)]="c.approved"
+        (ngModelChange)="priceConsent=false"
+      />
+      {{ !c.selected?'Acepto quitar '+c.old.name:c.selected!==c.old.id?'Acepto sustituir '+c.old.name+'
+      por '+product?.name:'Acepto cambiar la cantidad de '+c.old.name }}</label
+    >
+    }
+  </div>
+  }
+</section>
+<section class="paper">
+  <h2>Recoger en tienda</h2>
+  <p>{{b.pickup}}</p>
+  <label
+    >Horario solicitado
+    <select [disabled]="loading" [(ngModel)]="slots" (ngModelChange)="priceConsent=false">
+      <option [ngValue]="0">Elige media hora</option>
+      @for(slot of b.windows;track slot){
+      <option [ngValue]="slot">{{window(slot)}}</option>
+      }
+    </select>
+  </label>
+  <small>Hora de tu dispositivo. Espera el aviso de que está listo antes de ir. Paga al recoger.</small>
+  <div class="highlight split"><b>Total actualizado</b><strong>{{money(total)}}</strong></div>
+  <label class="check"
+    ><input type="checkbox" [disabled]="!ready||!slots||loading" [(ngModel)]="priceConsent" />Confirmo
+    los productos, el total y el horario.</label
+  >
+  <button class="primary" [disabled]="!ready||loading||!priceConsent||!slots" (click)="submit()">
+    Enviar pedido · {{money(total)}}
+  </button>
+  @if(b.mine&&!b.shared){ @if(sharing){
+  <p>
+    Quien tenga el enlace podrá revisar los productos y confirmar un pedido en su Wallet. No se comparte
+    tu ticket ni tus datos personales.
+  </p>
+  <button class="alt" [disabled]="!ready||loading" (click)="share()">Crear enlace de un uso</button>
+  }@else{<button class="alt" [disabled]="!ready||loading" (click)="sharing=true">
+    Compartir carrito</button
+  >} } @if(b.shared&&b.mine&&!link){<button class="alt" (click)="shareLink(b.key)">
+    Ver enlace del carrito compartido</button
+  >} @if(link){
+  <label
+    >Enlace válido hasta {{when(b.expires)}}<input readonly [value]="link" (focus)="url.select()" #url
+  /></label>
+  <div class="split">
+    <button class="alt" (click)="send(false)">Copiar enlace</button>@if(native){<button
+      class="alt"
+      (click)="send(true)"
+    >
+      Compartir enlace</button
+    >}
+  </div>
+  }
+</section>
+} @else if(loaded||!start) {
+<section class="paper">
+  <div class="split">
+    <h2>Pedidos y carritos</h2>
+    <button class="link" (click)="list()" [disabled]="loading">Actualizar</button>
+  </div>
+  @for(e of entries;track e.key){
+  <button class="entry" [disabled]="loading" (click)="open(e.key)">
+    <span
+      ><b>{{e.shop}}</b
+      ><small
+        >{{e.id?orderCode(e.id)+' · '+e.status:e.shared?'Carrito compartido':'Carrito sin
+        enviar'}}{{e.window?' · '+when(e.window):''}}</small
+      ></span
+    >
+    <strong>{{e.total?money(e.total):'Retomar'}}</strong>
+  </button>
+  } @empty { @if(loaded){
+  <p>Aquí aparecerán los pedidos que envíes desde Wallet.</p>
+  } }
+</section>
+<section class="paper">
+  <h2>Repetir una compra</h2>
+  @for(t of candidates.slice(0,limit);track t.ref){
+  <button class="entry" [disabled]="loading" (click)="repeat(t.ref)">
+    <span
+      ><b>{{t.shop}} · {{money(net(t))}}</b
+      ><small>{{when(t.at)}} · {{t.lines[0].name}}{{t.lines.length>1?' y más':''}}</small></span
+    ><strong>Repetir</strong>
+  </button>
+  } @empty {
+  <p>Presenta tu QR al pagar en una tienda con catálogo en línea para repetir tu compra aquí.</p>
+  } @if(candidates.length>limit){<button class="link" (click)="limit=limit+8">Ver más compras</button>}
+</section>
+} @if(basket||received||error&&!loaded){<button class="alt" [disabled]="loading" (click)="list()">
+  Ver mis pedidos</button
+>}

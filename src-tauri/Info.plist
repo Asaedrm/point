@@ -5,6 +5,6 @@
   <key>NSCameraUsageDescription</key>
   <string>Cobrario usa la cámara para leer el QR del ticket al procesar una devolución.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Cobrario usa tu red local para recibir códigos de barras y sincronizar ventas e inventario con el celular que vincules.</string>
+  <string>Cobrario usa tu red local para recibir códigos de barras, sincronizar ventas e inventario con el celular que vincules e imprimir tickets en la impresora que configures.</string>
 </dict>
 </plist>

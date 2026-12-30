@@ -1,8 +1,14 @@
 import type { Branch, Sale, Product } from './model';
 import { available, pickLots, restoreLots, type Allocation } from './phase3';
-import { expires } from '../../wallet/src/types';
+import { warrantyPeriod } from '../../wallet/src/types';
 
-export type RewardRule = { active: boolean; step: number; threshold: number; gift: number };
+export type RewardRule = {
+  active: boolean;
+  step: number;
+  threshold: number;
+  gift: number;
+  version?: string;
+};
 export type Policy = { productId: number; days: number; terms: string };
 export type Claim = {
   id: number;
@@ -14,8 +20,22 @@ export type Claim = {
   status: 'En revisión' | 'Aceptada' | 'Rechazada' | 'Producto devuelto';
   closed?: number;
 };
-type Gift = { id: string; at: number; product: string; points: number; productId: number; cost: number };
-type Attempt = Gift & { token: string; allocations: Allocation[] };
+type Gift = {
+  id: string;
+  at: number;
+  product: string;
+  points: number;
+  productId: number;
+  cost: number;
+  redemption?: string;
+};
+type Attempt = Gift & {
+  token: string;
+  allocations: Allocation[];
+  ruleVersion?: string;
+  remoteProductId?: number;
+  reloaded?: boolean;
+};
 export type BenefitsFields = {
   rewardRule?: RewardRule;
   gifts?: Gift[];
@@ -86,12 +106,18 @@ export function coverage(s: Sale) {
   return s.lines
     .filter((l) => l.warrantyDays)
     .map((l) => {
-      const end = expires(s.at, l.warrantyDays!);
+      const { end, calendar } = warrantyPeriod(s.at, l);
       const qty = s.returned
         ? 0
         : l.qty -
           (s.refunds ?? []).reduce((n, r) => n + (r.lines.find((x) => x.id === l.id)?.qty ?? 0), 0);
-      return { line: l, qty, end, status: !qty ? 'Devuelta' : end < Date.now() ? 'Vencida' : 'Vigente' };
+      return {
+        line: l,
+        qty,
+        end,
+        calendar,
+        status: !qty ? 'Devuelta' : end < Date.now() ? 'Vencida' : 'Vigente',
+      };
     });
 }
 export function addClaim(b: Branch, s: Sale, productId: number, reason: string) {
@@ -127,7 +153,13 @@ function move(b: Branch, p: Product, qty: number, reason: string) {
 }
 // Reserve locally before requesting the debit. Repeat a lost response with the
 // same anonymous receipt key, so no second unit or balance can be deducted.
-export function prepareGift(b: Branch, id: string, token: string, points: number) {
+export function prepareGift(
+  b: Branch,
+  id: string,
+  token: string,
+  points: number,
+  remoteProductId?: number,
+) {
   const r = rule(b);
   const p = b.products.find((p) => p.id === r.gift && !p.archived && !p.unit);
   if (
@@ -148,16 +180,61 @@ export function prepareGift(b: Branch, id: string, token: string, points: number
     points: r.threshold,
     at: Date.now(),
     productId: p.id,
+    remoteProductId,
+    ruleVersion: r.version ?? 'legacy',
     product: p.name,
     cost: p.cost,
     allocations,
   };
 }
-export function finishGift(b: Branch, id: string, ok: boolean) {
+// A pre-upgrade pending debit must be replayed byte-for-byte. The server only
+// accepts such a request if there is already a matching recorded receipt.
+export function giftRequest(attempt: Attempt) {
+  const { id: requestId, token, points, ruleVersion } = attempt;
+  const productId = attempt.remoteProductId ?? attempt.productId;
+  return { requestId, token, ...(ruleVersion && { productId, points, ruleVersion }) };
+}
+
+export class UnconfirmedGift extends Error {}
+
+export function giftReceipt(attempt: Attempt, data: unknown) {
+  const receipt = data as Partial<Gift & { balance: number; ruleVersion: string }> | null;
+  if (
+    !receipt ||
+    receipt.productId !== (attempt.remoteProductId ?? attempt.productId) ||
+    receipt.points !== attempt.points ||
+    receipt.ruleVersion !== attempt.ruleVersion ||
+    typeof receipt.product !== 'string' ||
+    !receipt.product.trim() ||
+    typeof receipt.redemption !== 'string' ||
+    !receipt.redemption ||
+    typeof receipt.balance !== 'number' ||
+    !Number.isSafeInteger(receipt.balance) ||
+    receipt.balance < 0
+  )
+    throw new UnconfirmedGift(
+      'El recibo de canje no coincide. Conserva la reserva y pide ayuda a soporte.',
+    );
+  return {
+    ok: true,
+    points: receipt.balance,
+    confirmed: { product: receipt.product, redemption: receipt.redemption },
+  };
+}
+
+export function finishGift(
+  b: Branch,
+  id: string,
+  ok: boolean,
+  confirmed?: Pick<Gift, 'product' | 'redemption'>,
+) {
   if (!b.pendingGift || b.pendingGift.id !== id) throw Error('Este canje ya fue atendido.');
-  const { token, allocations, ...g } = b.pendingGift;
-  if (ok) (b.gifts ??= []).unshift(g);
-  else {
+  const { allocations, reloaded, at, product, productId, points, cost } = b.pendingGift;
+  const g = { id, at, product, productId, points, cost, ...confirmed };
+  // Snapshots expose the redemption as id, while local entries keep the request id.
+  if (ok && !b.gifts?.some((item) => g.redemption && (item.redemption ?? item.id) === g.redemption))
+    (b.gifts ??= []).unshift(g);
+  else if (!ok && !reloaded) {
     const p = b.products.find((p) => p.id === g.productId)!;
     p.archived = false;
     restoreLots(b, { id: p.id, qty: 1, name: g.product, price: p.price, allocations }, 0, 1);

@@ -52,11 +52,14 @@ export class PointAccess {
   email = '';
   phone = '';
   password = '';
+  confirmPassword = '';
   showPassword = false;
   challenge = '';
   local = false;
   emailCode = '';
   smsCode = '';
+  recoveryKey = '';
+  private preferKey = false;
   social?: { provider: Provider; request: string; url: string };
   socialCode = '';
   pending = false;
@@ -72,9 +75,19 @@ export class PointAccess {
   get legacy() {
     return !release && this.config?.legacy && !this.config.verification;
   }
+  get usingKey() {
+    return (
+      this.page === 'recuperar' &&
+      this.config?.recoveryKey &&
+      (this.preferKey || !this.config.verification)
+    );
+  }
   get supported() {
     return (
-      this.page === 'login' || this.config?.verification || (this.page === 'registro' && this.legacy)
+      this.page === 'login' ||
+      this.config?.verification ||
+      this.usingKey ||
+      (this.page === 'registro' && this.legacy)
     );
   }
   get heading() {
@@ -91,7 +104,8 @@ export class PointAccess {
       if (this.legacy || this.challenge) return 'Crear y entrar';
       if (this.stage === 0) return 'Continuar';
     }
-    if (!this.challenge) return this.config?.emailOnly ? 'Enviar código' : 'Enviar códigos';
+    if (!this.challenge && !this.usingKey)
+      return this.config?.emailOnly ? 'Enviar código' : 'Enviar códigos';
     return this.page === 'recuperar' ? 'Guardar contraseña' : 'Verificar mis datos';
   }
   get account() {
@@ -109,6 +123,7 @@ export class PointAccess {
   }
   async configure() {
     if (this.configuring) return;
+    if (this.usingKey) this.previous();
     this.configuring = true;
     try {
       this.config = await authConfig('pos');
@@ -149,6 +164,9 @@ export class PointAccess {
   }
   private clearSecrets() {
     clearTimeout(this.resendTimer);
+    this.preferKey = false;
+    this.recoveryKey = '';
+    this.confirmPassword = '';
     this.twoFactor = false;
     this.otp = '';
     this.canResend = false;
@@ -162,6 +180,12 @@ export class PointAccess {
     this.error = this.pos.loginError = '';
     this.stage = Math.max(this.stage - 1, 0);
     this.focusHeading();
+  }
+  switchRecovery() {
+    if (this.busy) return;
+    const preferKey = !this.usingKey;
+    this.previous();
+    this.preferKey = preferKey;
   }
 
   private validAccount() {
@@ -276,7 +300,12 @@ export class PointAccess {
       await this.pos.login({ request, code }, false);
       return;
     }
-    if (this.page !== 'login' && !this.legacy && !this.challenge) return this.sendCodes();
+    if (this.usingKey) {
+      if (!/^[a-f\d]{8}(?:-?[a-f\d]{8}){3}$/i.test(this.recoveryKey.trim())) {
+        this.error = 'Escribe los 32 caracteres de tu clave de recuperación, con o sin guiones.';
+        return;
+      }
+    } else if (this.page !== 'login' && !this.legacy && !this.challenge) return this.sendCodes();
     if (
       this.challenge &&
       (!validCode.test(this.emailCode) || (!this.config?.emailOnly && !validCode.test(this.smsCode)))
@@ -293,8 +322,13 @@ export class PointAccess {
       this.error = 'Usa al menos 15 caracteres y un máximo de 256 bytes.';
       return;
     }
+    if (this.page === 'recuperar' && this.confirmPassword !== this.password) {
+      this.error = 'Las contraseñas no coinciden. Revisa ambas antes de guardar.';
+      document.querySelector<HTMLInputElement>('point-access [name=confirmPassword]')?.focus();
+      return;
+    }
     const password = this.password;
-    this.password = '';
+    this.password = this.confirmPassword = '';
     this.showPassword = false;
     if (this.page === 'login') {
       const result = await this.pos.login(
@@ -313,13 +347,15 @@ export class PointAccess {
       return;
     }
 
-    const proof = {
-      ...this.contact,
-      password,
-      challenge: this.challenge,
-      emailCode: this.emailCode,
-      smsCode: this.config?.emailOnly ? undefined : this.smsCode,
-    };
+    const proof = this.usingKey
+      ? { ...this.account, recoveryKey: this.recoveryKey.trim(), password }
+      : {
+          ...this.contact,
+          password,
+          challenge: this.challenge,
+          emailCode: this.emailCode,
+          smsCode: this.config?.emailOnly ? undefined : this.smsCode,
+        };
     if (register) {
       const owner = {
         ...(this.config?.emailOnly
@@ -331,15 +367,18 @@ export class PointAccess {
       const credentials = this.legacy ? { ...this.account, password } : proof;
       return this.pos.login({ ...credentials, ...owner }, true);
     }
-    const action = this.page === 'recuperar' ? 'reset' : 'link';
+    this.recoveryKey = '';
+    const action = this.usingKey ? 'reset-key' : this.page === 'recuperar' ? 'reset' : 'link';
     await this.run(async (current) => {
       const result = await identity('pos', { action, ...proof });
       if (!current()) return;
-      if (!result.ok) throw Error('No se pudieron comprobar los datos. Revisa los códigos.');
+      if (!result.ok) throw Error('No se pudieron comprobar los datos. Revísalos e inténtalo de nuevo.');
       this.navigate('login', true);
       this.notice =
-        action === 'reset'
-          ? 'Contraseña actualizada. Inicia sesión con tu nueva contraseña.'
+        action !== 'link'
+          ? this.config?.recoveryKey
+            ? 'Contraseña actualizada. Inicia sesión y genera otra clave de recuperación en Seguridad.'
+            : 'Contraseña actualizada. Inicia sesión con tu nueva contraseña.'
           : this.config?.emailOnly
             ? 'Correo verificado. Ya puedes iniciar sesión.'
             : 'Correo y celular verificados. Ya puedes iniciar sesión.';

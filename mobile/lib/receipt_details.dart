@@ -18,16 +18,21 @@ class ReceiptDetails extends StatelessWidget {
     final box = store == null ? sale['box'] : store.tillAt(sale['box']);
     final returned = store?.returned(sale) == true;
     final partial = !returned && (store?.credited(sale) ?? 0) > 0;
+    final fiado = isCreditSale(sale);
     final status = store == null
         ? 'Venta confirmada por la caja'
         : returned
         ? 'Devuelto'
+        : fiado
+        ? outstanding(sale) > 0
+              ? 'Fiado'
+              : 'Sin saldo pendiente'
         : partial
         ? 'Devolución parcial'
         : 'Pagado';
     final color = returned
         ? context.muted
-        : partial
+        : partial || outstanding(sale) > 0
         ? context.warning
         : context.success;
     return LayoutBuilder(
@@ -59,6 +64,49 @@ class ReceiptDetails extends StatelessWidget {
             ],
           ),
           Text("${date(sale['at'])} · $box", style: context.note),
+          if (sale['containers'] != null) ...[
+            Text(
+              "Depósito adicional · ${money(sale['depositTotal'])} en efectivo",
+              style: bold(15, color),
+            ),
+            Text(
+              "Cobro total · ${money(sale['total'] + sale['depositTotal'])}",
+            ),
+            for (final row in rows(sale['containers']))
+              Text(
+                "${row['name']} · ${row['returned']} entregados, ${row['paid']} con depósito y ${row['pending']} pendientes al vender.",
+                style: context.note,
+              ),
+          ],
+          if (isExternalSale(sale)) ...[
+            Text(
+              "${externalMethod(sale['method'])} · ${sale['external']['reference']}",
+              style: context.note,
+            ),
+            Text(
+              sale['external']['matchedAt'] != null
+                  ? 'Conciliado con extracto'
+                  : 'Verificación manual',
+              style: context.note,
+            ),
+          ],
+          if (fiado) ...[
+            if (sale['credit']['provisional'] != null)
+              Text(
+                "Folio provisional ${sale['credit']['provisional']}",
+                style: context.note,
+              ),
+            Text(
+              "Efectivo inicial ${money(sale['received'])} · Fiado original ${money(sale['credit']['original'])}",
+              style: context.note,
+            ),
+            if (waived(sale) > 0)
+              Text('Condonado ${money(waived(sale))}', style: context.note),
+            Text(
+              "Por cobrar ${money(outstanding(sale))}${outstanding(sale) > 0 ? ' · Vence ${creditDate(sale['credit']['due'])}' : ''}",
+              style: bold(15, color),
+            ),
+          ],
           const Divider(height: 24),
           for (final item in rows(sale['lines']))
             Padding(
@@ -88,7 +136,9 @@ class ReceiptDetails extends StatelessWidget {
                     ],
                   ),
                   Text(
-                    "${displayQty(item, item['qty'])} × ${money(item['price'])}${perUnit(item)}",
+                    item['pack'] != null
+                        ? packLabel(item)
+                        : "${displayQty(item, item['qty'])} × ${money(item['price'])}${perUnit(item)}",
                     style: context.note,
                   ),
                   if (store != null && item['warrantyDays'] != null)

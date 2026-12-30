@@ -5,6 +5,52 @@ const ownerRole = 'Propietario',
     cashierRole = 'Cajero';
 const staffRoles = [ownerRole, managerRole, cashierRole];
 
+// IDs are part of the authenticated API contract. The cashier's history
+// restriction is absolute, even if a stale or malformed profile grants it.
+const permissionNames = {
+  'sell': 'Vender, pausar tickets y gestionar apartados',
+  'orders': 'Gestionar pedidos',
+  'discounts': 'Aplicar descuentos manuales',
+  'credit': 'Vender fiado y registrar abonos',
+  'refunds': 'Devolver sin autorización y cancelar apartados',
+  'tills': 'Crear, abrir y cerrar cajas',
+  'branchSales': 'Ver ventas de otros empleados de la sucursal',
+  'finance': 'Consultar costos y gestionar compras y gastos',
+  'export': 'Exportar datos',
+  'prices': 'Crear productos y modificar precios',
+  'inventory': 'Ajustar existencias, lotes y conteos',
+  'favorites': 'Cambiar los favoritos de la sucursal',
+  'store': 'Configurar el catálogo de la tienda en línea',
+  'promotions': 'Gestionar promociones, recompensas y garantías',
+};
+
+String roleId(String label) => switch (label) {
+  ownerRole => 'owner',
+  managerRole => 'manager',
+  cashierRole => 'cashier',
+  _ => '',
+};
+
+Set<String> staffPermissions(String role, [Object? raw]) {
+  if (role == 'owner') return permissionNames.keys.toSet();
+  if (role != 'manager' && role != 'cashier') return {};
+  final defaults = role == 'manager'
+      ? permissionNames.keys.where(
+          (key) => key != 'discounts' && key != 'credit',
+        )
+      : const ['sell', 'orders'];
+  final Iterable<String> values = raw == null
+      ? defaults
+      : raw is List
+      ? raw.whereType<String>()
+      : const [];
+  return {
+    for (final key in permissionNames.keys)
+      if (values.contains(key) && (role == 'manager' || key != 'branchSales'))
+        key,
+  };
+}
+
 extension Team on Store {
   List<RecordMap> get team => rows(
     state['team'] ??= <RecordMap>[
@@ -26,13 +72,41 @@ extension Team on Store {
   bool get isOwner => role == ownerRole;
   bool get canManage => isOwner || role == managerRole;
 
-  void requireManagement() {
+  bool can(String key) {
+    if (pos != null) return pos!.permissions.contains(key);
+    final employee = operatorProfile;
+    return staffPermissions(
+      roleId(employee['role']),
+      employee['permissions'],
+    ).contains(key);
+  }
+
+  bool get canReport => can('branchSales') && can('finance');
+  bool get canOpenInventory => can('inventory') || can('prices');
+  Object get sellerId => pos?.profile['scope']['user'] ?? operatorProfile['id'];
+  bool canSeeSale(RecordMap sale) =>
+      can('branchSales') || sale['sellerId'] == sellerId;
+
+  // Connected documents are already scoped by the server, including tickets
+  // that are outside the device's recent history. Demo data shares one store.
+  List<RecordMap> visibleDocuments(List<RecordMap> documents) {
+    if (pos != null || can('branchSales')) return documents;
+    final own = history.map((s) => s['id']).toSet();
+    return documents
+        .where((d) => d['ticket'] == null || own.contains(d['ticket']))
+        .toList();
+  }
+
+  void requirePermission(String key) {
     pos?.requireActive();
-    if (!canManage) {
-      throw StateError(
-        'Solo el encargado o propietario puede hacer este cambio.',
-      );
+    if (!can(key)) {
+      throw StateError('Tu cuenta no tiene permiso para esta acción.');
     }
+  }
+
+  void requireReports() {
+    requirePermission('branchSales');
+    requirePermission('finance');
   }
 
   void requireOwner() {
@@ -77,6 +151,7 @@ extension Team on Store {
     String newRole, {
     RecordMap? employee,
     bool active = true,
+    List<String>? permissions,
   }) {
     requireOwner();
     if (pos != null) throw StateError('Usa la administración de usuarios.');
@@ -89,13 +164,27 @@ extension Team on Store {
     )) {
       throw StateError('Ya existe un empleado con ese nombre.');
     }
+    final grants = staffPermissions(
+      roleId(newRole),
+      permissions ??
+          (employee != null && employee['role'] == newRole
+              ? employee['permissions']
+              : null),
+    );
     if (employee != null) {
       if (!team.contains(employee) ||
           employee == operatorProfile ||
           employee['id'] == 1) {
         throw StateError('El perfil principal y el activo están protegidos.');
       }
-      if (employee['active'] != active || employee['role'] != newRole) {
+      final previous = staffPermissions(
+        roleId(employee['role']),
+        employee['permissions'],
+      );
+      if (employee['active'] != active ||
+          employee['role'] != newRole ||
+          grants.length != previous.length ||
+          !grants.containsAll(previous)) {
         for (final r in approvals.where(
           (r) => r['actorId'] == employee['id'] && _usable(r),
         )) {
@@ -104,7 +193,12 @@ extension Team on Store {
       }
     }
     final person = employee ?? <String, dynamic>{'id': team.length + 1};
-    person.addAll({'name': name, 'role': newRole, 'active': active});
+    person.addAll({
+      'name': name,
+      'role': newRole,
+      'active': active,
+      'permissions': grants.toList(),
+    });
     if (employee == null) team.add(person);
     logAction(
       employee == null ? 'Alta de empleado' : 'Cambio de empleado',
@@ -125,7 +219,8 @@ extension Team on Store {
       .firstOrNull;
 
   bool canRefund(RecordMap sale) {
-    if (canManage) return true;
+    if (!can('sell') || !canSeeSale(sale)) return false;
+    if (can('refunds')) return true;
     final request = approvalFor(sale);
     return request != null &&
         request['status'] == 'Aprobada' &&
@@ -134,7 +229,8 @@ extension Team on Store {
   }
 
   void requestRefund(RecordMap sale) {
-    if (canManage || !history.contains(sale) || returned(sale)) {
+    requirePermission('sell');
+    if (can('refunds') || !history.contains(sale) || returned(sale)) {
       throw StateError('Este ticket no requiere autorización.');
     }
     final prior = approvalFor(sale);
@@ -188,7 +284,7 @@ extension Team on Store {
     for (final r in approvals.where(
       (r) => _sameTicket(r, sale) && _usable(r),
     )) {
-      r['status'] = !canManage && r['actorId'] == operatorProfile['id']
+      r['status'] = !can('refunds') && r['actorId'] == operatorProfile['id']
           ? 'Aplicada'
           : 'Vencida';
     }

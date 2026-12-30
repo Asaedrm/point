@@ -239,6 +239,8 @@ void main() {
     await open(t, 'Equipo y permisos', size: const Size(320, 568));
     await tap(t, find.text('Nuevo empleado'));
     await t.enterText(find.byType(TextFormField), 'Camila');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
     await tap(t, find.text('Guardar empleado'));
     expect(db.team.last['name'], 'Camila');
     await t.pageBack();

@@ -13,8 +13,17 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Icon } from './icon';
+import { permits, visibleSale } from './permissions';
 import { ReturnScan } from './return-scan';
-import { type Sale, type initial, installationId, credited, normalized, cents, money } from './model';
+import {
+  type Sale,
+  type initial,
+  installationId,
+  rewardPoints,
+  normalized,
+  cents,
+  money,
+} from './model';
 import { operator, logEvent, available } from './phase3';
 import {
   type Policy,
@@ -24,6 +33,9 @@ import {
   savePolicy,
   saveRule,
   prepareGift,
+  giftRequest,
+  giftReceipt,
+  UnconfirmedGift,
   finishGift,
   reasons,
   addClaim,
@@ -78,8 +90,20 @@ export class Benefits {
   get shop() {
     return this.state.branches[this.state.active];
   }
+  get sales() {
+    const employee = operator(this.state);
+    const user = this.pos?.scope?.user ?? String(this.state.operator);
+    return this.shop.sales.filter((sale) => visibleSale(employee, user, sale));
+  }
+  get visibleClaims() {
+    const tickets = new Set(this.sales.map((s) => s.id));
+    return (this.shop.claims ?? []).filter((c) => tickets.has(c.ticket));
+  }
+  get sell() {
+    return permits(operator(this.state), 'sell');
+  }
   get manage() {
-    return operator(this.state).role !== 'Cajero';
+    return permits(operator(this.state), 'promotions');
   }
   get products() {
     return this.shop.products.filter((p) => !p.archived);
@@ -94,7 +118,7 @@ export class Benefits {
     return this.gift ? available(this.shop, this.gift) : 0;
   }
   get openClaims() {
-    return this.shop.claims?.filter((c) => c.status === 'En revisión').length ?? 0;
+    return this.visibleClaims.filter((c) => c.status === 'En revisión').length ?? 0;
   }
   get given() {
     return this.shop.gifts ?? [];
@@ -103,15 +127,11 @@ export class Benefits {
     return this.given.reduce((n, g) => n + g.points, 0);
   }
   get totalPoints() {
-    return this.shop.sales.reduce(
-      (sum, s) =>
-        sum + (s.wallet && s.rewardStep ? Math.floor((s.total - credited(s)) / s.rewardStep) : 0),
-      0,
-    );
+    return this.sales.reduce((sum, s) => sum + rewardPoints(s), 0);
   }
   get records() {
     const q = normalized(this.query);
-    return this.shop.sales.filter(
+    return this.sales.filter(
       (s) =>
         s.lines.some((l) => l.warrantyDays) &&
         (!q ||
@@ -133,7 +153,7 @@ export class Benefits {
     );
   }
   get claims() {
-    return (this.shop.claims ?? []).filter((c) =>
+    return this.visibleClaims.filter((c) =>
       normalized('G' + c.id + ' #' + c.ticket + ' ' + c.name + ' ' + c.status).includes(
         normalized(this.query),
       ),
@@ -156,9 +176,9 @@ export class Benefits {
     }
     if (this.ticket && this.ticket !== this.opened && this.page === 'garantias') {
       this.opened = this.ticket;
-      const s = this.shop.sales.find((s) => s.id === this.ticket);
+      const s = this.sales.find((s) => s.id === this.ticket);
       setTimeout(() => {
-        if (s && this.popup?.nativeElement.isConnected && this.shop.sales.includes(s)) {
+        if (s && this.popup?.nativeElement.isConnected && this.sales.includes(s)) {
           this.inspect(s);
           this.cd.markForCheck();
         }
@@ -190,7 +210,7 @@ export class Benefits {
   check(manager = false) {
     if (!this.current(this.state))
       throw Error('Otra ventana modificó la caja. Actualiza la página para continuar.');
-    if (manager && !this.manage) throw Error('Solicita ayuda al encargado.');
+    if (manager ? !this.manage : !this.sell) throw Error('Solicita ayuda al encargado.');
   }
   save(action: string, perform: () => string, manager = true) {
     try {
@@ -242,7 +262,7 @@ export class Benefits {
         if (this.pos.queue.length) throw Error();
       } else await flush();
       if (revision !== this.revision) return;
-      if (this.shop.sales.some((s) => s.wallet && pending(s))) {
+      if (this.sales.some((s) => s.wallet && pending(s))) {
         this.error =
           'Hay tickets pendientes de envío. Recupera la conexión con Wallet antes de consultar el saldo.';
         return;
@@ -255,10 +275,35 @@ export class Benefits {
         this.error = 'No encontramos esa Wallet. Revisa el número o el QR.';
         return;
       }
-      const { points } = this.pos
-        ? await this.pos.call('balance', link, remoteId(this.shop))
-        : await request<{ points: number }>('balance', link);
+      if (link.delegated === 'purchase') {
+        this.error = 'Este QR es para comprar. Pide un código nuevo de canje al autorizado.';
+        return;
+      }
+      const [{ points }, latest] = this.pos
+        ? await Promise.all([
+            this.pos.call('balance', {token:link.token}, remoteId(this.shop)),
+            this.pos.call('reward-rule', undefined, remoteId(this.shop)),
+          ])
+        : [await request<{ points: number }>('balance', link), undefined];
       if (revision !== this.revision) return;
+      if (this.pos) {
+        const r = this.program;
+        if (
+          r.active !== latest?.active ||
+          (r.active &&
+            (this.pos.productId(this.shop, r.gift) !== latest.gift ||
+              r.step !== latest.step ||
+              r.threshold !== latest.threshold))
+        ) {
+          this.dismiss();
+          this.error = 'El programa cambió. Sincroniza la caja y vuelve a consultar el saldo.';
+          void this.pos.sync(true);
+          return;
+        }
+        // A rule just saved here may not yet have its assigned version in the
+        // local snapshot. Capture the one the customer is about to confirm.
+        if (this.shop.rewardRule) this.shop.rewardRule.version = latest.version;
+      }
       this.points = points;
       this.token = link.token;
       this.show('Saldo de puntos');
@@ -281,16 +326,27 @@ export class Benefits {
       this.check();
       const branch = this.shop;
       if (!branch.pendingGift) {
-        prepareGift(branch, installationId(), this.token, this.points);
+        prepareGift(
+          branch,
+          installationId(),
+          this.token,
+          this.points,
+          this.pos?.productId(branch, this.program.gift),
+        );
         this.saved.emit('Unidad reservada para canje');
         if (this.shop !== branch || !this.current(this.state))
           throw Error('No se pudo reservar la unidad. Actualiza la caja.');
       }
-      const { id, token, points, product } = branch.pendingGift!;
-      const result = this.pos
+      const attempt = branch.pendingGift!;
+      const { id, token, points, product } = attempt;
+      const result: {
+        ok: boolean;
+        points: number;
+        confirmed?: { product: string; redemption: string };
+      } = this.pos
         ? await this.pos
-            .call('gifts', { requestId: id, token }, remoteId(branch))
-            .then((receipt) => ({ ok: true, points: receipt.balance }))
+            .call('gifts', giftRequest(attempt), remoteId(branch))
+            .then((receipt) => giftReceipt(attempt, receipt))
             .catch((error) => {
               if (error instanceof HttpFailure && [400, 404, 409, 422].includes(error.status))
                 return { ok: false, points: 0 };
@@ -306,20 +362,35 @@ export class Benefits {
       if (revision !== this.revision || branch !== this.shop) return;
       this.check();
       if (typeof result?.ok !== 'boolean') throw Error('Respuesta incompleta');
-      finishGift(branch, id, result.ok);
-      if (result.ok) logEvent(this.state, 'Canje de puntos', product + ' · ' + points + ' pts');
-      this.saved.emit(result.ok ? 'Canje registrado' : 'Saldo insuficiente');
+      const gift = finishGift(branch, id, result.ok, result.confirmed);
+      if (result.ok)
+        logEvent(this.state, 'Canje de puntos', gift.product + ' · ' + gift.points + ' pts');
+      this.saved.emit(result.ok ? 'Canje registrado' : 'Canje rechazado');
+      if (this.shop !== branch) throw Error('No se pudo guardar el resultado del canje.');
       this.check();
       this.dismiss();
+      if (this.pos && !result.ok) {
+        this.error =
+          'No se autorizó el canje. Revisa el regalo, el saldo y las existencias antes de volver a confirmar.';
+        void this.pos.sync(true);
+        return;
+      }
       this.info = result.ok
-        ? 'Entrega 1 × ' + product + '. Quedan ' + result.points + ' puntos en la Wallet.'
+        ? 'Entrega 1 × ' +
+          gift.product +
+          ' por ' +
+          gift.points +
+          ' pts. Quedan ' +
+          result.points +
+          ' puntos en la Wallet.'
         : 'Saldo insuficiente. La unidad volvió al inventario.';
     } catch (e) {
       if (revision === this.revision) {
         this.dismiss();
-        this.error = this.shop.pendingGift
-          ? 'Canje pendiente de verificación. La unidad está reservada. Reintenta al recuperar la conexión.'
-          : (e as Error).message;
+        this.error =
+          this.shop.pendingGift && !(e instanceof UnconfirmedGift)
+            ? 'Canje pendiente de verificación. La unidad está reservada. Reintenta al recuperar la conexión.'
+            : (e as Error).message;
       }
     } finally {
       this.busy = false;
@@ -356,7 +427,7 @@ export class Benefits {
     });
   }
   scan(code: string) {
-    const sale = this.shop.sales.find((s) => s.ref === code);
+    const sale = this.sales.find((s) => s.ref === code);
     if (!sale) this.error = 'No encontramos este ticket en la sucursal.';
     else if (!coverage(sale).length) this.error = 'La compra no incluía productos con garantía.';
     else this.inspect(sale);

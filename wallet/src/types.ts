@@ -1,12 +1,16 @@
 import { type Measured, lineAmount } from '../../src/app/units';
-export type TicketItem = Measured & {
+export type Warranty = {
+  warrantyDays?: number;
+  warrantyTerms?: string;
+  warrantyUntil?: number;
+  warrantyDate?: string;
+};
+export type TicketItem = Measured & Warranty & {
   name: string;
   price: number;
   qty: number;
   regularPrice?: number;
   activeQty?: number;
-  warrantyDays?: number;
-  warrantyTerms?: string;
 };
 export type Redemption = {
   id: string;
@@ -47,7 +51,7 @@ export type WalletData = {
   session: string;
   redemptions?: Redemption[];
 };
-export type WalletLink = { token: string };
+export type WalletLink = { token: string; delegated?: 'purchase'|'gift' };
 export const isWalletCode = (value: string) => /^PW1[A-F0-9]{20}$/i.test(value.trim());
 export const gross = (t: WalletTicket) => t.lines.reduce((total, l) => total + lineAmount(l), 0);
 export const net = (t: WalletTicket) => Math.max(0, gross(t) - t.credited);
@@ -70,4 +74,15 @@ export function balances(tickets: WalletTicket[], redemptions: Redemption[] = []
 export function expires(at: number, days: number) {
   const d = new Date(at);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days + 1).getTime() - 1;
+}
+
+// Date-only labels follow the store calendar. The inclusive timestamp is used
+// for eligibility, even when the buyer is in a different time zone.
+export function warrantyCalendar(until: number, date?: string) {
+  return date ? +new Date(date + 'T12:00:00') : until;
+}
+
+export function warrantyPeriod(at: number, line: Warranty) {
+  const end = line.warrantyUntil ?? expires(at, line.warrantyDays!);
+  return { end, calendar: warrantyCalendar(end, line.warrantyDate) };
 }

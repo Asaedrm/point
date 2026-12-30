@@ -3,7 +3,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { brevoConfig, twilioConfig, verification } from '../scripts/identity-codes';
+import { brevoConfig, fallbackConfig, twilioConfig, verification } from '../scripts/identity-codes';
 import { appleSigningKey, providerClaim } from '../scripts/identity-social';
 import { rustBridge } from '../scripts/rust-bridge';
 import { pointOrigin, walletOrigin } from '../src/wallet-origins';
@@ -32,6 +32,16 @@ test('Brevo requiere una clave y un único remitente de correo válido', () => {
   expect(brevoConfig({ ...env, POINT_BREVO_PASSWORD: '' })).toBeUndefined();
   for (const sender of ['a@b', 'x@x.org, y@y.org', 'A\n<y@y.org>', 'Nombre <a@b>'])
     expect(brevoConfig({ ...env, POINT_MAIL_FROM: sender })).toBeUndefined();
+});
+
+test('Resend solo se habilita con proveedor explícito y clave válida', () => {
+  const env = { POINT_MAIL_FALLBACK: 'resend', POINT_RESEND_KEY: 're_' + 'a'.repeat(32) };
+  expect(fallbackConfig(env)?.host).toBe('smtp.resend.com');
+  const { POINT_RESEND_KEY } = env;
+  expect(fallbackConfig({ POINT_RESEND_KEY })).toBeUndefined();
+  expect(fallbackConfig({ ...env, POINT_MAIL_FALLBACK: 'smtp.example.test' })).toBeUndefined();
+  for (const key of ['', 're_small', 're_ ' + 'a'.repeat(32), 'a'.repeat(32)])
+    expect(fallbackConfig({ ...env, POINT_RESEND_KEY: key })).toBeUndefined();
 });
 
 test('Apple solo acepta una clave P-256 válida y exige un archivo privado si se monta por ruta', () => {
@@ -115,6 +125,49 @@ test('El reenvío sustituye el desafío anterior y la verificación caduca en di
   advance(600000);
   expect(() => codes.verify('wallet', messages[1], 'signup')).toThrow();
 });
+test('Un reenvío fallido conserva el código anterior hasta que venza', async () => {
+  let now = 1;
+  const messages: Record<string, string>[] = [];
+  const codes = verification(
+    true,
+    async (message) => {
+      messages.push(message);
+      if (messages.length === 2) throw Error('SMTP');
+    },
+    () => now,
+    true,
+  );
+  const data = { ...person, purpose: 'reset' };
+  await codes.send('pos', data);
+  now += 60000;
+  await expect(codes.send('pos', data)).rejects.toThrow('SMTP');
+  expect(() => codes.verify('pos', { ...data, ...messages[1] }, 'reset')).toThrow();
+  expect(codes.verify('pos', { ...data, ...messages[0] }, 'reset').target.app).toBe('pos');
+});
+
+test('El cambio de contraseña cancela también un correo en tránsito', async () => {
+  const messages: Record<string, string>[] = [];
+  let resume!: () => void;
+  const codes = verification(
+    true,
+    async (message) => {
+      messages.push(message);
+      await new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+    },
+    Date.now,
+    true,
+  );
+  const sending = codes.send('pos', { ...person, purpose: 'reset' });
+  const proof = { ...person, ...messages[0] };
+  expect(() => codes.verify('pos', proof, 'reset')).toThrow();
+  codes.invalidateResets({ app: 'pos', tenant: person.tenant, login: person.login });
+  resume();
+  await expect(sending).rejects.toMatchObject({ status: 401 });
+  expect(() => codes.verify('pos', proof, 'reset')).toThrow();
+});
+
 test('Cinco intentos fallidos invalidan los dos códigos y se rechazan destinos fuera de México', async () => {
   const { codes, messages } = fixture();
   await codes.send('wallet', person);
@@ -157,7 +210,14 @@ test('Los clientes de caja y Wallet no pueden cruzar orígenes de identidad ni p
   expect((await request('/mock/identity', walletOrigin, 'get')).status).toBe(400);
   expect((await request('/mock/identity', walletOrigin, 'enroll-options')).status).toBe(401);
   const result = await request('/api/pos/identity', pointOrigin, 'config');
-  expect(Object.keys(await result.json()).sort()).toEqual(['apple', 'emailOnly', 'google', 'legacy', 'verification']);
+  expect(Object.keys(await result.json()).sort()).toEqual([
+    'apple',
+    'emailOnly',
+    'google',
+    'legacy',
+    'recoveryKey',
+    'verification',
+  ]);
 });
 
 test('El canje biométrico queda fuera de la web, la caja de escritorio y las rutas GET', async () => {
@@ -169,4 +229,25 @@ test('El canje biométrico queda fuera de la web, la caja de escritorio y las ru
     expect((await bridge(new Request(url, { method: 'POST', headers }))).status).toBe(403);
   }
   expect((await bridge(new Request(url, { headers: mobile }))).status).toBe(405);
+});
+
+test('Producción detiene Caja de piloto antes de enviar credenciales o ventas al backend', async () => {
+  const bridge = rustBridge(1, '1'.repeat(64), true, undefined, undefined, true);
+  for (const client of [
+    { Origin: pointOrigin },
+    { Origin: 'tauri://localhost' },
+    { 'X-Point-Client': 'flutter' },
+  ] as Record<string, string>[]) {
+    const send = (path: string, channel?: string) => bridge(new Request('https://localhost/api/pos/' + path, {
+      method: 'POST',
+      headers: {
+        ...client, 'Content-Type': 'application/json',
+        ...(channel ? { 'X-Point-Environment': channel } : {}),
+      },
+      body: JSON.stringify({ action: 'config' }),
+    }));
+    expect((await send('login')).status).toBe(412);
+    expect((await send('sales', 'staging')).status).toBe(412);
+    expect((await send('identity', 'production')).status).toBe(200);
+  }
 });

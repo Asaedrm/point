@@ -7,6 +7,7 @@ use tower::ServiceExt;
 
 fn client(db: &Database, tenant: &str, role: &str) -> Router {
     let scope = Scope {
+        permissions: None,
         tenant: tenant.into(),
         branch: "A".into(),
         role: role.into(),
@@ -156,6 +157,7 @@ async fn windows_prices_and_calendar_months_are_authoritative() {
     db.read
         .run(|c| {
             let s = Scope {
+                permissions: None,
                 tenant: "a".into(),
                 branch: "A".into(),
                 user: "u".into(),

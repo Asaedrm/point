@@ -283,6 +283,245 @@ class _BusinessProfileState extends State<BusinessProfilePage>
   ]);
 }
 
+class RecoveryKeyPage extends StatefulWidget {
+  final PosApi api;
+  const RecoveryKeyPage(this.api, {super.key});
+
+  @override
+  State<RecoveryKeyPage> createState() => _RecoveryKeyState();
+}
+
+class _RecoveryKeyState extends State<RecoveryKeyPage>
+    with WidgetsBindingObserver {
+  static const hiddenNotice =
+      'Clave oculta. Si no guardaste una copia, renueva tu clave.';
+  final password = TextEditingController(), otp = TextEditingController();
+  Timer? hideTimer;
+  bool? active;
+  bool twoFactor = false, busy = false;
+  String? generated;
+  String error = '', notice = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(load());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    hideTimer?.cancel();
+    password.dispose();
+    otp.dispose();
+    super.dispose();
+  }
+
+  bool inBackground(AppLifecycleState? state) =>
+      state == AppLifecycleState.hidden ||
+      state == AppLifecycleState.paused ||
+      state == AppLifecycleState.detached;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (inBackground(state)) hideKey();
+  }
+
+  void hideKey() {
+    if (generated == null) return;
+    hideTimer?.cancel();
+    setState(() {
+      generated = null;
+      notice = hiddenNotice;
+    });
+  }
+
+  Future<void> load() async {
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      final me = await widget.api.request('me');
+      if (!mounted) return;
+      if (me['recoveryKey'] is! bool) throw const PosFailure(404);
+      active = me['recoveryKey'];
+      twoFactor = me['twoFactor'] == true;
+    } on PosFailure catch (e) {
+      error = e.toString();
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> update({bool revoke = false}) async {
+    if (busy || active == null || generated != null) return;
+    if (password.text.isEmpty || twoFactor && otp.text.length != 6) {
+      setState(() {
+        notice = '';
+        error = twoFactor
+            ? 'Completa tu contraseña y el código de seis dígitos.'
+            : 'Escribe tu contraseña actual.';
+      });
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      busy = true;
+      error = notice = '';
+    });
+    try {
+      final reply = await widget.api.request('recovery-key', {
+        'action': revoke ? 'revoke' : 'generate',
+        'password': password.text,
+        if (twoFactor) 'otp': otp.text,
+      });
+      if (!mounted) return;
+      final key = reply['recoveryKey'];
+      if (reply['ok'] != true || !revoke && (key is! String || key.isEmpty)) {
+        throw const PosFailure(502);
+      }
+      active = !revoke;
+      if (revoke) {
+        notice =
+            'Clave revocada. Ya no podrás usarla para cambiar tu contraseña.';
+      } else if (inBackground(WidgetsBinding.instance.lifecycleState)) {
+        // The app may have left the foreground while the request was in flight.
+        notice = hiddenNotice;
+      } else {
+        generated = key;
+        hideTimer = Timer(const Duration(minutes: 3), hideKey);
+      }
+    } on PosFailure catch (e) {
+      error = switch (e.status) {
+        400 || 401 || 403 =>
+          twoFactor
+              ? 'Revisa la contraseña y usa un código nuevo de tu autenticador.'
+              : 'Revisa tu contraseña actual.',
+        429 => 'Espera un minuto antes de volver a intentarlo.',
+        _ => 'No pudimos confirmar el cambio. Consulta el estado y renueva la clave si tienes dudas.',
+      };
+      if (e.status >= 500 || e.status == 409) active = null;
+    } finally {
+      if (mounted) {
+        password.clear();
+        otp.clear();
+        setState(() => busy = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy || active == null,
+    child: _settings(context, 'Clave de recuperación', [
+      if (generated != null) ...[
+        Semantics(
+          header: true,
+          liveRegion: true,
+          child: Text('Guarda tu clave ahora', style: bold(21)),
+        ),
+        _gap,
+        const Text(
+          'Solo la verás esta vez. Se ocultará en tres minutos o al cambiar de app. Guárdala fuera de este dispositivo. No la compartas, ni siquiera con soporte.',
+        ),
+        _gap,
+        Container(
+          color: context.pale,
+          padding: const EdgeInsets.all(16),
+          child: SelectableText(
+            generated!,
+            textAlign: TextAlign.center,
+            style: bold(
+              19,
+              context.ink,
+            ).copyWith(fontFamily: 'monospace', height: 1.5),
+          ),
+        ),
+        _gap,
+        Text(
+          'Para usarla, elige «Olvidé mi contraseña» al iniciar sesión. La clave sirve una sola vez.',
+          style: context.note,
+        ),
+        _gap,
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Ya guardé mi clave'),
+        ),
+      ] else if (active != null) ...[
+        Text(
+          active! ? 'Tienes una clave activa' : 'Recupera tu acceso sin correo',
+          style: bold(21),
+        ),
+        _gap,
+        Text(
+          active!
+              ? 'Renovar o revocar la clave invalida la anterior de inmediato. Si la perdiste, genera una nueva.'
+              : 'Genera una clave de un solo uso para restablecer tu contraseña si no recibes el correo. Cambiar tu contraseña invalida la clave.',
+          style: context.note,
+        ),
+        _gap,
+        if (notice.isNotEmpty) ...[
+          Semantics(
+            liveRegion: true,
+            child: Text(notice, style: bold(15, context.success)),
+          ),
+          _gap,
+        ],
+        TextField(
+          controller: password,
+          enabled: !busy,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          textInputAction: twoFactor
+              ? TextInputAction.next
+              : TextInputAction.done,
+          decoration: const InputDecoration(
+            labelText: 'Contraseña actual',
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+          ),
+        ),
+        _gap,
+        if (twoFactor) ...[
+          TextField(
+            controller: otp,
+            enabled: !busy,
+            keyboardType: TextInputType.number,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(6),
+            ],
+            decoration: const InputDecoration(
+              labelText: 'Código del autenticador',
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+              helperText: 'Usa un código nuevo de seis dígitos.',
+              helperMaxLines: 3,
+            ),
+          ),
+          _gap,
+        ],
+      ],
+      if (error.isNotEmpty) _message(context, error),
+      if (busy) const LinearProgressIndicator(),
+      if (active == null && !busy)
+        OutlinedButton(onPressed: load, child: const Text('Consultar estado')),
+      if (active != null && generated == null) ...[
+        FilledButton(
+          onPressed: busy ? null : update,
+          child: Text(active! ? 'Renovar clave' : 'Generar clave'),
+        ),
+        if (active!)
+          TextButton(
+            onPressed: busy ? null : () => update(revoke: true),
+            child: const Text('Revocar clave'),
+          ),
+      ],
+    ]),
+  );
+}
+
 class TwoFactorPage extends StatefulWidget {
   final PosApi api;
   final Future<void> Function() onRevoked;
