@@ -11,6 +11,10 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // Angular forwards template exceptions to the console through ErrorHandler.
+  page.on('console', (entry) => {
+    if (entry.type() === 'error' && /^ERROR\b/.test(entry.text())) errors.push(entry.text());
+  });
   page.on('response', (r) => {
     if (r.status() >= 400 && r.url().includes('/api/pos/'))
       console.log('HTTP', r.status(), new URL(r.url()).pathname);
@@ -129,7 +133,7 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
       await idle();
       await btn('Reglas de venta');
       await field('retailQuery', code);
-      await dialog.locator('pt-retail-config button.record').first().click();
+      await dialog.locator('[name=retailQuery]').press('Enter');
     };
     await create('Agua mineral', '1111', 10, 3, 24, 36);
     await btn('Agregar paquete');
@@ -279,17 +283,37 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     console.log(
       'OK · importe, tara, lectura estable, desconexión, EAN-13 de peso e importe, devolución de un gramo',
     );
-    await nav('compras');
-    await btn('Nuevo proveedor');
+    const panel = page.locator('pt-supply');
+    await nav('reabastecimiento');
+    await field('budget', '18');
+    await btn('Calcular resurtido');
+    await panel.getByText(/Comprar 6 ·/).waitFor();
+    await btn('Revisar pedido');
     await field('supplierName', 'Distribuidora Norte');
     await btn('Guardar proveedor');
+    await panel.getByText(/Máximo para este pedido \$18\.00/).waitFor();
+    assert.equal(await panel.locator('.supply-qty').inputValue(), '6');
+    assert.equal(await panel.locator('select [value]:checked').innerText(), 'Distribuidora Norte');
+    await btn('‹ Volver');
+    await nav('compras');
     await btn('Nueva orden');
-    await field('supplyProduct', 'Agua');
-    await page.locator('pt-supply button.record').first().click();
+    const search = panel.locator('[name=supplyProduct]');
+    await search.fill('00123');
+    await search.press('Enter');
+    await panel.getByText('Queso fresco', { exact: true }).waitFor();
+    await btn('Quitar');
+    await search.fill('555555');
+    await search.press('Enter');
+    assert.equal(await panel.locator('.supply-qty').inputValue(), '6');
+    console.log('OK · primer proveedor conserva la propuesta, escaneo de PLU y código de paquete');
     await page.locator('.supply-qty').fill('10');
     await btn('Crear orden');
     await btn('Recibir mercancía');
     await field('invoice', 'C-808');
+    // A scanner terminates the folio with Enter. Keep the receipt open for review.
+    await panel.locator('[name=invoice]').press('Enter');
+    await panel.locator('.supply-qty:focus').waitFor();
+    assert.equal(await stock('1111'), 16);
     await page.locator('.supply-qty').fill('8');
     await page.locator('.supply-cost').fill('4');
     await field('supplyPaid', '12');
@@ -300,7 +324,6 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     await btn('Confirmar recepción');
     await retry();
     await receiptDrop();
-    const panel = page.locator('pt-supply');
     await panel.getByText('Pendiente 2', { exact: true }).waitFor();
     assert.equal(await stock('1111'), 24);
     assert.equal((await shop()).products.find((p) => p.code === '1111').cost, 400);
@@ -327,6 +350,7 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     await field('cancelNote', 'El proveedor ya no tiene existencias.');
     await btn('Confirmar cancelación');
     await panel.getByText('Cancelado 2').waitFor();
+    await panel.getByText('2 × Agua mineral', { exact: true }).waitFor();
     assert.equal(await stock('1111'), 24);
     assert.equal((await shop()).boxes[0].cash, 11792);
     await nav('reabastecimiento');

@@ -1108,7 +1108,7 @@ class _PaymentState extends State<Payment> {
         key: ValueKey('$method-$tender'),
         controller: controller,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        textInputAction: split && tender != methods.last
+        textInputAction: split && tender != (integrated ? 'Tarjeta' : methods.last)
             ? TextInputAction.next
             : TextInputAction.done,
         onChanged: (_) => setState(() => failure = null),
@@ -1132,9 +1132,10 @@ class _PaymentState extends State<Payment> {
               ? TextButton(
                   onPressed: () {
                     FocusScope.of(context).unfocus();
-                    setState(
-                      () => controller.text = (rest / 100).toStringAsFixed(2),
-                    );
+                    setState(() {
+                      failure = null;
+                      controller.text = (rest / 100).toStringAsFixed(2);
+                    });
                   },
                   child: const Text('Resto'),
                 )
@@ -1162,11 +1163,12 @@ class _PaymentState extends State<Payment> {
             label: Text(value == amount ? 'Exacto' : '\$${value ~/ 100}'),
             onPressed: () {
               FocusScope.of(context).unfocus();
-              setState(
-                () => cash.text = value == amount
+              setState(() {
+                failure = null;
+                cash.text = value == amount
                     ? ''
-                    : (value / 100).toStringAsFixed(2),
-              );
+                    : (value / 100).toStringAsFixed(2);
+              });
             },
           ),
       ],
@@ -1412,6 +1414,31 @@ class _PaymentState extends State<Payment> {
         (entries) => setState(() => containers = entries),
       );
     }
+    final showCredit =
+        !till.local &&
+        db.pos != null &&
+        !db.delegatedBuyer &&
+        !db.hasContainers &&
+        db.can('credit') &&
+        db.can('sell') &&
+        method == 'Efectivo';
+    final canStartCredit =
+        showCredit &&
+        !confirmed &&
+        !unavailable &&
+        db.pos?.recoveryIssue == null &&
+        till.open &&
+        missing == null &&
+        !looking &&
+        !invalidPhone &&
+        amount > 0 &&
+        draft.errors.isEmpty;
+    final creditRest =
+        canStartCredit &&
+        draft.cash > 0 &&
+        draft.change < 0 &&
+        db.wallet == null &&
+        phone.text.trim().isEmpty;
     final pinSummary =
         missing == null &&
         failure == null &&
@@ -1474,10 +1501,16 @@ class _PaymentState extends State<Payment> {
               ...summary,
               const SizedBox(height: 8),
             ],
-            FilledButton(
-              onPressed: disabled ? null : () => submit(draft),
-              child: Text(confirmed ? 'Confirmando cobro…' : submitText),
-            ),
+            if (creditRest)
+              FilledButton(
+                onPressed: () => sellOnCredit(draft),
+                child: Text('Fiar el resto · ${money(-draft.change)}'),
+              )
+            else
+              FilledButton(
+                onPressed: disabled ? null : () => submit(draft),
+                child: Text(confirmed ? 'Confirmando cobro…' : submitText),
+              ),
           ],
         ),
         children: [
@@ -1511,25 +1544,9 @@ class _PaymentState extends State<Payment> {
                       : () => reserve(draft),
                   child: const Text('Apartar'),
                 ),
-              if (!till.local &&
-                  db.pos != null &&
-                  !db.hasContainers &&
-                  db.can('credit') &&
-                  db.can('sell') &&
-                  method == 'Efectivo')
+              if (showCredit)
                 TextButton.icon(
-                  onPressed:
-                      confirmed ||
-                          unavailable ||
-                          db.pos?.recoveryIssue != null ||
-                          !till.open ||
-                          missing != null ||
-                          looking ||
-                          invalidPhone ||
-                          amount < 1 ||
-                          draft.errors.isNotEmpty
-                      ? null
-                      : () => sellOnCredit(draft),
+                  onPressed: canStartCredit ? () => sellOnCredit(draft) : null,
                   icon: const Icon(Icons.menu_book_outlined, size: 19),
                   label: const Text('Vender fiado'),
                 ),

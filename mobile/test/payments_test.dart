@@ -327,6 +327,10 @@ void main() {
       await t.enterText(find.byKey(const ValueKey('Efectivo-Efectivo')), '4');
       await t.pumpAndSettle();
       await tap(t, 'Resto en tarjeta');
+      final card = t.widget<TextField>(
+        find.byKey(const ValueKey('Mixto-Tarjeta')),
+      );
+      expect(card.textInputAction, TextInputAction.done);
       await tap(t, r'Cobrar $6.00 con tarjeta');
       expect(api.requests.single['card'], 600);
       expect(api.requests.single['amount'], 1000);

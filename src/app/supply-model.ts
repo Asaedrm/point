@@ -59,7 +59,7 @@ export type Delivery = {
   method: string;
   box: string;
   note: string;
-  lines: (Item & { oldCost: number; marginDown: boolean; minMargin: number; belowMargin: string[] })[];
+  lines: (Item & { oldCost: number; marginDown: boolean; minMargin?: number; belowMargin?: string[] })[];
 };
 export type Detail = {
   today: string;

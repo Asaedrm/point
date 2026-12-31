@@ -196,6 +196,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Transferencia o terminal externa'), findsNothing);
       expect(find.text('Apartar'), findsNothing);
+      expect(find.text('Vender fiado'), findsNothing);
       await t.tap(find.text('Confirmar cobro').last);
       await t.pumpAndSettle();
       expect(

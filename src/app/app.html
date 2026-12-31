@@ -41,6 +41,13 @@
       <ng-container *ngTemplateOutlet="update.trigger" />
     }
   </point-access>
+} @else if (pos && counterBusy && !page) {
+  <main class="terminal-transfer">
+    <section class="panel" role="status">
+      <h1>Consultando la operación…</h1>
+      <p>Espera el resultado antes de cobrar o entregar dinero.</p>
+    </section>
+  </main>
 } @else if(pos && pos.counterPending && !counterBusy) {
   <main class="terminal-transfer">
     <section class="panel" aria-live="polite">
@@ -812,12 +819,20 @@
                   }
                 </div>
               </section>
-              <button class="primary show-cart" (click)="cartOpen = true">
-                <pt-icon name="shopping-cart" />Ver ticket ({{ units }}) · {{ money(total) }}
-                @if (myHolds.length) {
-                  <span class="hold-count"><pt-icon name="pause" />{{ myHolds.length }}</span>
+              <div class="phone-actions" [attr.inert]="cartOpen ? '' : null">
+                <button type="button" class="btn show-cart" (click)="cartOpen = true">
+                  <span>Ver ticket ({{ units }})</span>
+                  @if (myHolds.length) {
+                    <span class="hold-count"><pt-icon name="pause" />{{ myHolds.length }}</span>
+                  }
+                  <b>{{ money(total) }}</b>
+                </button>
+                @if (cart.length) {
+                  <button type="button" class="primary" (click)="pay()">
+                    {{ ticketLocked ? 'Consultar' : 'Cobrar' }}
+                  </button>
                 }
-              </button>
+              </div>
               <section class="panel cart" [class.reveal]="cartOpen">
                 <div class="row">
                   <button
@@ -1404,7 +1419,7 @@
         @defer (on immediate) {
           <pt-credit [pos]="pos" [store]="shop.name" [branch]="remoteId(shop)" [till]="box"
             [total]="total" [blocked]="creditBlock"
-            [tender]="payment.method === 'Efectivo' && payment.delta < 0 ? payment.received : 0"
+            [tender]="payment.method === 'Efectivo' && payment.delta < 0 && payment.received > 0 ? payment.received : 0"
             (charge)="creditCharge($event)" (back)="open('Cobrar venta')" />
         } @loading { <p role="status">Cargando cuentas…</p> }
         @error { <p role="alert">Revisa la conexión para abrir Fiado.</p> }
@@ -2234,12 +2249,17 @@
               </button>
               @if(externalBlock&&!creditBlock){<small>{{externalBlock}}</small>}
             }
-            @if(!hasRetailItems&&useReserve&&payment.stage==='edit'&&!payment.pending&&!terminal){
+            @if(!wallet?.delegated&&!hasRetailItems&&useReserve&&payment.stage==='edit'&&!payment.pending&&!terminal){
               <button type="button" class="btn" [disabled]="!!offlineCreditBlock" (click)="selectedReserve=undefined;open('Fiado sin conexión')">Usar cupo sin conexión</button>
               @if(offlineCreditBlock){<small>{{offlineCreditBlock}}</small>}
-            } @else if (!hasContainers && can('fiado') && payment.stage === 'edit' && !payment.pending && !terminal) {
+            } @else if (!wallet?.delegated && !hasContainers && can('fiado') && payment.stage === 'edit' && !payment.pending && !terminal) {
               <button type="button" class="btn" [disabled]="!canChargeCredit" (click)="openCredit()">
-                <pt-icon name="document" />Vender fiado
+                <pt-icon name="document" />
+                @if (payment.method === 'Efectivo' && payment.delta < 0 && payment.received > 0) {
+                  Fiar el resto · {{ money(-payment.delta) }}
+                } @else {
+                  Vender fiado
+                }
               </button>
               @if (wallet || enteringPhone) {
                 <small>Para fiar, quita la Wallet del cobro. El propietario puede vincularla con un código en Fiado.</small>

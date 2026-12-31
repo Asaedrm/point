@@ -115,12 +115,7 @@
             }
             <div class="buttons">
               @if (inventory) {
-                <button
-                  class="primary"
-                  type="button"
-                  (click)="create(g)"
-                  [disabled]="!data.suppliers.length"
-                >
+                <button class="primary" type="button" (click)="create(g)">
                   Revisar pedido
                 </button>
               }
@@ -163,7 +158,7 @@
         <div class="buttons">
           <button class="btn" type="button" (click)="view = 'supplier'">Nuevo proveedor</button>
           @if (inventory) {
-            <button class="primary" type="button" (click)="create()" [disabled]="!data.suppliers.length">
+            <button class="primary" type="button" (click)="create()">
               Nueva orden
             </button>
           }
@@ -244,6 +239,9 @@
     @if (view === 'supplier') {
       <form class="editor" (ngSubmit)="supplier()">
         <h2>Nuevo proveedor</h2>
+        @if (pendingOrder) {
+          <small>Guarda el proveedor para continuar con tu pedido.</small>
+        }
         <label
           >Nombre<input name="supplierName" maxlength="80" required [(ngModel)]="supplierName"
         /></label>
@@ -354,10 +352,12 @@
             }
             @for (l of e.lines; track l.id) {
               <small
-                >{{ qty(l, l.qty) }} × {{ l.name }} · Costo {{ money(l.oldCost) }} →
-                {{ money(l.cost) }}</small
-              >
-              @if (l.belowMargin.length) {
+                >{{ qty(l, l.qty) }} × {{ l.name }}
+                @if (e.action === 'receive') {
+                  · Costo {{ money(l.oldCost) }} → {{ money(l.cost) }}
+                }
+              </small>
+              @if (l.belowMargin && l.belowMargin.length) {
                 <small class="danger"
                   >Margen inferior al {{ l.minMargin }} % en {{ l.belowMargin.join(', ') }}</small
                 >
@@ -391,15 +391,16 @@
               type="search"
               name="supplyProduct"
               [(ngModel)]="query"
-              placeholder="Nombre o código"
-              (keydown.enter)="$event.preventDefault(); products.length === 1 && add(products[0])"
+              placeholder="Nombre, código o PLU"
+              enterkeyhint="search"
+              (keydown.enter)="$event.preventDefault(); scan()"
           /></label>
           @if (query || !rows.length) {
             <div class="scroll">
               @for (p of products; track p.id) {
                 <button class="record" type="button" (click)="add(p)">
                   <b>{{ p.name }}</b
-                  ><span>{{ money(p.cost) }} · Agregar +</span>
+                  ><span>{{ money(p.cost) }} · Agregar +{{ pack(p)?.size }}</span>
                 </button>
               } @empty {
                 <small>Sin más productos. Ajusta la búsqueda o crea un producto en Inventario.</small>
@@ -427,7 +428,12 @@
               existencias al confirmar.
             </p>
             <label
-              >Factura o folio (opcional)<input name="invoice" maxlength="80" [(ngModel)]="invoice"
+              >Factura o folio (opcional)<input
+                name="invoice"
+                maxlength="80"
+                enterkeyhint="next"
+                [(ngModel)]="invoice"
+                (keydown.enter)="$event.preventDefault(); reviewQuantity()"
             /></label>
           }
           @if (view === 'cancel') {
@@ -455,6 +461,7 @@
                   }}<input
                     type="number"
                     class="supply-qty"
+                    [attr.inputmode]="l.unit ? 'decimal' : 'numeric'"
                     [attr.name]="'qty' + i"
                     [(ngModel)]="l.qty"
                     [ngModelOptions]="{ standalone: true }"
@@ -468,6 +475,7 @@
                   }}<input
                     type="number"
                     class="supply-cost"
+                    inputmode="decimal"
                     [attr.name]="'cost' + i"
                     [(ngModel)]="l.cost"
                     [ngModelOptions]="{ standalone: true }"

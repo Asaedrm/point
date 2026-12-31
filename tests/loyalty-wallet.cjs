@@ -79,6 +79,22 @@ if (folder) mkdirSync(folder, { recursive: true });
     await permission.waitFor();
     assert(await btn(issuer, 'Compartir carrito').isDisabled());
     await permission.check();
+    const quantity = issuer.getByRole('spinbutton', { name: 'Cantidad de Pan integral' });
+    await quantity.fill('3');
+    const acceptQty = issuer.getByRole('checkbox', { name: /Acepto cambiar la cantidad/ });
+    await acceptQty.check();
+    const substitute = await pick.inputValue();
+    await btn(issuer, 'Actualizar carrito').click();
+    await issuer.getByRole('checkbox', { name: /Acepto sustituir/, checked: false }).waitFor();
+    assert.equal(await pick.inputValue(), substitute);
+    assert.equal(await quantity.inputValue(), '3');
+    assert.equal(await permission.isChecked(), false);
+    assert.equal(await acceptQty.isChecked(), false);
+    await btn(issuer, 'Restar una unidad de Pan integral').click();
+    await acceptQty.waitFor({ state: 'detached' });
+    assert.equal(await quantity.inputValue(), '2');
+    assert.equal(await acceptQty.count(), 0);
+    await permission.check();
     await btn(issuer, 'Compartir carrito').click();
     await btn(issuer, 'Crear enlace de un uso').click();
     const url = await issuer.locator('wallet-reorder input[readonly]').inputValue();
@@ -87,8 +103,32 @@ if (folder) mkdirSync(folder, { recursive: true });
     await delegate.goto(url);
     await delegate.getByText('Recoger en tienda', { exact: true }).waitFor();
     await fit(delegate);
-    await delegate.locator('wallet-reorder select').last().selectOption({ index: 1 });
-    await delegate.getByRole('checkbox', { name: /Confirmo los productos/ }).check();
+    // The first pickup slot may expire while exercising the quantity field.
+    const slot = delegate.locator('wallet-reorder select').last();
+    await slot.selectOption({ index: 2 });
+    const pickup = await slot.locator('option:checked').innerText();
+    const confirm = delegate.getByRole('checkbox', { name: /Confirmo los productos/ });
+    const units = delegate.getByRole('spinbutton', { name: 'Cantidad de Pan integral' });
+    for (const value of ['', '0', '1.5', '300']) {
+      await units.fill(value);
+      await delegate.getByText(/Escribe un número entero/).waitFor();
+      assert(await confirm.isDisabled());
+      assert.equal(await delegate.getByText('Total actualizado').count(), 0);
+      await fit(delegate);
+    }
+    await units.fill('1');
+    await btn(delegate, 'Sumar una unidad de Pan integral').click();
+    await delegate
+      .getByRole('checkbox', { name: /Acepto cambiar la cantidad/ })
+      .waitFor({ state: 'detached' });
+    assert.equal(await units.inputValue(), '2');
+    await confirm.check();
+    await btn(delegate, 'Actualizar carrito').click();
+    await delegate.getByRole('checkbox', { name: /Confirmo los productos/, checked: false }).waitFor();
+    assert.equal(await confirm.isChecked(), false);
+    assert.equal(await slot.locator('option:checked').innerText(), pickup);
+    await confirm.check();
+    await sample(delegate, 'wallet-recompra-320');
     await delegate.setViewportSize({ width: 390, height: 844 });
     await sample(delegate, 'wallet-recompra');
     await delegate.getByRole('button', { name: /Enviar pedido/ }).click();

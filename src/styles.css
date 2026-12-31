@@ -450,7 +450,7 @@ header pt-icon {
   background: var(--border);
 }
 .narrow,
-.show-cart,
+.phone-actions,
 .hide-cart,
 .scrim {
   display: none;
@@ -1280,15 +1280,31 @@ dialog .primary {
     border-radius: 0;
     z-index: 5;
   }
-  .show-cart {
+  .phone-actions {
     display: flex;
     position: fixed;
-    bottom: 16px;
-    left: var(--pad);
-    right: var(--pad);
-    height: 48px;
-    box-shadow: 0 3px 15px #0c215733;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    padding: 8px var(--pad) max(12px, env(safe-area-inset-bottom));
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    gap: 8px;
     z-index: 3;
+  }
+  .phone-actions button {
+    min-height: 48px;
+    height: auto;
+  }
+  .phone-actions .show-cart {
+    flex: 1;
+    flex-wrap: wrap;
+    padding: 5px 8px;
+    gap: 2px 8px;
+    line-height: 1.3;
+  }
+  .phone-actions .primary {
+    min-width: 31%;
   }
   .hide-cart {
     display: flex;

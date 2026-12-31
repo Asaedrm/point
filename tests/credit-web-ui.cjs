@@ -44,11 +44,12 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
       await page.screenshot({ path: process.env.CREDIT_CAPTURE + '/fiado-320.png', fullPage: true });
     await page.setViewportSize({ width: 1280, height: 850 });
   };
-  const scan = async () => {
+  const scan = async (advance = false) => {
     await page.locator('.pos input').first().fill('123400');
     await page.keyboard.press('Enter');
     await page.keyboard.press('F4');
-    await btn('Vender fiado');
+    if (advance) await field('tender', '20');
+    await btn(advance ? 'Fiar el resto · $80.00' : 'Vender fiado');
     await btn('Doña Prueba · Cuenta 1');
   };
   try {
@@ -98,8 +99,8 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     await btn('Cancelar código vigente');
     await page.getByText('Cambios guardados.').waitFor();
     await nav('vender');
-    await scan();
-    await field('initialCash', '20');
+    await scan(true);
+    assert.equal(Number(await dialog.locator('[name=initialCash]').inputValue()), 20);
     await dialog.getByText('$80.00', { exact: true }).waitFor();
     let calls = 0;
     await page.route('**/api/pos/sales', async (route) => {

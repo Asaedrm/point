@@ -12,7 +12,7 @@ import { DatePipe } from '@angular/common';
 import { installationId, money, normalized, type Product, type Branch, type Till } from './model';
 import { RegisterSync, remoteId } from './pos-sync';
 import { creditAmount, creditDate } from './credit-model';
-import { displayQty, fromBase, toBase, subtotal } from './units';
+import { displayQty, fromBase, toBase, sameBarcode, scale, subtotal } from './units';
 import { addSupplier } from './operations-model';
 import {
   type Budget,
@@ -83,6 +83,7 @@ export class SupplyPanel {
   source = '';
   note = '';
   private supplierRequest?: { name: string; phone: string; requestId: string };
+  pendingOrder = false;
   shareText = '';
   get inventory() {
     return this.pos.permits('inventory');
@@ -100,11 +101,27 @@ export class SupplyPanel {
     return this.list?.actions?.slice(0, this.more ? undefined : 3) ?? [];
   }
   get products() {
-    const key = normalized(this.query);
+    const code = this.query.trim();
+    const key = normalized(code);
     const used = new Set(this.rows.map((p) => p.id));
-    return this.shop.products
-      .filter((p) => !p.archived && !used.has(p.id) && normalized(p.name + ' ' + p.code).includes(key))
-      .slice(0, 15);
+    const matches: Product[] = [];
+    for (const p of this.shop.products) {
+      if (p.archived) continue;
+      if (code && (sameBarcode(p.code, code) || this.pack(p))) return used.has(p.id) ? [] : [p];
+      if (used.has(p.id) || matches.length === 15) continue;
+      if (!key || p.retail?.plu === code || normalized(p.name + ' ' + p.code).includes(key))
+        matches.push(p);
+      if (!key && matches.length === 15) break;
+    }
+    return matches;
+  }
+  pack(p: Product) {
+    return p.retail?.packs.find((a) => sameBarcode(a.code, this.query.trim()));
+  }
+  scan() {
+    if (!this.query.trim()) return;
+    const matches = this.products;
+    if (matches.length === 1) this.add(matches[0]);
   }
   get orders() {
     const q = normalized(this.query);
@@ -187,6 +204,7 @@ export class SupplyPanel {
   }
   back() {
     this.reset();
+    this.pendingOrder = false;
     if (['pay', 'cancel', 'receive'].includes(this.view)) this.view = 'detail';
     else {
       this.view = 'main';
@@ -214,8 +232,10 @@ export class SupplyPanel {
       this.list.suppliers.unshift(supplier);
       this.supplierId = supplier.id;
       this.supplierName = this.phone = '';
-      this.view = 'main';
+      this.view = this.pendingOrder ? 'create' : 'main';
+      this.pendingOrder = false;
       this.status = 'Proveedor guardado.';
+      this.top();
       void this.pos.sync(true);
     });
   }
@@ -231,11 +251,6 @@ export class SupplyPanel {
   }
   forecast(items: { p: Product; suggested: number }[]) {
     if (!this.list || !this.inventory || !items.length) return;
-    if (!this.list.suppliers.length) {
-      this.view = 'supplier';
-      this.top();
-      return;
-    }
     this.create();
     this.rows = items.map((item) => draft(item.p, item.suggested));
   }
@@ -247,12 +262,13 @@ export class SupplyPanel {
     this.planLimit = group ? group.total + (this.plan?.remaining ?? 0) : undefined;
     this.supplierId =
       group?.supplierId ?? (group ? 0 : this.supplierId || this.list?.suppliers[0]?.id || 0);
-    this.view = 'create';
+    this.pendingOrder = !this.list?.suppliers.length;
+    this.view = this.pendingOrder ? 'supplier' : 'create';
     this.top();
   }
   add(p: Product) {
     if (this.rows.length >= 500 || this.rows.some((x) => x.id === p.id)) return;
-    this.rows.push(draft(p, p.unit ? 1000 : 1));
+    this.rows.push(draft(p, this.pack(p)?.size ?? scale(p)));
     this.query = '';
     this.problem = '';
   }
@@ -289,6 +305,10 @@ export class SupplyPanel {
         );
       });
     this.top();
+  }
+  reviewQuantity() {
+    const host: HTMLElement = this.host.nativeElement;
+    host.querySelector<HTMLInputElement>('.supply-qty')?.focus();
   }
   pay() {
     this.reset();

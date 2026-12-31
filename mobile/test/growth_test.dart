@@ -293,10 +293,16 @@ void main() {
     expect(db.find(1)['stock'], 61);
   });
 
-  testWidgets('Pedido simulado de WhatsApp entra al flujo sin reservar stock', (
+  testWidgets('Simulador de WhatsApp solo en demo y sin reservar stock', (
     t,
   ) async {
     await open(t, pickupTitle);
+    if (posUrl.startsWith('https://')) {
+      expect(find.text('Abiertos'), findsOneWidget);
+      expect(find.text('Simular mensaje'), findsNothing);
+      expect(db.pickups, isEmpty);
+      return;
+    }
     await tap(t, find.text('Simular mensaje'));
     await tap(t, find.textContaining('Ver pedido ('));
     await tap(t, find.text('Registrar pedido'));

@@ -11,6 +11,7 @@ import 'ticket.dart';
 import 'shared_screen.dart';
 import 'counter_common.dart';
 import 'counter_printer.dart';
+import 'growth.dart' show normalizeSearch;
 import 'presentation_views.dart' show containerProof;
 
 part 'continuity_views.dart';
@@ -462,6 +463,7 @@ class _CreditBookState extends State<CreditBook> {
   }
 
   Future<void> checkout(RecordMap a) async {
+    FocusScope.of(context).unfocus();
     final totalAmount = total(db.lines);
     var cash = widget.cash == 0 ? '' : _pesos(widget.cash!);
     final start = DateTime.parse(today);
@@ -762,12 +764,12 @@ class _CreditBookState extends State<CreditBook> {
   }
 
   Widget list(RecordMap data) {
-    final query = search.trim().toLowerCase();
+    final query = normalizeSearch(search);
     final accounts = rows(data['accounts'])
         .where(
           (a) =>
               (!pastDue || a['overdue'] > 0) &&
-              _who(a).toLowerCase().contains(query),
+              normalizeSearch(_who(a)).contains(query),
         )
         .toList();
     final enabled = data['enabled'] == true;
@@ -782,10 +784,7 @@ class _CreditBookState extends State<CreditBook> {
               _card([
                 Text(db.shop['name'], style: bold(18)),
                 if (sale) ...[
-                  _space,
                   _metric('Venta por entregar', total(db.lines)),
-                  _space,
-                  const Text('Selecciona la cuenta del cliente.'),
                 ],
                 if (!sale && db.isOwner) ...[
                   _space,
@@ -800,7 +799,7 @@ class _CreditBookState extends State<CreditBook> {
                   _metric('Abonos de hoy', data['paidToday']),
                   _ownerReport(data),
                 ],
-                if (db.isOwner)
+                if (db.isOwner && (!sale || !enabled))
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     value: enabled,
@@ -812,7 +811,7 @@ class _CreditBookState extends State<CreditBook> {
                     'Fiado en pausa. Se conservan las cuentas y puedes recibir abonos.',
                     style: ctx.alertText,
                   ),
-                if (db.isOwner && (enabled || !sale))
+                if (db.isOwner && !sale)
                   OutlinedButton.icon(
                     onPressed: edit,
                     icon: const Icon(Icons.person_add_outlined),
@@ -828,14 +827,15 @@ class _CreditBookState extends State<CreditBook> {
                   ),
                   onChanged: (v) => setState(() => search = v),
                 ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilterChip(
-                    selected: pastDue,
-                    label: const Text('Solo vencidas'),
-                    onSelected: (v) => setState(() => pastDue = v),
+                if (!sale)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilterChip(
+                      selected: pastDue,
+                      label: const Text('Solo vencidas'),
+                      onSelected: (v) => setState(() => pastDue = v),
+                    ),
                   ),
-                ),
                 if (accounts.isEmpty) const Text('Sin cuentas para mostrar.'),
               ],
             ],
@@ -1024,6 +1024,12 @@ class _CreditBookState extends State<CreditBook> {
       appBar: AppBar(
         title: Text(sale ? 'Vender fiado' : 'Fiado'),
         actions: [
+          if (sale && db.isOwner && summary?['enabled'] == true)
+            IconButton(
+              onPressed: busy ? null : edit,
+              tooltip: 'Nuevo cliente',
+              icon: const Icon(Icons.person_add_outlined),
+            ),
           if (db.continuity && db.isOwner && !sale)
             IconButton(
               onPressed: busy ? null : openPrepared,

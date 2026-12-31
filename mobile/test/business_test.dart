@@ -250,7 +250,10 @@ void main() {
     expect(db.role, cashierRole);
     expect(find.text('Inventario'), findsNothing);
     expect(find.text('Modo propietario'), findsNothing);
-    expect(find.text('Facturación'), findsOneWidget);
+    expect(
+      find.text('Facturación'),
+      posUrl.startsWith('https://') ? findsNothing : findsOneWidget,
+    );
     await tap(t, find.text('Cambiar operador'));
     await tap(t, find.text('Ana Martínez'));
     await tap(t, find.text('Auditoría'));
@@ -275,7 +278,7 @@ void main() {
   });
 
   testWidgets(
-    'Historial permite facturar y consultar la copia anónima en Más',
+    'Historial solo permite simular facturación en el perfil de demostración',
     (t) async {
       db.add(db.find(1));
       db.sell('Efectivo', 2000);
@@ -287,6 +290,12 @@ void main() {
       await t.pumpAndSettle();
       await tap(t, find.text('Historial'));
       await tap(t, find.textContaining('#9001'));
+      if (posUrl.startsWith('https://')) {
+        expect(find.text('Mostrar QR del ticket'), findsOneWidget);
+        expect(find.text('Facturar ticket'), findsNothing);
+        expect(db.invoices, isEmpty);
+        return;
+      }
       await tap(t, find.text('Facturar ticket'));
       await tap(t, find.text('Simular emisión'));
       expect(find.text('Compartir PDF'), findsOneWidget);

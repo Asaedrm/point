@@ -472,6 +472,22 @@ void main() {
   }
 
   testWidgets(
+    'Exacto limpia el aviso de efectivo antes de volver al pago externo',
+    (t) async {
+      await reopen();
+      await checkout(t);
+      await t.enterText(find.byKey(const ValueKey('Efectivo-Efectivo')), '4');
+      await t.pumpAndSettle();
+      await tap(t, 'Transferencia o terminal externa');
+      final warning = find.textContaining('Borra el efectivo recibido');
+      expect(warning, findsOneWidget);
+      await tap(t, 'Exacto');
+      expect(warning, findsNothing);
+      expect(api.writes, isEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
+  testWidgets(
     'El pago externo requiere marcar verificación después de escribir la referencia',
     (t) async {
       await reopen();

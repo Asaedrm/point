@@ -20,6 +20,7 @@ import 'credit_live_test.dart' as credit;
 import 'counter_live_test.dart' as counter;
 import 'continuity_live_test.dart' as continuity;
 import 'retail_live_test.dart' as retail;
+import 'checkout_live_test.dart' as checkout;
 
 Future<void> _support(PosSync owner, PosSync employee) async {
   final business = SupportDesk(owner), personal = SupportDesk(employee);
@@ -57,6 +58,7 @@ void main() {
   counter.main();
   continuity.main();
   retail.main();
+  checkout.main();
   test('Bridge Rust · alta, inventario, ventas y reintentos', () async {
     final previous = HttpOverrides.current;
     HttpOverrides.global = null;

@@ -27,7 +27,8 @@
   </button>
   } @else if (o.status!=='Cancelado'){
   <p>
-    Espera a que la tienda marque el pedido como listo. Paga en efectivo al recoger para recibir el
+    {{o.status==='Listo'?'Ya puedes recoger tu pedido.':'Espera a que la tienda marque el pedido como listo.'}}
+    Paga en efectivo al recoger para recibir el
     ticket y los puntos que correspondan en esta Wallet.
   </p>
   <button class="primary" [disabled]="loading" (click)="open(received.key)">Actualizar estado</button>
@@ -45,50 +46,57 @@
   </p>
   @for(c of choices;track c.old.id){ @let product=this.product(c);
   <hr />
-  <div class="stack">
+  <div class="stack basket-line">
     <div class="split">
       <h3>{{c.old.name}}</h3>
-      @if(product){<b>{{money(price(c)*c.qty)}}</b>}
+      @if(validQty(c)){<b>{{money(price(c)*c.qty)}}</b>}
     </div>
+    @if(changed(c)){
     <small
       >Original · {{displayQty(c.old,c.old.qty)}} × {{money(c.old.price)}}{{c.old.unit?' por
       '+c.old.unit:''}}</small
     >
-    @if(c.selected===-1){
+    } @if(c.selected===-1){
     <p class="warning">No disponible en esta tienda. Elige un sustituto o quítalo.</p>
     }
     <div class="choices">
-      <label
-        >Producto
-        <select [disabled]="loading" [(ngModel)]="c.selected" (ngModelChange)="change(c)">
+      <select [attr.aria-label]="'Producto para '+c.old.name" [disabled]="loading" [(ngModel)]="c.selected" (ngModelChange)="change(c)">
           <option [ngValue]="-1" disabled>Elige una opción</option>
           <option [ngValue]="0">Quitar del pedido</option>
           @for(p of b.products;track p.id){
-          <option [ngValue]="p.id">{{p.name}} · {{money(p.price)}}</option>
+          <option [ngValue]="p.id" [disabled]="!p.stock">{{p.name}} · {{money(p.price)}}</option>
           }
         </select>
-      </label>
       @if(product){
-      <label
-        >Cantidad<input
+      <div class="quantity">
+        <button class="alt" [attr.aria-label]="'Restar una unidad de '+product.name"
+          [disabled]="loading||c.qty<=1" (click)="step(c,-1,product.stock)">−</button>
+        <input
           type="number"
+          inputmode="numeric"
+          [attr.aria-label]="'Cantidad de '+product.name"
+          [attr.aria-invalid]="!validQty(c)"
           min="1"
           [max]="product.stock"
           [disabled]="loading"
           [(ngModel)]="c.qty"
           (ngModelChange)="change(c)"
-      /></label>
+        />
+        <button class="alt" [attr.aria-label]="'Sumar una unidad de '+product.name"
+          [disabled]="loading||c.qty>=product.stock" (click)="step(c,1,product.stock)">+</button>
+      </div>
       }
     </div>
     @if (product) {
-    <small>{{product.stock}} disponibles · Hoy {{money(price(c))}} por unidad</small>
-    @if(c.qty>product.stock){
-    <p class="warning">Hay menos unidades. Reduce la cantidad o cambia el producto.</p>
+    @if(!validQty(c)){
+    <p role="alert" class="warning">Escribe un número entero entre 1 y {{product.stock}}.</p>
+    } @else {
+    <small>{{product.stock}} disponibles · {{money(price(c))}} por unidad</small>
     } @if(duplicate(c)){
     <p class="warning">Ya está en el pedido. Suma las cantidades en un solo renglón.</p>
     } @if(price(c)!==c.old.price&&c.selected===c.old.id){
     <p class="notice">El precio cambió de {{money(c.old.price)}} a {{money(price(c))}}.</p>
-    } } @if(changed(c)&&c.selected!==-1){
+    } } @if(changed(c)&&(c.selected===0||(validQty(c)&&!duplicate(c)))){
     <label class="check"
       ><input
         type="checkbox"
@@ -116,13 +124,18 @@
     </select>
   </label>
   <small>Hora de tu dispositivo. Espera el aviso de que está listo antes de ir. Paga al recoger.</small>
+  @if(validItems){
   <div class="highlight split"><b>Total actualizado</b><strong>{{money(total)}}</strong></div>
+  @if(!ready){<p role="status">Acepta los cambios de cada producto para continuar.</p>}
+  } @else {
+  <p role="status" class="warning">Revisa los productos y las cantidades. Elige al menos un producto para continuar.</p>
+  }
   <label class="check"
     ><input type="checkbox" [disabled]="!ready||!slots||loading" [(ngModel)]="priceConsent" />Confirmo
     los productos, el total y el horario.</label
   >
   <button class="primary" [disabled]="!ready||loading||!priceConsent||!slots" (click)="submit()">
-    Enviar pedido · {{money(total)}}
+    Enviar pedido @if(validItems){ · {{money(total)}}}
   </button>
   @if(b.mine&&!b.shared){ @if(sharing){
   <p>

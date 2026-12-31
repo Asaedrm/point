@@ -11,6 +11,10 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // Angular reports template exceptions through its ErrorHandler, outside pageerror.
+  page.on('console', (entry) => {
+    if (entry.type() === 'error' && /^ERROR\b/.test(entry.text())) errors.push(entry.text());
+  });
   page.on('response', (r) => {
     if (r.status() >= 400 && r.url().includes('/api/pos/'))
       console.log('HTTP', r.status(), new URL(r.url()).pathname);
@@ -102,13 +106,18 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
       await done();
     }
     await page.locator('.cart .total strong').filter({ hasText: '$30.00' }).waitFor();
-    await page.keyboard.press('F4');
-    await field('tender', '50');
+    await page.setViewportSize({ width: 320, height: 650 });
+    const direct = page.locator('.phone-actions .primary');
+    const bounds = await direct.boundingBox();
+    assert(bounds && bounds.height >= 44 && bounds.x + bounds.width <= 320 && bounds.y + bounds.height <= 650);
+    await direct.click();
+    await dialog.getByRole('button', { name: '$50', exact: true }).click();
     await dialog.locator('.cash-change b').filter({ hasText: '$20.00' }).waitFor();
     await btn('Confirmar cobro');
     await dialog.getByRole('button', { name: 'Imprimir ticket', exact: true }).waitFor();
     await btn('Listo');
     await done();
+    await page.setViewportSize({ width: 1280, height: 840 });
     await idle();
     assert.deepEqual(
       (await shop()).products.map((p) => p.stock),

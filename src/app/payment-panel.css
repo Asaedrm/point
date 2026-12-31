@@ -7,6 +7,9 @@
 .methods {
   grid-template-columns: 1fr 1fr 1.45fr 0.82fr;
 }
+.methods.two-methods {
+  grid-template-columns: 1fr 1fr;
+}
 .recover {
   padding: 12px;
   border-radius: 10px;
@@ -40,7 +43,7 @@
   gap: 6px;
 }
 .notes .btn {
-  height: 36px;
+  height: 44px;
   flex: 1;
   padding-inline: 4px;
   font-size: 13px;

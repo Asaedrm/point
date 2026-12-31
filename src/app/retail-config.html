@@ -70,6 +70,7 @@
         >Desde cuántas piezas<input
           type="number"
           name="wholesaleQty"
+          inputmode="numeric"
           min="0"
           [(ngModel)]="data.wholesaleQty"
       /></label>
@@ -77,6 +78,7 @@
         >Precio por pieza<input
           type="number"
           name="wholesalePrice"
+          inputmode="decimal"
           step=".01"
           [(ngModel)]="data.wholesalePrice"
       /></label>
@@ -89,6 +91,7 @@
       >Depósito por envase<input
         type="number"
         name="depositUnit"
+        inputmode="decimal"
         step=".01"
         min="0"
         [(ngModel)]="data.deposit"
@@ -99,6 +102,7 @@
     >Margen mínimo sobre venta (%)<input
       type="number"
       name="minMargin"
+      inputmode="numeric"
       step="1"
       min="0"
       max="99"
@@ -118,6 +122,8 @@
       type="search"
       name="retailQuery"
       placeholder="Nombre, código o PLU"
+      enterkeyhint="search"
+      (keydown.enter)="$event.preventDefault(); query.trim() && products.length === 1 && choose(products[0])"
       [(ngModel)]="query"
   /></label>
   @for (p of products; track p.id) {
@@ -128,6 +134,6 @@
       ><small>{{ p.unit || 'Pieza' }} ›</small>
     </button>
   } @empty {
-    <small>Sin productos. Crea uno en Inventario.</small>
+    <small>{{ query.trim() ? 'Sin coincidencias. Revisa el nombre o código.' : 'Sin productos. Crea uno en Inventario.' }}</small>
   }
 }

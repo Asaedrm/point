@@ -140,6 +140,11 @@ export class WalletReorder {
     });
   }
   private read(value: Basket | Received) {
+    // Sharing rewrites the source items, even when the key stays the same.
+    const refresh =
+      'items' in value && this.basket?.key === value.key && this.basket.shared === value.shared;
+    const draft = refresh ? this.choices : [];
+    const slot = refresh ? this.slots : 0;
     this.basket = this.received = this.pending = undefined;
     this.choices = [];
     this.slots = 0;
@@ -149,9 +154,12 @@ export class WalletReorder {
       this.received = value;
     } else {
       this.basket = value;
+      if (value.windows.includes(slot)) this.slots = slot;
       this.choices = value.items.map((old) => {
-        const p = value.products.find((x) => x.id === old.id && !old.unit);
-        return { old, selected: p ? old.id : -1, qty: old.unit ? 1 : old.qty, approved: false };
+        const previous = draft.find((c) => c.old.id === old.id);
+        const id = previous && previous.selected !== -1 ? previous.selected : old.unit ? -1 : old.id;
+        const selected = id === 0 || value.products.some((p) => p.id === id && p.stock > 0) ? id : -1;
+        return { old, selected, qty: previous ? previous.qty : old.unit ? 1 : old.qty, approved: false };
       });
     }
     window.scrollTo(0, 0);
@@ -179,6 +187,10 @@ export class WalletReorder {
     c.approved = false;
     this.priceConsent = this.sharing = false;
   }
+  step(c: Choice, delta: number, stock: number) {
+    c.qty = Math.min(stock, Math.max(1, Math.trunc(c.qty || 0) + delta));
+    this.change(c);
+  }
   changed(c: Choice) {
     return !!c.old.unit || c.selected !== c.old.id || c.qty !== c.old.qty;
   }
@@ -197,22 +209,18 @@ export class WalletReorder {
   duplicate(c: Choice) {
     return c.selected > 0 && this.choices.some((other) => other !== c && other.selected === c.selected);
   }
-  get ready() {
+  validQty(c: Choice) {
+    return Number.isInteger(c.qty) && c.qty > 0 && c.qty <= (this.product(c)?.stock ?? 0);
+  }
+  get validItems() {
     return (
-      this.basket &&
+      this.choices.every((c) => c.selected === 0 || (this.validQty(c) && !this.duplicate(c))) &&
       Number.isSafeInteger(this.total) &&
-      this.total > 0 &&
-      this.choices.every(
-        (c) =>
-          (!this.changed(c) || c.approved) &&
-          (c.selected === 0 ||
-            (c.selected > 0 &&
-              Number.isInteger(c.qty) &&
-              c.qty > 0 &&
-              c.qty <= (this.product(c)?.stock ?? 0) &&
-              !this.duplicate(c))),
-      )
+      this.total > 0
     );
+  }
+  get ready() {
+    return this.validItems && this.choices.every((c) => !this.changed(c) || c.approved);
   }
   share() {
     const b = this.basket;

@@ -41,6 +41,7 @@ class _Server extends Server {
     ];
   }
   bool failBefore = false, losePayment = false;
+  bool secondAccount = false;
   int lookups = 0;
 
   @override
@@ -83,7 +84,11 @@ class _Server extends Server {
         'overdue': 0,
         'chargedToday': 2000,
         'paidToday': 0,
-        'accounts': [_customer],
+        'accounts': [
+          _customer,
+          if (secondAccount)
+            <String, dynamic>{..._customer, 'id': 17, 'name': 'María Pérez'},
+        ],
         'aging': {'current': 2000, 'week': 0, 'month': 0, 'older': 0},
         'breakdown': [
           {'actor': 'Lucía', 'charged': 2000, 'paid': 0},
@@ -340,26 +345,30 @@ void main() {
     },
   );
 
+  Future<void> startSale(WidgetTester t) async {
+    db = await PosSync.open(prefs, server, profile());
+    db.add(db.products.single);
+    await open(
+      t,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => TextButton(
+            onPressed: () => showPointSheet<RecordMap>(
+              ctx,
+              builder: (_) => Payment(Till(db, null)),
+            ),
+            child: const Text('Iniciar cobro'),
+          ),
+        ),
+      ),
+    );
+    await tap(t, 'Iniciar cobro');
+  }
+
   testWidgets(
     'El cobro permite fiar sin anticipo y muestra el saldo de la venta confirmada',
     (t) async {
-      db = await PosSync.open(prefs, server, profile());
-      db.add(db.products.single);
-      await open(
-        t,
-        Scaffold(
-          body: Builder(
-            builder: (ctx) => TextButton(
-              onPressed: () => showPointSheet<RecordMap>(
-                ctx,
-                builder: (_) => Payment(Till(db, null)),
-              ),
-              child: const Text('Iniciar cobro'),
-            ),
-          ),
-        ),
-      );
-      await tap(t, 'Iniciar cobro');
+      await startSale(t);
       await tap(t, 'Vender fiado');
       await tap(t, 'Cliente privada · #12');
       await tap(t, 'Confirmar venta fiada');
@@ -369,6 +378,58 @@ void main() {
       expect(db.cart, isEmpty);
       expect(server.writes.single['data']['received'], 0);
       expect(server.writes.single['data']['payments'], {'Efectivo': 0});
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'En 320 px el buscador de fiado deja el resultado a la vista con teclado',
+    (t) async {
+      server.secondAccount = true;
+      await startSale(t);
+      await tap(t, 'Vender fiado');
+      final search = find.widgetWithText(
+        TextFormField,
+        'Buscar por nombre o número',
+      );
+      await t.enterText(search, 'maria per');
+      t.view.viewInsets = const FakeViewPadding(bottom: 248);
+      addTearDown(t.view.resetViewInsets);
+      await t.pumpAndSettle();
+      expect(find.text('Cliente privada · #12'), findsNothing);
+      expect(find.text('María Pérez · #17').hitTestable(), findsOneWidget);
+      await t.enterText(search, '#12');
+      await t.pumpAndSettle();
+      expect(find.text('Cliente privada · #12').hitTestable(), findsOneWidget);
+      expect(server.writes, isEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Fiar el resto conserva el anticipo y pide confirmación antes de vender',
+    (t) async {
+      await startSale(t);
+      t.view.physicalSize = const Size(360, 640);
+      t.view.viewInsets = const FakeViewPadding(bottom: 284);
+      addTearDown(t.view.resetViewInsets);
+      await t.enterText(
+        find.byKey(const ValueKey('Efectivo-Efectivo')),
+        '4,25',
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text(r'Fiar el resto · $5.75').hitTestable());
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      await tap(t, 'Cliente privada · #12');
+      expect(find.text('4.25'), findsOneWidget);
+      expect(find.text(r'$5.75'), findsOneWidget);
+      expect(server.writes, isEmpty);
+      await tap(t, 'Confirmar venta fiada');
+      expect(server.writes.single['data']['received'], 425);
+      expect(server.writes.single['data']['payments'], {'Efectivo': 425});
+      await tap(t, 'Listo');
+      expect(db.cart, isEmpty);
       expect(t.takeException(), isNull);
     },
   );

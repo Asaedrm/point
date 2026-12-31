@@ -50,20 +50,23 @@
       }
     </section>
   }
-  <div class="row">
-    <b>Forma de pago</b>
-    @if (card !== 'disabled' && !draft.pending && !draft.blocked && !draft.unavailable) {
-      <button
-        type="button"
-        class="link"
-        [attr.aria-pressed]="draft.mixed"
-        (click)="select(draft.mixed ? 'Efectivo' : 'Mixto')"
-      >
-        <pt-icon [name]="draft.mixed ? 'undo-2' : 'split'" />
-        {{ draft.mixed ? 'Un solo método' : 'Dividir pago' }}
-      </button>
-    }
-  </div>
+  @let cashOnly = card === 'disabled' && draft.method === 'Efectivo' && !draft.pending;
+  @if (!cashOnly) {
+    <div class="row">
+      <b>Forma de pago</b>
+      @if (card !== 'disabled' && !draft.pending && !draft.blocked && !draft.unavailable) {
+        <button
+          type="button"
+          class="link"
+          [attr.aria-pressed]="draft.mixed"
+          (click)="select(draft.mixed ? 'Efectivo' : 'Mixto')"
+        >
+          <pt-icon [name]="draft.mixed ? 'undo-2' : 'split'" />
+          {{ draft.mixed ? 'Un solo método' : 'Dividir pago' }}
+        </button>
+      }
+    </div>
+  }
   @if (draft.mixed && draft.pending) {
     <div class="row">
       <span>Efectivo</span><b>{{ money(draft.applied['Efectivo']) }}</b>
@@ -115,25 +118,27 @@
       }
     </div>
   } @else {
-    <div class="methods">
-      @for (m of methods; track m) {
-        <button
-          type="button"
-          class="btn"
-          [class.active]="draft.method === m"
-          [disabled]="
-            draft.checkingTerminal ||
-            !!draft.blocked ||
-            (m === 'Tarjeta' && draft.unavailable) ||
-            (!!draft.pending && (m !== 'Tarjeta' || !draft.pending.matches))
-          "
-          [attr.aria-pressed]="draft.method === m"
-          (click)="select(m)"
-        >
-          <pt-icon [name]="icons[m]" />{{ m }}
-        </button>
-      }
-    </div>
+    @if (!cashOnly) {
+      <div class="methods" [class.two-methods]="methods.length === 2">
+        @for (m of methods; track m) {
+          <button
+            type="button"
+            class="btn"
+            [class.active]="draft.method === m"
+            [disabled]="
+              draft.checkingTerminal ||
+              !!draft.blocked ||
+              (m === 'Tarjeta' && draft.unavailable) ||
+              (!!draft.pending && (m !== 'Tarjeta' || !draft.pending.matches))
+            "
+            [attr.aria-pressed]="draft.method === m"
+            (click)="select(m)"
+          >
+            <pt-icon [name]="icons[m]" />{{ m }}
+          </button>
+        }
+      </div>
+    }
     @if (draft.method === 'Efectivo') {
       <label
         >Efectivo recibido

@@ -11,6 +11,10 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // Angular reports template exceptions through its ErrorHandler, outside pageerror.
+  page.on('console', (entry) => {
+    if (entry.type() === 'error' && /^ERROR\b/.test(entry.text())) errors.push(entry.text());
+  });
   page.on('response', (r) => {
     if (r.status() >= 400 && r.url().includes('/api/pos/'))
       console.log('HTTP', r.status(), new URL(r.url()).pathname);
