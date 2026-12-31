@@ -17,6 +17,9 @@ export function desktopConfig(channel: string, version: string, pubkey: string) 
   const domain = channel === 'staging' ? 'staging.cobrario.com' : 'cobrario.com';
   return {
     version,
+    // The standalone pilot has a different name. The updater must keep the
+    // bundle name already installed on Macs and verified by sign.sh.
+    ...(channel === 'staging' ? { productName: 'Cobrario Staging' } : {}),
     build: { beforeBuildCommand: null },
     bundle: {
       createUpdaterArtifacts: true,

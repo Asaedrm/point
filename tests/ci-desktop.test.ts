@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { desktopConfig } from '../deploy/ci/desktop';
 
 const pubkey = Buffer.from(
@@ -14,6 +15,14 @@ test('El empaquetado usa el canal correcto y exige la versión firmada', () => {
       requireSignedVersion: true,
       endpoints: [`https://${host}/desktop/${channel}/latest.json`],
     });
+    if (channel === 'staging') {
+      const base = JSON.parse(readFileSync('src-tauri/tauri.staging.conf.json', 'utf8'));
+      const merged = { ...base, ...config };
+      expect(merged.productName).toBe('Cobrario Staging');
+      expect(readFileSync('deploy/ci/sign.sh', 'utf8')).toContain(`name='${merged.productName}'`);
+    } else {
+      expect(config.productName).toBeUndefined();
+    }
     expect(config.bundle.createUpdaterArtifacts).toBeTrue();
     expect(config.build.beforeBuildCommand).toBeNull();
   }
