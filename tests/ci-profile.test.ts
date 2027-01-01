@@ -20,6 +20,8 @@ test('Los perfiles de CI aíslan CORS, enlaces de tienda, CSP, escritorio y port
       const other = staging ? 'cobrario.com' : 'staging.cobrario.com';
       const api = 'https://api.' + domain;
       for (const file of [
+        'backend/src/global_catalog.rs',
+        'backend/src/global_catalog.sql',
         'backend/src/permissions.rs',
         'backend/src/shifts.sql',
         'backend/src/settlements.sql',
@@ -165,6 +167,7 @@ test('Los perfiles de CI aíslan CORS, enlaces de tienda, CSP, escritorio y port
         'dist',
         'src-tauri/target',
         'mobile/lib',
+        'mobile/assets/catalogo-mx.txt',
       ])
         expect(existsSync(join(out, excluded))).toBe(false);
     }

@@ -72,11 +72,16 @@ Future<RecordMap?> quickProduct(
   var name = '', price = '', stock = '1', unit = 'pza', cost = '';
   String? suggestedCategory;
   int selection = 0;
+  var shareCatalog = false;
+  final eligible = db.pos != null && commercialGtin(code);
+  final categories = CategoryCatalog(db.products);
   final saved = await showSheetForm<RecordMap>(
     context,
     title: 'Alta rápida',
     builder: (ctx, refresh) {
       final product = <String, dynamic>{if (unit != 'pza') 'unit': unit};
+      final category =
+          suggestedCategory ?? categories.suggestion(name) ?? uncategorized;
       final value = counterMoney(price),
           qty = parseQty(product, stock),
           purchase = counterMoney(cost);
@@ -97,24 +102,30 @@ Future<RecordMap?> quickProduct(
           );
       return [
         SelectableText('Código · $code', style: bold(16)),
-        OutlinedButton.icon(
-          icon: const Icon(Icons.search),
-          onPressed: () async {
-            final item = await pickCatalogItem(ctx, initial: code, exact: true);
-            if (item == null ||
-                !ctx.mounted ||
-                gtinKey(item.code) != gtinKey(code)) {
-              return;
-            }
-            refresh(() {
-              selection++;
-              name = item.label;
-              suggestedCategory = item.category;
-            });
-          },
-          label: const Text('Consultar código en catálogo'),
-        ),
-        if (suggestedCategory != null) Text('Categoría · $suggestedCategory'),
+        if (eligible && unit == 'pza')
+          OutlinedButton.icon(
+            icon: const Icon(Icons.search),
+            onPressed: () async {
+              final item = await pickCatalogItem(
+                ctx,
+                db,
+                initial: code,
+                exact: true,
+              );
+              if (item == null ||
+                  !ctx.mounted ||
+                  gtinKey(item.code) != gtinKey(code)) {
+                return;
+              }
+              refresh(() {
+                selection++;
+                name = item.name;
+                shareCatalog = false;
+                suggestedCategory = item.category;
+              });
+            },
+            label: const Text('Consultar código en catálogo comunitario'),
+          ),
         if (sell) Text('El ticket actual se conserva.', style: ctx.note),
         counterGap,
         TextFormField(
@@ -126,6 +137,7 @@ Future<RecordMap?> quickProduct(
           decoration: const InputDecoration(labelText: 'Nombre del producto'),
           onChanged: (v) => refresh(() {
             name = v;
+            shareCatalog = false;
             suggestedCategory = null;
           }),
         ),
@@ -144,7 +156,10 @@ Future<RecordMap?> quickProduct(
             DropdownMenuItem(value: 'kg', child: Text('Kilogramo')),
             DropdownMenuItem(value: 'L', child: Text('Litro')),
           ],
-          onChanged: (v) => refresh(() => unit = v!),
+          onChanged: (v) => refresh(() {
+            unit = v!;
+            shareCatalog = false;
+          }),
         ),
         counterGap,
         number('Existencias iniciales ($unit)', stock, (v) => stock = v),
@@ -157,6 +172,13 @@ Future<RecordMap?> quickProduct(
           counterGap,
           number('Costo por $unit (opcional)', cost, (v) => cost = v),
         ],
+        if (eligible && unit == 'pza') ...[
+          Text('Categoría · $category'),
+          CatalogConsent(
+            checked: shareCatalog,
+            changed: (value) => refresh(() => shareCatalog = value),
+          ),
+        ],
         counterGap,
         FilledButton(
           onPressed: valid
@@ -167,10 +189,7 @@ Future<RecordMap?> quickProduct(
                   'price': value,
                   'stock': qty,
                   'min': 0,
-                  'category':
-                      suggestedCategory ??
-                      CategoryCatalog(db.products).suggestion(name) ??
-                      uncategorized,
+                  'category': category,
                   'cost': ?purchase,
                 })
               : null,
@@ -180,7 +199,7 @@ Future<RecordMap?> quickProduct(
     },
   );
   if (saved == null || !context.mounted) return null;
-  db.editProduct(null, saved);
+  db.editProduct(null, saved, shareCatalog: shareCatalog);
   final result = lookupProduct(db.products, code);
   if (!await db.save()) {
     throw StateError(

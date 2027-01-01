@@ -5,7 +5,8 @@ import 'catalog_csv.dart' show counterMoney;
 import 'counter_common.dart';
 import 'essential_backup.dart';
 import 'essential_register.dart';
-import 'global_catalog.dart';
+import 'catalog_search.dart' show gtinKey;
+import 'scan_view.dart' show scanCatalogCode;
 import 'growth.dart' show normalizeSearch;
 import 'store.dart' show RecordMap, money;
 import 'theme.dart';
@@ -368,7 +369,7 @@ class _EssentialPageState extends State<EssentialPage> {
                                   children: [
                                     Text(
                                       current.items.isEmpty
-                                          ? 'Agrega tu primer producto desde el catálogo mexicano o escríbelo a mano.'
+                                          ? 'Agrega tu primer producto. Puedes escanear el código o escribirlo a mano.'
                                           : 'Sin coincidencias en tu inventario.',
                                     ),
                                     if (current.items.isEmpty) ...[
@@ -519,23 +520,6 @@ class _ItemEditorState extends State<_ItemEditor> {
   }
 
   String value(String k) => fields[k]!.text.trim();
-  Future<void> suggest() async {
-    final p = await pickCatalogItem(
-      context,
-      initial: value('code').isNotEmpty
-          ? value('code')
-          : value('name').isNotEmpty
-          ? value('name')
-          : widget.initial,
-    );
-    if (!mounted || p == null) return;
-    fields['name']!.text = p.label;
-    fields['category']!.text = p.category;
-    if (gtinKey(value('code')) != gtinKey(p.code)) {
-      fields['code']!.text = p.code;
-    }
-    setState(() => error = null);
-  }
 
   void save() {
     final item = <String, dynamic>{
@@ -567,12 +551,6 @@ class _ItemEditorState extends State<_ItemEditor> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (widget.index == null)
-            OutlinedButton.icon(
-              onPressed: suggest,
-              icon: const Icon(Icons.search),
-              label: const Text('Buscar en catálogo mexicano'),
-            ),
           for (final e in const {
             'name': 'Nombre',
             'code': 'Código de barras',

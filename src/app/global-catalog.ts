@@ -1,54 +1,45 @@
 import { Component, computed, input, output, signal } from '@angular/core';
-
-import {
-  availableSizes,
-  findProducts,
-  indexProduct,
-  type Entry,
-  type Suggestion,
-} from './catalog-search';
-export { fold, lookup, productLabel, type Suggestion } from './catalog-search';
-
-let catalog: Promise<Entry[]> | undefined;
-async function load() {
-  const response = await fetch('catalogo-mx.txt', {
-    credentials: 'omit',
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw Error();
-  const { products } = await response.json();
-  return products.map(indexProduct);
-}
+import { commercialCode, communityRows, type Suggestion } from './catalog-search';
 
 @Component({
   selector: 'pt-global-catalog',
-  template: ` <details #panel (toggle)="panel.open && open()">
-    <summary>Buscar en el catálogo mexicano</summary>
-    <input
-      type="search"
-      #field
-      aria-label="Buscar por nombre, marca o código"
-      placeholder="Ej. coca cola 500 ml o código"
-      [value]="query()"
-      maxlength="90"
-      (input)="search(field.value)"
-      (keydown.enter)="$event.preventDefault()"
-      autocomplete="off"
-    />
-    @if (error()) {
-      <p role="status">No se pudo cargar el catálogo. Puedes capturar el producto a mano.</p>
-      <button type="button" (click)="open()">Reintentar</button>
-    } @else if (!rows().length) {
-      <p role="status">Cargando catálogo…</p>
-    } @else if (query().trim().length < 3) {
-      <p>Escribe al menos tres caracteres o escanea un código.</p>
-    } @else {
+  template: ` <details (toggle)="!panel.open && clear()" #panel>
+    <summary>Buscar en el catálogo comunitario</summary>
+    <p>
+      Consulta productos confirmados por otros negocios. Revisa el código del envase antes de elegir.
+    </p>
+    <div class="search">
+      <input
+        type="search"
+        #field
+        aria-label="Nombre, presentación o código"
+        placeholder="Ej. leche 1 L o código"
+        maxlength="100"
+        autocomplete="off"
+        [value]="query()"
+        [readOnly]="!!code()"
+        (input)="clear(field.value)"
+        (keydown.enter)="$event.preventDefault(); search()"
+      />
+      <button type="button" class="primary" (click)="search()" [disabled]="busy() || !valid()">
+        Buscar
+      </button>
+    </div>
+    @if (busy()) {
+      <p role="status">Buscando…</p>
+    } @else if (message()) {
+      <p role="status">{{ message() }}</p>
+    } @else if (rows().length) {
       @if (sizes().length > 1) {
         <div class="sizes" role="group" aria-label="Filtrar por presentación">
-          <button type="button" [attr.aria-pressed]="!chosen()" (click)="filter('')">Todas</button>
-          @for (label of sizes(); track label) {
-            <button type="button" [attr.aria-pressed]="chosen() === label" (click)="filter(label)">
-              {{ label }}
+          <button type="button" [attr.aria-pressed]="!chosen()" (click)="chosen.set('')">Todas</button>
+          @for (size of sizes(); track size) {
+            <button
+              type="button"
+              [attr.aria-pressed]="chosen() === size"
+              (click)="chosen.set(chosen() === size ? '' : size)"
+            >
+              {{ size }}
             </button>
           }
         </div>
@@ -56,35 +47,12 @@ async function load() {
       <div class="results">
         @for (p of results(); track p.code) {
           <button type="button" (click)="pick.emit(p); panel.open = false">
-            <strong>{{ p.label }}</strong>
+            <strong>{{ p.name }}</strong>
             <span>{{ p.category }} · {{ p.code }}</span>
-            @if (p.conflict) {
-              <span>Revisa la presentación en el envase</span>
-            } @else if (!p.size && !p.pack) {
-              <span>Sin presentación</span>
-            }
-          </button>
-        } @empty {
-          <p role="status">Sin coincidencias. Prueba otra marca o captura los datos a mano.</p>
-        }
-        @if (filtered().length > limit()) {
-          <button class="more" type="button" (click)="limit.set(limit() + 12)">
-            Ver más resultados
           </button>
         }
       </div>
     }
-    <small
-      >Contiene información de
-      <a href="https://world.openfoodfacts.org/" target="_blank" rel="noopener">Open Food Facts</a>,
-      disponible bajo la
-      <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener"
-        >Open Database License (ODbL)</a
-      >. Adaptación de
-      <a href="https://github.com/Minepacman/codigos-barras-mx" target="_blank" rel="noopener"
-        >Códigos de Barras MX</a
-      >. <a href="catalogo-mx.txt" download="catalogo-mx.json">Descargar datos</a></small
-    >
   </details>`,
   styles: [
     `
@@ -102,102 +70,122 @@ async function load() {
         font-weight: 650;
         color: var(--blue);
       }
-      input {
-        width: 100%;
-        margin: 10px 0;
+      p,
+      span {
+        display: block;
+        color: var(--secondary);
+        font-size: 13px;
+        line-height: 1.4;
       }
+      p {
+        margin: 8px 0;
+      }
+      .search,
       .sizes {
         display: flex;
+        align-items: center;
         gap: 6px;
-        padding: 2px 0 8px;
+      }
+      input {
+        min-width: 0;
+        width: 100%;
+      }
+      .sizes {
+        padding: 8px 0;
         overflow-x: auto;
       }
       .sizes button {
         flex: none;
-        width: auto;
         min-height: 40px;
         padding: 6px 12px;
         border: 1px solid var(--border);
         border-radius: 20px;
-        font-size: 14px;
+        background: var(--surface);
         font-weight: 600;
         white-space: nowrap;
       }
       .sizes [aria-pressed='true'] {
-        background: var(--action);
         color: white;
+        background: var(--action);
         border-color: transparent;
-      }
-      .more {
-        color: var(--blue);
-        text-align: center;
       }
       .results {
         max-height: 220px;
         overflow: auto;
+        margin-top: 8px;
       }
-      button {
+      .results button {
         display: block;
         width: 100%;
         text-align: left;
         padding: 10px;
         background: var(--surface);
-        border-bottom: 1px solid var(--line);
+        border-bottom: 1px solid var(--border);
         overflow-wrap: anywhere;
       }
-      button:hover {
+      .results button:hover {
         color: var(--blue);
-      }
-      span,
-      small {
-        display: block;
-        color: var(--secondary);
-        font-size: 12px;
-      }
-      small {
-        margin-top: 10px;
-      }
-      a {
-        text-decoration: underline;
       }
     `,
   ],
 })
 export class GlobalCatalog {
-  initial = input('');
+  code = input('');
+  request = input.required<(query: string) => Promise<unknown>>();
   pick = output<Suggestion>();
   query = signal('');
-  rows = signal<Entry[]>([]);
-  error = signal(false);
+  rows = signal<ReturnType<typeof communityRows>>([]);
+  message = signal('');
+  busy = signal(false);
   chosen = signal('');
-  limit = signal(12);
-  matches = computed(() => findProducts(this.rows(), this.query()));
-  sizes = computed(() => availableSizes(this.matches()));
-  filtered = computed(() => {
-    const size = this.chosen();
-    return size ? this.matches().filter((p) => p.size?.label === size) : this.matches();
+  private sequence = 0;
+  valid = computed(() => {
+    const q = this.query().trim();
+    return q.length >= 3 && q.length <= 100 && (!/^(?:\d{8}|\d{12,14})$/.test(q) || commercialCode(q));
   });
-  results = computed(() => this.filtered().slice(0, this.limit()));
+  sizes = computed(() => [
+    ...new Set(
+      this.rows()
+        .map((p) => p.size)
+        .filter(Boolean),
+    ),
+  ]);
+  results = computed(() => this.rows().filter((p) => !this.chosen() || p.size === this.chosen()));
 
-  search(value: string) {
+  ngOnChanges() {
+    this.clear(this.code());
+  }
+
+  clear(value = this.code()) {
+    this.sequence++;
     this.query.set(value);
+    this.rows.set([]);
     this.chosen.set('');
-    this.limit.set(12);
+    this.message.set('');
   }
 
-  filter(size: string) {
-    this.chosen.set(this.chosen() === size ? '' : size);
-    this.limit.set(12);
-  }
-
-  async open() {
-    this.error.set(false);
-    if (!this.query()) this.query.set(this.initial());
+  async search() {
+    if (!this.valid() || this.busy()) return;
+    const q = this.query().trim();
+    const sequence = ++this.sequence;
+    this.busy.set(true);
+    this.rows.set([]);
+    this.message.set('');
+    this.chosen.set('');
     try {
-      this.rows.set(await (catalog ??= load()));
+      const data = await this.request()(q);
+      if (sequence !== this.sequence) return;
+      const results = communityRows(data, q);
+      this.rows.set(results);
+      if (!results.length)
+        this.message.set('Sin coincidencias confirmadas. Puedes registrar el producto a mano.');
     } catch {
-      catalog = undefined;
-      this.error.set(true);
+      if (sequence === this.sequence)
+        this.message.set(
+          'No se pudo consultar el catálogo. Revisa tu conexión o captura el producto a mano.',
+        );
+    } finally {
+      this.busy.set(false);
     }
   }
 }

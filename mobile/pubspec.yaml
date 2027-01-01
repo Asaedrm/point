@@ -1,7 +1,7 @@
 name: point
 description: "Point · Caja e inventario"
 publish_to: 'none'
-version: 0.3.6+9
+version: 0.3.7+10
 
 environment:
   sdk: ^3.14.4
@@ -34,5 +34,4 @@ flutter:
   assets:
     - assets/cartel.svg
     - assets/catalog.json
-    - assets/catalogo-mx.txt
     - assets/products/

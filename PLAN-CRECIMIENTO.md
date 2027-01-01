@@ -1,7 +1,7 @@
 # Crecimiento de Cobrario
 
 1. Medir la portada con consentimiento. Separar cargas, sesiones por pestaña y clics por botón. Revisar hoy, 7 y 30 días en Superadmin → Web. Mantener la medición fuera del POS.
-2. Facilitar el primer inventario. Ofrecer el catálogo abierto en todos los planes y separar los datos comerciales del catálogo descargable. Probar Esencial local como entrada opcional sin cuenta. Mantener las cuentas conectadas actuales y sus datos.
+2. Facilitar el primer inventario en Caja conectada con sugerencias que confirmen los propios negocios. Esencial local funciona sin cuenta y conserva el inventario en el dispositivo.
 3. Mantener Pro en $79 MXN y Plus en $149. Comparar cohortes nuevas de $79 y $99 solo después de habilitar cobros y tener una línea base. Si la retención y el costo son iguales, $99 necesita conservar 79/99 de la conversión inicial para empatar ingresos. Medir ingreso neto por visitante, reembolsos y renovaciones a 60 días. Los clics por sí solos no validan el precio.
 4. Ensayar campañas en pruebas. Revisar la vista previa y la tarifa antes de publicar. En comercial exigir conciliación manual del comprobante. No mezclar descuentos con el experimento de precios.
 
@@ -24,7 +24,7 @@ La vista previa y la publicación son acciones separadas. Una sola oferta a la v
 
 - **Superadmin → Web** muestra las cargas de la portada, las sesiones estimadas y los clics por botón. Usa Actualizar para pedir un corte nuevo. Los intervalos incluyen el día actual en UTC. No se atribuye una compra a una persona. El historial de canjes se obtiene de los registros de membresías.
 - **Esencial local** abre desde el acceso a App o desde la portada, en `/?local=1`. No requiere cuenta. Guarda inventario, costos, ventas y devoluciones completas en este navegador. Solo admite piezas y efectivo. El único anuncio es de Cobrario y se puede ocultar. El historial permanece en el equipo. En equipos compartidos, otras personas con el mismo perfil pueden abrirlo. Conviene descargar una copia después del cierre y guardarla en un lugar privado. La copia cifrada se restaura en un inventario vacío. Un cambio de equipo, borrar el sitio o perder el perfil puede causar pérdida de datos. No hay migración automática a una cuenta.
-- **Nuevo producto → Buscar en el catálogo mexicano** permite buscar desde tres caracteres, por varias palabras, marca o GTIN. El resultado precarga nombre, presentación y marca cuando caben, código y categoría. Revisa siempre el empaque y define precio, costo y existencias. La búsqueda ocurre en el equipo. En web y Flutter, escribe por ejemplo «coca cola» y elige la presentación, o escribe «coca cola de 500 ml». También acepta «500ml» y «0,5 L». La búsqueda por tamaño usa la presentación o una medida explícita en el nombre. Una parte del código nunca determina el tamaño. Si buscas un código completo solo se ofrece una coincidencia exacta o su equivalente con ceros iniciales. Revisa siempre el código del envase, incluso con tamaños iguales. Cuando diga «Sin presentación», comprueba la cantidad y completa el nombre antes de guardar. Las altas anteriores conservan los nombres que guardó cada negocio.
+- **Nuevo producto → Buscar en el catálogo comunitario** permite consultar por nombre, presentación o código desde tres caracteres en Caja conectada. La búsqueda envía la consulta al servidor de Cobrario al pulsar Buscar. Comprueba la variante y el código del empaque antes de aceptar. Captura tú el precio, el costo y las existencias.
 - **Campañas** ofrece Buen Fin (20%), Black Friday (25%) y Navidad (15%) para un mes de Pro. El botón de plantilla solo muestra el resumen. Publicar usa la tarifa del servidor y crea una oferta hasta el final del séptimo día UTC, incluido el actual. Cada plantilla se puede emitir una vez por día. Solo se admite una oferta activa y un canje por negocio y código. Al detenerla deja de aparecer en nuevas cargas. Las pestañas abiertas pueden requerir recarga.
 - En pruebas se usa el cupón en la pantalla de membresía. En distribución la publicación requiere la [conciliación habilitada](backend/MEMBERSHIPS.md). El comprador entrega el código al responsable del cobro externo. Después de importar el comprobante, usa **Ventas de membresías → Conciliar pago** con el código. Un pago descontado queda fuera de tarifa hasta que se coteja. No se procesa dinero en esta función. El libro comercial registra fechas UTC sin hora. Se admite el día de publicación y el de retirada para respetar los comprobantes emitidos ese día. Al conciliar un reembolso conserva el mismo cupón.
 
@@ -38,36 +38,27 @@ El reporte y los cambios de campañas usan la sesión de plataforma con segundo 
 
 Para revisar los límites del receptor, consulta las prácticas de [seguridad de APIs REST de OWASP](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html). El identificador de visita solo sirve para agrupar eventos. Ni los controles de origen ni el identificador demuestran que quien visita sea humano.
 
-## Actualizar el catálogo
+## Catálogo comunitario
 
-Se utiliza la selección mexicana de [Códigos de Barras MX](https://github.com/Minepacman/codigos-barras-mx), con datos de Open Food Facts, Open Beauty Facts, Open Products Facts y Open Pet Food Facts. La base derivada se distribuye separada de los inventarios privados bajo [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), con contenidos [DbCL 1.0](https://opendatacommons.org/licenses/dbcl/1-0/). La descarga de la app conserva el aviso, la licencia, la procedencia por fila y la huella del CSV. No incluye fotografías, Datakick ni archivos Parquet globales.
+La base comienza vacía. No se incorporan fuentes externas ni se recorren inventarios existentes. Los productos guardados en cada negocio conservan sus datos. Esencial local no consulta el catálogo ni aporta artículos.
 
-Desde la raíz del proyecto se puede regenerar el catálogo con Python y DuckDB sin utilizar modelos de IA. El archivo mexicano ya aplica el filtro geográfico. No se infiere país de venta del prefijo 750. El proceso vuelve a calcular la selección y sustituye el archivo solo cuando cambia su contenido. Los registros ambiguos quedan en una carpeta local excluida del repositorio.
+En Caja conectada, al registrar un producto individual por pieza, el usuario puede confirmar que es un artículo comercial de fábrica sin personalizar y autorizar el envío de su nombre, categoría y código. La casilla empieza desmarcada. Quedan fuera las importaciones por lote, los artículos a granel y los códigos internos generados por Cobrario, incluso si los escribe alguien a mano. El servidor verifica la longitud, el dígito de control y los prefijos restringidos del GTIN. Un código matemáticamente válido no demuestra el origen del artículo.
 
-```sh
-mkdir -p .tools/catalog-mx
-python3 -m venv .tools/catalog-mx/venv
-.tools/catalog-mx/venv/bin/python -m pip install duckdb==1.4.4
-curl -fLsS https://raw.githubusercontent.com/Minepacman/codigos-barras-mx/main/datos/catalogo-mx.csv -o .tools/catalog-mx/mx.csv
-.tools/catalog-mx/venv/bin/python -B tools/catalog/test_build.py
-.tools/catalog-mx/venv/bin/python -B tools/catalog/build.py .tools/catalog-mx/mx.csv
-```
+Cada negocio aporta como máximo una confirmación por GTIN, aunque tenga varias sucursales. Se requieren dos negocios distintos con el mismo código y nombre normalizado. Incluye la presentación en el nombre. Si hay desacuerdo sobre el nombre o tamaño, la ficha queda oculta. Si solo difiere la categoría, se muestra «Otros». Cambiar el código, nombre, categoría o unidad, archivar o borrar un producto retira su aporte. Una modificación de precio no lo cambia.
 
-La primera importación procesó 25,219 filas. Se separaron 149 nombres inválidos, 2 filas con campos demasiado largos y 2 registros en conflicto. Los 25,066 productos aceptados se distribuyen entre alimentos (24,119), belleza (625), productos generales (245) y mascotas (77). El SHA-256 del CSV utilizado es `f88bbe61cd9288c673e31052d6945795cc22f00a4abbbdaf6e5da84f167dfebf`.
-
-La calidad empieza en 40 por nombre y GTIN admisibles. Marca, presentación y categoría específica suman 20 puntos cada una. No certifica que la descripción comercial sea correcta. Revisa los conteos agregados antes de distribuir la nueva versión de `mobile/assets/catalogo-mx.txt`.
+La consulta exige sesión y permiso de precios. Los resultados solo contienen nombre, código y categoría. Nunca incluyen identificadores del negocio, precio, costo o existencias. Al principio habrá pocas sugerencias y seguirá disponible el alta manual.
 
 ## Validación local sin tráfico externo
 
-Compila Rust en release, los clientes con `bun --no-env-file scripts/release.ts --staging` y la portada desde marketing. Con Chrome instalado, ejecuta `node tests/website-local.cjs` y `bun --no-env-file tests/superadmin-e2e.ts`. Usa la suite Rust para verificar los canjes comerciales y el vencimiento de métricas.
+Compila Rust en release, los clientes con `bun --no-env-file scripts/release.ts --staging` y la portada desde marketing. Con Chrome instalado, ejecuta `node tests/website-local.cjs` y `bun --no-env-file tests/superadmin-e2e.ts`. Para comprobar el catálogo con tres negocios ficticios, compila también Rust en modo de desarrollo y ejecuta `POINT_BUILD=dist/staging/point/browser bun --no-env-file tests/community-web-e2e.ts`. Usa la suite Rust para verificar los canjes comerciales y el vencimiento de métricas.
 
-## Flutter 0.3.6
+## Flutter 0.3.7
 
-En la pantalla de acceso elige **Abrir Esencial local sin cuenta**. Si tienes un acceso biométrico guardado, cambia primero al formulario de contraseña. El inventario empieza vacío. En **Nuevo producto** elige **Buscar en catálogo mexicano** y busca por nombre, marca o código. Puedes escanear con la cámara. Revisa el resultado, captura precio, costo y existencias, y guarda. En Caja toca + para agregar piezas, confirma el efectivo y revisa Historial. Al iniciar el ticket se oculta el anuncio de Pro.
+En la pantalla de acceso elige **Abrir Esencial local sin cuenta**. Si tienes un acceso biométrico guardado, cambia primero al formulario de contraseña. El inventario empieza vacío. En **Nuevo producto** escribe el nombre y, si lo tienes, escanea el código. Captura precio, costo y existencias. En Caja toca + para agregar piezas, confirma el efectivo y revisa Historial. Al iniciar el ticket se oculta el anuncio de Pro.
 
 El modo local no toma datos ni permisos de las cuentas conectadas. Guarda la información en almacenamiento privado, con una clave AES de Android Keystore en Android y protección completa de archivos en iOS. Quien tenga acceso al teléfono desbloqueado puede entrar a la caja local. Las copias automáticas del sistema excluyen este registro. Antes de desinstalar, guarda una copia cifrada fuera del teléfono. Conserva la contraseña por separado. La restauración exige un inventario vacío y valida la estructura, los totales y los códigos antes de guardar. El máximo por archivo en Flutter es de 8 MiB.
 
-En un negocio conectado, usa **Inventario → Producto → Buscar en catálogo mexicano** con permiso de precios, o **Consultar código en catálogo** desde el alta rápida. La búsqueda consulta el archivo incluido en la app. Solo se incorpora a la sucursal el artículo que decidas guardar. Regenerar el catálogo requiere recompilar Flutter y el cliente web.
+En un negocio conectado con permiso de precios, busca en el catálogo comunitario al dar de alta un producto. Si no hay coincidencias, sigue con el alta manual. Cada aporte necesita una confirmación voluntaria para ese artículo.
 
 Para Android el canal staging usa el identificador independiente `com.point.point.staging`. No reemplaza instalaciones anteriores de `com.point.point` ni mueve sus operaciones pendientes. Los datos locales del navegador y del teléfono permanecen separados.
 

@@ -1,5 +1,5 @@
 import {localReserve,reserveDevice,prepareReservation,matchesReservation,type LocalReserve} from './reserved-credit';
-import type {Line} from './model';
+import type { Line, Product } from './model';
 import { matchesCounter, type CounterAction } from './counter-model';
 import { posProfileHeaders, production } from '../build-profile';
 import { watchChanges } from '../live';
@@ -758,12 +758,12 @@ export class RegisterSync {
     return { op, result };
   }
 
-  commit(state: State) {
+  commit(state: State, contribution?: Product) {
     if (this.counterPending) throw Error('Revisa la operación pendiente.');
     if (this.creditPending) throw Error('Revisa el movimiento de fiado pendiente.');
     if (!this.isCurrent || !this.replica) throw Error('Revisa la sesión o los cambios pendientes.');
     const previous = this.replica;
-    const commands = preparePos(previous.state, state);
+    const commands = preparePos(previous.state, state, contribution);
     const scope = this.scope!;
     for (const command of commands) {
       if (!permissionForCommand(subject(scope), command)) throw new HttpFailure(403);

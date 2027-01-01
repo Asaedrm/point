@@ -2,62 +2,78 @@ import 'package:material_ui/material_ui.dart';
 
 import 'catalog_search.dart';
 import 'scan_view.dart';
-import 'store.dart' show shopDomain;
-import 'theme.dart';
+import 'store.dart' show Store;
+import 'team.dart';
 
 export 'catalog_search.dart';
 
-Future<String?> scanCatalogCode(BuildContext context) {
-  var read = false;
-  return Navigator.push<String>(
-    context,
-    MaterialPageRoute(
-      builder: (ctx) => Scaffold(
-        appBar: AppBar(title: const Text('Escanear producto')),
-        body: SafeArea(
-          child: Center(
-            child: SizedBox(
-              height: 320,
-              child: ScanView(
-                onRead: (code) {
-                  if (read) return;
-                  read = true;
-                  Navigator.pop(ctx, code);
-                },
-              ),
-            ),
-          ),
-        ),
-      ),
+class CatalogConsent extends StatelessWidget {
+  final bool checked;
+  final ValueChanged<bool> changed;
+  const CatalogConsent({
+    super.key,
+    required this.checked,
+    required this.changed,
+  });
+
+  @override
+  Widget build(BuildContext context) => CheckboxListTile(
+    contentPadding: EdgeInsets.zero,
+    controlAffinity: ListTileControlAffinity.leading,
+    value: checked,
+    onChanged: (value) => changed(value == true),
+    title: const Text('Aportar al catálogo comunitario'),
+    subtitle: const Text(
+      'Confirmo que es un producto comercial de fábrica y sin personalizar. '
+      'Solo se compartirán código, nombre y categoría cuando coincidan dos negocios.',
     ),
   );
 }
 
 Future<CatalogItem?> pickCatalogItem(
-  BuildContext context, {
+  BuildContext context,
+  Store store, {
   String initial = '',
   bool exact = false,
-}) {
+}) async {
+  if (store.pos == null ||
+      !store.can('prices') ||
+      (exact && !commercialGtin(initial))) {
+    return null;
+  }
   FocusScope.of(context).unfocus();
   return Navigator.push<CatalogItem>(
     context,
-    MaterialPageRoute(builder: (_) => _Picker(initial, exact)),
+    MaterialPageRoute(builder: (_) => _Picker(store, initial, exact)),
   );
 }
 
 class _Picker extends StatefulWidget {
+  final Store store;
   final String initial;
   final bool exact;
-  const _Picker(this.initial, this.exact);
+  const _Picker(this.store, this.initial, this.exact);
   @override
   State<_Picker> createState() => _PickerState();
 }
 
 class _PickerState extends State<_Picker> {
   late final query = TextEditingController(text: widget.initial);
-  late final catalog = MexicanCatalog.load();
   String? selectedSize;
-  void changed(String _) => setState(() => selectedSize = null);
+  List<CatalogItem> items = const [];
+  String? message;
+  bool busy = false;
+  int revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.exact) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) search();
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -65,158 +81,155 @@ class _PickerState extends State<_Picker> {
     super.dispose();
   }
 
+  void clearResults(String _) => setState(() {
+    revision++;
+    items = const [];
+    message = selectedSize = null;
+    busy = false;
+  });
+
+  Future<void> scan() async {
+    final code = await scanCatalogCode(context);
+    if (!mounted || code == null) return;
+    query.clear();
+    clearResults(code);
+    if (!commercialGtin(code)) {
+      setState(
+        () => message =
+            'Código interno o no admitido. Puedes darlo de alta manualmente.',
+      );
+      return;
+    }
+    query.text = code;
+    await search();
+  }
+
+  Future<void> search() async {
+    if (busy) return;
+    final q = query.text.trim();
+    if (q.length < 3 ||
+        q.length > 100 ||
+        (RegExp(r'^[0-9]+$').hasMatch(q) && !commercialGtin(q))) {
+      setState(
+        () => message = 'Escribe al menos tres caracteres del nombre o un código comercial completo.',
+      );
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    final id = ++revision;
+    setState(() {
+      busy = true;
+      items = const [];
+      message = selectedSize = null;
+    });
+    try {
+      final db = widget.store;
+      final pos = db.pos!;
+      db.requirePermission('prices');
+      final reply = await pos.api.request('global-catalog', {'query': q});
+      if (!mounted || revision != id) return;
+      db.requirePermission('prices');
+      final hits = CatalogItem.parse(reply['products'], q);
+      setState(() {
+        items = hits;
+        if (hits.isEmpty) {
+          message = 'Sin coincidencias confirmadas. Puedes registrar el producto a mano.';
+        }
+      });
+    } catch (_) {
+      if (mounted && revision == id) {
+        setState(
+          () => message = 'No se pudo consultar el catálogo. Revisa la conexión o registra el producto a mano.',
+        );
+      }
+    } finally {
+      if (mounted && revision == id) setState(() => busy = false);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Catálogo mexicano')),
-    body: SafeArea(
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: TextField(
+  Widget build(BuildContext context) {
+    final sizes = items.map((p) => p.presentation).whereType<String>().toSet();
+    final visible = selectedSize == null
+        ? items
+        : items.where((p) => p.presentation == selectedSize).toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Catálogo comunitario')),
+      body: SafeArea(
+        child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.all(16),
+          children: [
+            TextField(
               controller: query,
               autofocus: query.text.isEmpty,
               readOnly: widget.exact,
               maxLength: 100,
-              onChanged: changed,
+              textInputAction: TextInputAction.search,
+              onChanged: clearResults,
+              onSubmitted: (_) => search(),
               decoration: InputDecoration(
-                labelText: 'Nombre, marca o código',
-                hintText: 'Ej. Coca-Cola 500 ml',
+                labelText: 'Nombre o código comercial',
+                hintText: 'Ej. Leche entera 1 L',
                 counterText: '',
                 suffixIcon: widget.exact
                     ? null
                     : IconButton(
                         icon: const Icon(Icons.barcode_reader),
                         tooltip: 'Escanear producto',
-                        onPressed: () async {
-                          final code = await scanCatalogCode(context);
-                          if (mounted && code != null) {
-                            query.text = code;
-                            changed(code);
-                          }
-                        },
+                        onPressed: scan,
                       ),
               ),
             ),
-          ),
-          Expanded(
-            child: FutureBuilder<MexicanCatalog>(
-              future: catalog,
-              builder: (_, snapshot) {
-                if (snapshot.hasError) {
-                  return const Center(
-                    child: Text(
-                      'No se pudo abrir el catálogo. Puedes capturar el producto a mano.',
-                    ),
-                  );
-                }
-                final db = snapshot.data;
-                if (db == null) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final result = widget.exact
-                    ? CatalogResults([?db.exact(query.text)])
-                    : db.results(query.text, selected: selectedSize);
-                final hits = result.items;
-                if (hits.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        query.text.trim().length < 3
-                            ? 'Escribe al menos tres caracteres o escanea un código.'
-                            : 'Sin coincidencias. Puedes registrar el producto a mano.',
-                      ),
-                    ),
-                  );
-                }
-                return Column(
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: busy ? null : search,
+              icon: const Icon(Icons.search),
+              label: Text(busy ? 'Buscando…' : 'Buscar'),
+            ),
+            if (busy) const LinearProgressIndicator(),
+            if (!busy && visible.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Text(
+                  message ?? 'Consulta en línea productos confirmados por dos negocios. Revisa el código y la presentación del envase antes de elegir.',
+                ),
+              ),
+            if (sizes.length > 1)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
                   children: [
-                    if (result.sizes.length > 1)
-                      SingleChildScrollView(
-                        key: ValueKey(query.text),
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                        child: Row(
-                          children: [
-                            for (final size in <String?>[null, ...result.sizes])
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: ChoiceChip(
-                                  label: Text(size ?? 'Todas'),
-                                  selected: size == selectedSize,
-                                  onSelected: (active) {
-                                    FocusScope.of(context).unfocus();
-                                    setState(
-                                      () => selectedSize = active ? size : null,
-                                    );
-                                  },
-                                ),
-                              ),
-                          ],
+                    for (final size in <String?>[null, ...sizes])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(size ?? 'Todas'),
+                          selected: size == selectedSize,
+                          onSelected: (active) => setState(
+                            () => selectedSize = active ? size : null,
+                          ),
                         ),
                       ),
-                    Expanded(
-                      child: ListView.separated(
-                        key: ValueKey((query.text, selectedSize)),
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        itemCount: hits.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemBuilder: (ctx, i) {
-                          final p = hits[i];
-                          return ListTile(
-                            title: Text(
-                              p.label,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            subtitle: Text(
-                              [
-                                if (p.conflict)
-                                  'Verifica la presentación'
-                                else if (p.pack.isEmpty)
-                                  'Sin presentación',
-                                p.category,
-                                p.code,
-                              ].where((s) => s.isNotEmpty).join(' · '),
-                            ),
-                            trailing: const Icon(Icons.add_circle_outline),
-                            onTap: () => Navigator.pop(ctx, p),
-                          );
-                        },
-                      ),
-                    ),
                   ],
-                );
-              },
-            ),
-          ),
-          TextButton(
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: const Text('Datos del catálogo'),
-                scrollable: true,
-                content: SelectableText(
-                  'Contiene información de Open Food Facts, disponible bajo la Open Database License (ODbL). Contenidos DbCL 1.0.\n\nAdaptado de https://github.com/Minepacman/codigos-barras-mx\n\nhttps://opendatacommons.org/licenses/odbl/1-0/\n\nDescarga la base utilizada en https://app.$shopDomain/catalogo-mx.txt',
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    child: const Text('Cerrar'),
-                  ),
-                ],
               ),
-            ),
-            child: Text(
-              'Open Food Facts · ODbL · Ver fuentes',
-              style: context.note,
-            ),
-          ),
-        ],
+            for (final p in visible)
+              ListTile(
+                title: Text(
+                  p.name,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  [p.category, p.code].where((s) => s.isNotEmpty).join(' · '),
+                ),
+                trailing: const Icon(Icons.add_circle_outline),
+                onTap: () => Navigator.pop(context, p),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

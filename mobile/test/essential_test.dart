@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:point/essential.dart';
 import 'package:point/essential_register.dart';
-import 'package:point/global_catalog.dart';
 import 'package:point/main.dart';
 import 'package:point/store.dart';
 import 'package:point/theme.dart';
@@ -23,23 +22,6 @@ const sample = <String, dynamic>{
 };
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test(
-    'Catálogo sin red, acentos, presentación y equivalencia de códigos',
-    () async {
-      final db = MexicanCatalog([
-        CatalogItem({...sample, 'brand': 'Muestra', 'pack': '50 g'}),
-      ]);
-      expect(
-        db.search('cafe muestra').single.label,
-        'Café molido Muestra 50 g',
-      );
-      expect(db.search('036000291452').single.code, sample['code']);
-      expect(db.search('ca'), isEmpty);
-      final real = await MexicanCatalog.load();
-      expect(real.length, greaterThan(20000));
-      expect(real.search('leche'), isNotEmpty);
-    },
-  );
   test('Una venta y su devolución no mutan la copia anterior ni permiten sobreventa', () {
     final db = EssentialRegister.empty().edit(sample);
     expect(
@@ -87,7 +69,6 @@ void main() {
   testWidgets('Alta, cobro y recuperación aislados del POS en línea', (
     t,
   ) async {
-    await t.runAsync(() => MexicanCatalog.load());
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final api = Server();
@@ -121,17 +102,12 @@ void main() {
     await tap('Abrir Esencial local sin cuenta');
     expect(find.byType(EssentialPage), findsOneWidget);
     await tap('Nuevo producto');
-    await t.tap(find.text('Buscar en catálogo mexicano'));
-    await t.pump();
-    // The asset cache completes in the real async zone used by compute.
-    await t.runAsync(() => Future<void>.delayed(Duration.zero));
-    await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField).last, 'leche');
-    await t.pumpAndSettle();
-    await t.tap(find.byType(ListTile).first);
-    await t.pumpAndSettle();
+    expect(find.textContaining('catálogo comunitario'), findsNothing);
+    expect(find.byTooltip('Escanear código de barras'), findsOneWidget);
     final fields = find.byType(TextField);
-    expect(t.widget<TextField>(fields.at(1)).controller!.text, isNotEmpty);
+    await t.enterText(fields.at(0), 'Leche de prueba');
+    await t.enterText(fields.at(1), sample['code'] as String);
+    await t.enterText(fields.at(2), 'Abarrotes');
     await t.enterText(fields.at(3), '19');
     await t.enterText(fields.at(4), '11');
     await t.enterText(fields.at(5), '3');

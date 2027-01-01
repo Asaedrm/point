@@ -23,6 +23,32 @@ class ReadGate {
 bool isReceipt(String code) =>
     RegExp(r'^PT1[A-F0-9]{32}$', caseSensitive: false).hasMatch(code.trim());
 
+Future<String?> scanCatalogCode(BuildContext context) {
+  var read = false;
+  return Navigator.push<String>(
+    context,
+    MaterialPageRoute(
+      builder: (ctx) => Scaffold(
+        appBar: AppBar(title: const Text('Escanear producto')),
+        body: SafeArea(
+          child: Center(
+            child: SizedBox(
+              height: 320,
+              child: ScanView(
+                onRead: (code) {
+                  if (read) return;
+                  read = true;
+                  Navigator.pop(ctx, code);
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 class ScanView extends StatefulWidget {
   final bool qr;
   final bool acceptReceipt;

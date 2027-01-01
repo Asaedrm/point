@@ -109,37 +109,18 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
     await button(page, 'Rechazar').click();
     await page.getByRole('link', { name: 'Abrir Esencial local' }).click();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const posRequests = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.startsWith('/api/pos/')) posRequests.push(request.method());
+    });
     await button(page, 'Nuevo producto').click();
-    await page.locator('pt-global-catalog summary').click();
-    const input = page.locator('pt-global-catalog input');
-    const result = page.locator('pt-global-catalog .results button').first();
-    const sizes = page.getByRole('group', { name: 'Filtrar por presentación' });
-    await input.fill('coca cola');
-    await button(sizes, '600 ml').click();
-    await result.filter({ hasText: '75007614' }).waitFor();
-    assert.equal(await result.locator('strong').textContent(), 'Coca-Cola 600 ml');
-    await button(sizes, '500 ml').click();
-    await result.filter({ hasText: '75004699' }).waitFor();
-    await button(sizes, '500 ml').click();
-    await sizes.getByRole('button', { name: 'Todas', pressed: true }).waitFor();
-    await button(sizes, '600 ml').click();
-    await input.fill('coca cola de 500');
-    await result.filter({ hasText: '75004699' }).waitFor();
-    assert.equal(
-      await page
-        .locator('pt-global-catalog .results')
-        .getByText(/75009809/)
-        .count(),
-      0,
-    );
-    assert.equal(await result.locator('strong').textContent(), 'Coca-Cola 500 ml');
-    await result.waitFor();
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await result.click();
-    await page.waitForFunction(() => document.querySelector('[name=code]')?.value.length >= 8);
-    const code = await page.locator('[name=code]').inputValue();
-    assert.equal(code, '75004699');
-    assert.equal(await page.locator('[name=name]').inputValue(), 'Coca-Cola 500 ml');
+    await page.locator('[name=name]').waitFor();
+    assert.equal(await page.locator('pt-global-catalog, [name=shareCatalog]').count(), 0);
+    const code = '75004699';
+    await page.locator('[name=name]').fill('Bebida de prueba 500 ml');
+    await page.locator('[name=code]').fill(code);
+    await page.locator('[name=category]').fill('Bebidas');
+    assert.equal(await page.locator('pt-global-catalog, [name=shareCatalog]').count(), 0);
     await page.locator('[name=price]').fill('19.90');
     await page.locator('[name=cost]').fill('12');
     await page.locator('[name=stock]').fill('4');
@@ -156,11 +137,8 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
     await button(page, 'Devolver venta completa').click();
     await page.getByText(/4 piezas/).waitFor();
     await button(page, 'Nuevo producto').click();
-    await page.locator('pt-global-catalog summary').click();
-    await input.fill(code);
-    await result.click();
-    await page.waitForFunction(() => document.querySelector('[name=code]')?.value.length >= 8);
-    assert.equal(await page.locator('[name=code]').inputValue(), code);
+    await page.locator('[name=name]').fill('Otro producto');
+    await page.locator('[name=code]').fill(code);
     await page.locator('[name=price]').fill('18.5');
     await button(page, 'Guardar en inventario').click();
     await page.getByText(/Este código ya existe/).waitFor();
@@ -218,10 +196,11 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
       mimeType: 'application/json',
     });
     await page.getByText(/4 piezas/).waitFor();
+    assert.deepEqual(posRequests, []);
     assert.equal(actions.length, 3);
     assert.deepEqual(errors, []);
     console.log(
-      'OK · consentimiento, vistas, catálogo, caja local, devolución, duplicado, copia cifrada y migración JSON',
+      'OK · consentimiento, vistas, alta manual privada, caja local, devolución, duplicado, copia cifrada y migración JSON',
     );
   } finally {
     await browser.close();

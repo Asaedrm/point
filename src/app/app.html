@@ -1462,6 +1462,16 @@
           <p role="alert">No se pudo abrir esta sección. Revisa la conexión y vuelve a entrar.</p>
         }
       } @else {
+      <ng-template #catalogConsent>
+        @if (canContribute) {
+          <label class="accept">
+            <input type="checkbox" name="shareCatalog" #shareCatalog
+              [checked]="approvedCatalogItem" (change)="approveCatalog(shareCatalog.checked)" />
+            Confirmo que es un producto comercial de fábrica, sin personalizar. Quiero aportar solo el código, nombre y categoría al catálogo comunitario.
+          </label>
+          <small>La ficha aparecerá cuando coincidan dos negocios. No se comparten precios, costos ni existencias.</small>
+        }
+      </ng-template>
       <form (ngSubmit)="submit()" ngNativeValidate>
         @switch (modal) {
           @case ('Nueva cotización')
@@ -1954,21 +1964,24 @@
           @case ('Alta solicitada'){
             <div class="code-label"><pt-icon name="barcode"/><b>{{pendingCode}}</b></div>
             @if(canQuickCreate){
-              @defer (on immediate) {
-                <pt-global-catalog [initial]="pendingCode" (pick)="suggest($event,pendingCode)" />
+              @if (pos?.connected && !product.unit && commercialCode(pendingCode)) {
+                @defer (on immediate) {
+                  <pt-global-catalog [code]="pendingCode" [request]="searchCommunity" (pick)="suggest($event,pendingCode)" />
+                }
               }
-              <label>Nombre<input name="name" data-focus required maxlength="100" [(ngModel)]="product.name" autocomplete="off"/></label>
+              <label>Nombre<input name="name" data-focus required maxlength="100" [(ngModel)]="product.name" (ngModelChange)="approveCatalog(false)" autocomplete="off"/></label>
               <div class="pair">
                 <label>Precio{{perUnit(product)}}<input name="price" type="number" min="0.01" step="0.01" inputmode="decimal" [(ngModel)]="product.price" required/></label>
-                <label>Unidad<select name="unit" [(ngModel)]="product.unit"><option [ngValue]="undefined">Pieza</option><option value="kg">Kilogramo</option><option value="L">Litro</option></select></label>
+                <label>Unidad<select name="unit" [(ngModel)]="product.unit" (ngModelChange)="approveCatalog(false)"><option [ngValue]="undefined">Pieza</option><option value="kg">Kilogramo</option><option value="L">Litro</option></select></label>
               </div>
               <label>Existencia inicial {{product.unit??'en piezas'}}<input name="stock" type="number" required [step]="product.unit?0.001:1" [min]="product.unit?0.001:1" [(ngModel)]="product.stock"/></label>
               <small>Incluye la cantidad que vas a vender. La venta descontará el producto al cobrar.</small>
               <details>
                 <summary>Más datos del producto</summary>
                 @if(has('finance')){<label>Costo{{perUnit(product)}}<input type="number" name="cost" min="0" step="0.01" [(ngModel)]="product.cost"/></label>}
-                <label>Categoría<input name="category" maxlength="100" [(ngModel)]="product.category" [placeholder]="suggestedCategory||'Sin categoría'"/></label>
+                <label>Categoría<input name="category" maxlength="100" [(ngModel)]="product.category" (ngModelChange)="approveCatalog(false)" [placeholder]="suggestedCategory||'Sin categoría'"/></label>
               </details>
+              <ng-container *ngTemplateOutlet="catalogConsent" />
               <button class="primary" type="submit">{{modal==='Alta solicitada'?'Guardar producto':product.unit?'Guardar y elegir cantidad':'Guardar y agregar al ticket'}}</button>
             } @else {
               <p>El encargado puede registrar este código y su existencia inicial. Tu ticket se conserva.</p>
@@ -1979,17 +1992,17 @@
           }
           @case ('Nuevo producto')
           @case ('Editar producto') {
-            @if (!product.id) {
+            @if (pos?.connected && !product.id && !product.unit && (!product.code.trim() || commercialCode(product.code.trim()))) {
               @defer (on immediate) {
-                <pt-global-catalog [initial]="product.code || product.name" (pick)="suggest($event)" />
+                <pt-global-catalog [code]="product.code.trim()" [request]="searchCommunity" (pick)="suggest($event,product.code.trim())" />
               }
             }
             <label
-              >Nombre<input name="name" [(ngModel)]="product.name" data-focus required maxlength="65"
+              >Nombre<input name="name" [(ngModel)]="product.name" (ngModelChange)="approveCatalog(false)" data-focus required maxlength="100"
             /></label>
             <div class="code-entry">
               <label>Código de barras (opcional)
-                <input name="code" [(ngModel)]="product.code" maxlength="40" autocomplete="off" placeholder="Sin código" />
+                <input name="code" [(ngModel)]="product.code" (ngModelChange)="approveCatalog(false)" maxlength="40" autocomplete="off" placeholder="Sin código" />
               </label>
               <button class="btn" type="button" (click)="generateCode()" [disabled]="!!product.code.trim()"
                 title="Deja el campo vacío para generar un código interno">
@@ -1997,7 +2010,7 @@
               </button>
             </div>
             <label>Unidad de venta
-              <select name="unit" [(ngModel)]="product.unit" [disabled]="!!product.id">
+              <select name="unit" [(ngModel)]="product.unit" (ngModelChange)="approveCatalog(false)" [disabled]="!!product.id">
                 <option [ngValue]="undefined">Pieza</option>
                 <option value="kg">A granel · Kilogramo (kg)</option>
                 <option value="L">A granel · Litro (L)</option>
@@ -2012,7 +2025,7 @@
             <point-category
               [options]="categories"
               [suggestion]="suggestedCategory"
-              [(value)]="product.category"
+              [(value)]="product.category" (valueChange)="approveCatalog(false)"
             />
             <div class="pair">
               @if (has('finance')) {
@@ -2057,6 +2070,7 @@
                 <pt-icon name="archive" />Archivar producto
               </button>
             }
+            <ng-container *ngTemplateOutlet="catalogConsent" />
             <button class="primary">Guardar producto</button>
           }
           @case ('Ajustar stock') {

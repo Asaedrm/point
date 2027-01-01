@@ -80,6 +80,7 @@ export function rustBridge(
     privateBudget = budgets();
   const resolve = resolveShop(port, token);
   const websiteBudget = budgets();
+  const catalogBudget = budgets();
   // Process-local, short-lived visit handles never authorize an account action.
   const visits = new Map<string, number>();
   const lifetime = 30 * 60_000;
@@ -347,6 +348,15 @@ export function rustBridge(
         if (session && /^[0-9a-f]{64}$/.test(session)) internal.set('X-Point-Session', session);
       }
     }
+    // This lookup is for signed-in merchants. Keep queries out of URLs,
+    // cookies and access logs, and isolate the lookup budget from checkout.
+    if (pos && action === 'global-catalog') {
+      if (req.method !== 'POST') return json(null, 405);
+      if (search) return json(null, 400);
+      if (!internal.has('X-Point-Session')) return json(null, 401);
+      if (Number(req.headers.get('Content-Length')) > 1024) return json(null, 413);
+      if (!catalogBudget('ip:' + addr, 120) || !catalogBudget('all', 2400)) return limited();
+    }
     try {
       if (pos && action === 'channels-ml')
         return channelsBridge(req, port, internal, production && release && !stagingImage, json);
@@ -593,6 +603,23 @@ export function rustBridge(
         if (!secret) return json(null, 401);
         handle = data.session;
         body = JSON.stringify({ ...data, session: secret });
+      } else if (pos && action === 'global-catalog') {
+        // Some native clients send chunked requests with no Content-Length.
+        const reader = req.body?.getReader();
+        if (!reader) return json(null, 400);
+        const buffer = new Uint8Array(1024);
+        let bytes = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value.byteLength > buffer.length - bytes) {
+            await reader.cancel();
+            return json(null, 413);
+          }
+          buffer.set(value, bytes);
+          bytes += value.byteLength;
+        }
+        body = buffer.buffer.slice(0, bytes);
       } else if (req.method === 'POST') body = authBody ?? (await req.arrayBuffer());
       const path = pos ? 'pos/' + action + search : action;
       const response =

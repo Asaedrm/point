@@ -1272,3 +1272,137 @@ async fn settings_without_plus_allow_receipt_note_but_cannot_start_store() {
 
 #[path = "permission_tests.rs"]
 mod permission_tests;
+
+#[tokio::test]
+async fn global_catalog_requires_consent_independent_agreement_and_prices_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = Client::new(&dir.path().join("global.sqlite"));
+    let find = |q: &str| json!({"query":q});
+    let empty = json!({"products":[]});
+    a.pos("global-catalog", find("cafe"), 401).await;
+    let home = a.register("cafeteria").await;
+    a.pos("global-catalog", find("ca"), 400).await;
+    a.pos("global-catalog", find(&"x".repeat(101)), 400).await;
+    a.pos("staff",json!({"name":"Leo","login":"leo","password":PASSWORD,"active":true,"branch":home,"role":"cashier"}),200).await;
+    let login = a
+        .pos(
+            "login",
+            json!({"tenant":"cafeteria","login":"leo","password":PASSWORD}),
+            200,
+        )
+        .await;
+    a.with_session(login["session"].as_str().unwrap())
+        .pos("global-catalog", find("cafe"), 403)
+        .await;
+    let mut b = a.with_session("");
+    b.register("tiendita").await;
+    let mut c = a.with_session("");
+    c.register("abarrotes").await;
+    let product = json!({"name":"Café-Moka 500 ml","code":"036000291452","category":"Bebidas","price":2010,"stock":10,"cost":1015,
+        "shareCatalog":true,"requestId":"catalog-0001"});
+    let saved = a.pos("products", product.clone(), 200).await;
+    assert_eq!(a.pos("products", product.clone(), 200).await, saved);
+    let mut branch = a.with_session(&a.session);
+    branch.branch = a.pos("branches", json!({"name":"Norte"}), 200).await["id"]
+        .as_str()
+        .unwrap()
+        .into();
+    branch.pos("products", product.clone(), 200).await;
+    assert_eq!(b.pos("global-catalog", find("cafe"), 200).await, empty);
+
+    let mut alias = product.clone();
+    alias["code"] = json!("0036000291452");
+    alias["name"] = json!("Cafe moka 0,5 L");
+    alias["price"] = json!(700);
+    let saved_b = b.pos("products", alias, 200).await;
+    let expected = json!({"products":[{"name":"Café-Moka 500 ml","code":"036000291452","category":"Bebidas"}]});
+    for q in [
+        "Café",
+        "cafemoka",
+        "MOka de 500",
+        "500ml",
+        "0.5L",
+        "036000291452",
+        "0036000291452",
+        "00036000291452",
+    ] {
+        assert_eq!(
+            c.mobile("global-catalog", find(q), 200).await,
+            expected,
+            "{q}"
+        );
+    }
+    for q in [
+        "600 ml",
+        "5000 ml",
+        "500 g",
+        "1500",
+        "0360002",
+        "%cafe_zzz%",
+    ] {
+        assert_eq!(c.pos("global-catalog", find(q), 200).await, empty, "{q}");
+    }
+    // The contact/price fields and a merchant-specific category are not public.
+    for (merchant, category) in [(&a, "Bebidas"), (&b, "Pasillo norte")] {
+        let mut another = product.clone();
+        another["requestId"] = json!("catalog-0002");
+        another["code"] = json!("75004699");
+        another["name"] = json!("Agua 350 ml");
+        another["category"] = json!(category);
+        merchant.pos("products", another, 200).await;
+    }
+    assert_eq!(
+        c.pos("global-catalog", find("agua"), 200).await,
+        json!({"products":[{"name":"Agua 350 ml","code":"75004699","category":"Otros"}]})
+    );
+    // A commercial edit preserves consent. A contradictory presentation hides
+    // the proposal until that contribution is withdrawn.
+    a.pos("products",json!({"id":saved["id"],"version":saved["version"],"price":2990,"requestId":"catalog-price"}),200).await;
+    assert_eq!(c.pos("global-catalog", find("cafe"), 200).await, expected);
+    let mut conflict = product;
+    conflict["name"] = json!("Café Moka 600 ml");
+    let bad = c.pos("products", conflict, 200).await;
+    assert_eq!(a.pos("global-catalog", find("cafe"), 200).await, empty);
+    c.pos("products",json!({"id":bad["id"],"version":bad["version"],"archived":true,"requestId":"catalog-archive"}),200).await;
+    assert_eq!(a.pos("global-catalog", find("cafe"), 200).await, expected);
+    b.pos("products",json!({"id":saved_b["id"],"version":saved_b["version"],"name":"Otra presentación","shareCatalog":true,"requestId":"catalog-edit"}),200).await;
+    assert_eq!(a.pos("global-catalog", find("cafe"), 200).await, empty);
+}
+
+#[tokio::test]
+async fn global_catalog_ignores_local_only_records_without_blocking_inventory() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = Client::new(&dir.path().join("private.sqlite"));
+    a.register("privada").await;
+    let mut b = a.with_session("");
+    b.register("privadados").await;
+    let internal = "2000000000015"; // valid check digit, generated namespace
+    for m in [&a, &b] {
+        for (code, mut fields) in [
+            (internal, json!({"shareCatalog":true})),
+            ("75004699", json!({})),
+            ("75007614", json!({"shareCatalog":"true"})),
+            ("036000291452", json!({"shareCatalog":true,"unit":"kg"})),
+            (
+                "75009809",
+                json!({"shareCatalog":true,"name":"Marca 55-33-444-555"}),
+            ),
+            ("SKU-A", json!({"shareCatalog":true})),
+            ("75009800", json!({"shareCatalog":true})),
+        ] {
+            fields["code"] = json!(code);
+            if fields["name"].is_null() {
+                fields["name"] = json!("Marca local");
+            }
+            fields["category"] = json!("Bebidas");
+            fields["price"] = json!(100);
+            fields["requestId"] = json!(uuid::Uuid::new_v4());
+            let row = m.pos("products", fields, 200).await;
+            assert_eq!(row["code"], code);
+        }
+    }
+    assert_eq!(
+        a.pos("global-catalog", json!({"query":"marca"}), 200).await,
+        json!({"products":[]})
+    );
+}

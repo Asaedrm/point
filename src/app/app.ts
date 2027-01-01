@@ -12,7 +12,8 @@ import { Statement, ExternalPayment } from './external';
 import { type ExternalRow, type ExternalDraft, validReference } from './external-model';
 import { type ContinuityAction, reserveBlock, reserveFolio, visibleExpiry } from './reserved-credit';
 import { Thermal } from './thermal';
-import { GlobalCatalog, productLabel, type Suggestion } from './global-catalog';
+import { GlobalCatalog } from './global-catalog';
+import { commercialCode, mayShare, type Suggestion } from './catalog-search';
 import { CatalogLoader } from './catalog-loader';
 import { type CounterList } from './counter-catalog';
 import { cashProof,drawerEligible,type CounterAction,type Proof,type CashMove } from './counter-model';
@@ -295,6 +296,7 @@ export class App {
       return { ok: false, inventory: true, message: this.error };
     }
     this.product.code = code;
+    this.catalogApproval = undefined;
     this.error = '';
     this.cd.markForCheck();
     return { ok: true, inventory: true, message: 'Código capturado · ' + code };
@@ -2328,7 +2330,7 @@ export class App {
     }
     this.save();
   }
-  save(next?: Line[], settled = false) {
+  save(next?: Line[], settled = false, contribution?: Product) {
     try {
       if (next && this.ticketLocked && !settled) throw Error('Revisa el cobro pendiente.');
       this.state.recovery = checkpoint(
@@ -2337,7 +2339,7 @@ export class App {
         settled ? undefined : this.terminal,
         next,
       );
-      this.pos?.commit(this.state);
+      this.pos?.commit(this.state, contribution);
       const data = JSON.stringify(this.state);
       if (!this.pos) localStorage.setItem(KEY, data);
       this.savedSnapshot = data;
@@ -2355,8 +2357,8 @@ export class App {
     }
     this.refresh(this.days);
   }
-  private commit(next?: Line[], settled = false) {
-    this.save(next, settled);
+  private commit(next?: Line[], settled = false, contribution?: Product) {
+    this.save(next, settled, contribution);
     if (this.storageError && this.savedSnapshot) {
       this.state = this.pos ? JSON.parse(this.savedSnapshot) : readRegister(this.savedSnapshot);
       this.fixtures = sampleSales(this.shop, this.state.anchor);
@@ -2503,6 +2505,7 @@ export class App {
     this.sharing = false;
     this.error = '';
     this.modal = modal;
+    this.catalogApproval = undefined;
     this.name = this.phone = this.reason = '';
     this.qty = 1;
     this.mode = 'Entrada';
@@ -2518,6 +2521,7 @@ export class App {
     this.freshSale = undefined;
     this.containerRows=[];this.selectedPackLine=undefined;
     this.pendingCode = '';
+    this.catalogApproval = undefined;
     this.paymentProof = '';
     this.cancelPayment();
     this.cancelLookup();
@@ -2546,13 +2550,13 @@ export class App {
       this.cd.markForCheck();
     }, 3200);
   }
-  done(message: string, detail?: string) {
+  done(message: string, detail?: string, contribution?: Product) {
     logEvent(
       this.state,
       message,
       detail ?? (this.modal.includes('producto') ? this.product.name : this.name || this.box.name),
     );
-    if (!this.commit()) return;
+    if (!this.commit(undefined, false, contribution)) return;
     this.close();
     this.toast(message);
   }
@@ -3701,12 +3705,39 @@ export class App {
       this.error = e instanceof Error ? e.message : 'No se pudo registrar la devolución.';
     }
   }
+  // An approval applies to the exact fields shown in one create dialog.
+  private catalogApproval?: Suggestion & { draft: Product };
+  readonly commercialCode = commercialCode;
+  get canContribute() {
+    return this.pos?.connected && this.has('prices') && mayShare(this.product);
+  }
+  get approvedCatalogItem() {
+    const consent = this.catalogApproval;
+    return !!consent && consent.draft === this.product && consent.name === this.product.name &&
+      consent.category === this.product.category && consent.code === this.product.code;
+  }
+  approveCatalog(checked: boolean) {
+    const draft = this.product;
+    this.catalogApproval = checked && this.canContribute
+      ? { draft, name: draft.name, code: draft.code, category: draft.category }
+      : undefined;
+  }
+  readonly searchCommunity = async (query: string) => {
+    const pos = this.pos, shop = this.shop, draft = this.product;
+    if (!pos?.connected || !pos.isCurrent || !this.has('prices') || this.guard?.visible || !navigator.onLine)
+      throw Error('Conéctate para consultar el catálogo.');
+    const data = await pos.call('global-catalog', { query }, remoteId(shop));
+    if (this.product !== draft || this.shop !== shop || !pos.isCurrent || this.guard?.visible)
+      throw Error('La sesión cambió.');
+    return data.products;
+  };
   generateCode() {
+    this.catalogApproval = undefined;
     this.error = '';
     this.product.code = generateBarcode(this.shop.products);
   }
   suggest(p: Suggestion, scanned = '') {
-    if (scanned && !sameBarcode(scanned, p.code)) {
+    if (scanned && scanned.padStart(14, '0') !== p.code.padStart(14, '0')) {
       this.error = 'El producto no coincide con el código escaneado.';
       return;
     }
@@ -3715,7 +3746,8 @@ export class App {
       return;
     }
     this.error = '';
-    Object.assign(this.product, { name: productLabel(p), code: scanned || p.code, category: p.category });
+    this.catalogApproval = undefined;
+    Object.assign(this.product, { name: p.name, code: scanned || p.code, category: p.category });
   }
   edit(p?: Product) {
     if (!this.has('prices')) return;
@@ -3760,6 +3792,7 @@ export class App {
     if (this.commit()) this.toast('Categoría actualizada · ' + category);
   }
   private saveProduct() {
+    const share = this.canContribute && this.approvedCatalogItem;
     const p = { ...this.product };
     p.name = p.name.trim();
     p.category = resolveCategory(p.category, this.categories);
@@ -3821,7 +3854,7 @@ export class App {
     const sale = this.modal === 'Código sin registrar';
     if (quick && !this.pos)
       this.shop.localRequests = this.shop.localRequests?.filter((r) => !sameBarcode(r.code, p.code));
-    this.done('Producto guardado', p.name);
+    this.done('Producto guardado', p.name, share ? p : undefined);
     if (quick && !this.storageError) {
       this.counterList.requests = this.counterList.requests.filter((r) => !sameBarcode(r.code, p.code));
       if (sale) this.add(p);

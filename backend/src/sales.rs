@@ -31,6 +31,8 @@ pub(crate) mod counter;
 mod credit;
 #[path = "deposits.rs"]
 mod deposits;
+#[path = "global_catalog.rs"]
+mod global_catalog;
 #[path = "lan.rs"]
 pub mod lan;
 #[path = "point_sales.rs"]
@@ -49,7 +51,7 @@ pub fn routes() -> Router<Database> {
         .route("/revalidate", post(counter::revalidate))
         .route("/drawer", post(counter::drawer));
     let writes: &[(&'static str, Action)] = &[
-        ("/products", product_write),
+        ("/products", global_catalog::product_with_consent),
         ("/stock", stock),
         ("/counts", count),
         ("/transfers", transfer),
@@ -94,6 +96,7 @@ pub fn routes() -> Router<Database> {
     }
     let reads: &[(&str, Action)] = &[
         ("/catalog", catalog),
+        ("/global-catalog", global_catalog::search),
         ("/credit-list", credit::read),
         ("/continuity-list", continuity::read),
         ("/retail-list", retail::read),

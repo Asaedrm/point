@@ -25,7 +25,7 @@
                 "input": "public"
               },
               {
-                "glob": "{cartel.svg,catalogo-mx.txt}",
+                "glob": "cartel.svg",
                 "input": "mobile/assets",
                 "output": "/"
               },

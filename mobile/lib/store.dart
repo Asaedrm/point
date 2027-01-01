@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'wallet.dart';
 import 'biometrics.dart';
 import 'categories.dart';
+import 'catalog_search.dart' show commercialGtin;
 import 'team.dart';
 import 'lan_register.dart' show LanRegister;
 
@@ -217,10 +218,9 @@ class Store {
     if (link?['delegated'] == 'gift') {
       throw StateError('Usa un QR de canje en Recompensas.');
     }
-    wallet = link == null ? null : {
-      'token': link['token'],
-      'delegated': ?link['delegated'],
-    };
+    wallet = link == null
+        ? null
+        : {'token': link['token'], 'delegated': ?link['delegated']};
     walletUpdates.value++;
   }
 
@@ -534,7 +534,11 @@ class Store {
 
   List<RecordMap> get lines =>
       cart.entries.map((e) => cartLine(find(e.key), e.value)).toList();
-  void editProduct(RecordMap? existing, RecordMap data) {
+  void editProduct(
+    RecordMap? existing,
+    RecordMap data, {
+    bool shareCatalog = false,
+  }) {
     pos?.requireActive();
     final creating = existing == null;
     if (creating) requirePermission('prices');
@@ -603,7 +607,13 @@ class Store {
     if (creating) products.insert(0, p);
     if (pos != null) {
       if (creating) {
-        send('products', {...updates, 'stock': stock}, local: p['id']);
+        // Consent belongs to this create request, never to the product or future edits.
+        send('products', {
+          ...updates,
+          'stock': stock,
+          if (shareCatalog && unit == null && commercialGtin(code))
+            'shareCatalog': true,
+        }, local: p['id']);
         p['version'] = 1;
       } else {
         if (updates.isNotEmpty) {
@@ -837,9 +847,11 @@ class Store {
             pending['amount'] != total(lines) ||
             jsonEncode(pending['lines']) != jsonEncode(pos!.terminalLines) ||
             pending['state'] != 'approved' ||
-            (pending['card']??pending['amount'])!=applied['Tarjeta'] ||
-            (pending['box']!=null && (pending['box']!=till || pending['shiftId']!=requireShift())) ||
-            applied.keys.any((k)=>k!='Tarjeta'&&k!='Efectivo'))) {
+            (pending['card'] ?? pending['amount']) != applied['Tarjeta'] ||
+            (pending['box'] != null &&
+                (pending['box'] != till ||
+                    pending['shiftId'] != requireShift())) ||
+            applied.keys.any((k) => k != 'Tarjeta' && k != 'Efectivo'))) {
       throw StateError('Consulta el cobro pendiente antes de volver a cobrar.');
     }
     if (paymentRef != null &&
@@ -984,7 +996,8 @@ class Store {
 
   RecordMap exchange(RecordMap sale, Map<int, int> picked, Map<int, int> next) {
     requirePermission('sell');
-    if (retailTicket(sale) || sale['paymentRef']?.toString().startsWith('MP-')==true) {
+    if (retailTicket(sale) ||
+        sale['paymentRef']?.toString().startsWith('MP-') == true) {
       throw StateError('Devuelve la mercancía y registra una venta nueva.');
     }
     if (isExternalSale(sale)) {

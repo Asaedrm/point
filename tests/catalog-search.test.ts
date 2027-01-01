@@ -1,102 +1,100 @@
 import { expect, test } from 'bun:test';
-import {
-  availableSizes,
-  findProducts,
-  indexProduct,
-  lookup,
-  productLabel,
-  type Suggestion,
-} from '../src/app/catalog-search';
+import { commercialCode, communityRows, mayShare, packSize } from '../src/app/catalog-search';
+import { generateBarcode } from '../src/app/barcode-generator';
+import { initial } from '../src/app/model';
+import { preparePos } from '../src/app/pos-commands';
 
-const sample = (name: string, pack = '', code = '75009809', brand = 'Coca-Cola'): Suggestion => ({
-  code,
-  name,
-  brand,
-  pack,
-  category: 'Bebidas',
+// Synthetic GTINs keep these tests independent from any product database.
+function gtin(body: string) {
+  const sum = [...body].reverse().reduce((v, n, i) => v + Number(n) * (i % 2 ? 1 : 3), 0);
+  return body + ((10 - (sum % 10)) % 10);
+}
+const code = gtin('750123456789');
+const item = { name: 'Bebida de prueba 500 ml', code, category: 'Bebidas' };
+
+test('Solo piezas nuevas con GTIN comercial válido pueden ofrecerse al catálogo', () => {
+  for (const body of ['7501234', '12345098765', '750123456789', '1750123456789'])
+    expect(commercialCode(gtin(body))).toBe(true);
+  for (const body of [
+    '0023456',
+    '2345678',
+    '9521234',
+    '9771123',
+    '9801234',
+    '9991234',
+    '20012345678',
+    '40012345678',
+    '201234567890',
+    '041234567890',
+    '020123456789',
+    '000001234567',
+    '951123456789',
+    '952123456789',
+    '980123456789',
+    '999123456789',
+    '9750123456789',
+    '1290123456789',
+    '1951123456789',
+  ])
+    expect(commercialCode(gtin(body))).toBe(false);
+  for (const invalid of [
+    '750',
+    '00000000',
+    '111111111111',
+    'Producto privado',
+    generateBarcode([]),
+    code.slice(0, -1) + ((Number(code.at(-1)) + 1) % 10),
+  ])
+    expect(commercialCode(invalid)).toBe(false);
+  expect(mayShare(item)).toBe(true);
+  expect(mayShare({ ...item, id: 3 })).toBe(false);
+  expect(mayShare({ ...item, unit: 'L' })).toBe(false);
+  expect(mayShare({ ...item, unit: 'kg' })).toBe(false);
+  expect(mayShare({ ...item, name: '  ' })).toBe(false);
 });
 
-test('el nombre incluye la presentación una sola vez, sin duplicar la marca', () => {
-  expect(productLabel(sample('Coca Cola'))).toBe('Coca-Cola');
-  expect(productLabel(sample('Coca-Cola Coca Cola', '500 ml'))).toBe('Coca-Cola 500 ml');
-  expect(productLabel(sample('Coca-Cola 0.5 L', '500 ML'))).toBe('Coca-Cola 500 ml');
-  expect(productLabel(sample('Coca Cola sin azúcar 600ml', '600 ml'))).toBe(
-    'Coca Cola sin azúcar 600 ml',
-  );
-  expect(productLabel(sample('Coca Cola', '$22.50'))).toBe('Coca-Cola');
-  const long = productLabel(sample('Coca Cola sin azúcar '.repeat(5), '1.5 l'));
-  expect(long.length).toBeLessThanOrEqual(65);
-  expect(long.endsWith(' 1.5 L')).toBe(true);
+test('Filtra presentaciones explícitas del nombre sin adivinar ni reescribir la ficha', () => {
+  expect(packSize('Bebida 0,5 L')).toBe('500 ml');
+  expect(packSize('Bebida 600ml')).toBe('600 ml');
+  expect(packSize('Café 1.5 kg')).toBe('1.5 kg');
+  expect(packSize('Café 500 gramos')).toBe('500 g');
+  expect(packSize('Bebida 6 x 500 ml')).toBe('');
+  expect(packSize('Bebida 500 ml o 600 ml')).toBe('');
+  expect(packSize('Bebida')).toBe('');
+  const other = { ...item, code: gtin('750123456788'), name: 'Bebida de prueba 600 ml' };
+  const rows = [{ ...item, secret: 'nunca', price: 345 }, other];
+  expect(communityRows(rows, 'Bebida')).toEqual([
+    { ...item, size: '500 ml' },
+    { ...other, size: '600 ml' },
+  ]);
+  expect(communityRows(rows, code)).toEqual([{ ...item, size: '500 ml' }]);
+  expect(communityRows(rows, '0' + code)).toEqual([{ ...item, size: '500 ml' }]);
+  expect(
+    communityRows([{ ...item, name: 'x'.repeat(101) }, null, { ...item, code: 'local' }], 'Bebida'),
+  ).toEqual([]);
+  expect(() => communityRows(Array(81).fill(item), 'Bebida')).toThrow();
 });
 
-test('distingue medidas y conserva los distintos códigos de un mismo tamaño', () => {
-  const rows = [
-    sample('Coca Cola'),
-    sample('Coca Cola', '5000 ml', 'a'),
-    sample('Coca-Cola 600ml', '500 ml', 'b'),
-    sample('Coca Cola', '500 ml', 'c'),
-    sample('Coca Cola', '6 x 500 ml', 'd'),
-    sample('Coca Cola sin azúcar 0,5 L', '', 'e'),
-    sample('Agua mineral', '500 ml', 'f'),
-    sample('Coca Cola', '500 g', 'g'),
-  ].map(indexProduct);
-  for (const q of [
-    'cocacola 500 ml',
-    'coca-cola 0,5L',
-    'coca cola de 500ml',
-    '500 mililitros coca cola',
-  ]) {
-    expect(findProducts(rows, q).map((p) => p.code)).toEqual(['c', 'e']);
-  }
-  expect(findProducts(rows, 'coca cola 500 g').map((p) => p.code)).toEqual(['g']);
-  expect(findProducts(rows, 'coca cola 600').length).toBe(0);
-  expect(findProducts(rows, 'coca cola 500').map((p) => p.code)).toEqual(['c', 'g', 'e']);
-  expect(findProducts(rows, 'coca cola 5 L').map((p) => p.code)).toEqual(['a']);
-  expect(findProducts(rows, '500').some((p) => p.code === '75009809')).toBe(false);
-  expect(findProducts(rows, '75009809')[0].size).toBeUndefined();
-});
-
-test('normaliza acentos, gramos, litros y equivalencia UPC sin mezclar códigos', () => {
-  const rows = [
-    sample('Café molido', '1 kg', '0036000291452', 'Muestra'),
-    sample('Leche', '1.5 l', '75009809', 'Muestra'),
-    sample('Leche', '1 L', '7500980900099', 'Muestra'),
-  ];
-  expect(lookup(rows, 'cafe muestra 1kg')[0].label).toBe('Café molido Muestra 1 kg');
-  expect(lookup(rows, 'café 1000 g').length).toBe(1);
-  expect(lookup(rows, 'leche 1,5 l')[0].code).toBe('75009809');
-  expect(lookup(rows, 'leche 1500ml')[0].code).toBe('75009809');
-  expect(lookup(rows, '036000291452')[0].code).toBe('0036000291452');
-  expect(lookup(rows, '75009809').map((p) => p.code)).toEqual(['75009809']);
-  expect(lookup(rows, '750098090009').length).toBe(0);
-});
-
-test('catálogo mexicano real: el tamaño no proviene de la secuencia 500 del GTIN', async () => {
-  const data = await Bun.file(new URL('../mobile/assets/catalogo-mx.txt', import.meta.url)).json();
-  const rows = (data.products as Suggestion[]).map(indexProduct);
-  const all = findProducts(rows, 'coca cola');
-  expect(all.some((p) => /coca[ -]?cola.*coca[ -]?cola/i.test(p.label))).toBe(false);
-  expect(availableSizes(all).slice(0, 2)).toEqual(['500 ml', '600 ml']);
-  expect(all.slice(0, 2).map((p) => p.code)).toEqual(['75004699', '75007614']);
-  for (const [amount, code] of [
-    ['500', '75004699'],
-    ['600', '75007614'],
-  ]) {
-    for (const text of [
-      'coca ' + amount,
-      'coca cola de ' + amount,
-      'cocacola ' + amount + 'ml',
-      'Coca-Cola 0,' + amount[0] + ' L',
-    ]) {
-      const hits = findProducts(rows, text);
-      expect(hits[0].code).toBe(code);
-      expect(hits[0].label).toBe('Coca-Cola ' + amount + ' ml');
-      expect(hits.every((p) => p.size?.label === amount + ' ml')).toBe(true);
-      expect(hits.some((p) => p.code === '75009809')).toBe(false);
-    }
-  }
-  const byBarcode = findProducts(rows, '75009809');
-  expect(byBarcode.length).toBe(1);
-  expect(byBarcode[0].label).toBe('Coca-Cola');
-  expect(byBarcode[0].size).toBeUndefined();
+test('El consentimiento solo acompaña el alta elegida, incluso si otra sucursal usa el mismo ID', () => {
+  const state = initial();
+  state.branches.forEach((b, i) => Object.assign(b, { remoteId: 'branch' + i, products: [] }));
+  let previous = structuredClone(state);
+  const draft = { ...item, id: 1, stock: 0, cost: 400, min: 0, price: 700, image: '' };
+  state.branches[0].products.push(draft);
+  state.branches[1].products.push({ ...draft });
+  const commands = preparePos(previous, state, draft).filter((c) => c.path === 'products');
+  expect(commands.length).toBe(2);
+  expect(commands.find((c) => c.branch === 'branch0')?.body.shareCatalog).toBe(true);
+  expect(commands.find((c) => c.branch === 'branch1')?.body).not.toHaveProperty('shareCatalog');
+  expect(draft).not.toHaveProperty('shareCatalog');
+  previous = structuredClone(state);
+  draft.name = 'Nuevo nombre';
+  const edited = preparePos(previous, state, draft).find((c) => c.path === 'products');
+  expect(edited?.body.name).toBe(draft.name);
+  expect(edited?.body).not.toHaveProperty('shareCatalog');
+  previous = structuredClone(state);
+  state.branches[0].products.push({ ...draft, id: 2 });
+  const notShared = preparePos(previous, state).find((c) => c.path === 'products');
+  expect(notShared?.creates?.local).toBe(2);
+  expect(notShared?.body).not.toHaveProperty('shareCatalog');
 });

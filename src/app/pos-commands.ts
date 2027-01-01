@@ -1,4 +1,5 @@
 import { sameBarcode, unitField } from './units';
+import { commercialCode } from './catalog-search';
 import {
   type Branch,
   type Line,
@@ -656,8 +657,17 @@ export function posCommands(previous: State, next: State): PosCommand[] {
   return diff(previous, next).flatMap((b) => b.commands);
 }
 
-export function preparePos(previous: State, next: State): PosCommand[] {
+export function preparePos(previous: State, next: State, contribution?: Product): PosCommand[] {
   const branches = diff(previous, next);
+  // The consent never enters product state. Attach it only to this new item's
+  // durable command, even when other branches have the same local product ID.
+  if (contribution && !contribution.unit && commercialCode(contribution.code)) {
+    const branch = branches.find(b => b.products.get(contribution.id) === contribution);
+    const create = branch?.commands.find(c =>
+      c.path === 'products' && c.creates?.kind === 'products' && c.creates.local === contribution.id,
+    );
+    if (create) create.body['shareCatalog'] = true;
+  }
   for (const b of branches) for (const apply of b.updates) apply();
   return branches.flatMap((b) => b.commands);
 }

@@ -65,9 +65,6 @@
       @if (view === 'item') {
         <form (ngSubmit)="save()">
           <h1>{{ editing < 0 ? 'Nuevo producto' : 'Editar producto' }}</h1>
-          @if (editing < 0) {
-            <pt-global-catalog [initial]="query" (pick)="suggest($event)" />
-          }
           <label>Nombre<input name="name" required maxlength="100" [(ngModel)]="draft.name" /></label>
           <label>Código de barras<input name="code" maxlength="40" [(ngModel)]="draft.code" /></label>
           <label>Categoría<input name="category" maxlength="100" [(ngModel)]="draft.category" /></label>
@@ -147,7 +144,7 @@
                 </div>
               } @empty {
                 @if (!data.items.length) {
-                  <p>Agrega tu primer producto desde el catálogo mexicano o escríbelo a mano.</p>
+                  <p>Registra tu primer producto con su nombre, precio y existencias.</p>
                   <label
                     >Restaurar copia local<input
                       #file

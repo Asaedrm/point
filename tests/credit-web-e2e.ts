@@ -17,6 +17,7 @@ export async function runRegisterUI(
     | 'retail-web-ui.cjs'
     | 'credit-web-ui.cjs'
     | 'counter-web-ui.cjs'
+    | 'community-web-ui.cjs'
     | 'permissions-connected.cjs'
     | 'rust-stock.cjs',
   setupCard?: (base:string, port:number, token:string) => ReturnType<typeof rustBridge>,

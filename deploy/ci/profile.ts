@@ -23,7 +23,6 @@ const inputs = [
   'mobile/assets/cartel.svg',
   'mobile/assets/products',
   'mobile/assets/catalog.json',
-  'mobile/assets/catalogo-mx.txt',
   'marketing/src',
   'marketing/public',
   'marketing/astro.config.mjs',
@@ -70,8 +69,6 @@ const hosts = new Set([
 ]);
 
 function sourceFor(file: string, data: Buffer, staging: boolean) {
-  // Catalog content is inert JSON. Never rewrite product data when selecting a host.
-  if (file === 'mobile/assets/catalogo-mx.txt') return data;
   if (/^(deploy\/ci|src-tauri|backend)\//.test(file) || data.includes(0)) return data;
   let source = data.toString('utf8');
   // The original pilot deliberately accepts old demo clients. Neither new environment inherits them.
@@ -116,7 +113,8 @@ export function profile(environment: string, destination: string, workingTree = 
   // A profile built from a partial index can otherwise pass origin checks but
   // omit modules imported by Angular, the gateway or the API.
   const mandatory = [
-    'mobile/assets/catalogo-mx.txt',
+    'backend/src/global_catalog.rs',
+    'backend/src/global_catalog.sql',
     'backend/src/website.rs',
     'backend/src/website.sql',
     'marketing/src/website.ts',

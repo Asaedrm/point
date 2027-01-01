@@ -28,7 +28,7 @@ for (const [app, origin] of [
     throw Error('Compilación incorrecta en ' + environment + ' para ' + app);
   roots.set(new URL(origin).hostname, files);
   for (const path of files.values()) {
-    if ((path.endsWith('/catalogo-mx.txt') || /\.(html|js|css|svg|webmanifest)$/.test(path)) && Bun.file(path).size >= 1024) {
+    if (/\.(html|js|css|svg|webmanifest)$/.test(path) && Bun.file(path).size >= 1024) {
       compressed.set(path, Bun.gzipSync(await Bun.file(path).arrayBuffer()));
     }
   }

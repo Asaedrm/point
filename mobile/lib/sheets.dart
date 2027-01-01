@@ -44,11 +44,23 @@ class _ProductEditorState extends State<ProductEditor> {
   late String productName = widget.product?['name'] ?? '';
   String? saveError;
   int _suggestion = 0;
+  bool shareCatalog = false;
+  bool get connectedCreate =>
+      widget.product == null &&
+      widget.db.pos != null &&
+      widget.db.can('prices') &&
+      !measured(data);
+  void resetSharing() {
+    if (shareCatalog) setState(() => shareCatalog = false);
+  }
+
   Future<void> suggest() async {
     final current = barcode.text.trim();
     final item = await pickCatalogItem(
       context,
+      widget.db,
       initial: current.isEmpty ? productName : current,
+      exact: current.isNotEmpty,
     );
     if (!mounted || item == null) return;
     if (lookupProduct(widget.db.allProducts, item.code) != null) {
@@ -60,7 +72,8 @@ class _ProductEditorState extends State<ProductEditor> {
     }
     setState(() {
       _suggestion++;
-      data['name'] = productName = item.label;
+      shareCatalog = false;
+      data['name'] = productName = item.name;
       barcode.text = gtinKey(current) == gtinKey(item.code)
           ? current
           : item.code;
@@ -119,12 +132,18 @@ class _ProductEditorState extends State<ProductEditor> {
       ),
     );
     if (!mounted || code == null) return;
-    barcode.text = code;
+    setState(() {
+      barcode.text = code;
+      shareCatalog = false;
+    });
     codeKey.currentState?.validate();
   }
 
   void generate() {
-    barcode.text = internalBarcode(widget.db.allProducts);
+    setState(() {
+      barcode.text = internalBarcode(widget.db.allProducts);
+      shareCatalog = false;
+    });
     codeKey.currentState?.validate();
   }
 
@@ -145,7 +164,12 @@ class _ProductEditorState extends State<ProductEditor> {
             : null,
         controller: name == 'code' ? barcode : null,
         onChanged: name == 'name'
-            ? (value) => setState(() => productName = value)
+            ? (value) => setState(() {
+                productName = value;
+                shareCatalog = false;
+              })
+            : name == 'code'
+            ? (_) => setState(() => shareCatalog = false)
             : null,
         initialValue: name == 'code'
             ? null
@@ -311,7 +335,11 @@ class _ProductEditorState extends State<ProductEditor> {
     key.currentState!.save();
     final db = widget.db;
     try {
-      db.editProduct(widget.product, data);
+      db.editProduct(
+        widget.product,
+        data,
+        shareCatalog: connectedCreate && shareCatalog,
+      );
     } on StateError catch (e) {
       setState(() => saveError = e.message);
       return;
@@ -335,11 +363,13 @@ class _ProductEditorState extends State<ProductEditor> {
         if (!widget.db.can('prices'))
           Text(data['name'], style: bold(18))
         else ...[
-          if (widget.product == null)
+          if (connectedCreate &&
+              (barcode.text.trim().isEmpty ||
+                  commercialGtin(barcode.text.trim())))
             OutlinedButton.icon(
               onPressed: suggest,
               icon: const Icon(Icons.search),
-              label: const Text('Buscar en catálogo mexicano'),
+              label: const Text('Buscar en catálogo comunitario'),
             ),
           field('name', 'Nombre'),
           field('code', 'Código de barras'),
@@ -359,6 +389,7 @@ class _ProductEditorState extends State<ProductEditor> {
                 : widget.product?['category'] ?? '',
             suggestion: categories.suggestion(productName),
             onSaved: (value) => data['category'] = value,
+            onChanged: resetSharing,
           ),
           const SizedBox(height: 12),
           if (widget.product == null)
@@ -372,6 +403,7 @@ class _ProductEditorState extends State<ProductEditor> {
                 DropdownMenuItem(value: 'L', child: Text('Litro (L)')),
               ],
               onChanged: (value) => setState(() {
+                shareCatalog = false;
                 if (value == 'piece') {
                   data.remove('unit');
                 } else {
@@ -410,6 +442,11 @@ class _ProductEditorState extends State<ProductEditor> {
             );
           },
         ),
+        if (connectedCreate && commercialGtin(barcode.text.trim()))
+          CatalogConsent(
+            checked: shareCatalog,
+            changed: (value) => setState(() => shareCatalog = value),
+          ),
         if (widget.product != null &&
             widget.db.pos != null &&
             widget.db.isOwner &&

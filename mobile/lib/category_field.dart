@@ -8,6 +8,7 @@ class CategoryField extends StatefulWidget {
   final String? suggestion;
   final bool required;
   final ValueChanged<String> onSaved;
+  final VoidCallback? onChanged;
 
   const CategoryField(
     this.catalog, {
@@ -16,6 +17,7 @@ class CategoryField extends StatefulWidget {
     this.suggestion,
     this.required = false,
     required this.onSaved,
+    this.onChanged,
   });
 
   @override
@@ -33,6 +35,7 @@ class _CategoryFieldState extends State<CategoryField> {
 
   void select(String value) {
     setState(() => controller.text = value);
+    widget.onChanged?.call();
     FocusScope.of(context).unfocus();
   }
 
@@ -48,7 +51,10 @@ class _CategoryFieldState extends State<CategoryField> {
           textInputAction: widget.required
               ? TextInputAction.done
               : TextInputAction.next,
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) {
+            setState(() {});
+            widget.onChanged?.call();
+          },
           decoration: InputDecoration(
             labelText: 'Categoría',
             hintText: widget.required ? 'Escribe o elige una' : uncategorized,

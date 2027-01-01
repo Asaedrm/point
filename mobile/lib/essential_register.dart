@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'essential_backup.dart';
-import 'global_catalog.dart' show gtinKey;
+import 'catalog_search.dart' show gtinKey;
 import 'store.dart' show RecordMap;
 
 // Same JSON as the browser's Esencial backup. No account, token, tenant or outbox.

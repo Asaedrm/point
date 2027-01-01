@@ -23,6 +23,7 @@ for app in point wallet admin; do
   folder="dist/$dist/$app/browser"
   grep -Fq "https://api.$domain" "$folder"/*.js
   test -s "$folder/index.html"
+  test ! -e "$folder/catalogo-mx.txt"
   if find "$folder" \( -type l -o -name '*.map' -o -name '.*' \) -print | grep -q .; then exit 1; fi
 done
 (cd marketing && npm ci --no-audit --no-fund && npm run build)

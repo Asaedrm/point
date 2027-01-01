@@ -1,10 +1,10 @@
 import { Component, ElementRef, signal, viewChild } from '@angular/core';
 import { release } from '../connection';
 import { FormsModule } from '@angular/forms';
-import { GlobalCatalog, productLabel, fold, type Suggestion } from './global-catalog';
 import { encryptedBackup, maxBackup, openBackup, sealBackup, validPassword } from './essential-backup';
 import { sameBarcode } from './units';
 
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const storageSlot = 'cobrario.essential.1';
 const blank = () => ({ name: '', category: '', code: '', price: 0, cost: 0, stock: 0 });
 type Item = ReturnType<typeof blank>;
@@ -100,7 +100,7 @@ function portable(raw: string) {
 
 @Component({
   selector: 'point-app',
-  imports: [FormsModule, GlobalCatalog],
+  imports: [FormsModule],
   templateUrl: './essential.html',
   styleUrl: './essential.css',
 })
@@ -172,9 +172,6 @@ export class Essential {
     this.view = 'item';
     this.notice.set('');
     this.error.set('');
-  }
-  suggest(p: Suggestion) {
-    Object.assign(this.draft, { name: productLabel(p), code: p.code, category: p.category });
   }
   async write(next: Data, message: string) {
     if (this.busy() || this.disabled) return;
