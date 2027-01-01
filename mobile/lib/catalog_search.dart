@@ -60,6 +60,18 @@ class _Size {
       ((unit == 'ml' || unit == 'g') && amount >= 1000 && amount / 1000 == n);
 }
 
+// The brand field can be a longer company name containing the same brand.
+bool _sharesBrandPhrase(String name, String brand) {
+  final tokens = _words(brand).split(' ');
+  if (tokens.length < 2) return false;
+  final title = ' ${_words(name)} ';
+  for (var i = 1; i < tokens.length; i++) {
+    final pair = '${tokens[i - 1]} ${tokens[i]}';
+    if (pair.length >= 6 && title.contains(' $pair ')) return true;
+  }
+  return false;
+}
+
 class CatalogItem {
   final String code, name, brand, pack, category;
   final String _name, _brand;
@@ -132,7 +144,8 @@ class CatalogItem {
       title = brand;
     } else if (maker.isNotEmpty &&
         !compact.contains(maker) &&
-        title.length + brand.length + pack.length + 2 <= 100) {
+        title.length + brand.length + pack.length + 2 <= 100 &&
+        !_sharesBrandPhrase(name, brand)) {
       title = '$title $brand';
     }
     final suffix =

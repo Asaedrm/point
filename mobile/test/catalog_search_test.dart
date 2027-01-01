@@ -83,6 +83,11 @@ void main() {
       final db = await MexicanCatalog.load();
       final result = db.results('coca cola');
       expect(result.sizes.take(2), orderedEquals(['500 ml', '600 ml']));
+      final repeated = RegExp(
+        r'coca[ -]?cola.*coca[ -]?cola',
+        caseSensitive: false,
+      );
+      expect(result.items.any((p) => repeated.hasMatch(p.label)), isFalse);
       expect(result.items.first.label, 'Coca-Cola 500 ml');
       expect(result.items[1].label, 'Coca-Cola 600 ml');
       expect(db.exact('75009809')?.label, 'Coca-Cola');

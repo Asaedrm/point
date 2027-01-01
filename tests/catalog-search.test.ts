@@ -75,6 +75,7 @@ test('catálogo mexicano real: el tamaño no proviene de la secuencia 500 del GT
   const data = await Bun.file(new URL('../mobile/assets/catalogo-mx.txt', import.meta.url)).json();
   const rows = (data.products as Suggestion[]).map(indexProduct);
   const all = findProducts(rows, 'coca cola');
+  expect(all.some((p) => /coca[ -]?cola.*coca[ -]?cola/i.test(p.label))).toBe(false);
   expect(availableSizes(all).slice(0, 2)).toEqual(['500 ml', '600 ml']);
   expect(all.slice(0, 2).map((p) => p.code)).toEqual(['75004699', '75007614']);
   for (const [amount, code] of [

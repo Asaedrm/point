@@ -26,6 +26,18 @@ function measure(n: string, unit: string) {
   return { amount, label };
 }
 
+// A manufacturer can include the brand plus corporate or variant words.
+// Avoid appending the whole manufacturer when its brand phrase is already visible.
+function sharesBrandPhrase(name: string, brand: string) {
+  const tokens = words(brand).split(' ');
+  if (tokens.length < 2) return false;
+  const title = ' ' + words(name) + ' ';
+  return tokens.slice(1).some((token, i) => {
+    const pair = tokens[i] + ' ' + token;
+    return pair.length >= 6 && title.includes(' ' + pair + ' ');
+  });
+}
+
 function presentation(p: Suggestion) {
   const pack = /[$€£]|\b(?:mxn|usd|pesos?)\b/i.test(p.pack) ? '' : p.pack.trim();
   const matches = [...pack.matchAll(quantity), ...p.name.matchAll(quantity)].map((m) =>
@@ -38,7 +50,14 @@ function presentation(p: Suggestion) {
   );
   // Keep the context of multipacks. Never match them as individual bottles.
   const size = !multi && !conflict && first?.amount ? first : undefined;
-  const name = size ? p.name.replace(quantity, '').replace(/\s+/g, ' ').trim() || p.name : p.name;
+  const name = size
+    ? p.name
+        .replace(quantity, '')
+        .replace(/\(\s*\)|\s+/g, ' ')
+        .trim()
+        .replace(/(?:\s+de|[,\-–/])$/i, '')
+        .trim() || p.name
+    : p.name;
   const brand = p.brand.trim();
   const nameKey = compact(name);
   const brandKey = compact(brand);
@@ -54,7 +73,12 @@ function presentation(p: Suggestion) {
       (nameKey.length >= 4 && words(brand).startsWith(words(name) + ' ')))
   )
     title = brand;
-  else if (brandKey && !nameKey.includes(brandKey) && (name + ' ' + brand).length <= max)
+  else if (
+    brandKey &&
+    !nameKey.includes(brandKey) &&
+    (name + ' ' + brand).length <= max &&
+    !sharesBrandPhrase(name, brand)
+  )
     title += ' ' + brand;
   const label = (title.length > max ? title.slice(0, max - 1).trimEnd() + '…' : title) + suffix;
   return { label, size, conflict, nameKey, brandKey, pack };
