@@ -23,6 +23,10 @@ type Output = Result<Json<Value>, Error>;
 
 pub fn routes() -> Router<Database> {
     Router::new()
+        .route(
+            "/platform/website",
+            get(crate::website::report).post(crate::website::change),
+        )
         .route("/subscription", get(subscription))
         .route("/subscription/quote", post(quote))
         .route("/subscription/activate", post(activate))
@@ -430,6 +434,9 @@ async fn save(
     db.write.run(move|c|{
         // Once issued the benefit and target tier are immutable. Changing a
         // campaign window never erases its redemption history.
+        if c.query_row("SELECT EXISTS(SELECT 1 FROM site_campaigns WHERE sandbox=1 AND code=?)",[&code],|r|r.get::<_,bool>(0))? {
+            return Err(Error::Conflict)
+        }
         let changed=if v.version==0 {
             c.execute("INSERT INTO trial_coupons(code,kind,benefit,plan,starts,ends,max_uses,active,created)
                 VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO NOTHING",

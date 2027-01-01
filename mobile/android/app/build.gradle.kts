@@ -1,10 +1,15 @@
 import groovy.json.JsonSlurper
+import java.util.Base64
 
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val stagingClient = providers.gradleProperty("dart-defines").orNull.orEmpty()
+    .split(",").filter { it.isNotBlank() }.map { String(Base64.getDecoder().decode(it)) }
+    .contains("POINT_ENVIRONMENT=staging")
 
 android {
     namespace = "com.point.point"
@@ -21,7 +26,9 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.point.point"
+        applicationId = if (stagingClient) "com.point.point.staging" else "com.point.point"
+        manifestPlaceholders["appLabel"] = if (stagingClient) "Cobrario Staging" else "Cobrario"
+        manifestPlaceholders["linkScheme"] = if (stagingClient) "point-staging" else "point"
         // Native FCM can start before Dart after the OS stops the process.
         // Only public app identifiers are packaged. Never include a service key.
         providers.environmentVariable("POINT_FCM_ANDROID").orNull?.takeIf { it.isNotBlank() }?.let {

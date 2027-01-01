@@ -90,6 +90,14 @@ const schema = {
         </a>
       </div>
     </section>
+    <aside class="wrap" id="medicion" hidden>
+      <div id="permiso">
+        <span>¿Nos permites contar visitas y clics? Usamos un identificador temporal por pestaña y medimos los últimos 30 días.</span>
+        <button type="button" value="yes">Permitir</button>
+        <button type="button" value="no">Rechazar</button>
+      </div>
+      <button id="preferencia" type="button" title="Cambiar preferencia de medición" hidden></button>
+    </aside>
     <Benefits/>
     <Demo/>
     <Tour/>
@@ -129,5 +137,6 @@ const schema = {
     </section>
   </main>
   <footer><div class="wrap"><a class="brand" href="/"><img src="/cobrario.svg" width="34" height="34" alt=""/>Cobrario</a><a href="#planes">Planes</a><a href="#instalar">Instalar app web</a><a href="#preguntas">Preguntas</a><a href="#accesos">Iniciar sesión</a></div></footer>
+  <script>import '../website';</script>
 </body>
 </html>

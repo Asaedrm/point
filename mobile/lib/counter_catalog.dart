@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'catalog_csv.dart';
 import 'categories.dart';
+import 'global_catalog.dart';
 import 'counter_common.dart';
 import 'point_sheet.dart';
 import 'store.dart';
@@ -69,6 +70,8 @@ Future<RecordMap?> quickProduct(
     return before;
   }
   var name = '', price = '', stock = '1', unit = 'pza', cost = '';
+  String? suggestedCategory;
+  int selection = 0;
   final saved = await showSheetForm<RecordMap>(
     context,
     title: 'Alta rápida',
@@ -94,15 +97,37 @@ Future<RecordMap?> quickProduct(
           );
       return [
         SelectableText('Código · $code', style: bold(16)),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.search),
+          onPressed: () async {
+            final item = await pickCatalogItem(ctx, initial: code, exact: true);
+            if (item == null ||
+                !ctx.mounted ||
+                gtinKey(item.code) != gtinKey(code)) {
+              return;
+            }
+            refresh(() {
+              selection++;
+              name = item.label;
+              suggestedCategory = item.category;
+            });
+          },
+          label: const Text('Consultar código en catálogo'),
+        ),
+        if (suggestedCategory != null) Text('Categoría · $suggestedCategory'),
         if (sell) Text('El ticket actual se conserva.', style: ctx.note),
         counterGap,
         TextFormField(
+          key: ValueKey(selection),
           initialValue: name,
           maxLength: 100,
           autofocus: true,
           textInputAction: TextInputAction.next,
           decoration: const InputDecoration(labelText: 'Nombre del producto'),
-          onChanged: (v) => refresh(() => name = v),
+          onChanged: (v) => refresh(() {
+            name = v;
+            suggestedCategory = null;
+          }),
         ),
         counterGap,
         number(
@@ -143,6 +168,7 @@ Future<RecordMap?> quickProduct(
                   'stock': qty,
                   'min': 0,
                   'category':
+                      suggestedCategory ??
                       CategoryCatalog(db.products).suggestion(name) ??
                       uncategorized,
                   'cost': ?purchase,

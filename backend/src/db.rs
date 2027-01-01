@@ -813,6 +813,7 @@ fn migrate(path: &Path, fresh: bool) -> DbResult<Connection> {
         tx.execute_batch(include_str!("channels.sql"))?;
         tx.pragma_update(None, "user_version", 11)?;
     }
+    tx.execute_batch(include_str!("website.sql"))?;
     tx.execute_batch(include_str!("support.sql"))?;
     crate::support::recover_assignments(&tx)?;
     tx.execute_batch(include_str!("lan.sql"))?;

@@ -612,6 +612,21 @@ class _PosGateState extends State<PosGate> with WidgetsBindingObserver {
             icon: const Icon(Icons.computer_outlined),
             label: const Text('Vincular con PC'),
           ),
+        if (!twoFactor)
+          OutlinedButton.icon(
+            onPressed: busy
+                ? null
+                : () {
+                    FocusScope.of(context).unfocus();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const EssentialPage(),
+                      ),
+                    );
+                  },
+            icon: const Icon(Icons.phone_android),
+            label: const Text('Abrir Esencial local sin cuenta'),
+          ),
         if (config != null) ...[
           for (final provider in config.providers)
             Padding(

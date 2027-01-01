@@ -17,6 +17,7 @@ mod snapshot;
 mod support;
 mod terminal;
 mod wallet;
+mod website;
 
 use axum::{
     Router,
@@ -159,7 +160,7 @@ async fn private_api(
     }
     // A burst of anonymous shop traffic cannot consume all POS permits.
     let capacity = if req.uri().path().starts_with("/v1/store")
-        || matches!(req.uri().path(), "/v1/place" | "/v1/track")
+        || matches!(req.uri().path(), "/v1/place" | "/v1/track" | "/v1/website")
     {
         &guard.storefront
     } else {
@@ -220,6 +221,7 @@ fn app(db: Database, token: &str) -> Router {
             "/metrics",
             get(move || async move { metrics.render(&stats) }),
         )
+        .route("/v1/website", get(website::banner).post(website::track))
         .route("/v1/store", post(market::store))
         .route("/v1/store-domain", post(shops::resolve))
         .route("/v1/store-event", post(shops::event))

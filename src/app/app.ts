@@ -12,6 +12,7 @@ import { Statement, ExternalPayment } from './external';
 import { type ExternalRow, type ExternalDraft, validReference } from './external-model';
 import { type ContinuityAction, reserveBlock, reserveFolio, visibleExpiry } from './reserved-credit';
 import { Thermal } from './thermal';
+import { GlobalCatalog, productLabel, type Suggestion } from './global-catalog';
 import { CatalogLoader } from './catalog-loader';
 import { type CounterList } from './counter-catalog';
 import { cashProof,drawerEligible,type CounterAction,type Proof,type CashMove } from './counter-model';
@@ -188,7 +189,7 @@ const blank = (): Product => ({
   selector: 'point-app',
   templateUrl: './app.html',
   styleUrl: './portal.css',
-  imports: [CardLedger,ProviderDesk,ChannelsPanel,SupplyPanel, ContainerCharge,ContainerLedger,PackEditor,RetailConfig,ScaleReader,
+  imports: [GlobalCatalog, CardLedger,ProviderDesk,ChannelsPanel,SupplyPanel, ContainerCharge,ContainerLedger,PackEditor,RetailConfig,ScaleReader,
     PointAccess,
     Thermal,
     Statement,
@@ -3703,6 +3704,18 @@ export class App {
   generateCode() {
     this.error = '';
     this.product.code = generateBarcode(this.shop.products);
+  }
+  suggest(p: Suggestion, scanned = '') {
+    if (scanned && !sameBarcode(scanned, p.code)) {
+      this.error = 'El producto no coincide con el código escaneado.';
+      return;
+    }
+    if (this.matchCode(this.shop.products, p.code)) {
+      this.error = 'Este código ya existe. Revisa también los productos archivados.';
+      return;
+    }
+    this.error = '';
+    Object.assign(this.product, { name: productLabel(p), code: scanned || p.code, category: p.category });
   }
   edit(p?: Product) {
     if (!this.has('prices')) return;

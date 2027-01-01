@@ -13,6 +13,7 @@ export type Rate = {
   months: number;
 };
 export type Reconciliation = Omit<Payment, 'day'> & {
+  coupon?: string;
   paidAt: string;
   rateVersion: number;
   currency: 'MXN';

@@ -1,0 +1,179 @@
+<main>
+  <div role="banner" class="local-header">
+    <strong><img src="point.svg" alt="" width="32" height="32" /> Cobrario · Esencial local</strong
+    ><a href="./">Iniciar sesión</a>
+  </div>
+  <p>
+    Solo en este navegador. Si borras sus datos o cambias de equipo, necesitarás una copia para
+    recuperarlos.
+  </p>
+  @if (error()) {
+    <p role="alert">{{ error() }}</p>
+  }
+  @if (notice()) {
+    <p role="status">{{ notice() }}</p>
+  }
+  @if (!disabled) {
+    <fieldset [disabled]="busy()">
+      @if (view === 'item') {
+        <form (ngSubmit)="save()">
+          <h1>{{ editing < 0 ? 'Nuevo producto' : 'Editar producto' }}</h1>
+          @if (editing < 0) {
+            <pt-global-catalog [initial]="query" (pick)="suggest($event)" />
+          }
+          <label>Nombre<input name="name" required maxlength="100" [(ngModel)]="draft.name" /></label>
+          <label>Código de barras<input name="code" maxlength="40" [(ngModel)]="draft.code" /></label>
+          <label>Categoría<input name="category" maxlength="100" [(ngModel)]="draft.category" /></label>
+          <div class="local-pair">
+            <label
+              >Precio MXN<input
+                name="price"
+                required
+                type="number"
+                min="0.01"
+                step="0.01"
+                [(ngModel)]="draft.price"
+            /></label>
+            <label
+              >Costo MXN<input
+                name="cost"
+                required
+                type="number"
+                min="0"
+                step="0.01"
+                [(ngModel)]="draft.cost"
+            /></label>
+          </div>
+          <label
+            >Existencias en piezas<input
+              name="stock"
+              required
+              type="number"
+              min="0"
+              step="1"
+              [(ngModel)]="draft.stock"
+          /></label>
+          <div class="local-row">
+            <button type="button" (click)="view = 'sale'; error.set('')">Cancelar</button
+            ><button class="primary">Guardar en inventario</button>
+          </div>
+        </form>
+      } @else {
+        <div role="navigation" class="local-nav">
+          <button [attr.aria-pressed]="view === 'sale'" (click)="view = 'sale'">Caja</button>
+          <button
+            [disabled]="cart.size > 0"
+            [attr.aria-pressed]="view === 'history'"
+            (click)="view = 'history'"
+          >
+            Historial
+          </button>
+          <button (click)="backup()">Descargar copia</button>
+        </div>
+        @if (view === 'sale') {
+          <div class="local-columns">
+            <section>
+              <div class="local-row">
+                <h1>Inventario</h1>
+                <button class="primary" [disabled]="cart.size > 0" (click)="edit()">
+                  Nuevo producto
+                </button>
+              </div>
+              <input
+                aria-label="Buscar en inventario"
+                type="search"
+                placeholder="Buscar por nombre o código"
+                [(ngModel)]="query"
+              />
+              @for (row of results; track row.index) {
+                <div class="local-row local-item">
+                  <button
+                    class="local-add"
+                    [disabled]="(cart.get(row.index) || 0) >= row.p.stock"
+                    (click)="change(row.index, 1)"
+                  >
+                    <b>{{ row.p.name }}</b><span
+                      >{{ money(row.p.price) }} · {{ row.p.stock }} piezas · {{ row.p.code }}</span
+                    >
+                  </button>
+                  <button [disabled]="cart.size > 0" (click)="edit(row.index)">Editar</button>
+                </div>
+              } @empty {
+                @if (!data.items.length) {
+                  <p>Agrega tu primer producto desde el catálogo mexicano o escríbelo a mano.</p>
+                  <label
+                    >Restaurar copia local<input
+                      #file
+                      type="file"
+                      accept=".json"
+                      (change)="restore(file.files?.[0]); file.value = ''"
+                  /></label>
+                } @else {
+                  <p>No hay coincidencias en tu inventario.</p>
+                }
+              }
+              @if (results.length === 60) {
+                <p>Mostrando los primeros 60 resultados. Escribe para filtrar.</p>
+              }
+            </section>
+            <section>
+              <h2>Venta en efectivo</h2>
+              @for (l of lines; track l.index) {
+                <div class="local-item">
+                  <b>{{ l.name }}</b>
+                  <div class="local-row">
+                    <div>
+                      <button (click)="change(l.index, -1)" aria-label="Quitar pieza">−</button>{{ l.qty
+                      }}<button
+                        (click)="change(l.index, 1)"
+                        aria-label="Agregar pieza"
+                        [disabled]="l.qty >= data.items[l.index].stock"
+                      >
+                        +
+                      </button>
+                    </div>
+                    <b>{{ money(l.qty * l.price) }}</b>
+                  </div>
+                </div>
+              } @empty {
+                <p>Selecciona un producto para añadirlo a la venta.</p>
+              }
+              <button class="primary local-full" [disabled]="!total" (click)="charge()">
+                Cobrar {{ money(total) }}
+              </button>
+            </section>
+          </div>
+          @if (ad && !cart.size) {
+            <div role="complementary" class="local-aside">
+              <span
+                >Publicidad de Cobrario ·
+                <a href="https://cobrario.com/#planes" target="_blank" rel="noreferrer"
+                  >Conoce Pro por $79 MXN al mes</a
+                ></span
+              ><button aria-label="Ocultar anuncio" (click)="dismiss()">×</button>
+            </div>
+          }
+        } @else {
+          <section>
+            <h1>Historial de ventas</h1>
+            @for (s of data.sales; track $index; let i = $index) {
+              <details class="local-item">
+                <summary>
+                  {{ date(s.at) }} · {{ money(s.total) }} {{ s.returned ? '· Devuelta' : '' }}
+                </summary>
+                @for (l of s.lines; track l.index) {
+                  <p>{{ l.qty }} × {{ l.name }} · {{ money(l.price * l.qty) }}</p>
+                }
+                @if (!s.returned) {
+                  <button (click)="refund(i)">Devolver venta completa</button>
+                }
+              </details>
+            } @empty {
+              <p>Aún no registras ventas.</p>
+            }
+          </section>
+        }
+      }
+    </fieldset>
+  }
+</main>

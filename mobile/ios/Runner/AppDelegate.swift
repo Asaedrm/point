@@ -16,6 +16,9 @@ import CoreLocation
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PointBiometrics") {
+      let essential = EssentialStorage()
+      FlutterMethodChannel(name: "point/essential", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler(essential.handle)
       let location = BranchLocation()
       FlutterMethodChannel(name: "point/branch-location", binaryMessenger: registrar.messenger())
         .setMethodCallHandler(location.handle)
@@ -184,4 +187,67 @@ private enum PointBiometrics {
     default: result(FlutterMethodNotImplemented)
     }
   }
+}
+
+// Keep the local register outside iCloud backup. Only an explicit document
+// export creates a user-readable copy outside this protected directory.
+private final class EssentialStorage: NSObject, UIDocumentPickerDelegate {
+  private let queue = DispatchQueue(label: "com.cobrario.essential")
+  private var exporting: (URL, FlutterResult)?
+
+  private func directory() throws -> URL {
+    var folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+      appropriateFor: nil, create: true).appendingPathComponent("Essential", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+      attributes: [.protectionKey: FileProtectionType.complete])
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try folder.setResourceValues(values)
+    return folder
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    queue.async {
+      do {
+        let folder = try self.directory()
+        let url = folder.appendingPathComponent("register.json")
+        if call.method == "read" {
+          do {
+            let data = try Data(contentsOf: url)
+            result(FlutterStandardTypedData(bytes: data))
+          } catch CocoaError.fileReadNoSuchFile { result(nil) }
+          return
+        }
+        guard let payload = call.arguments as? FlutterStandardTypedData,
+          (1...8388608).contains(payload.data.count) else { throw CocoaError(.fileWriteUnknown) }
+        if call.method == "write" {
+          try payload.data.write(to: url, options: [.atomic, .completeFileProtection])
+          result(true)
+        } else if call.method == "export" {
+          let copy = folder.appendingPathComponent("Cobrario-Esencial-\(UUID().uuidString).json")
+          try payload.data.write(to: copy, options: [.atomic, .completeFileProtection])
+          DispatchQueue.main.async {
+            guard self.exporting == nil,
+              let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+              var owner = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+              else { try? FileManager.default.removeItem(at: copy); result(false); return }
+            while let presented = owner.presentedViewController { owner = presented }
+            self.exporting = (copy, result)
+            let picker = UIDocumentPickerViewController(forExporting: [copy], asCopy: true)
+            picker.delegate = self
+            owner.present(picker, animated: true)
+          }
+        } else { result(FlutterMethodNotImplemented) }
+      } catch { result(FlutterError(code: "storage", message: nil, details: nil)) }
+    }
+  }
+
+  private func finish(_ saved: Bool) {
+    guard let (url, result) = exporting else { return }
+    exporting = nil
+    try? FileManager.default.removeItem(at: url)
+    result(saved)
+  }
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(false) }
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish(!urls.isEmpty) }
 }

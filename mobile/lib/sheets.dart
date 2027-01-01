@@ -7,6 +7,7 @@ import 'point_sheet.dart';
 import 'store.dart';
 import 'till.dart';
 import 'categories.dart';
+import 'global_catalog.dart';
 import 'category_field.dart';
 import 'theme.dart';
 import 'team.dart';
@@ -42,6 +43,32 @@ class _ProductEditorState extends State<ProductEditor> {
   );
   late String productName = widget.product?['name'] ?? '';
   String? saveError;
+  int _suggestion = 0;
+  Future<void> suggest() async {
+    final current = barcode.text.trim();
+    final item = await pickCatalogItem(
+      context,
+      initial: current.isEmpty ? productName : current,
+    );
+    if (!mounted || item == null) return;
+    if (lookupProduct(widget.db.allProducts, item.code) != null) {
+      setState(
+        () => saveError =
+            'Código registrado. Revisa también los productos archivados.',
+      );
+      return;
+    }
+    setState(() {
+      _suggestion++;
+      data['name'] = productName = item.label;
+      barcode.text = gtinKey(current) == gtinKey(item.code)
+          ? current
+          : item.code;
+      data['category'] = item.category;
+      saveError = null;
+    });
+  }
+
   final codeKey = GlobalKey<FormFieldState<String>>();
 
   @override
@@ -111,7 +138,11 @@ class _ProductEditorState extends State<ProductEditor> {
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: TextFormField(
-        key: name == 'code' ? codeKey : null,
+        key: name == 'code'
+            ? codeKey
+            : name == 'name'
+            ? ValueKey(_suggestion)
+            : null,
         controller: name == 'code' ? barcode : null,
         onChanged: name == 'name'
             ? (value) => setState(() => productName = value)
@@ -304,6 +335,12 @@ class _ProductEditorState extends State<ProductEditor> {
         if (!widget.db.can('prices'))
           Text(data['name'], style: bold(18))
         else ...[
+          if (widget.product == null)
+            OutlinedButton.icon(
+              onPressed: suggest,
+              icon: const Icon(Icons.search),
+              label: const Text('Buscar en catálogo mexicano'),
+            ),
           field('name', 'Nombre'),
           field('code', 'Código de barras'),
           Align(
@@ -316,7 +353,10 @@ class _ProductEditorState extends State<ProductEditor> {
           ),
           CategoryField(
             categories,
-            initial: widget.product?['category'] ?? '',
+            key: ValueKey('category-$_suggestion'),
+            initial: _suggestion > 0
+                ? data['category']
+                : widget.product?['category'] ?? '',
             suggestion: categories.suggestion(productName),
             onSaved: (value) => data['category'] = value,
           ),
@@ -1108,7 +1148,8 @@ class _PaymentState extends State<Payment> {
         key: ValueKey('$method-$tender'),
         controller: controller,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        textInputAction: split && tender != (integrated ? 'Tarjeta' : methods.last)
+        textInputAction:
+            split && tender != (integrated ? 'Tarjeta' : methods.last)
             ? TextInputAction.next
             : TextInputAction.done,
         onChanged: (_) => setState(() => failure = null),

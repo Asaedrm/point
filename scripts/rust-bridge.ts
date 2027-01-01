@@ -79,10 +79,94 @@ export function rustBridge(
   const publicBudget = budgets(),
     privateBudget = budgets();
   const resolve = resolveShop(port, token);
+  const websiteBudget = budgets();
+  // Process-local, short-lived visit handles never authorize an account action.
+  const visits = new Map<string, number>();
+  const lifetime = 30 * 60_000;
   let images = 0;
   return async (req: Request, peer?: string) => {
     const addr = sourceIP(req, peer);
     const { pathname, search } = new URL(req.url);
+    if (pathname === '/mock/website') {
+      const origin = req.headers.get('Origin');
+      if (
+        origin !== 'https://cobrario.com' ||
+        search ||
+        ['Cookie', 'Authorization', 'X-Point-Session', 'X-Point-Binding', 'X-Point-Branch'].some((h) =>
+          req.headers.has(h),
+        )
+      )
+        return new Response(null, { status: 403 });
+      const headers = {
+        'Access-Control-Allow-Origin': origin,
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Content-Type': 'application/json',
+        'X-Content-Type-Options': 'nosniff',
+      };
+      if (req.method === 'OPTIONS') return new Response(null, { headers, status: 204 });
+      if (!['GET', 'POST'].includes(req.method)) return new Response(null, { status: 405, headers });
+      if (!websiteBudget('website:' + addr, 90) || !websiteBudget('website:all', 1800))
+        return new Response(null, { headers, status: 429 });
+      try {
+        let body: string | undefined;
+        let handle: string | undefined;
+        if (req.method === 'POST') {
+          if (!/^text\/plain(?:;\s*charset=utf-8)?$/i.test(req.headers.get('Content-Type') || ''))
+            return new Response(null, { status: 415, headers });
+          const length = Number(req.headers.get('Content-Length'));
+          if (!length || length > 180) return new Response(null, { status: 413, headers });
+          const raw = await req.arrayBuffer();
+          if (raw.byteLength > 180) return new Response(null, { status: 413, headers });
+          const data = await new Response(raw).json().catch(() => null);
+          if (
+            !data ||
+            typeof data.event !== 'string' ||
+            !/^[a-z]{2,12}$/.test(data.event) ||
+            Object.keys(data).some((k) => k !== 'event' && k !== 'session') ||
+            typeof data.session !== 'string'
+          )
+            return new Response(null, { status: 400, headers });
+          const now = Date.now();
+          for (const [id, at] of visits) {
+            if (now - at < lifetime) break;
+            visits.delete(id);
+          }
+          if (visits.has(data.session)) {
+            handle = data.session;
+          } else {
+            if (data.event !== 'view') return new Response(null, { status: 403, headers });
+            if (
+              !websiteBudget('new:' + addr, 24) ||
+              !websiteBudget('starts', 300) ||
+              visits.size >= 20000
+            )
+              return new Response(null, { status: 429, headers });
+            handle = crypto.randomUUID();
+          }
+          if (!websiteBudget('visit:' + handle, 40)) return new Response(null, { status: 429, headers });
+          body = JSON.stringify({ session: handle, event: data.event });
+        }
+        const res = await fetch('http://127.0.0.1:' + port + '/v1/website', {
+          method: req.method,
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body,
+          redirect: 'error',
+          signal: AbortSignal.timeout(3000),
+        });
+        if (res.ok && handle) {
+          await res.body?.cancel();
+          visits.delete(handle);
+          visits.set(handle, Date.now());
+          return Response.json({ session: handle }, { headers });
+        }
+        if (!res.ok) await res.body?.cancel();
+        return new Response(res.ok ? res.body : null, { status: res.status, headers });
+      } catch {
+        return new Response(null, { status: 503, headers });
+      }
+    }
     if (pathname === '/mock/identity/apple') return accounts.callback(req, 'apple');
     if (pathname === '/mock/identity/google') return accounts.callback(req, 'google');
     const pos = pathname.startsWith('/api/pos/');
@@ -108,6 +192,7 @@ export function rustBridge(
     const admin = !!origin && owners.includes(origin);
     const allowed = !pos && buyer.has(action) ? customers : pos && admin ? owners : employees;
     const campaigns = [
+      'platform/website',
       'platform/summary',
       'platform/membership-sales',
       'shops/list',

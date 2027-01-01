@@ -148,6 +148,10 @@ test('Los perfiles de CI aíslan CORS, enlaces de tienda, CSP, escritorio y port
       expect(read('deploy/staging/web.ts')).not.toContain('asaedrm.com');
       expect(read('scripts/check-staging-desktop.ts')).toContain(api);
       expect(read('marketing/astro.config.mjs')).toContain('https://' + domain);
+      expect(read('marketing/src/website.ts')).toContain(api + '/mock/website');
+      expect(read('deploy/staging/web.ts')).toContain(api + '/mock/website;');
+      expect(read('scripts/rust-bridge.ts')).toContain("origin !== 'https://" + domain + "'");
+      expect(read('src/app/essential.html')).toContain('https://' + domain + '/#planes');
       const home = read('marketing/src/pages/index.astro');
       expect(home).toContain('https://app.' + domain + '/');
       expect(home.includes('noindex,nofollow')).toBe(staging);

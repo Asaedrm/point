@@ -26,6 +26,7 @@
         <option>Plus</option>
       </select></label
     >
+    <label>Cupón de campaña (opcional)<input name="coupon" maxlength="32" /></label>
     <label>Cobrado en MXN<input name="cobrado_mxn" inputmode="decimal" required /></label>
     <label
       >Reembolso acumulado en MXN<input
@@ -42,6 +43,7 @@
   @if (draft(); as payment) {
   <p>{{ payment.tenant }} · {{ payment.plan }} · {{ payment.paidAt }} UTC</p>
   <p>Referencia {{ payment.reference }}</p>
+  @if(payment.coupon){<p>Cupón {{payment.coupon}} · Se validará al confirmar</p>}
   <p>Tarifa {{ payment.plan }} v{{ payment.rateVersion }} · 1 mes</p>
   <p>Cobrado {{ money(payment.gross) }} MXN · Reembolsado {{ money(payment.refunded) }} MXN</p>
   <p>

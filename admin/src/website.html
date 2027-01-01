@@ -1,0 +1,109 @@
+<header>
+  <h1>cobrario.com</h1>
+  <button class="btn" (click)="refresh()" [disabled]="busy()">Actualizar</button>
+</header>
+@if(message()){
+<p role="status">{{message()}}</p>
+} @if(busy()){
+<p role="status">Consultando la web…</p>
+} @if(report();as r){
+<section>
+  <header>
+    <h2>Visitas a la portada</h2>
+    <div class="switch">
+      @for(period of r.periods;track period.days;let i=$index){
+      <button [attr.aria-pressed]="index===i" (click)="index=i">
+        {{i===0?'Hoy':period.days+' días'}}</button
+      >}
+    </div>
+  </header>
+  @let period=r.periods[index];
+  <dl aria-live="polite">
+    <div>
+      <dt>Vistas</dt>
+      <dd>{{number(period.views)}}</dd>
+    </div>
+    <div>
+      <dt>Sesiones</dt>
+      <dd>{{number(period.sessions)}}</dd>
+    </div>
+    <div>
+      <dt>Clics</dt>
+      <dd>{{number(period.clicks)}}</dd>
+    </div>
+  </dl>
+  <p>
+    Solo visitas con permiso de medición. Una recarga suma otra vista. Cada pestaña inicia una sesión
+    tras 30 minutos de inactividad. Días en UTC.
+  </p>
+  <h3>Clics por botón</h3>
+  @for(button of period.buttons;track button.key){
+  <div class="bar">
+    <span>{{labels[button.key]}}</span
+    ><span><i [style.width.%]="100*button.hits/period.buttons[0].hits"></i></span
+    ><b>{{number(button.hits)}}</b>
+  </div>
+  } @empty {
+  <p>Aún no se registran clics en este periodo.</p>
+  }
+</section>
+<section>
+  <h2>Campañas de membresía</h2>
+  <p>
+    {{r.sandbox?'Modo de prueba. Los cupones simulan un pago y no generan cargos.':'El canje requiere
+    confirmar el código y el comprobante en Ventas de membresías.'}}
+  </p>
+  @if(!r.enabled){
+  <p>Activa la conciliación comercial para poder publicar.</p>
+  }
+  <div class="switch">
+    @for(t of r.templates;track t.code){<button
+      [attr.aria-pressed]="preview()?.code===t.code"
+      (click)="preview.set(t)"
+    >
+      {{t.title}}</button
+    >}
+  </div>
+  @if(preview() || r.active;as o){
+  <h3>{{preview()?'Vista previa':'En portada'}}</h3>
+  <div class="ticket">
+    <div>
+      <strong>{{o.title}} · {{o.discount}}% en un mes de Pro</strong>
+      <p>{{money(o.due)}} MXN · Hasta el {{date(o.ends-1)}} UTC · Un canje por negocio</p>
+    </div>
+    <code>{{o.code}}</code>
+  </div>
+  @if(preview()){
+  <p>
+    Se mostrará sobre los planes de cobrario.com desde la publicación. El botón «Copiar cupón» copiará
+    {{o.code}}.
+  </p>
+  @if(r.active){
+  <p>Ya hay una campaña activa. Detenla antes de publicar otra.</p>
+  }
+  <button class="btn" (click)="preview.set(null)">Cerrar vista previa</button>
+  <button
+    class="btn primary"
+    [disabled]="busy() || !r.enabled || !!r.active || r.history.some(alreadyUsed(o.code))"
+    (click)="refresh(o,true)"
+  >
+    Publicar en la web
+  </button>
+  @if(r.history.some(alreadyUsed(o.code))){
+  <p>Esta plantilla ya se usó hoy. El próximo código estará disponible mañana.</p>
+  } } @else {
+  <p>Detener retira la oferta de la portada y conserva los canjes registrados.</p>
+  <button class="btn" [disabled]="busy()" (click)="refresh(o,false)">Detener campaña</button>
+  } } @else {
+  <p>Elige una fecha especial para ver la oferta y el cupón antes de publicar.</p>
+  } @if(r.history.length){
+  <h3>Últimas campañas</h3>
+  @for(h of r.history;track h.code){
+  <div class="history">
+    <strong>{{h.code}}</strong
+    ><span>{{date(h.starts)}} · {{h.stopped?'Detenida':h.ends<=r.now?'Finalizada':'Activa'}}</span
+    ><b>{{number(h.uses)}} canjes</b>
+  </div>
+  }}
+</section>
+}

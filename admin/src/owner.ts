@@ -1,4 +1,5 @@
 import { Component, ChangeDetectorRef, HostListener, inject } from '@angular/core';
+import { Website } from './website';
 import { Coupons } from './coupons';
 import { Support } from './support';
 import { ShopDirectory } from './shop-directory';
@@ -14,7 +15,7 @@ const key = 'point.platform.binding';
 
 @Component({
   selector: 'point-admin',
-  imports: [ThemeButton, FormsModule, Coupons, Support, Security, ShopDirectory, PlatformSummary, Icon],
+  imports: [Website, ThemeButton, FormsModule, Coupons, Support, Security, ShopDirectory, PlatformSummary, Icon],
   templateUrl: './owner.html',
   styleUrl: './owner.css',
 })
@@ -35,7 +36,7 @@ export class Owner {
   recovery = false;
   enrollment = false;
   showCodes = false;
-  page: 'support' | 'coupons' | 'security' | 'shops' | 'summary' = 'summary';
+  page: 'website' | 'support' | 'coupons' | 'security' | 'shops' | 'summary' = 'summary';
   reveal = false;
   error = '';
   busy = false;

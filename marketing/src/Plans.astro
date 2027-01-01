@@ -2,7 +2,7 @@
 const plans = [
   {
     name: 'Esencial', price: 'Gratis', purpose: 'Para atender el mostrador',
-    features: ['Ventas en efectivo y devoluciones', 'Avisos de pocas existencias', 'Productos más y menos vendidos en 7 o 30 días'],
+    features: ['Catálogo mexicano por nombre o código', 'Ventas en efectivo y devoluciones en Caja conectada', 'Avisos de pocas existencias', 'Productos más y menos vendidos en 7 o 30 días'],
   },
   {
     name: 'Pro', price: '$79', purpose: 'Para planear tus compras',
@@ -43,6 +43,10 @@ const rows = [
   <div class="wrap">
     <h2>Planes para tu negocio</h2>
     <p>Una suscripción cubre todas tus sucursales. Los precios son de prueba y <strong>no hay cargos reales ni renovación automática</strong>.</p>
+    <aside id="oferta" hidden>
+      <div><strong></strong><p></p></div>
+      <code></code><button type="button" data-metric="coupon">Copiar cupón</button>
+    </aside>
     <div class="plans">
       {plans.map(({name, price, purpose, features}) =>
         <div class:list={['plan', {plus: name === 'Plus'}]}>
@@ -53,8 +57,8 @@ const rows = [
             {features.map((item) => <li>{item}</li>)}
           </ul>
           {name === 'Esencial'
-            ? <a class="secondary" href="#demo">Probar una venta</a>
-            : <button class={name === 'Plus' ? 'cta' : 'secondary'} type="button" aria-haspopup="dialog" aria-controls={'ejemplo-' + name} hidden>Explorar {name}</button>}
+            ? <><p>Sin cuenta, usa Esencial local con inventario y cobros en efectivo en este navegador. Incluye avisos de Pro.</p><a class="secondary" href="https://app.cobrario.com/?local=1">Abrir Esencial local</a></>
+            : <button data-metric={name.toLowerCase()} class={name === 'Plus' ? 'cta' : 'secondary'} type="button" aria-haspopup="dialog" aria-controls={'ejemplo-' + name} hidden>Explorar {name}</button>}
         </div>)}
     </div>
     <section class="store-example" aria-labelledby="personalizada">

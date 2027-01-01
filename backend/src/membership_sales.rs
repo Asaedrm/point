@@ -69,11 +69,12 @@ fn totals(c: &Connection, scope: &Scope, sandbox: bool) -> Result<Value, Error> 
     if !sandbox {
         let (pending,refunds,off_rate):(i64,i64,i64)=c.prepare_cached(
             "SELECT count(*) FILTER(WHERE p.refunded=0 AND s.id IS NULL AND p.gross=r.gross),
-                    count(*) FILTER(WHERE p.refunded>coalesce(s.confirmed_refund,0) AND p.gross=r.gross),
-                    count(*) FILTER(WHERE p.gross<>r.gross)
+                    count(*) FILTER(WHERE p.refunded>coalesce(s.confirmed_refund,0) AND (p.gross=r.gross OR d.code IS NOT NULL)),
+                    count(*) FILTER(WHERE p.gross<>r.gross AND d.code IS NULL)
              FROM membership_payments p JOIN membership_payment_rates b USING(sandbox,reference_digest,plan)
              JOIN membership_rates r USING(sandbox,plan,version)
-             LEFT JOIN membership_settlements s USING(sandbox,reference_digest) WHERE p.sandbox=0")?
+             LEFT JOIN membership_settlements s USING(sandbox,reference_digest)
+             LEFT JOIN site_redemptions d USING(sandbox,reference_digest) WHERE p.sandbox=0")?
             .query_row([],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         result["review"] = json!({"pending":pending,"refunds":refunds,"offRate":off_rate});
     }
@@ -130,6 +131,7 @@ pub(super) struct Verification {
     currency: String,
     status: String,
     confirmed: bool,
+    coupon: Option<String>,
     rate_version: Option<i64>,
 }
 
@@ -237,26 +239,74 @@ fn verify(c: &Connection, scope: &Scope, input: Verification, now: i64) -> Outpu
         .query_row(params![p.plan, p.day], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
         .ok_or(Error::Invalid)?;
-    if p.gross != scheduled.0 {
+    // The operator can only reference a published offer. Bind it once to the
+    // imported receipt. A retry/refund keeps the original terms after expiry.
+    let mut expected = scheduled.0;
+    if let Some(code) = input.coupon.as_deref() {
+        if p.plan != "Pro" {
+            return Err(Error::Invalid);
+        }
+        let discount:i64=c.query_row("SELECT discount FROM site_campaigns
+            WHERE sandbox=0 AND code=?1 AND date(starts/1000,'unixepoch')<=?2 AND date(ends/1000,'unixepoch')>?2
+            AND (stopped IS NULL OR date(stopped/1000,'unixepoch')>=?2
+              OR EXISTS(SELECT 1 FROM site_redemptions WHERE reference_digest=?3 AND code=?1))",
+            params![code,p.day,&digest[..]],|r|r.get(0)).optional()?.ok_or(Error::Invalid)?;
+        expected = (expected * (100 - discount) + 50) / 100;
+    }
+    if p.gross != expected {
         return Err(Error::Invalid);
     }
     if input.rate_version.unwrap_or(1) != scheduled.1 {
         return Err(Error::Conflict);
     }
-    let (paid_at, previous, starts, until, checked_refund, months) = c.prepare_cached(
-        "SELECT unixepoch(p.day)*1000,s.id,s.starts_ms,s.until_ms,s.confirmed_refund,r.months
+    let (paid_at, previous, starts, until, checked_refund, months) = c
+        .prepare_cached(
+            "SELECT unixepoch(p.day)*1000,s.id,s.starts_ms,s.until_ms,s.confirmed_refund,r.months
          FROM membership_payments p
          JOIN membership_payment_rates b USING(sandbox,reference_digest,plan)
          JOIN membership_rates r USING(sandbox,plan,version)
          LEFT JOIN membership_settlements s USING(sandbox,reference_digest)
          WHERE p.sandbox=0 AND p.reference_digest=? AND p.tenant=? AND p.plan=? AND p.day=?
-           AND p.gross=? AND p.refunded=? AND unixepoch(p.day)*1000<=? AND b.version=? AND r.gross=p.gross
+           AND p.gross=? AND p.refunded=? AND unixepoch(p.day)*1000<=? AND b.version=?
            AND EXISTS (SELECT 1 FROM staff WHERE tenant=p.tenant AND role='owner' AND active=1)",
-    )?.query_row(params![&digest[..],p.tenant,p.plan,p.day,p.gross,p.refunded,now,scheduled.1], |r| {
-        Ok((r.get::<_,i64>(0)?, r.get::<_,Option<i64>>(1)?, r.get::<_,Option<i64>>(2)?,
-            r.get::<_,Option<i64>>(3)?, r.get::<_,Option<i64>>(4)?,r.get::<_,i64>(5)?))
-    }).optional()?.ok_or(Error::Conflict)?;
+        )?
+        .query_row(
+            params![
+                &digest[..],
+                p.tenant,
+                p.plan,
+                p.day,
+                p.gross,
+                p.refunded,
+                now,
+                scheduled.1
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, i64>(5)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(Error::Conflict)?;
 
+    if let Some(code) = input.coupon.as_deref() {
+        if previous.is_none() {
+            if c.execute("INSERT OR IGNORE INTO site_redemptions(reference_digest,code,tenant) VALUES(?,?,?)",
+               params![&digest[..],code,p.tenant])?!=1 {return Err(Error::Conflict)}
+        } else if !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM site_redemptions WHERE reference_digest=? AND code=?)",
+            params![&digest[..], code],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(Error::Conflict);
+        }
+    }
     let unchanged = checked_refund == Some(p.refunded);
     let (starts, until) = if previous.is_none() && p.refunded == 0 {
         // Require chronological confirmations. A late import cannot extend

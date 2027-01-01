@@ -24,12 +24,16 @@ export function readSettlement(fields: FormData, today: string, rates: Rate[]): 
     rate.gross < 1
   )
     throw Error('Actualiza las tarifas antes de verificar el comprobante.');
-  if (row.gross !== rate.gross)
+  const coupon = String(fields.get('coupon') ?? '').trim().toUpperCase();
+  if (coupon && (!/^(BUENFIN|BLACK|NAVIDAD)-[0-9]+$/.test(coupon) || row.plan !== 'Pro' || row.gross >= rate.gross))
+    throw Error('Revisa el cupón de campaña y el precio descontado de Pro.');
+  if (!coupon && row.gross !== rate.gross)
     throw Error(
       `El importe de ${row.plan} el ${day} era $${(rate.gross / 100).toFixed(2)} MXN. Revisa el comprobante.`,
     );
   return {
     ...row,
+    ...(coupon ? { coupon } : {}),
     paidAt: day,
     rateVersion: rate.version,
     currency: 'MXN',

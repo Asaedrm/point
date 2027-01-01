@@ -26,7 +26,10 @@ if (location.hash.startsWith('#autofactura/')) {
   import('./app/ticket-web').then((m) => m.displayReceipt()).catch(startupFailure);
 } else {
   registerLocaleData(es);
-  bootstrapApplication(App, { providers: [{ provide: LOCALE_ID, useValue: 'es-MX' }] }).catch(
-    startupFailure,
-  );
+  const config = { providers: [{ provide: LOCALE_ID, useValue: 'es-MX' }] };
+  if (new URLSearchParams(location.search).get('local') === '1') {
+    import('./app/essential').then(m => bootstrapApplication(m.Essential, config)).catch(startupFailure);
+  } else {
+    bootstrapApplication(App, config).catch(startupFailure);
+  }
 }

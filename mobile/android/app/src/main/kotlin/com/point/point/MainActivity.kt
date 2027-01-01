@@ -28,6 +28,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
+    private val essential by lazy { EssentialStorage(this) }
     private val alias = "point.pos.biometric.v1"
     private val storage by lazy { getSharedPreferences(alias, MODE_PRIVATE) }
     private var pending: CancellationSignal? = null
@@ -39,6 +40,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "point/essential")
+            .setMethodCallHandler(essential::handle)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "point/branch-location")
             .setMethodCallHandler { call, result ->
                 when {
@@ -117,7 +120,12 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!essential.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun onDestroy() {
+        essential.close()
         pending?.cancel()
         finishLocation(null, "cancelled")
         super.onDestroy()

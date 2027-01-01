@@ -471,6 +471,9 @@
       }
       @if (page === 'login' && !social) {
         <div class="next">
+          <a class="link" href="?local=1">Abrir Esencial local sin cuenta</a>
+        </div>
+        <div class="next">
           ¿Eres propietario?
           <button class="link" [disabled]="busy" type="button" (click)="navigate('registro')">
             Crear un negocio

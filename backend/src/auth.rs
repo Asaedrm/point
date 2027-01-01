@@ -248,6 +248,7 @@ async fn authenticate(
         let platform = matches!(
             action,
             "/subscription"
+                | "/platform/website"
                 | "/platform/summary"
                 | "/platform/membership-sales"
                 | "/shops/list"

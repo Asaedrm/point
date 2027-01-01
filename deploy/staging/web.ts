@@ -28,7 +28,7 @@ for (const [app, origin] of [
     throw Error('Compilación incorrecta en ' + environment + ' para ' + app);
   roots.set(new URL(origin).hostname, files);
   for (const path of files.values()) {
-    if (/\.(html|js|css|svg|webmanifest)$/.test(path) && Bun.file(path).size >= 1024) {
+    if ((path.endsWith('/catalogo-mx.txt') || /\.(html|js|css|svg|webmanifest)$/.test(path)) && Bun.file(path).size >= 1024) {
       compressed.set(path, Bun.gzipSync(await Bun.file(path).arrayBuffer()));
     }
   }
@@ -121,7 +121,7 @@ Bun.serve({
           'Content-Security-Policy':
             "default-src 'self'; script-src 'self' " +
             hashes.join(' ') +
-            "; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+            "; connect-src 'self' https://api.cobrario.com/mock/website; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
           'Cache-Control': pathname.startsWith('/_astro/')
             ? 'public, max-age=31536000, immutable'
             : 'public, max-age=300, must-revalidate',

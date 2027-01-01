@@ -54,6 +54,7 @@ fn check(p: &Payment) -> Verification {
         currency: "MXN".into(),
         status: if p.refunded > 0 { "refunded" } else { "paid" }.into(),
         confirmed: true,
+        coupon: None,
         rate_version: Some(1),
     }
 }
@@ -412,4 +413,37 @@ async fn v8_confirmations_survive_the_rate_migration_with_their_original_periods
     assert_eq!(replay["starts"], original["starts"]);
     assert_eq!(replay["until"], original["until"]);
     assert_eq!(paid_plan(&c, "shop", now).unwrap().0, "Pro");
+}
+
+#[test]
+fn website_discount_requires_matching_receipt_and_only_one_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = setup(&dir.path().join("offers.sqlite"));
+    let now = utc(&c, "2026-11-11");
+    c.execute(
+        "INSERT INTO site_campaigns VALUES(0,'BUENFIN-2026','Buen Fin',20,?,?,NULL)",
+        params![now, now + 7 * 86400000],
+    )
+    .unwrap();
+    let mut p = payment("provider-receipt-1", "2026-11-11", "Pro");
+    p.gross = 6320;
+    import_one(&c, &p);
+    let discounted = |p: &Payment| {
+        let mut input = check(p);
+        input.coupon = Some("BUENFIN-2026".into());
+        input
+    };
+    assert!(verify(&c, &platform(), check(&p), now).is_err());
+    assert!(verify(&c, &platform(), discounted(&p), now).is_ok());
+    assert_eq!(
+        verify(&c, &platform(), discounted(&p), now).unwrap().0["unchanged"],
+        true
+    );
+    p.reference = "provider-receipt-2".into();
+    import_one(&c, &p);
+    assert!(verify(&c, &platform(), discounted(&p), now).is_err());
+    p.reference = "provider-receipt-1".into();
+    p.refunded = 6320;
+    import_one(&c, &p);
+    assert!(verify(&c, &platform(), discounted(&p), now + 30 * 86400000).is_ok());
 }

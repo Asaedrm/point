@@ -16,6 +16,8 @@ try {
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     const file = resolve(root, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+    if (url.href === 'https://api.cobrario.com/mock/website' )
+      return route.fulfill({json:{offer:null},headers:{'Access-Control-Allow-Origin':'https://cobrario.com'}});
     if (url.origin !== 'https://cobrario.com' || !file.startsWith(root + sep)) return route.abort();
     if (process.argv.includes('--staging')) return route.continue();
     return route.fulfill({ path: file });

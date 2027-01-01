@@ -119,6 +119,45 @@ function otp(secret, offset) {
     await button(panel, 'Actualizar directorio').waitFor();
     await panel.getByRole('button', { name: 'Buscar tiendas' }).waitFor();
     await fit(panel, 'directorio', [1280, 768, 375, 320]);
+    const publicApi = await require('playwright-core').request.newContext();
+    const website = apiOrigin + '/mock/website';
+    const webHeaders = { Origin: 'https://cobrario.com', 'Content-Type': 'text/plain;charset=UTF-8' };
+    const event = (data, headers = webHeaders) =>
+      publicApi.post(website, { headers, data: JSON.stringify(data) });
+    const view = { event: 'view', session: '' };
+    assert.equal((await event(view, { ...webHeaders, Origin: appOrigin })).status(), 403);
+    assert.equal((await event(view, { ...webHeaders, 'X-Point-Session': 'none' })).status(), 403);
+    assert.equal((await event({ ...view, email: 'example' })).status(), 400);
+    assert.equal((await event({ ...view, event: 'plans' })).status(), 403);
+    assert.equal((await event({ ...view, session: 'x'.repeat(200) })).status(), 413);
+    assert.equal(
+      (await event(view, { ...webHeaders, 'Content-Type': 'application/json' })).status(),
+      415,
+    );
+    assert.equal((await event(view, { ...webHeaders, Cookie: 'private=discard' })).status(), 403);
+    const first = await event(view);
+    assert.equal(first.status(), 200);
+    const { session } = await first.json();
+    assert.equal((await event({ session, event: 'view' })).status(), 200);
+    assert.equal((await event({ session, event: 'plans' })).status(), 200);
+    assert.equal((await event({ session, event: 'invented' })).status(), 400);
+    await button(panel, 'Web').click();
+    const web = panel.locator('point-website');
+    await web.locator('dd').first().waitFor();
+    assert.deepEqual(await web.locator('dd').allTextContents(), ['2', '1', '1']);
+    await button(web, 'Buen Fin').click();
+    const banner = async () => await (await publicApi.get(website, { headers: webHeaders })).json();
+    assert.deepEqual(await banner(), { offer: null });
+    await fit(panel, 'web', [1280, 375, 320]);
+    await button(web, 'Publicar en la web').click();
+    await button(web, 'Detener campaña').waitFor();
+    assert.equal((await banner()).offer.due, 6320);
+    await button(web, 'Detener campaña').click();
+    await web.getByText('Campaña detenida.').waitFor();
+    assert.deepEqual(await banner(), { offer: null });
+    for (let i = 0; i < 40; i++) await event({ session, event: 'plans' });
+    assert.equal((await event({ session, event: 'plans' })).status(), 429);
+    await publicApi.dispose();
     await button(panel, 'Cupones').click();
     await button(panel, 'Crear cupón').click();
     await panel.locator('input[name=starts]').waitFor();
@@ -142,6 +181,8 @@ function otp(secret, offset) {
         })
       ).status();
     }
+    assert.equal(await status(appOrigin, 'platform/website'), 403);
+    assert.equal(await status(origin, 'platform/website'), 200);
     assert.equal(await status(appOrigin, 'platform/summary'), 403);
     assert.equal(await status(appOrigin, 'platform/membership-sales'), 403);
     assert.equal(await status(appOrigin, 'me'), 401);

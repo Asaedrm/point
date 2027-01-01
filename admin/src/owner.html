@@ -18,6 +18,9 @@
       <button [attr.aria-pressed]="page === 'summary'" (click)="page = 'summary'">
         <pt-icon name="layout-dashboard" />Resumen
       </button>
+      <button [attr.aria-pressed]="page === 'website'" (click)="page = 'website'">
+        <pt-icon name="chart-no-axes-combined" />Web
+      </button>
       <button aria-label="Tiendas en línea" [attr.aria-pressed]="page === 'shops'" (click)="page = 'shops'">
         <pt-icon name="store" /><span>Tiendas<span class="full-name"> en línea</span></span>
       </button>
@@ -47,7 +50,10 @@
   <p role="status">Cargando resumen…</p>
   } @error {
   <p role="alert">No se pudo abrir el resumen. Recarga la página.</p>
-  } } @else if (page === 'support') { @defer (on immediate) {
+  } } @else if (page === 'website' && membership.superAdmin) {
+    @defer (on immediate) { <point-website [request]="api" /> }
+    @error { <p role="alert">No se pudo abrir Web. Recarga la página.</p> }
+  } @else if (page === 'support') { @defer (on immediate) {
   <point-support [request]="api" [global]="true" [superAdmin]="true" [branches]="[]" />
   } @loading {
   <p>Cargando soporte…</p>
