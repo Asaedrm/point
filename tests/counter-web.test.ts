@@ -10,6 +10,18 @@ import {
 } from '../src/app/counter-model';
 import { localBatch, localCash } from '../src/app/counter-local';
 
+test('El CSV admite nombres de 150 y conserva el límite de 100 para código y categoría', () => {
+  const name = 'Á'.repeat(143) + ' 500 ml';
+  const csv = (code: string, label: string, category: string) =>
+    parseCatalog(template(true) + [code, label, category, 10, 5, 3, 0, 'pz'].join(','), [], true);
+  const valid = csv('1'.repeat(100), name, 'B'.repeat(100));
+  expect(valid.errors).toEqual([]);
+  expect(valid.rows[0].name).toBe(name);
+  expect(csv('123', name + 'x', 'B').errors[0].message).toContain('150');
+  expect(csv('1'.repeat(101), name, 'B').errors[0].message).toContain('100');
+  expect(csv('123', name, 'B'.repeat(101)).errors[0].message).toContain('100');
+});
+
 test('Una plantilla de móvil conserva las unidades al cargarla en escritorio', () => {
   const data = parseCatalog(
     'código,nombre,categoría,precio,costo,stock,mínimo,unidad\n' +

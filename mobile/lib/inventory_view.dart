@@ -513,12 +513,7 @@ class _InventoryViewState extends State<InventoryView> {
                         onChanged: (_) => toggle(p),
                       )
                     : thumbnail(p),
-                title: Text(
-                  p['name'],
-                  style: bold(15),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                title: Text(p['name'], style: bold(15), softWrap: true),
                 subtitle: Text(
                   "$code · $stock · ${p['category'] ?? uncategorized}",
                   style: TextStyle(

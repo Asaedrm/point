@@ -1,6 +1,7 @@
 import { themeControl } from '../theme';
 import { setPageTitle } from '../build-profile';
 import { validPayments } from './payments';
+import { productNameLimit } from './product-label';
 import { strToU8, strFromU8, zlibSync, unzlibSync } from 'fflate';
 import type { Receipt } from './ticket-pdf';
 import { makePdf, pdfUrl, sum, price, receiptCaption } from './ticket-pdf';
@@ -44,7 +45,8 @@ export function decodeTicket(hash: string): Receipt {
       (l) =>
         Array.isArray(l) &&
         (l.length === 3 || (l.length === 4 && (l[3] === 'kg' || l[3] === 'L'))) &&
-        text(l[0]) &&
+        typeof l[0] === 'string' &&
+        l[0].length <= productNameLimit &&
         integer(l[1]) &&
         l[1] > 0 &&
         integer(l[2]),

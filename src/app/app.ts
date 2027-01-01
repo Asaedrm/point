@@ -3803,6 +3803,7 @@ export class App {
   private saveProduct() {
     const share = this.canContribute && this.approvedCatalogItem;
     const p = { ...this.product };
+    if (p.id) this.productEntry.assertCurrent(this.find(p.id));
     p.name = this.productEntry.save(this.product);
     p.category = resolveCategory(p.category, this.categories);
     p.code = p.code.trim();

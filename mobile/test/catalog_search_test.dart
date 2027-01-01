@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:point/catalog_csv.dart';
 import 'package:point/counter_catalog.dart' show quickProduct;
 import 'package:point/global_catalog.dart';
 import 'package:point/point_sheet.dart';
@@ -26,15 +27,19 @@ const large = <String, dynamic>{
 class _Community extends Server {
   final queries = <RecordMap>[];
   final pending = Completer<RecordMap>();
+  final snapshots = <String>[];
+  List<RecordMap> results = [sample, large];
   @override
   Future<RecordMap> request(String path, [RecordMap? data]) async {
+    if (path.startsWith('snapshot?after=')) {
+      snapshots.add(path);
+      return {...await super.request(path, data), 'cursor': 8};
+    }
     if (path != 'global-catalog') return super.request(path, data);
     queries.add(data!);
     if (data['query'] == 'lenta') return pending.future;
     if (data['query'] == 'fallo') throw const PosFailure(503);
-    return {
-      'products': [sample, large],
-    };
+    return {'products': results};
   }
 }
 
@@ -188,6 +193,89 @@ void main() {
     );
     await t.pumpAndSettle();
   }
+
+  test(
+    'Catálogo y CSV admiten 150 en nombre sin ampliar código ni categoría',
+    () {
+      final name = "${'Café'.padRight(143, 'x')} 500 ml";
+      CatalogPreview parse(
+        String value, {
+        String code = '123',
+        String category = 'Café',
+      }) => CatalogPreview.parse(
+        'codigo,nombre,categoria,precio,stock\n$code,$value,$category,5,3',
+        finance: true,
+      );
+      expect(parse(name).items.single['name'], name);
+      expect(parse('${name}x').valid, isFalse);
+      expect(parse(name, code: '0' * 41).valid, isFalse);
+      expect(parse(name, category: 'x' * 101).valid, isFalse);
+      expect(
+        CatalogItem.parse([
+          {...sample, 'name': '${name}x'},
+          {...sample, 'name': name, 'category': 'x' * 101},
+          {...sample, 'name': name},
+        ], 'café').single.presentation,
+        '500 ml',
+      );
+    },
+  );
+
+  testWidgets(
+    'Búsqueda, selección y consentimiento muestran la presentación de un nombre largo',
+    (t) async {
+      final db = await PosSync.open(prefs, server, profile());
+      final name = "${'Refresco'.padRight(143, 'x')} 500 ml";
+      server.results = [
+        {...sample, 'name': name},
+      ];
+      await editor(t, db);
+      await tap(t, 'Buscar en catálogo comunitario');
+      await t.enterText(find.byType(TextField).last, name);
+      await t.pumpAndSettle();
+      await tap(t, 'Buscar');
+      expect(server.queries.single['query'], name);
+      await tap(t, name);
+      expect(find.text('500 ml'), findsOneWidget);
+      expect(find.textContaining('150/150'), findsOneWidget);
+      expect(
+        find.textContaining('correcciones ortográficas del Superadmin'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Mis cambios prevalecen.'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Una corrección remota actualiza la sucursal y un editor anterior no la sobrescribe',
+    (t) async {
+      final product = <String, dynamic>{
+        ...sample,
+        'id': 7,
+        'price': 1500,
+        'cost': 800,
+        'stock': 1,
+        'min': 0,
+        'version': 1,
+      };
+      server.availableProducts = [product];
+      final db = await PosSync.open(prefs, server, profile());
+      await editor(t, db, existing: db.products.single);
+      await t.enterText(find.widgetWithText(TextFormField, 'Precio'), '21');
+      final corrected = "${'Refresco'.padRight(143, 'x')} 500 ml";
+      server.availableProducts = [
+        {...product, 'name': corrected, 'version': 2},
+      ];
+      await db.pos!.refresh();
+      expect(server.snapshots.last, 'snapshot?after=7');
+      expect(db.products.single['name'], corrected);
+      await tap(t, 'Guardar producto');
+      expect(find.textContaining('El inventario cambió'), findsOneWidget);
+      expect(db.products.single['name'], corrected);
+      expect(db.pos!.queue, isEmpty);
+    },
+  );
 
   testWidgets(
     'Consulta explícita, elige tamaño y al generar código se descarta el consentimiento',

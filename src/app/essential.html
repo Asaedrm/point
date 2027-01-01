@@ -65,15 +65,30 @@
       @if (view === 'item') {
         <form (ngSubmit)="save()">
           <h1>{{ editing < 0 ? 'Nuevo producto' : 'Editar producto' }}</h1>
-          <div class="local-pair">
+          @let preview = productEntry.preview(draft);
+          @let tooLong = preview.length > productEntry.limit;
+          <div class="local-pair product-fields">
             <label>Nombre
-              <input name="name" required maxlength="100" [(ngModel)]="draft.name"
+              <input name="name" required [(ngModel)]="draft.name"
+                [attr.aria-invalid]="tooLong" [attr.aria-describedby]="preview.length >= 120 ? 'productLength' : null"
                 (blur)="productEntry.split(draft)" />
             </label>
             <label>Presentación
               <input name="presentation" maxlength="40" placeholder="Ej. 500 ml"
+                [attr.aria-invalid]="tooLong" [attr.aria-describedby]="preview.length >= 120 ? 'productLength' : null"
                 [(ngModel)]="productEntry.presentation" />
             </label>
+            @if (preview.length >= 24) {
+              <div class="product-preview">
+                {{ preview }}
+                @if (preview.length >= 120) {
+                  <small id="productLength" [class.exceeded]="tooLong">
+                    {{ preview.length }} / {{ productEntry.limit }} caracteres con presentación
+                    @if (tooLong) { · Acorta el texto para guardar }
+                  </small>
+                }
+              </div>
+            }
           </div>
           <label>Código de barras<input name="code" maxlength="40" [(ngModel)]="draft.code" /></label>
           <label>Categoría<input name="category" maxlength="100" [(ngModel)]="draft.category" /></label>

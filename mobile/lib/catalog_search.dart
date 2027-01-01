@@ -1,3 +1,5 @@
+import 'product_limits.dart';
+
 // Product codes remain strings so that UPC aliases retain leading zeroes.
 final _gtin = RegExp(r'^(?:[0-9]{8}|[0-9]{12,14})$');
 String gtinKey(String input) =>
@@ -68,7 +70,7 @@ class CatalogItem {
           !commercialGtin(code) ||
           name is! String ||
           name.trim().isEmpty ||
-          name.length > 100 ||
+          name.length > productNameLimit ||
           category is! String ||
           category.length > 100 ||
           RegExp(r'[\x00-\x1f\x7f]').hasMatch(name + category) ||

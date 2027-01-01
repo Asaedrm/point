@@ -1,5 +1,7 @@
 // These are editing aids only. The stored name stays compatible with existing
 // inventories, tickets, backups and the shared catalog. Keep in sync with Flutter.
+export const productNameLimit = 150;
+const tooLong = 'El nombre y la presentación juntos admiten hasta ' + productNameLimit + ' caracteres.';
 const measure =
   /(?:^|\s)(\d+(?:[.,]\d+)?)\s*(mililitros?|ml|centilitros?|cl|litros?|lts?|l|miligramos?|mg|kilogramos?|kilos?|kg|gramos?|grs?|g|piezas?|pzas?)\b/gi;
 const ambiguous =
@@ -35,15 +37,21 @@ function sizes(text: string) {
         end: m.index! + m[0].length,
         label: m[1] + ' ' + symbol,
         empty: !digits,
-        key: [family, significant, exponent].join('/'),
+        // Never silently combine 1,000 ml with 1 ml. The separator may group thousands.
+        key:
+          parts[1]?.length === 3 && /[1-9]/.test(parts[0])
+            ? m[1] + ' ' + symbol
+            : [family, significant, exponent].join('/'),
       };
     });
 }
 
-export function composeLabel(input: string, extra = '') {
+function formatLabel(input: string, extra: string) {
   let name = input.trim(),
     presentation = extra.trim();
   if (!name) throw Error('Escribe el nombre del producto.');
+  // Bound parsing of pasted text. A repeated measure may disappear when composing.
+  if (name.length > productNameLimit * 2) throw Error(tooLong);
   if (/[\x00-\x1f\x7f-\x9f]/.test(input + extra)) throw Error('Usa solo caracteres imprimibles.');
   if (presentation.length > 40) throw Error('Usa hasta 40 caracteres para la presentación.');
   const inName = sizes(name).filter((m) => !m.empty),
@@ -72,9 +80,21 @@ export function composeLabel(input: string, extra = '') {
   }
   if (presentation.length > 40) throw Error('Usa hasta 40 caracteres para la presentación.');
   const value = presentation ? name + ' ' + presentation : name;
-  if (value.length > 100)
-    throw Error('El nombre y la presentación juntos admiten hasta 100 caracteres.');
   return { name, presentation, value };
+}
+
+export function composeLabel(input: string, extra = '') {
+  const parts = formatLabel(input, extra);
+  if (parts.value.length > productNameLimit) throw Error(tooLong);
+  return parts;
+}
+
+export function previewLabel(name: string, presentation: string) {
+  try {
+    return formatLabel(name, presentation).value;
+  } catch {
+    return [name.trim(), presentation.trim()].filter(Boolean).join(' ');
+  }
 }
 
 export function splitLabel(input: string) {

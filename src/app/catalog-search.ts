@@ -1,3 +1,5 @@
+import { productNameLimit } from './product-label';
+
 export type Suggestion = { code: string; name: string; category: string };
 
 // This is only an eligibility check. The server validates again and requires
@@ -37,8 +39,8 @@ export function packSize(name: string) {
   return measures.size === 1 ? [...measures][0] : '';
 }
 
-const validText = (s: unknown): s is string =>
-  typeof s === 'string' && !!s.trim() && s.length <= 100 && !/\p{Cc}/u.test(s);
+const validText = (s: unknown, limit: number): s is string =>
+  typeof s === 'string' && !!s.trim() && s.length <= limit && !/\p{Cc}/u.test(s);
 
 export function communityRows(data: unknown, query: string) {
   if (!Array.isArray(data) || data.length > 80) throw Error('Respuesta de catálogo no válida');
@@ -49,8 +51,8 @@ export function communityRows(data: unknown, query: string) {
       !row ||
       typeof row.code !== 'string' ||
       !commercialCode(row.code) ||
-      !validText(row.name) ||
-      !validText(row.category)
+      !validText(row.name, productNameLimit) ||
+      !validText(row.category, 100)
     )
       continue;
     if (exact && query.padStart(14, '0') !== row.code.padStart(14, '0')) continue;

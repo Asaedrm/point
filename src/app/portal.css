@@ -146,3 +146,25 @@ label.confirmation {
   white-space: normal;
 }
 @media(max-width:360px){.measure-options.sale-mode button{font-size:12px}}
+
+dialog .product-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(116px, 32%);
+  align-items: start;
+}
+.product-preview {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow: auto;
+  line-height: 1.45;
+  font-size: 14px;
+}
+.product-preview .exceeded {
+  color: var(--red);
+  font-weight: 600;
+}
+@media (max-width: 390px) {
+  dialog .product-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

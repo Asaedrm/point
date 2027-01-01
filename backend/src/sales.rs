@@ -44,6 +44,8 @@ pub(crate) mod retail;
 #[path = "supply.rs"]
 pub(crate) mod supply;
 
+pub(crate) use global_catalog::propagation::restore_catalog_targets;
+
 pub fn routes() -> Router<Database> {
     let mut app = lan::routes()
         .merge(providers::routes())
@@ -404,7 +406,7 @@ fn product_write(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
             data[field] = value.clone()
         }
     }
-    let name = text(&data["name"], 100)?;
+    let name = text(&data["name"], crate::catalog::PRODUCT_NAME_MAX)?;
     let unit = match data.get("unit") {
         None => None,
         Some(v) => Some(

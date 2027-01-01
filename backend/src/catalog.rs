@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+pub(crate) const PRODUCT_NAME_MAX: usize = 150;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 pub fn valid_id(value: &str) -> bool {
@@ -61,8 +62,8 @@ pub struct Line<'a> {
     name: &'a str,
 }
 
-fn valid_name(name: &str) -> bool {
-    !name.trim().is_empty() && name.encode_utf16().count() <= 100
+fn valid_name(name: &str, max: usize) -> bool {
+    !name.trim().is_empty() && name.encode_utf16().count() <= max
 }
 
 fn public_image(name: &str) -> bool {
@@ -75,7 +76,7 @@ fn public_image(name: &str) -> bool {
 
 impl Store {
     pub fn sanitize(&mut self) -> bool {
-        if !valid_name(&self.name)
+        if !valid_name(&self.name, 100)
             || self.pickup.encode_utf16().count() > 200
             || self.products.len() > 500
         {
@@ -85,7 +86,7 @@ impl Store {
         for p in &mut self.products {
             if !(1..=MAX_SAFE_INTEGER).contains(&p.id)
                 || !seen.insert(p.id)
-                || !valid_name(&p.name)
+                || !valid_name(&p.name, PRODUCT_NAME_MAX)
                 || p.category.encode_utf16().count() > 100
                 || p.stock > MAX_SAFE_INTEGER
                 || !(1..=MAX_SAFE_INTEGER).contains(&p.price)

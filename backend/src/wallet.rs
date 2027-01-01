@@ -614,7 +614,10 @@ impl Ticket {
         let mut covered_balance = 0_i64;
         let mut lines = Vec::with_capacity(self.lines.len());
         for l in &self.lines {
-            if !text(&l.name, 100) || !amount(l.price) || !(1..=MAX_SAFE).contains(&l.qty) {
+            if !text(&l.name, crate::catalog::PRODUCT_NAME_MAX)
+                || !amount(l.price)
+                || !(1..=MAX_SAFE).contains(&l.qty)
+            {
                 return Err(Error::Invalid);
             }
             let unit = l.unit.as_deref();
@@ -907,7 +910,10 @@ fn spend(
     product: &str,
     shop: &str,
 ) -> Result<Option<i64>, Error> {
-    if !valid_id(id) || !(1..=999_999).contains(&points) || !text(product, 100) || !text(shop, 100)
+    if !valid_id(id)
+        || !(1..=999_999).contains(&points)
+        || !text(product, crate::catalog::PRODUCT_NAME_MAX)
+        || !text(shop, 100)
     {
         return Err(Error::Invalid);
     }

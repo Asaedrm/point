@@ -26,6 +26,36 @@ void main() {
     timeout: const Timeout(Duration(minutes: 2)),
   );
 
+  test('Una copia cifrada conserva nombres de 150 caracteres en productos y ventas', () async {
+    final name = "${'Leche'.padRight(143, 'x')} 500 ml";
+    final register = EssentialRegister.empty()
+        .edit({
+          'code': '001',
+          'name': name,
+          'category': 'Lácteos',
+          'price': 1600,
+          'cost': 900,
+          'stock': 3,
+        })
+        .charge({0: 1});
+    final file = await EssentialBackup.seal(register.encode(), phrase);
+    final restored = EssentialRegister.decode(
+      await EssentialBackup.open(file, phrase),
+    );
+    expect(restored.items.single['name'], name);
+    expect(restored.sales.single['lines'][0]['name'], name);
+    for (final value in [
+      {'name': '${name}x'},
+      {'category': 'x' * 101},
+      {'code': '1' * 101},
+    ]) {
+      expect(
+        () => restored.edit({...restored.items.single, ...value}, index: 0),
+        throwsFormatException,
+      );
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
   test(
     'Rechaza cambios, contraseña incorrecta, versión ajena y copias truncadas',
     () async {

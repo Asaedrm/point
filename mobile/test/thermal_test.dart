@@ -89,6 +89,34 @@ void main() {
     );
   });
 
+  test(
+    'Los tickets térmicos conservan la presentación al ajustar nombres largos',
+    () {
+      final name = "${'Leche'.padRight(143, 'x')} 500 ml";
+      final receipt = ThermalReceipt(
+        store: 'Prueba',
+        branch: 'Centro',
+        sale: {
+          ...sale,
+          'lines': [
+            {
+              ...(sale['lines'] as List).first as Map<String, dynamic>,
+              'name': name,
+            },
+          ],
+        },
+      );
+      for (final width in [58, 80]) {
+        final lines = receipt.render(width);
+        expect(
+          lines.join().replaceAll(' ', ''),
+          contains(name.replaceAll(' ', '')),
+        );
+        expect(thermalBytes(lines, width, pulse: false), isNotEmpty);
+      }
+    },
+  );
+
   test('Fiado, weight, copy, returns and valid thermal PDFs', () async {
     const receipt = ThermalReceipt(store: 'Café', branch: 'Centro', sale: sale);
     expect(receipt.cashSale, isTrue);

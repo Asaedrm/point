@@ -1,5 +1,6 @@
 import { Component, computed, input, output, signal } from '@angular/core';
 import { commercialCode, communityRows, type Suggestion } from './catalog-search';
+import { productNameLimit } from './product-label';
 
 @Component({
   selector: 'pt-global-catalog',
@@ -14,7 +15,7 @@ import { commercialCode, communityRows, type Suggestion } from './catalog-search
         #field
         aria-label="Nombre, presentación o código"
         placeholder="Ej. leche 1 L o código"
-        maxlength="100"
+        [maxLength]="queryLimit"
         autocomplete="off"
         [value]="query()"
         [readOnly]="!!code()"
@@ -130,6 +131,7 @@ import { commercialCode, communityRows, type Suggestion } from './catalog-search
   ],
 })
 export class GlobalCatalog {
+  readonly queryLimit = productNameLimit;
   code = input('');
   request = input.required<(query: string) => Promise<unknown>>();
   pick = output<Suggestion>();
@@ -141,7 +143,7 @@ export class GlobalCatalog {
   private sequence = 0;
   valid = computed(() => {
     const q = this.query().trim();
-    return q.length >= 3 && q.length <= 100 && (!/^(?:\d{8}|\d{12,14})$/.test(q) || commercialCode(q));
+    return q.length >= 3 && q.length <= this.queryLimit && (!/^(?:\d{8}|\d{12,14})$/.test(q) || commercialCode(q));
   });
   sizes = computed(() => [
     ...new Set(

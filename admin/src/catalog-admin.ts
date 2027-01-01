@@ -9,7 +9,7 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Icon } from '../../src/app/icon';
-import { composeLabel, productLabel, splitLabel } from '../../src/app/product-label';
+import { composeLabel, previewLabel, productLabel, splitLabel } from '../../src/app/product-label';
 import { number, stamp } from './format';
 
 const filters = [
@@ -83,7 +83,19 @@ export class CatalogAdmin {
   presentation = '';
   category = '';
   reason = '';
-  confirmed?: { action: Action; label: Label };
+  confirmed?: { action: Action; label: Label; body: object; source?: string };
+  readonly impact = signal<number | null>(null);
+  readonly deferred = signal(0);
+  get length() {
+    return previewLabel(this.name, this.presentation).length;
+  }
+  get impactSummary() {
+    const count = this.impact();
+    if (!count) return 'No se cambiarán nombres ahora.';
+    return count === 1
+      ? 'Se corregirá un nombre en inventario.'
+      : 'Se corregirán ' + number(count) + ' nombres en inventarios.';
+  }
   private original?: Label;
 
   ngOnInit() {
@@ -184,12 +196,15 @@ export class CatalogAdmin {
   get selected() {
     try {
       const label = this.label();
+      // Typing over a proposal is an explicit correction of that source,
+      // even if the result is identical to another visible proposal.
+      if (this.original?.name !== label.name) return undefined;
       return this.current?.variants.find((v) => v.name === label.name && v.category === label.category);
     } catch {
       return undefined;
     }
   }
-  prepare(reject = false) {
+  async prepare(reject = false) {
     const row = this.current;
     if (!row || this.sending()) return;
     this.problem.set('');
@@ -197,8 +212,50 @@ export class CatalogAdmin {
       if (reject && !this.reason.trim()) throw Error('Indica el motivo del rechazo.');
       const label = reject ? { name: row.name, category: row.category } : this.label();
       if (!reject && !label.category) throw Error('Escribe una categoría.');
-      this.confirmed = { action: reject ? 'reject' : this.selected ? 'approve' : 'correct', label };
+      const action = reject ? 'reject' : this.selected ? 'approve' : 'correct';
+      const source = action === 'correct' ? this.original?.name : undefined;
+      const body = {
+        gtin: row.gtin,
+        version: row.version,
+        action,
+        reason: this.reason.trim(),
+        ...(reject ? {} : label),
+        ...(source ? { sourceName: source } : {}),
+      };
+      // Freeze the exact request that was previewed. The server checks the
+      // revision again transactionally when the reviewer confirms.
+      const choice = (this.confirmed = { action, label, source, body });
+      this.impact.set(null);
       this.focusDialog();
+      try {
+        const result: { updated: number; deferred: number } = await this.request()(
+          'platform/catalog-preview',
+          body,
+        );
+        if (this.confirmed !== choice) return;
+        if (!Number.isSafeInteger(result.updated) || result.updated < 0) throw Error();
+        if (!Number.isSafeInteger(result.deferred) || result.deferred < 0) throw Error();
+        this.deferred.set(result.deferred);
+        this.impact.set(result.updated);
+      } catch (e) {
+        if (this.confirmed !== choice || !this.review.nativeElement.isConnected) return;
+        if (e === 409) {
+          this.close();
+          await this.load(
+            this.filter,
+            this.page,
+            this.query,
+            'La ficha cambió. Revisa la versión actual.',
+          );
+          return;
+        }
+        this.back();
+        this.problem.set(
+          e === 400 || e === 422
+            ? 'Revisa la ficha y el motivo. Evita precios, datos de contacto o enlaces.'
+            : 'No se pudo comprobar qué productos cambiarían. Vuelve a intentarlo.',
+        );
+      }
     } catch (e) {
       this.problem.set((e as Error).message);
     }
@@ -217,19 +274,16 @@ export class CatalogAdmin {
   async submit() {
     const row = this.current,
       choice = this.confirmed;
-    if (!row || !choice || this.sending()) return;
+    if (!row || !choice || this.sending() || this.impact() === null) return;
     this.sending.set(true);
     this.problem.set('');
-    const { action, label } = choice;
+    const { action } = choice;
     let message: string;
     try {
-      const result: { status: Status } = await this.request()('platform/catalog-review', {
-        gtin: row.gtin,
-        version: row.version,
-        action,
-        reason: this.reason.trim(),
-        ...(action === 'reject' ? {} : label),
-      });
+      const result: { status: Status; updated: number; deferred: number } = await this.request()(
+        'platform/catalog-review',
+        choice.body,
+      );
       message =
         row.code +
         ' · ' +
@@ -239,6 +293,14 @@ export class CatalogAdmin {
           : result.status === 'rejected'
             ? '. Ya no se ofrece en Caja.'
             : '. Disponible en el catálogo.');
+      if (result.updated > 0) {
+        message +=
+          result.updated === 1
+            ? ' Se corrigió un nombre en inventario.'
+            : ' Se corrigieron ' + this.number(result.updated) + ' nombres en inventarios.';
+      }
+      if (result.deferred)
+        message += ' Se revisarán ' + number(result.deferred) + ' al cerrar Caja en red local.';
     } catch (e) {
       if (e === 400 || e === 422) {
         this.back();

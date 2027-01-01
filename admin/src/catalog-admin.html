@@ -1,7 +1,7 @@
 <header class="between">
   <div>
     <h1 tabindex="-1" #heading>Catálogo global</h1>
-    <p>Revisa los aportes de los negocios sin modificar sus inventarios.</p>
+    <p>Compara los aportes y revisa qué nombres se actualizarán antes de confirmar.</p>
   </div>
   <button class="btn" [disabled]="busy()" (click)="load()">Actualizar</button>
 </header>
@@ -25,7 +25,7 @@
         type="search"
         name="query"
         [(ngModel)]="search"
-        maxlength="100"
+        maxlength="150"
         [disabled]="busy()"
         autocomplete="off"
         placeholder="Nombre o código"
@@ -123,6 +123,11 @@
   </div>
   @if(confirmed;as choice){
   <div class="proof">
+    @if(choice.source && choice.source !== choice.label.name) {
+    <small>Nombre de origen</small>
+    <div class="old">{{choice.source}}</div>
+    <small>Nombre corregido</small>
+    }
     <strong>{{choice.label.name}}</strong>
     <p>{{choice.label.category}}</p>
     @if(reason.trim()){
@@ -142,13 +147,25 @@
   } @else {
   <p>Esta ficha aparecerá en las próximas búsquedas del catálogo para todos los negocios conectados.</p>
   }
-  <p>Los productos guardados en cada inventario conservarán sus datos.</p>
+  <div class="impact" role="status">
+    @if(impact() === null) { Comprobando coincidencias… } @else if(choice.action==='reject') { Los
+    negocios conservarán sus productos. } @else if(item.businesses<2) { Cuando se publique, se comprobará
+    si hay nombres que corregir. } @else {
+    <strong>{{impactSummary}}</strong>
+    @if(deferred()) {<p>Se comprobarán {{number(deferred())}} al cerrar la sesión de Caja en red local.</p>}
+    <p>
+      Solo se corrigen aportes con el mismo código, nombre de origen y presentación. Se respetan las
+      ediciones del negocio.
+    </p>
+    <p>Se conservan los precios, costos, existencias, categorías y ventas anteriores.</p>
+    }
+  </div>
   <div class="actions">
     <button class="btn" [disabled]="sending()" (click)="back()">Volver</button>
     <button
       class="btn primary"
       [class.destructive]="choice.action==='reject'"
-      [disabled]="sending()"
+      [disabled]="sending() || impact() === null"
       (click)="submit()"
     >
       {{sending()?'Guardando…':'Confirmar'}}
@@ -163,6 +180,9 @@
     <legend>
       {{item.variants.length>1?'Elige una propuesta o corrige la ficha':'Propuesta recibida'}}
     </legend>
+    @if(item.variants.length>1) {
+    <p>Para corregir una errata en los inventarios, elige la propuesta con el error y edita su nombre.</p>
+    }
     @for (v of item.variants; track $index) {
     <label class="variant">
       <input
@@ -182,14 +202,17 @@
   }
   <div class="fields">
     <label
-      >Nombre<input
+      >Nombre<textarea
+        rows="2"
         name="name"
         autocomplete="off"
         [(ngModel)]="name"
         (blur)="split()"
-        maxlength="100"
+        [attr.aria-invalid]="length>150"
         required
-    /></label>
+      ></textarea>
+      @if(length>=115) {<small [class.over]="length>150">{{length}} de 150 con presentación</small>}
+    </label>
     <label
       >Presentación<input
         name="presentation"

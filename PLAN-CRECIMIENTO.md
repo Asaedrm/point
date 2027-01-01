@@ -40,11 +40,11 @@ Para revisar los límites del receptor, consulta las prácticas de [seguridad de
 
 ## Catálogo comunitario
 
-La base comienza vacía. No se incorporan fuentes externas ni se recorren inventarios existentes. Los productos guardados en cada negocio conservan sus datos. Esencial local no consulta el catálogo ni aporta artículos.
+La base comienza vacía. No se incorporan fuentes externas ni se recorren inventarios existentes. Solo las altas individuales aportadas voluntariamente se vinculan al catálogo. La migración conserva los nombres de los inventarios y no aplica decisiones previas. Esencial local no consulta el catálogo ni aporta artículos.
 
 En Caja conectada, al registrar un producto individual por pieza, el usuario puede confirmar que es un artículo comercial de fábrica sin personalizar y autorizar el envío de su nombre, categoría y código. La casilla empieza desmarcada. Quedan fuera las importaciones por lote, los artículos a granel y los códigos internos generados por Cobrario, incluso si los escribe alguien a mano. El servidor verifica la longitud, el dígito de control y los prefijos restringidos del GTIN. Un código matemáticamente válido no demuestra el origen del artículo.
 
-En las altas de Caja y Esencial local, escribe «Coca-Cola» en **Nombre** y «500 ml» en **Presentación**. Este segundo campo es opcional. Al salir de Nombre se separa una medida final inequívoca como «500ml». Comprueba manualmente los paquetes, modelos y descripciones libres. El inventario, los recibos y las copias siguen utilizando una sola etiqueta. Al reabrir una ficha, las presentaciones libres pueden volver a aparecer dentro de Nombre. Cambiar solo el precio conserva el texto original.
+En las altas de Caja y Esencial local, escribe «Coca-Cola» en **Nombre** y «500 ml» en **Presentación**. Este segundo campo es opcional. Nombre y presentación admiten juntos hasta 150 caracteres, incluido el espacio que los separa. Presentación admite hasta 40. El contador avisa al acercarse al límite. Al salir de Nombre se separa una medida final inequívoca como «500ml». Comprueba manualmente los paquetes, modelos y descripciones libres. El inventario, los recibos y las copias siguen utilizando una sola etiqueta. Al reabrir una ficha, las presentaciones libres pueden volver a aparecer dentro de Nombre. Cambiar solo el precio conserva el texto original.
 
 Cada negocio aporta como máximo una confirmación por GTIN, aunque tenga varias sucursales. Con dos negocios y coincidencia de nombre, presentación y categoría normalizados se publica la ficha. Si hay desacuerdo, queda oculta para revisión. Cambiar el código, nombre, categoría o unidad, archivar o borrar un producto retira su aporte.
 
@@ -53,7 +53,15 @@ Cada negocio aporta como máximo una confirmación por GTIN, aunque tenga varias
 1. Abre **Catálogo** con el segundo factor de plataforma. Consulta pendientes, discrepancias, publicados o rechazados. Busca por nombre o código dentro de cada filtro. La lista devuelve 20 códigos por página y hasta 20 propuestas por código.
 2. Pulsa **Revisar** para comparar las propuestas. Elige una o corrige el nombre, presentación y categoría. El código de barras se conserva. Si el código es erróneo, rechaza la ficha con el motivo y registra el artículo con el código correcto en Caja.
 3. Revisa el resultado antes de confirmar. Con un solo negocio, la aprobación queda pendiente hasta que coincida un segundo negocio. En una discrepancia entre varios negocios, la decisión manual resuelve la ficha compartida. Una variante nueva puede devolverla a revisión. Los rechazos bloquean la publicación automática hasta que se reconsidere la decisión.
-4. Las decisiones se registran en la auditoría. Si cambian los aportes durante una revisión, vuelve a abrir la ficha actualizada. Las correcciones nunca cambian inventarios de los comercios ni ventas anteriores.
+4. Las decisiones se registran en la auditoría. Si cambian los aportes durante una revisión, vuelve a abrir la ficha actualizada. La vista previa comprueba los aportes vinculados y muestra cuántos nombres se corregirán al confirmar. Una edición concurrente invalida la versión revisada.
+
+### Correcciones de nombres en los inventarios
+
+Para corregir una errata, selecciona la propuesta que contiene el error y edita su nombre en **Revisar**. Antes de confirmar, compara el texto de origen, el resultado y el número de coincidencias. La decisión conserva la propuesta original para que una corrección del panel no cuente como un nuevo voto. Con una sola propuesta, el cambio espera a que se pueda publicar la ficha.
+
+El servidor busca por GTIN en las aportaciones voluntarias y verifica producto, negocio, sucursal, código, nombre de origen, cantidad y unidad. Solo acepta cambios de formato o una errata pequeña en una palabra de la propuesta escogida. La comparación de medidas usa decimales exactos. Por ejemplo, «0,5 L» y «500 ml» identifican la misma cantidad, «600 ml» identifica otra. Se omiten los casos dudosos, como nombres sin medida explícita, cantidades ambiguas como «1,000 ml», paquetes con varias unidades, cambios de variante o nombres incompatibles. Una corrección puede cambiar la sugerencia compartida sin renombrar ningún producto del inventario.
+
+Solo cambia el nombre de las fichas vinculadas que siguen intactas. La categoría comercial, códigos, precios, costos, existencias y ventas anteriores permanecen iguales. Cambiar manualmente el nombre, categoría o código retira el vínculo. Cada actualización avanza la versión y el registro de cambios de su sucursal. La app la recibe en la siguiente sincronización, que puede esperar a que termine una venta o edición. Si hay una sesión de Caja en red local, el servidor revalida la ficha al cerrarla. Rechazar la ficha detiene las correcciones futuras y conserva los cambios anteriores. Esencial local queda fuera de este flujo.
 
 La consulta exige sesión y permiso de precios. Los resultados solo contienen nombre, código y categoría. Nunca incluyen identificadores del negocio, precio, costo o existencias. Al principio habrá pocas sugerencias y seguirá disponible el alta manual.
 
@@ -61,7 +69,7 @@ La consulta exige sesión y permiso de precios. Los resultados solo contienen no
 
 Compila Rust en release, los clientes con `bun --no-env-file scripts/release.ts --staging` y la portada desde marketing. Con Chrome instalado, ejecuta `node tests/website-local.cjs` y `bun --no-env-file tests/superadmin-e2e.ts`. Para comprobar el catálogo con tres negocios ficticios, compila también Rust en modo de desarrollo y ejecuta `POINT_BUILD=dist/staging/point/browser bun --no-env-file tests/community-web-e2e.ts`. Usa la suite Rust para verificar los canjes comerciales y el vencimiento de métricas.
 
-## Flutter 0.3.8
+## Flutter 0.3.9
 
 En la pantalla de acceso elige **Abrir Esencial local sin cuenta**. Si tienes un acceso biométrico guardado, cambia primero al formulario de contraseña. El inventario empieza vacío. En **Nuevo producto** escribe el nombre y, si lo tienes, escanea el código. Captura precio, costo y existencias. En Caja toca + para agregar piezas, confirma el efectivo y revisa Historial. Al iniciar el ticket se oculta el anuncio de Pro.
 

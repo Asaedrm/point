@@ -119,7 +119,7 @@ pub(in crate::sales) fn register(c: &Connection, s: &Scope, v: &Value, sale: &Va
     let ticket = id(&sale["id"])?;
     for row in items {
         c.execute("INSERT INTO retail_containers(ticket,product,tenant,branch,name,qty,deposit,returned,paid,pending)
-            VALUES(?,?,?,?,?,?,?,?,?,?)",params![ticket,id(&row["id"])?,s.tenant,s.branch,text(&row["name"],100)?,
+            VALUES(?,?,?,?,?,?,?,?,?,?)",params![ticket,id(&row["id"])?,s.tenant,s.branch,text(&row["name"],crate::catalog::PRODUCT_NAME_MAX)?,
             quantity(&row["qty"])?,id(&row["deposit"])?,row["returned"].as_i64(),row["paid"].as_i64(),row["pending"].as_i64()])?;
         event(c, s, v, row, ticket, id(&sale["at"])?, true)?;
     }

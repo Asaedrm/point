@@ -278,16 +278,18 @@ legend {
 .fields {
   margin: 14px 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.8fr) minmax(132px, 1fr);
+  grid-template-columns: minmax(135px, 1fr) minmax(0, 1.7fr);
   gap: 12px;
 }
 .fields label {
   font-size: 13px;
   font-weight: 600;
 }
-.fields label:nth-child(n + 3) {
+.fields label:first-child,
+.fields label:nth-child(4) {
   grid-column: 1/-1;
 }
+.fields textarea,
 .fields input {
   display: block;
   font-weight: 400;
@@ -400,9 +402,17 @@ legend {
     display: grid;
     grid-template-columns: 1fr auto;
   }
-  header > div {display: contents;}
-  header p {grid-area: 2 / 1 / auto / -1;margin-top:0}
-  header .btn {min-height:44px; padding-inline:10px}
+  header > div {
+    display: contents;
+  }
+  header p {
+    grid-area: 2 / 1 / auto / -1;
+    margin-top: 0;
+  }
+  header .btn {
+    min-height: 44px;
+    padding-inline: 10px;
+  }
 }
 @media (max-width: 460px) {
   .fields {
@@ -428,4 +438,32 @@ legend {
   .search input {
     width: 100%;
   }
+}
+
+.fields textarea {
+  font-family: inherit;
+  color: inherit;
+  background: var(--surface);
+  resize: vertical;
+  font-size: 16px;
+  line-height: 1.35;
+  field-sizing: content;
+  min-height: 66px;
+  max-height: 170px;
+}
+.old {
+  margin-bottom: 10px;
+}
+.over {
+  color: var(--red);
+}
+.impact {
+  background: var(--pale);
+  color: var(--ink);
+  border-radius: 10px;
+  margin-top: 14px;
+  padding: 12px;
+}
+.impact p {
+  font-size: 13px;
 }

@@ -14,6 +14,7 @@ import 'quotes_views.dart';
 import 'paused_sales.dart';
 import 'sheets.dart';
 import 'point_sheet.dart';
+import 'product_name.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'remove_items.dart';
@@ -24,6 +25,40 @@ import 'counter_catalog.dart';
 import 'counter_common.dart';
 
 const _strong = TextStyle(fontSize: 16, fontWeight: FontWeight.w600);
+
+// A two-line tile must distinguish similarly named items even when their size
+// is the last part of a very long label. Never alter the stored product name.
+Widget _compactName(String name) {
+  final style = _strong.copyWith(fontSize: 14);
+  final product = name.length > 20 ? ProductName.edit(name) : null;
+  final size = product?.presentation ?? '';
+  final title = Text(
+    size.isEmpty ? name : product!.name,
+    maxLines: size.isEmpty ? 2 : 1,
+    overflow: TextOverflow.ellipsis,
+    style: style,
+    semanticsLabel: name,
+  );
+  return Tooltip(
+    message: name,
+    excludeFromSemantics: true,
+    child: size.isEmpty
+        ? title
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              title,
+              ExcludeSemantics(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(size, style: style),
+                ),
+              ),
+            ],
+          ),
+  );
+}
 
 class SaleDesk extends StatefulWidget {
   final Till till;
@@ -629,12 +664,7 @@ class _SaleDeskState extends State<SaleDesk> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        p['name'],
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: _strong.copyWith(fontSize: 14),
-                      ),
+                      _compactName(p['name']),
                       Wrap(
                         crossAxisAlignment: WrapCrossAlignment.center,
                         spacing: 6,
@@ -889,12 +919,7 @@ class _SaleDeskState extends State<SaleDesk> {
                       children: [
                         Expanded(child: Center(child: _thumb(p, size: 66))),
                         const SizedBox(height: 6),
-                        Text(
-                          p['name'],
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: _strong.copyWith(fontSize: 14),
-                        ),
+                        _compactName(p['name']),
                         const SizedBox(height: 4),
                         FittedBox(
                           fit: BoxFit.scaleDown,
@@ -1263,7 +1288,9 @@ class _SaleDeskState extends State<SaleDesk> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    db.delegatedBuyer ? 'Compra autorizada' : 'Wallet vinculada',
+                    db.delegatedBuyer
+                        ? 'Compra autorizada'
+                        : 'Wallet vinculada',
                     style: _strong.copyWith(color: context.accent),
                   ),
                 ),

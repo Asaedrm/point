@@ -1,14 +1,34 @@
-import { composeLabel, splitLabel } from './product-label';
+import { composeLabel, previewLabel, productNameLimit, splitLabel } from './product-label';
+
+type Draft = { name: string; version?: number };
 
 export class ProductEntry {
+  readonly limit = productNameLimit;
   presentation = '';
-  private original?: { name: string; presentation: string; literal: string };
+  private original?: { name: string; presentation: string; literal: string; version?: number };
 
-  begin(draft: { name: string }, editing = false) {
+  begin(draft: Draft, editing = false) {
     const parts = splitLabel(draft.name);
-    this.original = editing ? { ...parts, literal: draft.name } : undefined;
+    this.original = editing ? { ...parts, literal: draft.name, version: draft.version } : undefined;
     draft.name = parts.name;
     this.presentation = parts.presentation;
+  }
+
+  assertCurrent(current?: Draft) {
+    const before = this.original;
+    if (!before || !current || current.version !== before.version || current.name !== before.literal)
+      throw Error('El producto cambió. Vuelve a abrirlo y revisa el nombre antes de guardar.');
+  }
+
+  private unchanged(draft: Draft) {
+    const before = this.original;
+    return before && before.name === draft.name && before.presentation === this.presentation
+      ? before.literal
+      : undefined;
+  }
+
+  preview(draft: Draft) {
+    return this.unchanged(draft) ?? previewLabel(draft.name, this.presentation);
   }
 
   split(draft: { name: string }) {
@@ -24,8 +44,8 @@ export class ProductEntry {
   }
 
   save(draft: { name: string }) {
-    if (this.original?.name === draft.name && this.original.presentation === this.presentation)
-      return this.original.literal;
+    const unchanged = this.unchanged(draft);
+    if (unchanged !== undefined) return unchanged;
     const parts = composeLabel(draft.name, this.presentation);
     draft.name = parts.name;
     this.presentation = parts.presentation;

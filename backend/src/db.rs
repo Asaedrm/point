@@ -816,10 +816,11 @@ fn migrate(path: &Path, fresh: bool) -> DbResult<Connection> {
     tx.execute_batch(include_str!("website.sql"))?;
     tx.execute_batch(include_str!("global_catalog.sql"))?;
     if !tx
-        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='global_catalog_queue'")?
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='global_catalog_labels'")?
         .exists([])?
     {
         tx.execute_batch(include_str!("catalog_moderation.sql"))?;
+        crate::sales::restore_catalog_targets(&tx)?;
     }
     tx.execute_batch(include_str!("support.sql"))?;
     crate::support::recover_assignments(&tx)?;

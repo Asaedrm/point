@@ -1,8 +1,12 @@
 // An authenticated community catalog. No external feeds or private store lookups.
 use super::{Connection, Error, Result, Scope, Value, id, json, params, product_write, text};
 
+#[path = "catalog_identity.rs"]
+mod identity;
 #[path = "catalog_moderation.rs"]
 pub(super) mod moderation;
+#[path = "catalog_propagation.rs"]
+pub(super) mod propagation;
 
 fn commercial(code: &str) -> bool {
     if !matches!(code.len(), 8 | 12..=14)
@@ -83,6 +87,33 @@ fn safe_label(value: &str) -> bool {
         .any(|s| lower.contains(s))
 }
 
+// Keys for search and agreement must not round near-equal sizes to
+// the same value. Keep ambiguous thousands separators distinct.
+fn scaled_quantity(token: &str, scale: usize) -> Option<String> {
+    let (whole, fraction) = token.split_once('.').unwrap_or((token, ""));
+    let whole = whole.trim_start_matches('0');
+    if !fraction.bytes().all(|b| b.is_ascii_digit())
+        || (fraction.len() == 3 && !whole.is_empty())
+        || whole.len() > 6
+    {
+        return None;
+    }
+    let mut digits = format!("{whole}{fraction}");
+    let split = whole.len() + scale;
+    if split > digits.len() {
+        digits.push_str(&"0".repeat(split - digits.len()));
+    }
+    let (integer, decimal) = digits.split_at(split);
+    let integer = integer.trim_start_matches('0');
+    let integer = if integer.is_empty() { "0" } else { integer };
+    let decimal = decimal.trim_end_matches('0');
+    Some(if decimal.is_empty() {
+        integer.to_string()
+    } else {
+        format!("{integer}.{decimal}")
+    })
+}
+
 // Split numbers from letters and preserve decimals. Numeric delimiters prevent
 // "500" matching "1500" or "5000", even when a unit touches the number.
 fn tokens(input: &str) -> Vec<String> {
@@ -129,18 +160,17 @@ fn tokens(input: &str) -> Vec<String> {
             continue;
         }
         let unit = match iter.peek().map(String::as_str) {
-            Some("ml" | "mililitro" | "mililitros") => Some(("ml", 1)),
-            Some("lt" | "l" | "litro" | "litros" | "lts") => Some(("ml", 1000)),
-            Some("g" | "gr" | "grs" | "gramo" | "gramos") => Some(("g", 1)),
-            Some("kg" | "kilo" | "kilos" | "kilogramo" | "kilogramos") => Some(("g", 1000)),
+            Some("ml" | "mililitro" | "mililitros") => Some(("ml", 0)),
+            Some("lt" | "l" | "litro" | "litros" | "lts") => Some(("ml", 3)),
+            Some("g" | "gr" | "grs" | "gramo" | "gramos") => Some(("g", 0)),
+            Some("kg" | "kilo" | "kilos" | "kilogramo" | "kilogramos") => Some(("g", 3)),
             _ => None,
         };
         if let Some((label, scale)) = unit
-            && let Ok(n) = token.parse::<f64>()
-            && n < 1_000_000.0
+            && let Some(n) = scaled_quantity(&token, scale)
         {
             iter.next();
-            result.push(format!("#{}#{label}", n * f64::from(scale)));
+            result.push(format!("#{n}#{label}"));
         } else {
             result.push(format!("#{token}#"));
         }
@@ -163,30 +193,41 @@ pub(super) fn product_with_consent(c: &Connection, s: &Scope, v: &Value) -> Resu
     let name = v["name"].as_str().unwrap_or_default();
     let category = v["category"].as_str().unwrap_or_default();
     if commercial(code) && safe_label(name) && safe_label(category) {
-        c.prepare_cached(
-            "INSERT INTO global_catalog_votes(gtin,tenant,product,name_key,category_key)
+        let gtin = format!("{code:0>14}");
+        let product = id(&saved["id"])?;
+        let published = c
+            .prepare_cached("SELECT 1 FROM global_catalog WHERE gtin=?")?
+            .exists([&gtin])?;
+        let added = c
+            .prepare_cached(
+                "INSERT INTO global_catalog_votes(gtin,tenant,product,name_key,category_key)
         VALUES(?,?,?,?,?) ON CONFLICT(gtin,tenant) DO NOTHING",
-        )?
-        .execute(params![
-            format!("{code:0>14}"),
-            s.tenant,
-            id(&saved["id"])?,
-            tokens(name).concat(),
-            tokens(category).concat()
-        ])?;
+            )?
+            .execute(params![
+                gtin,
+                s.tenant,
+                product,
+                tokens(name).concat(),
+                tokens(category).concat()
+            ])?;
+        if added == 1 && propagation::publish(c, &gtin, published.then_some(product))?.updated > 0 {
+            // The second contributor may activate a pending decision. Journal
+            // the post-correction name and version for deterministic retries.
+            return super::product(c, s, product);
+        }
     }
     Ok(saved)
 }
 
 pub(super) fn search(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
     s.require("prices")?;
-    let query = text(&v["query"], 100)?;
+    let query = text(&v["query"], crate::catalog::PRODUCT_NAME_MAX)?;
     if query.chars().count() < 3 {
         return Err(Error::Invalid);
     }
     let mut sql = String::from(
         "SELECT p.code,coalesce(d.name,p.name),coalesce(d.category,p.category)
-          FROM global_catalog g JOIN pos_products p ON p.id=g.product
+          FROM global_catalog g JOIN global_catalog_labels p ON p.product=g.product
           LEFT JOIN global_catalog_decisions d USING(gtin) WHERE ",
     );
     let mut bindings = Vec::<String>::new();
@@ -198,11 +239,21 @@ pub(super) fn search(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         bindings.push(format!("{query:0>14}"));
     } else {
         bindings = tokens(query);
-        bindings.retain(|word| word != "de");
-        if bindings.is_empty() || bindings.len() > 20 || !query.chars().any(char::is_alphanumeric) {
+        if !query.chars().any(char::is_alphanumeric) {
             return Err(Error::Invalid);
         }
-        sql.push_str(&vec!["instr(g.name_key,?)>0"; bindings.len()].join(" AND "));
+        if bindings.len() > 20 {
+            // A pasted full label may be long. Preserve every token, including
+            // "de", and use the name index rather than expanding a large AND.
+            bindings = vec![bindings.concat()];
+            sql.push_str("g.name_key=?");
+        } else {
+            bindings.retain(|word| word != "de");
+            if bindings.is_empty() {
+                return Err(Error::Invalid);
+            }
+            sql.push_str(&vec!["instr(g.name_key,?)>0"; bindings.len()].join(" AND "));
+        }
         sql.push_str(" ORDER BY g.name_key,g.gtin LIMIT 80");
     }
     let products = c
@@ -274,6 +325,19 @@ mod tests {
         ] {
             assert!(!commercial(&gtin(body)), "{body}");
         }
+    }
+
+    #[test]
+    fn catalog_keys_never_round_or_guess_thousands() {
+        let key = |s| tokens(s).concat();
+        assert_eq!(key("0.250 kg"), key("250 g"));
+        assert_eq!(key("0,5 L"), key("500ml"));
+        assert_eq!(key("1.0015 L"), key("1001.5 ml"));
+        assert_eq!(key("0.0001 L"), key("0.1 ml"));
+        assert_eq!(key("0002 litros"), key("2000 ml"));
+        assert_ne!(key("1,000 ml"), key("1 ml"));
+        assert_ne!(key("1.000 ml"), key("1000 ml"));
+        assert_ne!(key("0.49999999999999999 L"), key("500 ml"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { productLabel, splitLabel } from '../src/app/product-label';
+import { previewLabel, productLabel, splitLabel } from '../src/app/product-label';
 
 test('Separa la medida final sin inventar ni duplicar la presentación', () => {
   expect(splitLabel('Coca-Cola 500ml')).toEqual({ name: 'Coca-Cola', presentation: '500 ml' });
@@ -26,10 +26,27 @@ test('Separa la medida final sin inventar ni duplicar la presentación', () => {
 });
 test('Impide cantidades incompatibles y nombres fuera del límite', () => {
   expect(() => productLabel('Agua 500 ml', '600 ml')).toThrow('cantidad');
+  expect(() => productLabel('Agua 1,000 ml', '1 ml')).toThrow('cantidad');
+  expect(productLabel('Agua 1,000ml', '1,000 ml')).toBe('Agua 1,000 ml');
+  expect(productLabel('Café 0.250 kg', '250 g')).toBe('Café 250 g');
   expect(() => productLabel('Agua 500 ml', '500 g')).toThrow('cantidad');
   expect(() => productLabel('Agua', '0ml')).toThrow('cero');
-  expect(() => productLabel('a'.repeat(95), '500ml')).toThrow('100');
+  expect(() => productLabel('a'.repeat(144), '500ml')).toThrow('150');
   expect(() => productLabel(' ', '1 kg')).toThrow('nombre');
+});
+
+test('El contador incluye la medida normalizada y cuenta unidades UTF-16 sin truncar', () => {
+  const name = '🍋'.repeat(71) + 'A';
+  const full = name + ' 500 ml';
+  expect(full.length).toBe(150);
+  expect(previewLabel(name, '500ml')).toBe(full);
+  expect(productLabel(name, '500ml')).toBe(full);
+  expect(productLabel(name + ' 0,5 L', '500 ml')).toBe(full);
+  expect(splitLabel(full)).toEqual({ name, presentation: '500 ml' });
+  expect(previewLabel(name + 'B', '500ml')).toHaveLength(151);
+  expect(() => productLabel(name + 'B', '500ml')).toThrow('150');
+  expect(productLabel('a'.repeat(109), 'b'.repeat(40))).toHaveLength(150);
+  expect(() => productLabel('Agua', 'b'.repeat(41))).toThrow('40');
 });
 
 test('Conserva modelos, medidas dentro del nombre y presentación libre', () => {

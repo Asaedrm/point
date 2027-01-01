@@ -214,6 +214,7 @@ fn close(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
             "UPDATE pos_lan SET closed=? WHERE session=?",
             params![now_ms(), session],
         )?)?;
+        super::global_catalog::propagation::on_lan_close(c, s)?;
         s.audit(c, "lan.close", session)?;
     }
     Ok(json!({"closed":true,"session":session,"count":lock.applied}))

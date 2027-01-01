@@ -45,7 +45,39 @@ test('Editar el precio conserva el texto literal. Otra alta comienza sin present
   expect(entry.presentation).toBe('');
   expect(entry.save({ name: 'Fruta' })).toBe('Fruta');
   entry.presentation = '500 ml';
-  expect(() => entry.save({ name: 'X'.repeat(95) })).toThrow(/100/);
+  expect(() => entry.save({ name: 'X'.repeat(144) })).toThrow(/150/);
+});
+
+test('Una ficha abierta antes de recibir una corrección no puede sobrescribirla', () => {
+  const entry = new ProductEntry();
+  const source = { ...item, version: 2 };
+  const draft = { ...source };
+  entry.begin(draft, true);
+  draft.name = 'Mi nombre';
+  expect(() => entry.assertCurrent(source)).not.toThrow();
+  expect(() => entry.assertCurrent({ ...source, version: 3 })).toThrow('cambió');
+  const corrected = { ...source, name: 'Bebida corregida 500 ml', version: 3 };
+  expect(() => entry.assertCurrent(corrected)).toThrow('cambió');
+  expect(() => entry.assertCurrent({ ...corrected, version: 2 })).toThrow('cambió');
+  expect(() => entry.assertCurrent(undefined)).toThrow('cambió');
+  entry.begin({ ...corrected }, true);
+  expect(() => entry.assertCurrent(corrected)).not.toThrow();
+});
+
+test('Editar precio después de sincronizar conserva la versión y el nombre corregido', () => {
+  const state = initial();
+  state.branches.forEach((b, i) => Object.assign(b, { remoteId: 'branch' + i, products: [] }));
+  const product = { ...item, id: 8, version: 12, stock: 5, cost: 400, min: 1, price: 700, image: '' };
+  state.branches[0].products.push(product);
+  const previous = structuredClone(state);
+  const entry = new ProductEntry();
+  const form = { ...product };
+  entry.begin(form, true);
+  entry.assertCurrent(product);
+  product.name = entry.save(form);
+  product.price = 850;
+  const edit = preparePos(previous, state).find((c) => c.path === 'products');
+  expect(edit?.body).toEqual({ id: 8, version: 12, price: 850 });
 });
 
 test('Solo piezas nuevas con GTIN comercial válido pueden ofrecerse al catálogo', () => {
@@ -105,8 +137,13 @@ test('Filtra presentaciones explícitas del nombre sin adivinar ni reescribir la
   ]);
   expect(communityRows(rows, code)).toEqual([{ ...item, size: '500 ml' }]);
   expect(communityRows(rows, '0' + code)).toEqual([{ ...item, size: '500 ml' }]);
+  const long = { ...item, name: 'A'.repeat(143) + ' 500 ml' };
+  expect(communityRows([long], long.name)).toEqual([{ ...long, size: '500 ml' }]);
   expect(
-    communityRows([{ ...item, name: 'x'.repeat(101) }, null, { ...item, code: 'local' }], 'Bebida'),
+    communityRows(
+      [{ ...item, name: 'x'.repeat(151) }, { ...item, category: 'x'.repeat(101) }, null, { ...item, code: 'local' }],
+      'Bebida',
+    ),
   ).toEqual([]);
   expect(() => communityRows(Array(81).fill(item), 'Bebida')).toThrow();
 });

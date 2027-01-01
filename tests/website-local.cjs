@@ -141,7 +141,18 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
     await button(page, 'Editar').click();
     assert.equal(await productName.inputValue(), 'Bebida de prueba');
     assert.equal(await presentation.inputValue(), '500 ml');
+    const longName = 'Bebida de prueba '.padEnd(143, 'X');
+    const longLabel = longName + ' 500 ml';
+    await productName.fill(longName + 'A');
+    await page.locator('#productLength').filter({ hasText: '151 / 150' }).waitFor();
     await button(page, 'Guardar en inventario').click();
+    await page.getByText(/juntos admiten hasta 150/).waitFor();
+    assert.equal(await productName.inputValue(), longName + 'A');
+    await productName.fill(longName);
+    await page.locator('#productLength').filter({ hasText: '150 / 150' }).waitFor();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await button(page, 'Guardar en inventario').click();
+    assert.equal(await page.locator('button.local-add b').textContent(), longLabel);
     await page.locator('button.local-add').click();
     await page.locator('.local-aside').waitFor({ state: 'detached' });
     await page.getByRole('button', { name: /Cobrar.*19.90/ }).click();
@@ -206,14 +217,26 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
       true,
     );
     const legacy = await page.evaluate(() => localStorage.getItem('cobrario.essential.1'));
+    const restored = JSON.parse(legacy);
+    assert.equal(restored.items[0].name, longLabel);
+    assert.equal(restored.sales[0].lines[0].name, longLabel);
     await page.evaluate(() => localStorage.clear());
     await page.reload();
+    restored.sales[0].lines[0].name += 'X';
+    await file.setInputFiles({
+      buffer: Buffer.from(JSON.stringify(restored)),
+      name: 'exceso.json',
+      mimeType: 'application/json',
+    });
+    await page.getByText('La copia no es válida.').waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('cobrario.essential.1')), null);
     await file.setInputFiles({
       buffer: Buffer.from(legacy),
       name: 'copia.json',
       mimeType: 'application/json',
     });
     await page.getByText(/4 piezas/).waitFor();
+    assert.equal(await page.locator('button.local-add b').textContent(), longLabel);
     assert.deepEqual(posRequests, []);
     assert.equal(actions.length, 3);
     assert.deepEqual(errors, []);

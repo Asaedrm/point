@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { encryptedBackup, maxBackup, openBackup, sealBackup, validPassword } from './essential-backup';
 import { sameBarcode } from './units';
 import { ProductEntry } from './product-entry';
+import { productNameLimit } from './product-label';
 
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const storageSlot = 'cobrario.essential.1';
@@ -26,7 +27,9 @@ export function readEssential(raw: string): Data {
   const codes = new Set<string>();
   for (const p of data.items) {
     if (
-      ![p.name, p.code, p.category].every((x) => typeof x === 'string' && x.length <= 100) ||
+      ![p.code, p.category].every((x) => typeof x === 'string' && x.length <= 100) ||
+      typeof p.name !== 'string' ||
+      p.name.length > productNameLimit ||
       !p.name.trim() ||
       !integer(p.price) ||
       !p.price ||
@@ -51,7 +54,7 @@ export function readEssential(raw: string): Data {
       s.lines.some(
         (l) =>
           typeof l.name !== 'string' ||
-          l.name.length > 100 ||
+          l.name.length > productNameLimit ||
           !integer(l.index) ||
           !data.items[l.index] ||
           !integer(l.qty) ||
@@ -207,6 +210,7 @@ export class Essential {
   save() {
     let name: string;
     try {
+      if (this.editing >= 0) this.productEntry.assertCurrent(this.data.items[this.editing]);
       name = this.productEntry.save(this.draft);
     } catch (e) {
       return this.error.set((e as Error).message);

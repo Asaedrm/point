@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'product_limits.dart';
+
 // Only a standalone, unambiguous final measure can be moved out of a name.
 // The inputs are an editing aid. Only the composed name is ever stored.
 final _measure = RegExp(
@@ -58,18 +60,28 @@ Iterable<_Size> _sizes(String text) sync* {
       m.start,
       m.end,
       '$amount $short',
-      '$dimension:$significant:$exponent',
+      // 1,000 ml may use a thousands separator. Only collapse identical labels.
+      parts.length == 2 &&
+              parts.last.length == 3 &&
+              RegExp('[1-9]').hasMatch(parts.first)
+          ? '$amount $short'
+          : '$dimension:$significant:$exponent',
     );
   }
 }
 
 class ProductName {
+  static const tooLong =
+      'Nombre y presentación admiten hasta $productNameLimit caracteres en total.';
   final String name, presentation, value;
   final String? error;
   bool get valid => name.isNotEmpty && error == null;
   const ProductName._(this.name, this.presentation, this.value, this.error);
 
   factory ProductName.edit(String saved) {
+    if (saved.length > productNameLimit) {
+      return ProductName._(saved, '', saved, tooLong);
+    }
     final split = ProductName(saved);
     // Editing only a price or stock must never rename the product (or withdraw
     // an existing contribution), even if its original spelling is unusual.
@@ -80,19 +92,21 @@ class ProductName {
 
   factory ProductName(String input, [String extra = '']) {
     var name = input.trim(), presentation = extra.trim();
-    ProductName invalid(String error) =>
-        ProductName._(input, extra, input, error);
+    ProductName invalid(String error) => ProductName._(
+      input,
+      extra,
+      presentation.isEmpty ? name : '$name $presentation',
+      error,
+    );
     if (_controls.hasMatch(input) || _controls.hasMatch(extra)) {
       return invalid('Usa solo caracteres imprimibles.');
     }
-    if (presentation.length > 40) {
-      return invalid('La presentación admite hasta 40 caracteres.');
-    }
-    if (name.length > 100) {
+    if (presentation.length > productPresentationLimit) {
       return invalid(
-        'Nombre y presentación admiten hasta 100 caracteres en total.',
+        'La presentación admite hasta $productPresentationLimit caracteres.',
       );
     }
+    if (name.length > productNameLimit) return invalid(tooLong);
     final inName = _sizes(name).toList();
     final inExtra = _sizes(presentation).toList();
     final exactExtra =
@@ -127,20 +141,18 @@ class ProductName {
         size.label,
         if (presentation.isNotEmpty) presentation,
       ].join(' ');
-      if (combined.length <= 40) {
+      if (combined.length <= productPresentationLimit) {
         name = name.substring(0, size.start).trimRight();
         presentation = combined;
       }
     }
-    if (presentation.length > 40) {
-      return invalid('La presentación admite hasta 40 caracteres.');
-    }
-    final value = presentation.isEmpty ? name : '$name $presentation';
-    if (value.length > 100) {
+    if (presentation.length > productPresentationLimit) {
       return invalid(
-        'Nombre y presentación admiten hasta 100 caracteres en total.',
+        'La presentación admite hasta $productPresentationLimit caracteres.',
       );
     }
+    final value = presentation.isEmpty ? name : '$name $presentation';
+    if (value.length > productNameLimit) return invalid(tooLong);
     return ProductName._(name, presentation, value, null);
   }
 }
@@ -196,6 +208,8 @@ class _ProductNameFieldsState extends State<ProductNameFields> {
         child: TextFormField(
           controller: name,
           autofocus: widget.quick,
+          minLines: 1,
+          maxLines: 6,
           textInputAction: TextInputAction.next,
           decoration: InputDecoration(
             labelText: widget.quick ? 'Nombre del producto' : 'Nombre',
@@ -211,6 +225,8 @@ class _ProductNameFieldsState extends State<ProductNameFields> {
         onFocusChange: onFocus,
         child: TextFormField(
           controller: presentation,
+          minLines: 1,
+          maxLines: 2,
           textInputAction: TextInputAction.next,
           decoration: InputDecoration(
             labelText: 'Presentación',
@@ -221,6 +237,14 @@ class _ProductNameFieldsState extends State<ProductNameFields> {
           onChanged: (_) => widget.onChanged(composed),
         ),
       ),
+      if (widget.product.value.length >= productNameLimit - 30)
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Text(
+            'Nombre y presentación · ${widget.product.value.length}/$productNameLimit',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
     ],
   );
 }

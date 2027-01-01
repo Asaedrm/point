@@ -1,4 +1,5 @@
 import 'categories.dart';
+import 'product_limits.dart';
 import 'store.dart';
 
 const catalogHeader =
@@ -78,9 +79,9 @@ class CatalogPreview {
             'Código obligatorio de hasta 40 caracteres.',
           );
         }
-        if (name.isEmpty || name.length > 100) {
+        if (name.isEmpty || name.length > productNameLimit) {
           throw const FormatException(
-            'Nombre obligatorio de hasta 100 caracteres.',
+            'Nombre obligatorio de hasta $productNameLimit caracteres.',
           );
         }
         if (previous.contains(key(code))) {

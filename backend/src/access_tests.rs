@@ -1282,7 +1282,7 @@ async fn global_catalog_requires_consent_independent_agreement_and_prices_permis
     a.pos("global-catalog", find("cafe"), 401).await;
     let home = a.register("cafeteria").await;
     a.pos("global-catalog", find("ca"), 400).await;
-    a.pos("global-catalog", find(&"x".repeat(101)), 400).await;
+    a.pos("global-catalog", find(&"x".repeat(151)), 400).await;
     a.pos("staff",json!({"name":"Leo","login":"leo","password":PASSWORD,"active":true,"branch":home,"role":"cashier"}),200).await;
     let login = a
         .pos(

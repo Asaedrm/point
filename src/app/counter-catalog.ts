@@ -1,6 +1,7 @@
 import { normalized, type Product } from './model';
 import { toBase, type Measure } from './units';
 import { uncategorized } from './inventory-categories';
+import { productNameLimit } from './product-label';
 
 export type CatalogRow = {
   name: string;
@@ -90,13 +91,13 @@ export function parseCatalog(text: string, products: Pick<Product, 'code'>[], fi
     const code = get('codigo'),
       name = get('nombre'),
       category = get('categoria') || uncategorized;
-    for (const [label, value] of [
-      ['Código', code],
-      ['Nombre', name],
-      ['Categoría', category],
-    ]) {
-      if (!value || value.length > 100 || /\p{Cc}/u.test(value))
-        error(label + ' debe tener entre 1 y 100 caracteres sin saltos de línea.');
+    for (const [label, value, limit] of [
+      ['Código', code, 100],
+      ['Nombre', name, productNameLimit],
+      ['Categoría', category, 100],
+    ] as const) {
+      if (!value || value.length > limit || /\p{Cc}/u.test(value))
+        error(label + ' debe tener entre 1 y ' + limit + ' caracteres sin saltos de línea.');
     }
     if (code) {
       const key = barcodeKey(code);

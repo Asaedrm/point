@@ -58,6 +58,9 @@ void main() {
     () {
       expect(ProductName('Leche 0,5L', '500ml').value, 'Leche 500 ml');
       expect(ProductName('Café 0,5 kg', '500 g').value, 'Café 500 g');
+      expect(ProductName('Agua 1,000 ml', '1 ml').valid, isFalse);
+      expect(ProductName('Agua 1,000ml', '1,000 ml').value, 'Agua 1,000 ml');
+      expect(ProductName('Café 0.250 kg', '250 g').value, 'Café 250 g');
       expect(ProductName('Azúcar 1g', '1000mg').value, 'Azúcar 1000 mg');
       expect(ProductName('Leche 50 cl', '0.5 L').value, 'Leche 0.5 L');
       final conflict = ProductName('Agua 500ml', '600 ml');
@@ -73,10 +76,13 @@ void main() {
 
   test('Respeta los límites de los campos sin truncar y preserva el texto al editar', () {
     expect(ProductName('', '250 g').valid, isFalse);
-    expect(ProductName('a' * 59, 'b' * 40).valid, isTrue);
-    expect(ProductName('a' * 60, 'b' * 40).valid, isFalse);
+    expect(ProductName('a' * 109, 'b' * 40).valid, isTrue);
+    expect(ProductName('a' * 110, 'b' * 40).valid, isFalse);
     expect(ProductName('a', 'b' * 41).valid, isFalse);
-    expect(ProductName('a' * 101).valid, isFalse);
+    expect(ProductName('a' * 101).valid, isTrue);
+    expect(ProductName('🍫' * 75).valid, isTrue);
+    expect(ProductName('🍫' * 75 + 'a').valid, isFalse);
+    expect(ProductName('a' * 151).valid, isFalse);
     expect(ProductName('a', 'b\u0000').valid, isFalse);
     const old = 'Mi marca  0,5L';
     final edit = ProductName.edit(old);
@@ -84,6 +90,45 @@ void main() {
     expect(edit.presentation, '0,5 L');
     expect(edit.value, old);
   });
+
+  testWidgets(
+    'Nombres extensos en pantalla angosta cuentan la presentación y no se recortan',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 680);
+      addTearDown(t.view.reset);
+      var product = ProductName('');
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => ProductNameFields(
+                product: product,
+                onChanged: (v) => setState(() => product = v),
+              ),
+            ),
+          ),
+        ),
+      );
+      final name = 'Café '.padRight(143, 'x');
+      final named = find.widgetWithText(TextFormField, 'Nombre');
+      await t.enterText(named, name);
+      await t.enterText(
+        find.widgetWithText(TextFormField, 'Presentación'),
+        '500ml',
+      );
+      await t.pumpAndSettle();
+      expect(product.value, '$name 500 ml');
+      expect(find.textContaining('150/150'), findsOneWidget);
+      expect(t.getSize(named).height, greaterThan(100));
+      await t.enterText(named, '${name}x');
+      await t.pumpAndSettle();
+      expect(product.valid, isFalse);
+      expect(find.textContaining('151/150'), findsOneWidget);
+      expect(find.text('${name}x'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'No modifica mientras se escribe. Al salir separa y al guardar compone incluso con foco activo',

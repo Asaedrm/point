@@ -80,7 +80,7 @@ extension Benefits on Store {
         threshold < 1 ||
         threshold > 999999 ||
         !products.contains(p) ||
-        p['name'].length > 100) {
+        p['name'].length > productNameLimit) {
       throw StateError('Revisa el importe, los puntos y el producto.');
     }
     send('reward-rule', {
@@ -130,7 +130,9 @@ extension Benefits on Store {
     await _checkPending();
     final link = await resolveWallet(value.trim());
     if (link?['delegated'] == 'purchase') {
-      throw StateError('Este QR es para comprar. Pide un QR nuevo para canjear.');
+      throw StateError(
+        'Este QR es para comprar. Pide un QR nuevo para canjear.',
+      );
     }
     final token = link?['token'];
     if (token is! String || token.isEmpty) {
@@ -161,9 +163,9 @@ extension Benefits on Store {
         if (available(product) <= (cart[product['id']] ?? 0)) {
           throw StateError('Termina o pausa la venta que usa estas unidades.');
         }
-        if (product['name'].length > 100) {
+        if (product['name'].length > productNameLimit) {
           throw StateError(
-            'El nombre del regalo no puede superar 100 caracteres.',
+            'El nombre del regalo no puede superar $productNameLimit caracteres.',
           );
         }
       }

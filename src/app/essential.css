@@ -102,6 +102,21 @@ input[type='search'] {
   padding: 10px 0;
   overflow-wrap: anywhere;
 }
+.product-preview {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow: auto;
+  line-height: 1.45;
+  font-size: 14px;
+}
+.product-preview .exceeded {
+  color: var(--red);
+  font-weight: 600;
+}
+details p {
+  overflow-wrap: anywhere;
+}
 .local-add {
   flex: 1;
   display: grid;
@@ -126,7 +141,12 @@ summary {
     padding-inline: 10px;
   }
   .local-pair {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 390px) {
+  .product-fields {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 dialog {

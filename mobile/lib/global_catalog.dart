@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'catalog_search.dart';
+import 'product_limits.dart';
 import 'scan_view.dart';
 import 'store.dart' show Store;
 import 'team.dart';
@@ -24,8 +25,10 @@ class CatalogConsent extends StatelessWidget {
     onChanged: (value) => changed(value == true),
     title: const Text('Aportar al catálogo comunitario'),
     subtitle: const Text(
-      'Confirmo que es un producto comercial de fábrica y sin personalizar. '
-      'Solo se compartirán código, nombre y categoría cuando coincidan dos negocios.',
+      'Confirmo que es de fábrica, sin personalizar. Al coincidir dos negocios '
+      'se comparten solo código, nombre y categoría. Si coinciden código, nombre '
+      'y presentación, se aplican automáticamente las correcciones ortográficas '
+      'del Superadmin. Mis cambios prevalecen.',
     ),
   );
 }
@@ -108,10 +111,11 @@ class _PickerState extends State<_Picker> {
     if (busy) return;
     final q = query.text.trim();
     if (q.length < 3 ||
-        q.length > 100 ||
+        q.length > productNameLimit ||
         (RegExp(r'^[0-9]+$').hasMatch(q) && !commercialGtin(q))) {
       setState(
-        () => message = 'Escribe al menos tres caracteres del nombre o un código comercial completo.',
+        () => message =
+            'Escribe de 3 a $productNameLimit caracteres del nombre o un código comercial completo.',
       );
       return;
     }
@@ -164,14 +168,17 @@ class _PickerState extends State<_Picker> {
               controller: query,
               autofocus: query.text.isEmpty,
               readOnly: widget.exact,
-              maxLength: 100,
+              minLines: 1,
+              maxLines: 6,
               textInputAction: TextInputAction.search,
               onChanged: clearResults,
               onSubmitted: (_) => search(),
               decoration: InputDecoration(
                 labelText: 'Nombre o código comercial',
                 hintText: 'Ej. Leche entera 1 L',
-                counterText: '',
+                counterText: query.text.length >= productNameLimit - 30
+                    ? '${query.text.length}/$productNameLimit'
+                    : '',
                 suffixIcon: widget.exact
                     ? null
                     : IconButton(
@@ -219,6 +226,8 @@ class _PickerState extends State<_Picker> {
               ListTile(
                 title: Text(
                   p.name,
+                  softWrap: true,
+                  overflow: TextOverflow.visible,
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 subtitle: Text(

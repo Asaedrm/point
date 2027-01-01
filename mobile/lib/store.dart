@@ -14,6 +14,7 @@ import 'wallet.dart';
 import 'biometrics.dart';
 import 'categories.dart';
 import 'catalog_search.dart' show commercialGtin;
+import 'product_limits.dart';
 import 'team.dart';
 import 'lan_register.dart' show LanRegister;
 
@@ -542,6 +543,9 @@ class Store {
     pos?.requireActive();
     final creating = existing == null;
     if (creating) requirePermission('prices');
+    if (data['name'] is String && data['name'].length > productNameLimit) {
+      throw StateError('El nombre admite hasta $productNameLimit caracteres.');
+    }
     if (!creating &&
         (existing['archived'] == true || !products.contains(existing))) {
       throw StateError('El inventario cambió. Vuelve a abrir el producto.');

@@ -57,9 +57,17 @@ async function reviewCatalog(panel) {
     panel.waitForResponse(
       (r) => r.url() === apiOrigin + '/api/pos/platform/' + action && r.request().method() === 'POST',
     );
-  async function confirm(label, expected, action) {
+  async function confirm(label, expected, action, expectedUpdates = 0) {
     await field(dialog, 'reason').fill('Revisión del envase en el catálogo de pruebas');
+    const preview = request('catalog-preview');
     await button(dialog, label).click();
+    const estimate = await preview;
+    assert.equal(estimate.status(), 200);
+    assert.equal((await estimate.json()).updated, expectedUpdates);
+    if (expectedUpdates) {
+      await dialog.getByText(/Se corregirán 2 nombres/).waitFor();
+      await fit(panel,'catalogo-impacto',[1280,375,320]);
+    }
     const [write, refresh] = await Promise.all([
       request('catalog-review'),
       request('catalog'),
@@ -67,7 +75,10 @@ async function reviewCatalog(panel) {
     ]);
     assert.equal(write.status(), 200);
     assert.equal(write.request().postDataJSON().action, action);
-    assert.equal((await write.json()).status, expected);
+    assert.deepEqual(write.request().postDataJSON(), estimate.request().postDataJSON());
+    const decision = await write.json();
+    assert.equal(decision.status, expected);
+    assert.equal(decision.updated, expectedUpdates);
     assert.equal(refresh.status(), 200);
     await dialog.waitFor({ state: 'hidden' });
     return (await refresh.json()).items;
@@ -110,6 +121,14 @@ async function reviewCatalog(panel) {
   const corrected = published.find((row) => row.code === catalog.conflict);
   assert.equal(corrected?.name, catalog.corrected.name);
   assert.equal(corrected?.category, catalog.corrected.category);
+
+  await review(catalog.spelling).click();
+  assert.equal(await field(dialog, 'name').inputValue(),catalog.longName);
+  assert.equal(await field(dialog, 'presentation').inputValue(),'250 g');
+  await field(dialog,'name').fill(catalog.longName.replace('tostaddo','tostado'));
+  await field(dialog,'category').fill('Abarrotes');
+  await fit(panel,'catalogo-largo',[1280,375,320]);
+  await confirm('Corregir y aprobar','published','correct',2);
 
   await review(catalog.published).click();
   assert.equal(await field(dialog, 'name').inputValue(), 'Café tostado');

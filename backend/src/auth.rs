@@ -255,6 +255,7 @@ async fn authenticate(
                 | "/platform/website"
                 | "/platform/catalog"
                 | "/platform/catalog-review"
+                | "/platform/catalog-preview"
                 | "/platform/summary"
                 | "/platform/membership-sales"
                 | "/shops/list"

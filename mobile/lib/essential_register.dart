@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'essential_backup.dart';
 import 'catalog_search.dart' show gtinKey;
+import 'product_limits.dart';
 import 'store.dart' show RecordMap;
 
 // Same JSON as the browser's Esencial backup. No account, token, tenant or outbox.
@@ -27,10 +28,10 @@ class EssentialRegister {
 
   static bool amount(Object? v, {int min = 0}) =>
       v is int && v >= min && v <= 999999999;
-  static void text(Object? v, {bool required = false}) {
+  static void text(Object? v, {bool required = false, int limit = 100}) {
     require(
       v is String &&
-          v.length <= 100 &&
+          v.length <= limit &&
           (!required || v.trim().isNotEmpty) &&
           !RegExp(r'[\x00-\x1f\x7f]').hasMatch(v),
     );
@@ -38,7 +39,7 @@ class EssentialRegister {
 
   static void validateItem(RecordMap p) {
     fields(p, {'name', 'code', 'category', 'stock', 'cost', 'price'});
-    text(p['name'], required: true);
+    text(p['name'], required: true, limit: productNameLimit);
     text(p['code']);
     text(p['category']);
     require(
@@ -75,7 +76,7 @@ class EssentialRegister {
       final seen = <int>{};
       for (final line in lines.cast<RecordMap>()) {
         fields(line, {'name', 'index', 'price', 'qty'});
-        text(line['name'], required: true);
+        text(line['name'], required: true, limit: productNameLimit);
         require(
           amount(line['index']) &&
               line['index'] < items.length &&

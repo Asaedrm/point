@@ -25,6 +25,16 @@ test('El QR web conserva precios y acentos sin datos del cliente ni identificado
   expect(value.items[0]).toEqual(['Café molido', 1, 2000]);
   expect(() => decodeTicket('#ticket/no-valido')).toThrow();
 });
+test('El ticket conserva nombres de 150 sin ampliar el límite de otros datos', async () => {
+  const name = 'Á'.repeat(143) + ' 500 ml';
+  const renamed = (name: string) =>
+    receipt({ ...sale, lines: sale.lines.map((line) => ({ ...line, name })) }, 'Sucursal Centro');
+  const r = renamed(name);
+  expect(decodeTicket(encodeTicket(r)).items[0][0]).toBe(name);
+  expect((await makePdf(r)).length).toBeGreaterThan(0);
+  expect(() => decodeTicket(encodeTicket({ ...r, branch: 'a'.repeat(101) }))).toThrow();
+  expect(() => decodeTicket(encodeTicket(renamed(name + 'x')))).toThrow();
+});
 test('Los tickets largos de una venta devuelta se distribuyen en varias páginas', async () => {
   const lines = Array.from({ length: 42 }, (_, id) => ({
     id,

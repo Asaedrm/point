@@ -33,7 +33,7 @@ test('La moderación requiere el portal de Superadmin y su sesión vinculada', a
   const route = rustBridge(1, randomBytes(32).toString('hex'));
   const binding = randomBytes(16).toString('hex');
   const cookie = 'point_admin_' + binding + '=' + randomBytes(32).toString('hex');
-  for (const action of ['catalog', 'catalog-review']) {
+  for (const action of ['catalog', 'catalog-review', 'catalog-preview']) {
     const check = async (
       expected: number,
       headers: Record<string, string>,

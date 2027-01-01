@@ -192,10 +192,10 @@ export function rustBridge(
       return new Response(null, { status: 404 });
     const admin = !!origin && owners.includes(origin);
     const allowed = !pos && buyer.has(action) ? customers : pos && admin ? owners : employees;
-    const catalogAdmin = pos && (action === 'platform/catalog' || action === 'platform/catalog-review');
+    const catalogActions = ['platform/catalog', 'platform/catalog-review', 'platform/catalog-preview'];
+    const catalogAdmin = pos && catalogActions.includes(action);
     const campaigns = [
-      'platform/catalog',
-      'platform/catalog-review',
+      ...catalogActions,
       'platform/website',
       'platform/summary',
       'platform/membership-sales',

@@ -48,6 +48,15 @@ const assert = require('node:assert/strict');
     );
     assert.equal(await name.inputValue(), 'Café de prueba');
     assert.equal(await presentation.inputValue(), '500 ml');
+    const longName = 'Café '.padEnd(143, 'X');
+    await name.fill(longName);
+    await page.locator('#productLength').filter({ hasText: '150 / 150' }).waitFor();
+    assert.equal(await name.inputValue(), longName);
+    const dialog = page.locator('dialog[open]');
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 820 });
+      assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    }
     await page.locator('dialog[open]').getByRole('button', { name: 'Generar', exact: true }).click();
     await page.waitForFunction(() => !!document.querySelector('dialog[open] [name=code]')?.value);
     assert.match(await field(page, 'code').inputValue(), /^2\d{12}$/);
@@ -56,6 +65,7 @@ const assert = require('node:assert/strict');
       await field(page, k).fill(v);
     }
     assert.equal(await consent.isChecked(), false);
+    assert.match(await page.locator('#catalogTerms').innerText(), /correcciones\s+ortográficas/);
     await consent.check();
     await presentation.fill('600 ml');
     await page.waitForFunction(
@@ -86,9 +96,11 @@ const assert = require('node:assert/strict');
       await catalog.locator('button.primary').click();
       const r = await result;
       assert.equal(r.status(), 200);
+      assert.equal(r.request().postDataJSON().query, q);
       return r.json();
     };
     assert.deepEqual(await query(code), { products: [] });
+    assert.deepEqual(await query('Producto '.padEnd(150, 'X')), { products: [] });
     await contribute();
     assert.deepEqual(await query('cafe de prueba 600'), { products: [] });
     assert.deepEqual(await query('cafe de prueba 0,5 L'), { products: [item] });

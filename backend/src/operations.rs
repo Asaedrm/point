@@ -856,7 +856,7 @@ pub fn stamp(conn: &Connection, s: &Scope, sale: &mut Value) -> Result<()> {
             ticket,
             at,
             id,
-            text(line, "name", 100)?,
+            text(line, "name", crate::catalog::PRODUCT_NAME_MAX)?,
             qty,
             positive(line, "price")?,
             cost

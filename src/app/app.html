@@ -1465,25 +1465,44 @@
       <ng-template #catalogConsent>
         @if (canContribute) {
           <label class="accept">
-            <input type="checkbox" name="shareCatalog" #shareCatalog
+            <input type="checkbox" name="shareCatalog" #shareCatalog aria-describedby="catalogTerms"
               [checked]="approvedCatalogItem" (change)="approveCatalog(shareCatalog.checked)" />
-            Confirmo que es un producto comercial de fábrica, sin personalizar. Quiero aportar solo el código, nombre y categoría al catálogo comunitario.
+            Confirmo que es un producto comercial de fábrica, sin personalizar. Quiero compartir su código, nombre con presentación y categoría en el catálogo comunitario.
           </label>
-          <small>La ficha aparecerá cuando coincidan dos negocios. No se comparten precios, costos ni existencias.</small>
+          <small id="catalogTerms">
+            La ficha se publica al coincidir dos negocios. No se comparten precios, costos ni existencias.
+            Si coinciden el código, el nombre y la presentación, recibirás automáticamente las correcciones
+            ortográficas del Super Admin. Tus cambios manuales tienen prioridad.
+          </small>
         }
       </ng-template>
       <form (ngSubmit)="submit()" ngNativeValidate>
         <ng-template #productFields>
-          <div class="pair">
+          @let preview = productEntry.preview(product);
+          @let tooLong = preview.length > productEntry.limit;
+          <div class="pair product-fields">
             <label>Nombre
-              <input name="name" data-focus required maxlength="100" autocomplete="off"
+              <input name="name" data-focus required autocomplete="off"
+                [attr.aria-invalid]="tooLong" [attr.aria-describedby]="preview.length >= 120 ? 'productLength' : null"
                 [(ngModel)]="product.name" (ngModelChange)="approveCatalog(false)"
                 (blur)="productEntry.split(product)" />
             </label>
             <label>Presentación
               <input name="presentation" maxlength="40" placeholder="Ej. 500 ml" autocomplete="off"
+                [attr.aria-invalid]="tooLong" [attr.aria-describedby]="preview.length >= 120 ? 'productLength' : null"
                 [(ngModel)]="productEntry.presentation" (ngModelChange)="approveCatalog(false)" />
             </label>
+            @if (preview.length >= 24) {
+              <div class="product-preview">
+                {{ preview }}
+                @if (preview.length >= 120) {
+                  <small id="productLength" [class.exceeded]="tooLong">
+                    {{ preview.length }} / {{ productEntry.limit }} caracteres con presentación
+                    @if (tooLong) { · Acorta el texto para guardar }
+                  </small>
+                }
+              </div>
+            }
           </div>
         </ng-template>
         @switch (modal) {

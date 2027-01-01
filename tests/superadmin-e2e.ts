@@ -24,7 +24,11 @@ const agent = { tenant: 'ayuda', login: 'especialista', password: random() };
 const owner = { tenant: 'pan-del-barrio', login: 'propietaria', password: random() };
 const other = { tenant: 'la-huerta', login: 'propietario', password: random() };
 // Synthetic, check-digit-valid GTINs. No catalog file or external data source.
+const longName =
+  'Café tostaddo de altura de grano entero selección especial de la sierra con tueste artesanal medio y notas de cacao';
 const catalog = {
+  spelling: '7509111210047',
+  longName,
   pending: '7509111210016',
   conflict: '7509111210023',
   published: '7509111210030',
@@ -83,6 +87,7 @@ try {
         'Bebidas',
       );
       await contribute(catalog.published, 'Café tostado 250 g', 'Abarrotes');
+      await contribute(catalog.spelling, longName + ' 250 g', 'Café');
     }
     if (account === other) {
       const url = 'http://127.0.0.1:' + api.env.POINT_API_PORT + '/v1/pos/subscription/';
@@ -283,7 +288,27 @@ try {
   assert.deepEqual(await suggestions(catalog.conflict), [
     { code: catalog.conflict, ...catalog.corrected },
   ]);
+  const inventoryProduct = async (code: string) => {
+    const response = await shopPost('catalog', { code });
+    assert.equal(response.status, 200);
+    return (await response.json()).products[0];
+  };
+  const correctedName = longName.replace('tostaddo', 'tostado') + ' 250 g';
+  const changed = await inventoryProduct(catalog.spelling);
+  assert.equal(changed.name, correctedName);
+  assert.equal(changed.category, 'Café');
+  assert.equal(changed.stock, 9);
+  assert.equal(changed.cost, 1750);
+  assert.equal(changed.price, 2300);
+  assert.equal((await inventoryProduct(catalog.conflict)).name, 'Refresco de limón 500 ml');
+  assert.equal((await inventoryProduct(catalog.published)).name, 'Café tostado 250 g');
+  assert.deepEqual(await suggestions(correctedName), [
+    { code: catalog.spelling, name: correctedName, category: 'Abarrotes' },
+  ]);
   assert.equal((await shopPost('logout', {})).status, 200);
+  console.log(
+    'OK · corrección de nombre largo en inventario, misma medida y datos comerciales intactos.',
+  );
   console.log('OK · Catálogo global, discrepancias, correcciones y publicación con dos negocios.');
   console.log('OK · Aislamiento de portales, segundo factor, recuperación, resumen y revocación.');
   const cross = Bun.spawn(['node', 'deploy/staging/verify-support.cjs', '--local'], {

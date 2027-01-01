@@ -205,7 +205,7 @@ fn preview(c: &Connection, s: &Scope, items: &[Value]) -> Result<Value> {
                 Some("El código ya existe en esta sucursal.")
             } else if retail::reserved_label(c, &s.tenant, &s.branch, code)? {
                 Some("El código está reservado para etiquetas de báscula de esta sucursal.")
-            } else if text(&item["name"], 100).is_err() {
+            } else if text(&item["name"], crate::catalog::PRODUCT_NAME_MAX).is_err() {
                 Some("Revisa el nombre.")
             } else if text(&item["category"], 100).is_err() {
                 Some("Revisa la categoría.")
