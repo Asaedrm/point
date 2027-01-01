@@ -14,6 +14,53 @@
     <p role="status">{{ notice() }}</p>
   }
   @if (!disabled) {
+    <dialog
+      #copyDialog
+      aria-labelledby="copy-title"
+      (close)="clearCopy()"
+      (cancel)="working() && $event.preventDefault()"
+    >
+      <form ngNoForm (submit)="$event.preventDefault(); protect(pass.value, repeat.value)">
+        <h2 id="copy-title">{{ saving() ? 'Cifrar copia' : 'Abrir copia' }}</h2>
+        <p>
+          {{
+            saving()
+              ? 'Usa una contraseña única de al menos 12 caracteres. La necesitarás para restaurar en otro dispositivo. Cobrario no puede recuperarla.'
+              : 'Escribe la contraseña que usaste al guardar esta copia.'
+          }}
+        </p>
+        <label
+          >Contraseña de la copia
+          <input
+            #pass
+            type="password"
+            maxlength="128"
+            autofocus
+            required
+            [attr.autocomplete]="saving() ? 'new-password' : 'off'"
+          />
+        </label>
+        <label [hidden]="!saving()"
+          >Repetir contraseña
+          <input
+            #repeat
+            type="password"
+            autocomplete="new-password"
+            maxlength="128"
+            [required]="saving()"
+          />
+        </label>
+        @if (copyError()) {
+          <p role="alert">{{ copyError() }}</p>
+        }
+        <div class="local-row">
+          <button type="button" [disabled]="working()" (click)="copyDialog.close()">Cancelar</button>
+          <button class="primary" type="submit" [disabled]="working()">
+            {{ working() ? 'Procesando…' : saving() ? 'Cifrar y descargar' : 'Abrir copia' }}
+          </button>
+        </div>
+      </form>
+    </dialog>
     <fieldset [disabled]="busy()">
       @if (view === 'item') {
         <form (ngSubmit)="save()">
@@ -68,7 +115,7 @@
           >
             Historial
           </button>
-          <button (click)="backup()">Descargar copia</button>
+          <button (click)="showCopy()">Descargar copia</button>
         </div>
         @if (view === 'sale') {
           <div class="local-columns">
@@ -105,7 +152,7 @@
                     >Restaurar copia local<input
                       #file
                       type="file"
-                      accept=".json"
+                      accept=".cobrario,.json,application/octet-stream"
                       (change)="restore(file.files?.[0]); file.value = ''"
                   /></label>
                 } @else {

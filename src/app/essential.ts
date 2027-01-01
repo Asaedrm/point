@@ -1,7 +1,8 @@
-import { Component, signal } from '@angular/core';
+import { Component, ElementRef, signal, viewChild } from '@angular/core';
 import { release } from '../connection';
 import { FormsModule } from '@angular/forms';
 import { GlobalCatalog, productLabel, fold, type Suggestion } from './global-catalog';
+import { encryptedBackup, maxBackup, openBackup, sealBackup, validPassword } from './essential-backup';
 import { sameBarcode } from './units';
 
 const storageSlot = 'cobrario.essential.1';
@@ -60,6 +61,39 @@ export function readEssential(raw: string): Data {
       s.total !== s.lines.reduce((sum, l) => sum + l.price * l.qty, 0)
     )
       throw Error();
+  }
+  return data;
+}
+
+// Match EssentialRegister.decode on mobile, including equivalent GTIN widths.
+// Older browser data can still be opened locally even when it needs correction.
+function portable(raw: string) {
+  const data = readEssential(raw);
+  const fields = (record: object, allowed: string[]) => {
+    if (Object.keys(record).length !== allowed.length || !allowed.every((k) => Object.hasOwn(record, k)))
+      throw Error();
+  };
+  const valid = (value: string) => !/[\x00-\x1f\x7f]/.test(value);
+  fields(data, ['items', 'sales']);
+  const codes = new Set<string>();
+  for (const p of data.items) {
+    fields(p, ['name', 'code', 'category', 'stock', 'cost', 'price']);
+    if (![p.name, p.category, p.code].every(valid) || p.code.trim() !== p.code) throw Error();
+    if (p.code) {
+      const key = /^(?:\d{8}|\d{12,14})$/.test(p.code) ? p.code.padStart(14, '0') : p.code;
+      if (codes.has(key)) throw Error();
+      codes.add(key);
+    }
+  }
+  for (const sale of data.sales) {
+    fields(sale, ['at', 'lines', 'returned', 'total']);
+    if (sale.at >= 4102444800000 || sale.lines.length > 500) throw Error();
+    const seen = new Set<number>();
+    for (const line of sale.lines) {
+      fields(line, ['name', 'index', 'price', 'qty']);
+      if (!line.name.trim() || !valid(line.name) || seen.has(line.index)) throw Error();
+      seen.add(line.index);
+    }
   }
   return data;
 }
@@ -208,29 +242,104 @@ export class Essential {
     for (const l of sale.lines) next.items[l.index].stock += l.qty;
     void this.write(next, 'Devolución registrada.');
   }
-  backup() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(this.data)], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'cobrario-esencial-' + Date.now() + '.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  readonly copyDialog = viewChild.required<ElementRef<HTMLDialogElement>>('copyDialog');
+  readonly saving = signal(false);
+  readonly working = signal(false);
+  readonly copyError = signal('');
+  private pending?: Uint8Array<ArrayBuffer>;
+
+  showCopy(bytes?: Uint8Array<ArrayBuffer>) {
+    if (this.busy() || this.disabled || this.working()) return;
+    this.notice.set('');
+    this.error.set('');
+    this.copyError.set('');
+    this.pending = bytes;
+    this.saving.set(!bytes);
+    this.copyDialog().nativeElement.showModal();
   }
-  async restore(file?: File) {
-    if (!file || this.data.items.length || file.size > 10_000_000) return;
+
+  clearCopy() {
+    this.pending = undefined;
+    this.copyDialog().nativeElement.querySelector('form')?.reset();
+    this.copyError.set('');
+  }
+
+  async protect(password: string, repeat: string) {
+    if (this.working() || this.busy() || this.disabled) return;
+    if (!validPassword(password)) return this.copyError.set('Usa al menos 12 caracteres.');
+    if (this.saving() && password !== repeat) return this.copyError.set('Las contraseñas no coinciden.');
+    this.working.set(true);
+    this.copyError.set('');
+    const dialog = this.copyDialog().nativeElement;
     try {
-      const data = readEssential(await file.text());
-      if (
-        !this.data.items.length &&
-        confirm(
+      if (this.saving()) {
+        const raw = JSON.stringify(this.data);
+        portable(raw);
+        const bytes = await sealBackup(raw, password);
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+        try {
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = 'cobrario-esencial-' + Date.now() + '.cobrario';
+          link.click();
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+        }
+        this.notice.set('Se inició la descarga de la copia cifrada.');
+      } else {
+        if (!this.pending) throw Error();
+        const data = portable(await openBackup(this.pending, password));
+        await this.confirmRestore(data, false);
+      }
+      dialog.close();
+    } catch {
+      this.copyError.set(
+        this.saving()
+          ? 'No se pudo cifrar. Revisa los datos, el límite de 8 MiB y el acceso por HTTPS.'
+          : 'Contraseña incorrecta o copia no válida. No se cambiaron los datos.',
+      );
+    } finally {
+      this.working.set(false);
+    }
+  }
+
+  private async confirmRestore(data: Data, legacy: boolean) {
+    if (this.data.items.length || this.data.sales.length || this.busy() || this.view !== 'sale') return;
+    const warning = legacy
+      ? 'Esta copia antigua no está cifrada. Úsala solo si conoces su origen y crea una copia cifrada después. '
+      : '';
+    if (
+      confirm(
+        warning +
           '¿Restaurar ' +
-            data.items.length +
-            ' productos y ' +
-            data.sales.length +
-            ' ventas en este navegador?',
-        )
+          data.items.length +
+          ' productos y ' +
+          data.sales.length +
+          ' ventas en este navegador?',
       )
-        await this.write(data, 'Copia restaurada.');
+    )
+      await this.write(data, 'Copia restaurada.');
+  }
+
+  async restore(file?: File) {
+    if (!file || this.data.items.length || this.busy() || this.working()) return;
+    this.notice.set('');
+    this.error.set('');
+    if (file.size > maxBackup) return this.error.set('La copia supera el límite de 8 MiB.');
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (this.data.items.length || this.view !== 'sale' || this.copyDialog().nativeElement.open) return;
+      if (encryptedBackup(bytes)) {
+        this.showCopy(bytes);
+        return;
+      }
+      if (
+        !file.name.toLowerCase().endsWith('.json') ||
+        bytes[0] !== 123 ||
+        bytes.length > maxBackup - 52
+      )
+        throw Error();
+      await this.confirmRestore(portable(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), true);
     } catch {
       this.error.set('La copia no es válida.');
     }

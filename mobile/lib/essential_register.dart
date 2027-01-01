@@ -2,13 +2,14 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import 'essential_backup.dart';
 import 'global_catalog.dart' show gtinKey;
 import 'store.dart' show RecordMap;
 
 // Same JSON as the browser's Esencial backup. No account, token, tenant or outbox.
 class EssentialRegister {
   static const channel = MethodChannel('point/essential');
-  static const maxBytes = 8 * 1024 * 1024;
+  static const maxBytes = EssentialBackup.maxBytes;
   final List<RecordMap> items;
   final List<RecordMap> sales;
   EssentialRegister._(this.items, this.sales);
@@ -115,8 +116,10 @@ class EssentialRegister {
     }
   }
 
-  Future<bool> export() async =>
-      await channel.invokeMethod<bool>('export', encode()) == true;
+  Future<bool> export(String password) async {
+    final sealed = await EssentialBackup.seal(encode(), password);
+    return await channel.invokeMethod<bool>('export', sealed) == true;
+  }
 
   EssentialRegister edit(RecordMap item, {int? index}) {
     validateItem(item);

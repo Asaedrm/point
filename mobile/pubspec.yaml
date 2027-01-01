@@ -1,7 +1,7 @@
 name: point
 description: "Point · Caja e inventario"
 publish_to: 'none'
-version: 0.3.4+7
+version: 0.3.5+8
 
 environment:
   sdk: ^3.14.4
@@ -22,6 +22,7 @@ dependencies:
   firebase_messaging: ^17.2.0
   file_selector: ^1.1.0
   image: ^4.14.0
+  cryptography: ^2.9.0
 
 dev_dependencies:
   flutter_test:

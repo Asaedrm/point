@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'catalog_csv.dart' show counterMoney;
 import 'counter_common.dart';
+import 'essential_backup.dart';
 import 'essential_register.dart';
 import 'global_catalog.dart';
 import 'growth.dart' show normalizeSearch;
@@ -91,58 +92,70 @@ class _EssentialPageState extends State<EssentialPage> {
     }
   }
 
+  Future<String?> askPassword(bool saving) => showDialog<String>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _BackupDialog(saving),
+  );
+
   Future<void> backup(String action) async {
-    if (busy || db == null) return;
-    if (action == 'save') {
-      if (!await confirmCounter(
-            context,
-            'Guardar copia local',
-            'La copia JSON incluye precios, costos, ventas y existencias sin cifrar. Elige una carpeta privada de este dispositivo.',
-            'Elegir carpeta',
-          ) ||
-          !mounted) {
+    if (busy || db == null || cart.isNotEmpty) return;
+    final saving = action == 'save';
+    if (!saving && db!.items.isNotEmpty) return;
+    EssentialRegister? restore;
+    setState(() => busy = true);
+    try {
+      if (saving) {
+        final password = await askPassword(true);
+        if (!mounted || password == null) return;
+        if (await db!.export(password)) message('Copia cifrada guardada.');
         return;
       }
-      setState(() => busy = true);
-      try {
-        if (await db!.export()) message('Copia guardada.');
-      } catch (_) {
-        message('No se pudo guardar la copia.');
-      } finally {
-        if (mounted) setState(() => busy = false);
+      final file = await openFile();
+      if (file == null || !mounted) return;
+      if (await file.length() >
+          EssentialRegister.maxBytes + EssentialBackup.overhead) {
+        message('La copia supera el límite de 8 MiB.');
+        return;
       }
-    } else if (db!.items.isEmpty) {
-      try {
-        final file = await openFile(
-          acceptedTypeGroups: const [
-            XTypeGroup(
-              label: 'Copia JSON',
-              extensions: ['json'],
-              mimeTypes: ['application/json'],
-              uniformTypeIdentifiers: ['public.json'],
-            ),
-          ],
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      final encrypted = EssentialBackup.encrypted(bytes);
+      final EssentialRegister data;
+      if (encrypted) {
+        final password = await askPassword(false);
+        if (!mounted || password == null) return;
+        data = EssentialRegister.decode(
+          await EssentialBackup.open(bytes, password),
         );
-        if (file == null) return;
-        if (await file.length() > EssentialRegister.maxBytes) {
+      } else {
+        // Only original JSON exports are eligible for explicit migration.
+        if (!file.name.toLowerCase().endsWith('.json') ||
+            bytes.isEmpty ||
+            bytes.first != 123) {
           throw const FormatException();
         }
-        final data = EssentialRegister.decode(await file.readAsBytes());
-        if (!mounted ||
-            !await confirmCounter(
-              context,
-              'Restaurar en este teléfono',
-              'Se cargarán ${data.items.length} productos y ${data.sales.length} ventas. Usa solo copias de confianza.',
-              'Restaurar',
-            )) {
-          return;
-        }
-        if (mounted && db!.items.isEmpty) {
-          await commit(() => data, 'Copia restaurada.');
-        }
-      } catch (_) {
-        message('La copia no es válida o supera 8 MB.');
+        data = EssentialRegister.decode(bytes);
       }
+      if (!mounted) return;
+      final confirmed = await confirmCounter(
+        context,
+        'Restaurar en este teléfono',
+        '${encrypted ? '' : 'Esta copia antigua no está cifrada. Úsala solo si conoces su origen y crea una copia cifrada después. '}'
+            'Se cargarán ${data.items.length} productos y ${data.sales.length} ventas.',
+        'Restaurar',
+      );
+      if (confirmed) restore = data;
+    } catch (_) {
+      message(
+        saving ? 'No se pudo guardar la copia cifrada.' : 'Contraseña incorrecta o copia no válida. No se cambiaron los datos.',
+      );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+    final next = restore;
+    if (next != null && mounted && db!.items.isEmpty) {
+      await commit(() => next, 'Copia restaurada.');
     }
   }
 
@@ -603,5 +616,86 @@ class _ItemEditorState extends State<_ItemEditor> {
         ],
       ),
     ),
+  );
+}
+
+class _BackupDialog extends StatefulWidget {
+  final bool saving;
+  const _BackupDialog(this.saving);
+
+  @override
+  State<_BackupDialog> createState() => _BackupDialogState();
+}
+
+class _BackupDialogState extends State<_BackupDialog> {
+  final password = TextEditingController(), repeat = TextEditingController();
+  String? error;
+
+  @override
+  void dispose() {
+    password.dispose();
+    repeat.dispose();
+    super.dispose();
+  }
+
+  void submit() {
+    if (!EssentialBackup.valid(password.text)) {
+      setState(() => error = 'Usa al menos 12 caracteres.');
+    } else if (widget.saving && password.text != repeat.text) {
+      setState(() => error = 'Las contraseñas no coinciden.');
+    } else {
+      Navigator.pop(context, password.text);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: Text(widget.saving ? 'Cifrar copia' : 'Abrir copia'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          widget.saving
+              ? 'Usa una contraseña única de al menos 12 caracteres. La necesitarás para restaurar en otro dispositivo. Cobrario no puede recuperarla.'
+              : 'Escribe la contraseña que usaste al guardar esta copia.',
+        ),
+        for (final c in [password, if (widget.saving) repeat])
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: TextField(
+              controller: c,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              maxLength: 128,
+              decoration: InputDecoration(
+                labelText: c == password
+                    ? 'Contraseña de la copia'
+                    : 'Repetir contraseña',
+                counterText: '',
+              ),
+              textInputAction: widget.saving && c == password
+                  ? TextInputAction.next
+                  : TextInputAction.done,
+              onSubmitted: widget.saving && c == password
+                  ? null
+                  : (_) => submit(),
+            ),
+          ),
+        if (error != null) Text(error!, style: context.alertText),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: submit,
+        child: Text(widget.saving ? 'Cifrar y guardar' : 'Abrir copia'),
+      ),
+    ],
   );
 }

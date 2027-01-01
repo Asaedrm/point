@@ -190,7 +190,7 @@ private enum PointBiometrics {
 }
 
 // Keep the local register outside iCloud backup. Only an explicit document
-// export creates a user-readable copy outside this protected directory.
+// export creates an encrypted copy outside this protected directory.
 private final class EssentialStorage: NSObject, UIDocumentPickerDelegate {
   private let queue = DispatchQueue(label: "com.cobrario.essential")
   private var exporting: (URL, FlutterResult)?
@@ -219,12 +219,12 @@ private final class EssentialStorage: NSObject, UIDocumentPickerDelegate {
           return
         }
         guard let payload = call.arguments as? FlutterStandardTypedData,
-          (1...8388608).contains(payload.data.count) else { throw CocoaError(.fileWriteUnknown) }
-        if call.method == "write" {
+          (1...8388660).contains(payload.data.count) else { throw CocoaError(.fileWriteUnknown) }
+        if call.method == "write" && payload.data.count <= 8388608 {
           try payload.data.write(to: url, options: [.atomic, .completeFileProtection])
           result(true)
-        } else if call.method == "export" {
-          let copy = folder.appendingPathComponent("Cobrario-Esencial-\(UUID().uuidString).json")
+        } else if call.method == "export" && payload.data.count > 52 && payload.data.starts(with: "CBRES001".utf8) {
+          let copy = folder.appendingPathComponent("Cobrario-Esencial-\(UUID().uuidString).cobrario")
           try payload.data.write(to: copy, options: [.atomic, .completeFileProtection])
           DispatchQueue.main.async {
             guard self.exporting == nil,

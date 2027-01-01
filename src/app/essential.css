@@ -129,3 +129,35 @@ summary {
     grid-template-columns: 1fr 1fr;
   }
 }
+dialog {
+  width: min(92%, 440px);
+  border: none;
+  border-radius: 16px;
+  padding: 24px;
+  background: var(--surface);
+  color: inherit;
+  box-sizing: border-box;
+  margin: auto;
+}
+dialog::backdrop {
+  background: rgb(12 24 48 / 48%);
+}
+dialog label[hidden] {
+  display: none;
+}
+dialog input {
+  box-sizing: border-box;
+  margin: 6px 0 14px;
+}
+dialog .local-row {
+  margin-top: 12px;
+}
+dialog form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+dialog p {
+  margin: 0;
+}

@@ -64,7 +64,7 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
       }
       return route.fulfill({ path });
     });
-    const privatePage = await browser.newPage({serviceWorkers:'block'});
+    const privatePage = await browser.newPage({ serviceWorkers: 'block' });
     await privatePage.addInitScript(() => {
       Object.defineProperty(navigator, 'globalPrivacyControl', { value: true });
       localStorage.setItem('cobrario.metrics', 'yes');
@@ -125,7 +125,7 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
     await page.locator('[name=stock]').fill('4');
     await button(page, 'Guardar en inventario').click();
     await page.locator('button.local-add').click();
-    await page.locator('.local-aside').waitFor({state:'detached'});
+    await page.locator('.local-aside').waitFor({ state: 'detached' });
     await page.getByRole('button', { name: /Cobrar.*19.90/ }).click();
     await page.getByText(/Venta en efectivo guardada/).waitFor();
     await page.reload();
@@ -145,21 +145,64 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
     await button(page, 'Guardar en inventario').click();
     await page.getByText(/Este código ya existe/).waitFor();
     await button(page, 'Cancelar').click();
+    await button(page, 'Descargar copia').click();
+    const pass = page.getByLabel('Contraseña de la copia');
+    const repeat = page.getByLabel('Repetir contraseña');
+    const phrase = randomUUID() + 'ñ 🔑';
+    await pass.fill(phrase);
+    await repeat.fill(phrase + 'x');
+    await button(page, 'Cifrar y descargar').click();
+    await page.getByText('Las contraseñas no coinciden.').waitFor();
+    await repeat.fill(phrase);
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      button(page, 'Descargar copia').click(),
+      button(page, 'Cifrar y descargar').click(),
     ]);
     const backup = readFileSync(await download.path());
-    assert.equal(JSON.parse(backup).sales[0].returned, true);
+    assert(download.suggestedFilename().endsWith('.cobrario'));
+    assert.equal(backup.subarray(0, 8).toString(), 'CBRES001');
+    assert(!backup.includes(code) && !backup.includes(phrase));
+    assert(!(await page.evaluate((p) => JSON.stringify(localStorage).includes(p), phrase)));
     await page.evaluate(() => localStorage.clear());
     await page.reload();
-    await page
-      .locator('input[type=file]')
-      .setInputFiles({ buffer: backup, name: 'copia.json', mimeType: 'application/json' });
+    const file = page.locator('input[type=file]');
+    const load = (buffer) =>
+      file.setInputFiles({ buffer, name: 'copia.cobrario', mimeType: 'application/octet-stream' });
+    const tampered = Buffer.from(backup);
+    tampered[tampered.length - 1] ^= 1;
+    await load(tampered);
+    await pass.fill(phrase);
+    await button(page, 'Abrir copia').click();
+    await page.getByText(/Contraseña incorrecta/).waitFor();
+    await button(page, 'Cancelar').click();
+    await load(backup);
+    await pass.fill(phrase + 'x');
+    await button(page, 'Abrir copia').click();
+    await page.getByText(/Contraseña incorrecta/).waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('cobrario.essential.1')), null);
+    await pass.fill(phrase);
+    await button(page, 'Abrir copia').click();
+    await page.getByText(/4 piezas/).waitFor();
+    assert.equal(
+      await page.evaluate(
+        () => JSON.parse(localStorage.getItem('cobrario.essential.1')).sales[0].returned,
+      ),
+      true,
+    );
+    const legacy = await page.evaluate(() => localStorage.getItem('cobrario.essential.1'));
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await file.setInputFiles({
+      buffer: Buffer.from(legacy),
+      name: 'copia.json',
+      mimeType: 'application/json',
+    });
     await page.getByText(/4 piezas/).waitFor();
     assert.equal(actions.length, 3);
     assert.deepEqual(errors, []);
-    console.log('OK · consentimiento, vistas, catálogo, caja local, devolución, duplicado y copia');
+    console.log(
+      'OK · consentimiento, vistas, catálogo, caja local, devolución, duplicado, copia cifrada y migración JSON',
+    );
   } finally {
     await browser.close();
   }

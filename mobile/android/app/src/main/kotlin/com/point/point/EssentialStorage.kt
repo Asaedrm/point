@@ -69,17 +69,18 @@ class EssentialStorage(private val owner: Activity) {
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         if (call.method == "export") {
             val data = call.arguments as? ByteArray
-            if (pending != null || data == null || data.size !in 1..limit) {
+            if (pending != null || data == null || data.size !in 53..(limit + 52) ||
+                !data.copyOfRange(0, 8).contentEquals("CBRES001".toByteArray())) {
                 result.error("invalid", null, null)
                 return
             }
             pending = data to result
             try {
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    type = "application/json"
+                    type = "application/octet-stream"
                     addCategory(Intent.CATEGORY_OPENABLE)
                     putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-                    putExtra(Intent.EXTRA_TITLE, "Cobrario-Esencial.json")
+                    putExtra(Intent.EXTRA_TITLE, "Cobrario-Esencial.cobrario")
                 }
                 owner.startActivityForResult(intent, backupRequest)
             } catch (_: Exception) {
