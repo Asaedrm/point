@@ -1,7 +1,7 @@
 name: point
 description: "Point · Caja e inventario"
 publish_to: 'none'
-version: 0.3.5+8
+version: 0.3.6+9
 
 environment:
   sdk: ^3.14.4

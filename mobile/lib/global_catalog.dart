@@ -1,83 +1,11 @@
-import 'dart:convert';
-
-import 'package:flutter/foundation.dart' show compute;
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'growth.dart' show normalizeSearch;
+import 'catalog_search.dart';
 import 'scan_view.dart';
-import 'store.dart' show RecordMap, shopDomain;
+import 'store.dart' show shopDomain;
 import 'theme.dart';
 
-class CatalogItem {
-  final String code, name, brand, pack, category, search;
-  CatalogItem(RecordMap row)
-    : code = row['code'],
-      name = row['name'],
-      brand = row['brand'],
-      pack = row['pack'],
-      category = row['category'],
-      search = normalizeSearch(
-        ['name', 'brand', 'pack', 'code'].map((k) => row[k]).join(' '),
-      );
-
-  String get label {
-    var text = name;
-    for (final extra in [brand, pack]) {
-      if (extra.isNotEmpty &&
-          text.length + extra.length < 100 &&
-          !normalizeSearch(text)
-              .replaceAll(' ', '')
-              .contains(normalizeSearch(extra).replaceAll(' ', ''))) {
-        text += ' $extra';
-      }
-    }
-    return text.characters.take(100).toString().trim();
-  }
-}
-
-String gtinKey(String input) =>
-    RegExp(r'^(?:[0-9]{8}|[0-9]{12,14})$').hasMatch(input)
-    ? input.padLeft(14, '0')
-    : input;
-
-class MexicanCatalog {
-  final Map<String, CatalogItem> _index;
-  MexicanCatalog(Iterable<CatalogItem> rows)
-    : _index = {for (final item in rows) gtinKey(item.code): item};
-  int get length => _index.length;
-  CatalogItem? exact(String code) => _index[gtinKey(code.trim())];
-  Iterable<CatalogItem> search(String text) {
-    final q = normalizeSearch(text);
-    if (q.length < 3) return const [];
-    final match = exact(q);
-    if (match != null) return [match];
-    final parts = q.split(RegExp(r'\s+'));
-    return _index.values
-        .where((row) => parts.every(row.search.contains))
-        .take(40);
-  }
-
-  static MexicanCatalog parse(String data) {
-    final rows = jsonDecode(data)['products'] as List;
-    return MexicanCatalog(rows.cast<RecordMap>().map(CatalogItem.new));
-  }
-
-  static Future<MexicanCatalog>? _cache;
-  static Future<MexicanCatalog> load() => _cache ??= _read();
-  static Future<MexicanCatalog> _read() async {
-    try {
-      final data = await rootBundle.loadString(
-        'assets/catalogo-mx.txt',
-        cache: false,
-      );
-      return await compute(parse, data);
-    } catch (_) {
-      _cache = null;
-      rethrow;
-    }
-  }
-}
+export 'catalog_search.dart';
 
 Future<String?> scanCatalogCode(BuildContext context) {
   var read = false;
@@ -128,6 +56,9 @@ class _Picker extends StatefulWidget {
 class _PickerState extends State<_Picker> {
   late final query = TextEditingController(text: widget.initial);
   late final catalog = MexicanCatalog.load();
+  String? selectedSize;
+  void changed(String _) => setState(() => selectedSize = null);
+
   @override
   void dispose() {
     query.dispose();
@@ -147,9 +78,10 @@ class _PickerState extends State<_Picker> {
               autofocus: query.text.isEmpty,
               readOnly: widget.exact,
               maxLength: 100,
-              onChanged: (_) => setState(() {}),
+              onChanged: changed,
               decoration: InputDecoration(
                 labelText: 'Nombre, marca o código',
+                hintText: 'Ej. Coca-Cola 500 ml',
                 counterText: '',
                 suffixIcon: widget.exact
                     ? null
@@ -159,7 +91,8 @@ class _PickerState extends State<_Picker> {
                         onPressed: () async {
                           final code = await scanCatalogCode(context);
                           if (mounted && code != null) {
-                            setState(() => query.text = code);
+                            query.text = code;
+                            changed(code);
                           }
                         },
                       ),
@@ -181,9 +114,10 @@ class _PickerState extends State<_Picker> {
                 if (db == null) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final hits = widget.exact
-                    ? [?db.exact(query.text)]
-                    : db.search(query.text).toList();
+                final result = widget.exact
+                    ? CatalogResults([?db.exact(query.text)])
+                    : db.results(query.text, selected: selectedSize);
+                final hits = result.items;
                 if (hits.isEmpty) {
                   return Center(
                     child: Padding(
@@ -196,25 +130,65 @@ class _PickerState extends State<_Picker> {
                     ),
                   );
                 }
-                return ListView.separated(
-                  itemCount: hits.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (ctx, i) {
-                    final p = hits[i];
-                    return ListTile(
-                      title: Text(p.name),
-                      subtitle: Text(
-                        [
-                          p.brand,
-                          p.pack,
-                          p.category,
-                          p.code,
-                        ].where((s) => s.isNotEmpty).join(' · '),
+                return Column(
+                  children: [
+                    if (result.sizes.length > 1)
+                      SingleChildScrollView(
+                        key: ValueKey(query.text),
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Row(
+                          children: [
+                            for (final size in <String?>[null, ...result.sizes])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(size ?? 'Todas'),
+                                  selected: size == selectedSize,
+                                  onSelected: (active) {
+                                    FocusScope.of(context).unfocus();
+                                    setState(
+                                      () => selectedSize = active ? size : null,
+                                    );
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
-                      trailing: const Icon(Icons.add_circle_outline),
-                      onTap: () => Navigator.pop(ctx, p),
-                    );
-                  },
+                    Expanded(
+                      child: ListView.separated(
+                        key: ValueKey((query.text, selectedSize)),
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        itemCount: hits.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (ctx, i) {
+                          final p = hits[i];
+                          return ListTile(
+                            title: Text(
+                              p.label,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: Text(
+                              [
+                                if (p.conflict)
+                                  'Verifica la presentación'
+                                else if (p.pack.isEmpty)
+                                  'Sin presentación',
+                                p.category,
+                                p.code,
+                              ].where((s) => s.isNotEmpty).join(' · '),
+                            ),
+                            trailing: const Icon(Icons.add_circle_outline),
+                            onTap: () => Navigator.pop(ctx, p),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 );
               },
             ),

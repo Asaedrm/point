@@ -112,14 +112,34 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
     await button(page, 'Nuevo producto').click();
     await page.locator('pt-global-catalog summary').click();
     const input = page.locator('pt-global-catalog input');
-    await input.fill('leche');
     const result = page.locator('pt-global-catalog .results button').first();
+    const sizes = page.getByRole('group', { name: 'Filtrar por presentación' });
+    await input.fill('coca cola');
+    await button(sizes, '600 ml').click();
+    await result.filter({ hasText: '75007614' }).waitFor();
+    assert.equal(await result.locator('strong').textContent(), 'Coca-Cola 600 ml');
+    await button(sizes, '500 ml').click();
+    await result.filter({ hasText: '75004699' }).waitFor();
+    await button(sizes, '500 ml').click();
+    await sizes.getByRole('button', { name: 'Todas', pressed: true }).waitFor();
+    await button(sizes, '600 ml').click();
+    await input.fill('coca cola de 500');
+    await result.filter({ hasText: '75004699' }).waitFor();
+    assert.equal(
+      await page
+        .locator('pt-global-catalog .results')
+        .getByText(/75009809/)
+        .count(),
+      0,
+    );
+    assert.equal(await result.locator('strong').textContent(), 'Coca-Cola 500 ml');
     await result.waitFor();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await result.click();
     await page.waitForFunction(() => document.querySelector('[name=code]')?.value.length >= 8);
     const code = await page.locator('[name=code]').inputValue();
-    assert(/^[0-9]{8}$|^[0-9]{12,14}$/.test(code));
+    assert.equal(code, '75004699');
+    assert.equal(await page.locator('[name=name]').inputValue(), 'Coca-Cola 500 ml');
     await page.locator('[name=price]').fill('19.90');
     await page.locator('[name=cost]').fill('12');
     await page.locator('[name=stock]').fill('4');

@@ -1,42 +1,13 @@
 import { Component, computed, input, output, signal } from '@angular/core';
 
-export type Suggestion = { code: string; name: string; brand: string; category: string; pack: string };
-type Entry = Suggestion & { search: string };
-export const fold = (s: string) =>
-  s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-
-export function productLabel(p: Suggestion) {
-  let title = p.name;
-  for (const field of [p.brand, p.pack]) {
-    if (
-      field &&
-      !fold(title).replaceAll(' ', '').includes(fold(field).replaceAll(' ', '')) &&
-      (title + ' ' + field).length <= 65
-    )
-      title += ' ' + field;
-  }
-  return title.slice(0, 65).trim();
-}
-
-export function lookup(rows: Entry[], value: string) {
-  const q = fold(value);
-  if (q.length < 3) return [];
-  const parts = q.split(/\s+/);
-  if (/^\d{8}$|^\d{12,14}$/.test(q)) {
-    const exact = rows.find((r) => r.code.padStart(14, '0') === q.padStart(14, '0'));
-    if (exact) return [exact];
-  }
-  const matches = [];
-  for (const row of rows) {
-    if (parts.every((t) => row.search.includes(t))) matches.push(row);
-    if (matches.length === 12) break;
-  }
-  return matches;
-}
+import {
+  availableSizes,
+  findProducts,
+  indexProduct,
+  type Entry,
+  type Suggestion,
+} from './catalog-search';
+export { fold, lookup, productLabel, type Suggestion } from './catalog-search';
 
 let catalog: Promise<Entry[]> | undefined;
 async function load() {
@@ -46,10 +17,7 @@ async function load() {
   });
   if (!response.ok) throw Error();
   const { products } = await response.json();
-  return products.map((p: Suggestion) => ({
-    ...p,
-    search: fold([p.name, p.brand, p.pack, p.code].join(' ')),
-  }));
+  return products.map(indexProduct);
 }
 
 @Component({
@@ -60,10 +28,10 @@ async function load() {
       type="search"
       #field
       aria-label="Buscar por nombre, marca o código"
-      placeholder="Nombre, marca o código"
+      placeholder="Ej. coca cola 500 ml o código"
       [value]="query()"
       maxlength="90"
-      (input)="query.set(field.value)"
+      (input)="search(field.value)"
       (keydown.enter)="$event.preventDefault()"
       autocomplete="off"
     />
@@ -75,15 +43,34 @@ async function load() {
     } @else if (query().trim().length < 3) {
       <p>Escribe al menos tres caracteres o escanea un código.</p>
     } @else {
+      @if (sizes().length > 1) {
+        <div class="sizes" role="group" aria-label="Filtrar por presentación">
+          <button type="button" [attr.aria-pressed]="!chosen()" (click)="filter('')">Todas</button>
+          @for (label of sizes(); track label) {
+            <button type="button" [attr.aria-pressed]="chosen() === label" (click)="filter(label)">
+              {{ label }}
+            </button>
+          }
+        </div>
+      }
       <div class="results">
         @for (p of results(); track p.code) {
           <button type="button" (click)="pick.emit(p); panel.open = false">
-            <strong>{{ p.name }}</strong><span
-              >{{ p.brand }} {{ p.pack }} · {{ p.category }} · {{ p.code }}</span
-            >
+            <strong>{{ p.label }}</strong>
+            <span>{{ p.category }} · {{ p.code }}</span>
+            @if (p.conflict) {
+              <span>Revisa la presentación en el envase</span>
+            } @else if (!p.size && !p.pack) {
+              <span>Sin presentación</span>
+            }
           </button>
         } @empty {
           <p role="status">Sin coincidencias. Prueba otra marca o captura los datos a mano.</p>
+        }
+        @if (filtered().length > limit()) {
+          <button class="more" type="button" (click)="limit.set(limit() + 12)">
+            Ver más resultados
+          </button>
         }
       </div>
     }
@@ -118,6 +105,32 @@ async function load() {
       input {
         width: 100%;
         margin: 10px 0;
+      }
+      .sizes {
+        display: flex;
+        gap: 6px;
+        padding: 2px 0 8px;
+        overflow-x: auto;
+      }
+      .sizes button {
+        flex: none;
+        width: auto;
+        min-height: 40px;
+        padding: 6px 12px;
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        font-size: 14px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .sizes [aria-pressed='true'] {
+        background: var(--action);
+        color: white;
+        border-color: transparent;
+      }
+      .more {
+        color: var(--blue);
+        text-align: center;
       }
       .results {
         max-height: 220px;
@@ -156,7 +169,27 @@ export class GlobalCatalog {
   query = signal('');
   rows = signal<Entry[]>([]);
   error = signal(false);
-  results = computed(() => lookup(this.rows(), this.query()));
+  chosen = signal('');
+  limit = signal(12);
+  matches = computed(() => findProducts(this.rows(), this.query()));
+  sizes = computed(() => availableSizes(this.matches()));
+  filtered = computed(() => {
+    const size = this.chosen();
+    return size ? this.matches().filter((p) => p.size?.label === size) : this.matches();
+  });
+  results = computed(() => this.filtered().slice(0, this.limit()));
+
+  search(value: string) {
+    this.query.set(value);
+    this.chosen.set('');
+    this.limit.set(12);
+  }
+
+  filter(size: string) {
+    this.chosen.set(this.chosen() === size ? '' : size);
+    this.limit.set(12);
+  }
+
   async open() {
     this.error.set(false);
     if (!this.query()) this.query.set(this.initial());
