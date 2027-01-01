@@ -118,6 +118,8 @@ void main() {
     await t.pumpAndSettle();
     expect(t.getSize(find.byType(PointSheet)).width, 600);
     final field = find.widgetWithText(TextFormField, 'Nombre');
+    expect(find.widgetWithText(TextFormField, 'Presentación'), findsOneWidget);
+    expect(find.text('600 ml'), findsOneWidget);
     await t.enterText(field, 'Refresco');
     t.view.viewInsets = const FakeViewPadding(bottom: 210);
     await t.pumpAndSettle();
@@ -125,6 +127,21 @@ void main() {
     expect(find.byTooltip('Cerrar').hitTestable(), findsOneWidget);
     await tap(t, find.text('Guardar producto'));
     expect(await saved, isTrue);
+    expect(db.find(1)['name'], 'Refresco 600 ml');
+
+    // Renaming keeps the volume. Clearing its separate field removes it.
+    t.view.resetViewInsets();
+    await t.pumpAndSettle();
+    final reopened = showPointSheet<bool>(
+      ctx,
+      builder: (_) => ProductEditor(db, db.find(1)),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Refresco'), findsOneWidget);
+    expect(find.text('600 ml'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextFormField, 'Presentación'), '');
+    await tap(t, find.text('Guardar producto'));
+    expect(await reopened, isTrue);
     expect(db.find(1)['name'], 'Refresco');
   });
 
