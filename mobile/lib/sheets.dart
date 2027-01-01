@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'point_sheet.dart';
+import 'product_name.dart';
 import 'store.dart';
 import 'till.dart';
 import 'categories.dart';
@@ -41,7 +42,9 @@ class _ProductEditorState extends State<ProductEditor> {
     widget.db.products,
     ignoreId: widget.product?['id'],
   );
-  late String productName = widget.product?['name'] ?? '';
+  late ProductName productName = ProductName.edit(
+    widget.product?['name'] ?? '',
+  );
   String? saveError;
   int _suggestion = 0;
   bool shareCatalog = false;
@@ -59,7 +62,7 @@ class _ProductEditorState extends State<ProductEditor> {
     final item = await pickCatalogItem(
       context,
       widget.db,
-      initial: current.isEmpty ? productName : current,
+      initial: current.isEmpty ? productName.value : current,
       exact: current.isNotEmpty,
     );
     if (!mounted || item == null) return;
@@ -73,7 +76,7 @@ class _ProductEditorState extends State<ProductEditor> {
     setState(() {
       _suggestion++;
       shareCatalog = false;
-      data['name'] = productName = item.name;
+      productName = ProductName(item.name);
       barcode.text = gtinKey(current) == gtinKey(item.code)
           ? current
           : item.code;
@@ -157,18 +160,9 @@ class _ProductEditorState extends State<ProductEditor> {
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: TextFormField(
-        key: name == 'code'
-            ? codeKey
-            : name == 'name'
-            ? ValueKey(_suggestion)
-            : null,
+        key: name == 'code' ? codeKey : null,
         controller: name == 'code' ? barcode : null,
-        onChanged: name == 'name'
-            ? (value) => setState(() {
-                productName = value;
-                shareCatalog = false;
-              })
-            : name == 'code'
+        onChanged: name == 'code'
             ? (_) => setState(() => shareCatalog = false)
             : null,
         initialValue: name == 'code'
@@ -332,6 +326,10 @@ class _ProductEditorState extends State<ProductEditor> {
 
   void save() {
     if (!key.currentState!.validate()) return;
+    if (widget.db.can('prices')) {
+      if (!productName.valid) return;
+      data['name'] = productName.value;
+    }
     key.currentState!.save();
     final db = widget.db;
     try {
@@ -371,7 +369,17 @@ class _ProductEditorState extends State<ProductEditor> {
               icon: const Icon(Icons.search),
               label: const Text('Buscar en catálogo comunitario'),
             ),
-          field('name', 'Nombre'),
+          Padding(
+            key: ValueKey('name-$_suggestion'),
+            padding: const EdgeInsets.only(top: 12),
+            child: ProductNameFields(
+              product: productName,
+              onChanged: (value) => setState(() {
+                productName = value;
+                shareCatalog = false;
+              }),
+            ),
+          ),
           field('code', 'Código de barras'),
           Align(
             alignment: Alignment.centerLeft,
@@ -387,7 +395,7 @@ class _ProductEditorState extends State<ProductEditor> {
             initial: _suggestion > 0
                 ? data['category']
                 : widget.product?['category'] ?? '',
-            suggestion: categories.suggestion(productName),
+            suggestion: categories.suggestion(productName.name),
             onSaved: (value) => data['category'] = value,
             onChanged: resetSharing,
           ),

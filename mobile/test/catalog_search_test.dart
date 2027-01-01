@@ -170,7 +170,12 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  Future<void> editor(WidgetTester t, Store db, {String? code}) async {
+  Future<void> editor(
+    WidgetTester t,
+    Store db, {
+    String? code,
+    RecordMap? existing,
+  }) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(360, 740);
     addTearDown(t.view.reset);
@@ -179,7 +184,7 @@ void main() {
     );
     showPointSheet<bool>(
       t.element(find.byType(Scaffold)),
-      builder: (_) => ProductEditor(db, null, code: code),
+      builder: (_) => ProductEditor(db, existing, code: code),
     );
     await t.pumpAndSettle();
   }
@@ -201,7 +206,8 @@ void main() {
       expect(find.text('Refresco 500 ml'), findsNothing);
       await tap(t, 'Refresco 600 ml');
       expect(find.text('75007614'), findsOneWidget);
-      expect(find.text('Refresco 600 ml'), findsOneWidget);
+      expect(find.text('Refresco'), findsOneWidget);
+      expect(find.text('600 ml'), findsOneWidget);
       expect(
         t.widget<CatalogConsent>(find.byType(CatalogConsent)).checked,
         isFalse,
@@ -211,6 +217,16 @@ void main() {
         t.widget<CatalogConsent>(find.byType(CatalogConsent)).checked,
         isTrue,
       );
+      await t.enterText(
+        find.widgetWithText(TextFormField, 'Presentación'),
+        '500 ml',
+      );
+      await t.pumpAndSettle();
+      expect(
+        t.widget<CatalogConsent>(find.byType(CatalogConsent)).checked,
+        isFalse,
+      );
+      await tap(t, 'Aportar al catálogo comunitario');
       await tap(t, 'Generar código interno');
       expect(find.byType(CatalogConsent), findsNothing);
       expect(find.text('Buscar en catálogo comunitario'), findsNothing);
@@ -224,7 +240,7 @@ void main() {
       final db = await PosSync.open(prefs, server, profile());
       await editor(t, db, code: '75004699');
       for (final entry in {
-        'Nombre': 'Refresco 500 ml',
+        'Nombre': 'Refresco 500ml',
         'Precio': '20',
         'Costo': '11',
         'Stock actual': '7',
@@ -246,7 +262,33 @@ void main() {
       await tap(t, 'Guardar producto');
       expect(server.queries, isEmpty);
       expect(db.pos!.queue.single['body']['shareCatalog'], isTrue);
+      expect(db.pos!.queue.single['body']['name'], 'Refresco 500 ml');
+      expect(db.pos!.queue.single['body'], isNot(contains('presentation')));
       expect(db.products.single['price'], 2000);
+    },
+  );
+
+  testWidgets(
+    'Editar solo el precio conserva literalmente el nombre registrado',
+    (t) async {
+      final db = await PosSync.open(prefs, server, profile());
+      const old = 'Mi-Marca  1,5L';
+      db.editProduct(null, {
+        ...sample,
+        'name': old,
+        'price': 1500,
+        'cost': 800,
+        'stock': 1,
+        'min': 0,
+      });
+      await editor(t, db, existing: db.products.single);
+      expect(find.text('Mi-Marca'), findsOneWidget);
+      expect(find.text('1,5 L'), findsOneWidget);
+      await t.enterText(find.widgetWithText(TextFormField, 'Precio'), '21');
+      await tap(t, 'Guardar producto');
+      expect(db.products.single['name'], old);
+      expect(db.products.single['price'], 2100);
+      expect(db.pos!.queue.last['body'], isNot(contains('name')));
     },
   );
 
@@ -272,6 +314,8 @@ void main() {
       expect(server.queries.single, {'query': '75004699'});
       expect(find.text('Refresco 600 ml'), findsNothing);
       await tap(t, 'Refresco 500 ml');
+      expect(find.text('Refresco'), findsOneWidget);
+      expect(find.text('500 ml'), findsOneWidget);
       await t.enterText(
         find.widgetWithText(TextFormField, 'Precio por pieza'),
         '17',

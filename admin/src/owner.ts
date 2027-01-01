@@ -1,4 +1,5 @@
 import { Component, ChangeDetectorRef, HostListener, inject } from '@angular/core';
+import { CatalogAdmin } from './catalog-admin';
 import { Website } from './website';
 import { Coupons } from './coupons';
 import { Support } from './support';
@@ -15,7 +16,7 @@ const key = 'point.platform.binding';
 
 @Component({
   selector: 'point-admin',
-  imports: [Website, ThemeButton, FormsModule, Coupons, Support, Security, ShopDirectory, PlatformSummary, Icon],
+  imports: [CatalogAdmin, Website, ThemeButton, FormsModule, Coupons, Support, Security, ShopDirectory, PlatformSummary, Icon],
   templateUrl: './owner.html',
   styleUrl: './owner.css',
 })
@@ -36,7 +37,7 @@ export class Owner {
   recovery = false;
   enrollment = false;
   showCodes = false;
-  page: 'website' | 'support' | 'coupons' | 'security' | 'shops' | 'summary' = 'summary';
+  page: 'catalog' | 'website' | 'support' | 'coupons' | 'security' | 'shops' | 'summary' = 'summary';
   reveal = false;
   error = '';
   busy = false;
@@ -167,7 +168,8 @@ export class Owner {
       if (this.binding !== current) return;
       if (!membership.superAdmin) throw 403;
       if (!this.membership)
-        this.page = location.hash.split('?')[0] === '#soporte' ? 'support' : 'summary';
+        this.page = location.hash.split('?')[0] === '#soporte' ? 'support'
+          : location.hash.split('?')[0] === '#catalogo' ? 'catalog' : 'summary';
       this.membership = membership;
       this.resuming = false;
       this.saveBinding();

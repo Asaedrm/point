@@ -44,7 +44,16 @@ La base comienza vacía. No se incorporan fuentes externas ni se recorren invent
 
 En Caja conectada, al registrar un producto individual por pieza, el usuario puede confirmar que es un artículo comercial de fábrica sin personalizar y autorizar el envío de su nombre, categoría y código. La casilla empieza desmarcada. Quedan fuera las importaciones por lote, los artículos a granel y los códigos internos generados por Cobrario, incluso si los escribe alguien a mano. El servidor verifica la longitud, el dígito de control y los prefijos restringidos del GTIN. Un código matemáticamente válido no demuestra el origen del artículo.
 
-Cada negocio aporta como máximo una confirmación por GTIN, aunque tenga varias sucursales. Se requieren dos negocios distintos con el mismo código y nombre normalizado. Incluye la presentación en el nombre. Si hay desacuerdo sobre el nombre o tamaño, la ficha queda oculta. Si solo difiere la categoría, se muestra «Otros». Cambiar el código, nombre, categoría o unidad, archivar o borrar un producto retira su aporte. Una modificación de precio no lo cambia.
+En las altas de Caja y Esencial local, escribe «Coca-Cola» en **Nombre** y «500 ml» en **Presentación**. Este segundo campo es opcional. Al salir de Nombre se separa una medida final inequívoca como «500ml». Comprueba manualmente los paquetes, modelos y descripciones libres. El inventario, los recibos y las copias siguen utilizando una sola etiqueta. Al reabrir una ficha, las presentaciones libres pueden volver a aparecer dentro de Nombre. Cambiar solo el precio conserva el texto original.
+
+Cada negocio aporta como máximo una confirmación por GTIN, aunque tenga varias sucursales. Con dos negocios y coincidencia de nombre, presentación y categoría normalizados se publica la ficha. Si hay desacuerdo, queda oculta para revisión. Cambiar el código, nombre, categoría o unidad, archivar o borrar un producto retira su aporte.
+
+### Moderación en Superadmin
+
+1. Abre **Catálogo** con el segundo factor de plataforma. Consulta pendientes, discrepancias, publicados o rechazados. Busca por nombre o código dentro de cada filtro. La lista devuelve 20 códigos por página y hasta 20 propuestas por código.
+2. Pulsa **Revisar** para comparar las propuestas. Elige una o corrige el nombre, presentación y categoría. El código de barras se conserva. Si el código es erróneo, rechaza la ficha con el motivo y registra el artículo con el código correcto en Caja.
+3. Revisa el resultado antes de confirmar. Con un solo negocio, la aprobación queda pendiente hasta que coincida un segundo negocio. En una discrepancia entre varios negocios, la decisión manual resuelve la ficha compartida. Una variante nueva puede devolverla a revisión. Los rechazos bloquean la publicación automática hasta que se reconsidere la decisión.
+4. Las decisiones se registran en la auditoría. Si cambian los aportes durante una revisión, vuelve a abrir la ficha actualizada. Las correcciones nunca cambian inventarios de los comercios ni ventas anteriores.
 
 La consulta exige sesión y permiso de precios. Los resultados solo contienen nombre, código y categoría. Nunca incluyen identificadores del negocio, precio, costo o existencias. Al principio habrá pocas sugerencias y seguirá disponible el alta manual.
 
@@ -52,7 +61,7 @@ La consulta exige sesión y permiso de precios. Los resultados solo contienen no
 
 Compila Rust en release, los clientes con `bun --no-env-file scripts/release.ts --staging` y la portada desde marketing. Con Chrome instalado, ejecuta `node tests/website-local.cjs` y `bun --no-env-file tests/superadmin-e2e.ts`. Para comprobar el catálogo con tres negocios ficticios, compila también Rust en modo de desarrollo y ejecuta `POINT_BUILD=dist/staging/point/browser bun --no-env-file tests/community-web-e2e.ts`. Usa la suite Rust para verificar los canjes comerciales y el vencimiento de métricas.
 
-## Flutter 0.3.7
+## Flutter 0.3.8
 
 En la pantalla de acceso elige **Abrir Esencial local sin cuenta**. Si tienes un acceso biométrico guardado, cambia primero al formulario de contraseña. El inventario empieza vacío. En **Nuevo producto** escribe el nombre y, si lo tienes, escanea el código. Captura precio, costo y existencias. En Caja toca + para agregar piezas, confirma el efectivo y revisa Historial. Al iniciar el ticket se oculta el anuncio de Pro.
 

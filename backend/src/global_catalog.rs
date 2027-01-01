@@ -1,6 +1,9 @@
 // An authenticated community catalog. No external feeds or private store lookups.
 use super::{Connection, Error, Result, Scope, Value, id, json, params, product_write, text};
 
+#[path = "catalog_moderation.rs"]
+pub(super) mod moderation;
+
 fn commercial(code: &str) -> bool {
     if !matches!(code.len(), 8 | 12..=14)
         || !code.bytes().all(|b| b.is_ascii_digit())
@@ -182,8 +185,9 @@ pub(super) fn search(c: &Connection, s: &Scope, v: &Value) -> Result<Value> {
         return Err(Error::Invalid);
     }
     let mut sql = String::from(
-        "SELECT p.code,p.name,CASE WHEN g.same_category THEN p.category ELSE 'Otros' END
-          FROM global_catalog g JOIN pos_products p ON p.id=g.product WHERE ",
+        "SELECT p.code,coalesce(d.name,p.name),coalesce(d.category,p.category)
+          FROM global_catalog g JOIN pos_products p ON p.id=g.product
+          LEFT JOIN global_catalog_decisions d USING(gtin) WHERE ",
     );
     let mut bindings = Vec::<String>::new();
     if query.len() >= 7 && query.bytes().all(|b| b.is_ascii_digit()) {

@@ -37,7 +37,17 @@ const assert = require('node:assert/strict');
   const contribute = async () => {
     const page = await open();
     const consent = field(page, 'shareCatalog');
-    await field(page, 'name').fill(item.name);
+    const name = field(page, 'name');
+    const presentation = field(page, 'presentation');
+    await name.fill('Café de prueba 500ml');
+    assert.equal(await name.inputValue(), 'Café de prueba 500ml');
+    assert.equal(await presentation.inputValue(), '');
+    await name.blur();
+    await page.waitForFunction(
+      () => document.querySelector('dialog[open] [name=presentation]')?.value === '500 ml',
+    );
+    assert.equal(await name.inputValue(), 'Café de prueba');
+    assert.equal(await presentation.inputValue(), '500 ml');
     await page.locator('dialog[open]').getByRole('button', { name: 'Generar', exact: true }).click();
     await page.waitForFunction(() => !!document.querySelector('dialog[open] [name=code]')?.value);
     assert.match(await field(page, 'code').inputValue(), /^2\d{12}$/);
@@ -47,11 +57,22 @@ const assert = require('node:assert/strict');
     }
     assert.equal(await consent.isChecked(), false);
     await consent.check();
+    await presentation.fill('600 ml');
+    await page.waitForFunction(
+      () => document.querySelector('dialog[open] [name=shareCatalog]')?.checked === false,
+    );
+    assert.equal(await consent.isChecked(), false);
+    await presentation.fill('500 ml');
+    assert.equal(await consent.isChecked(), false);
+    await consent.check();
     const saved = response(page, 'products');
     await page.locator('dialog[open]').getByRole('button', { name: 'Guardar producto' }).click();
     const r = await saved;
     assert.ok(r.ok(), 'alta de producto');
-    assert.equal(r.request().postDataJSON().shareCatalog, true);
+    const body = r.request().postDataJSON();
+    assert.equal(body.shareCatalog, true);
+    assert.equal(body.name, item.name);
+    assert.equal('presentation' in body, false);
     await page.close();
   };
   try {
@@ -73,7 +94,7 @@ const assert = require('node:assert/strict');
     assert.deepEqual(await query('cafe de prueba 0,5 L'), { products: [item] });
     await catalog.locator('.results button').click();
     await observer.waitForFunction(() => !!document.querySelector('dialog[open] [name=code]')?.value);
-    for (const [key, value] of Object.entries(item))
+    for (const [key, value] of Object.entries({ ...item, name: 'Café de prueba', presentation: '500 ml' }))
       assert.equal(await field(observer, key).inputValue(), value);
     for (const key of ['price', 'stock', 'cost'])
       assert.equal(Number(await field(observer, key).inputValue()), 0);

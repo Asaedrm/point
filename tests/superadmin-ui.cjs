@@ -8,6 +8,7 @@ const {
   agent,
   owner,
   other,
+  catalog,
   recoveryCode,
   adminOrigin: origin,
   appOrigin,
@@ -47,6 +48,78 @@ const fit = async (page, name, widths = [1920, 1280, 820, 768, 390, 375, 320]) =
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 };
+async function reviewCatalog(panel) {
+  await button(panel, 'Catálogo global').click();
+  const root = panel.locator('point-catalog-admin');
+  const dialog = panel.locator('dialog[open]');
+  const review = (code) => button(root, 'Revisar ' + code);
+  const request = (action) =>
+    panel.waitForResponse(
+      (r) => r.url() === apiOrigin + '/api/pos/platform/' + action && r.request().method() === 'POST',
+    );
+  async function confirm(label, expected, action) {
+    await field(dialog, 'reason').fill('Revisión del envase en el catálogo de pruebas');
+    await button(dialog, label).click();
+    const [write, refresh] = await Promise.all([
+      request('catalog-review'),
+      request('catalog'),
+      button(dialog, 'Confirmar').click(),
+    ]);
+    assert.equal(write.status(), 200);
+    assert.equal(write.request().postDataJSON().action, action);
+    assert.equal((await write.json()).status, expected);
+    assert.equal(refresh.status(), 200);
+    await dialog.waitFor({ state: 'hidden' });
+    return (await refresh.json()).items;
+  }
+
+  await button(root, 'Pendientes').waitFor();
+  if (!(await review(catalog.pending).isVisible())) await button(root, 'Pendientes').click();
+  await review(catalog.pending).waitFor();
+  await fit(panel, 'catalogo-pendientes', [1280, 375, 320]);
+  await review(catalog.pending).click();
+  assert.equal(await field(dialog, 'name').inputValue(), 'Néctar de pera');
+  assert.equal(await field(dialog, 'presentation').inputValue(), '330 ml');
+  const pending = await confirm('Aprobar', 'pending', 'approve');
+  assert.equal(pending.find((row) => row.code === catalog.pending)?.businesses, 1);
+
+  await button(root, 'Discrepancias').click();
+  await review(catalog.conflict).click();
+  const variants = dialog.locator('input[name=variant]');
+  assert.equal(await variants.count(), 2);
+  const original = await field(dialog, 'presentation').inputValue();
+  await variants.nth(1).check();
+  await panel.waitForFunction(
+    (before) => document.querySelector('dialog[open] [name=presentation]')?.value !== before,
+    original,
+  );
+  assert.equal(await field(dialog, 'name').inputValue(), 'Refresco de limón');
+  const selected = await field(dialog, 'presentation').inputValue();
+  assert.notEqual(selected, original);
+  assert.deepEqual([selected, original].sort(), ['500 ml', '600 ml']);
+  await fit(panel, 'catalogo-discrepancia', [1280, 375, 320]);
+  await confirm('Aprobar', 'published', 'approve');
+
+  await button(root, 'Publicados').click();
+  await review(catalog.conflict).click();
+  assert.equal(await field(dialog, 'presentation').inputValue(), selected);
+  await field(dialog, 'name').fill('Refresco de lima');
+  await field(dialog, 'presentation').fill('600 ml');
+  await field(dialog, 'category').fill(catalog.corrected.category);
+  const published = await confirm('Corregir y aprobar', 'published', 'correct');
+  const corrected = published.find((row) => row.code === catalog.conflict);
+  assert.equal(corrected?.name, catalog.corrected.name);
+  assert.equal(corrected?.category, catalog.corrected.category);
+
+  await review(catalog.published).click();
+  assert.equal(await field(dialog, 'name').inputValue(), 'Café tostado');
+  assert.equal(await field(dialog, 'presentation').inputValue(), '250 g');
+  await confirm('Rechazar', 'rejected', 'reject');
+  await button(root, 'Rechazados').click();
+  await review(catalog.published).waitFor();
+  assert.equal(await review(catalog.conflict).count(), 0);
+}
+
 function otp(secret, offset) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   const bits = Array.from(secret, (c) => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('');
@@ -83,6 +156,8 @@ function otp(secret, offset) {
       assert.equal((await blocked).status(), 403);
       await panel.locator('[role=alert]').waitFor();
       assert.equal(await panel.locator('nav').count(), 0);
+      assert.equal(await button(panel, 'Catálogo global').count(), 0);
+      assert.equal(await panel.locator('point-catalog-admin').count(), 0);
     }
     await enter(panel, admin);
     await button(panel, 'Usar un código de recuperación').click();
@@ -158,6 +233,7 @@ function otp(secret, offset) {
     for (let i = 0; i < 40; i++) await event({ session, event: 'plans' });
     assert.equal((await event({ session, event: 'plans' })).status(), 429);
     await publicApi.dispose();
+    await reviewCatalog(panel);
     await button(panel, 'Cupones').click();
     await button(panel, 'Crear cupón').click();
     await panel.locator('input[name=starts]').waitFor();
@@ -181,6 +257,15 @@ function otp(secret, offset) {
         })
       ).status();
     }
+    const listStatus = async (Origin) =>
+      (
+        await panel.request.post(apiOrigin + '/api/pos/platform/catalog', {
+          headers: { Origin, 'X-Point-Binding': binding },
+          data: { status: 'pending', query: '', page: 0 },
+        })
+      ).status();
+    assert.equal(await listStatus(appOrigin), 403);
+    assert.equal(await listStatus(origin), 200);
     assert.equal(await status(appOrigin, 'platform/website'), 403);
     assert.equal(await status(origin, 'platform/website'), 200);
     assert.equal(await status(appOrigin, 'platform/summary'), 403);
@@ -193,6 +278,7 @@ function otp(secret, offset) {
       panel.waitForResponse((r) => r.url().endsWith('/pos/logout') && r.request().method() === 'POST'),
       button(panel, 'Salir').click(),
     ]);
+    assert.equal(await listStatus(origin), 401);
     assert.equal(await status(origin, 'platform/summary'), 401);
     assert.equal(await status(origin, 'platform/membership-sales'), 401);
     assert.deepEqual(errors, []);

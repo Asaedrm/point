@@ -65,7 +65,16 @@
       @if (view === 'item') {
         <form (ngSubmit)="save()">
           <h1>{{ editing < 0 ? 'Nuevo producto' : 'Editar producto' }}</h1>
-          <label>Nombre<input name="name" required maxlength="100" [(ngModel)]="draft.name" /></label>
+          <div class="local-pair">
+            <label>Nombre
+              <input name="name" required maxlength="100" [(ngModel)]="draft.name"
+                (blur)="productEntry.split(draft)" />
+            </label>
+            <label>Presentación
+              <input name="presentation" maxlength="40" placeholder="Ej. 500 ml"
+                [(ngModel)]="productEntry.presentation" />
+            </label>
+          </div>
           <label>Código de barras<input name="code" maxlength="40" [(ngModel)]="draft.code" /></label>
           <label>Categoría<input name="category" maxlength="100" [(ngModel)]="draft.category" /></label>
           <div class="local-pair">

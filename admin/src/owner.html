@@ -21,6 +21,9 @@
       <button [attr.aria-pressed]="page === 'website'" (click)="page = 'website'">
         <pt-icon name="chart-no-axes-combined" />Web
       </button>
+      <button aria-label="Catálogo global" [attr.aria-pressed]="page === 'catalog'" (click)="page = 'catalog'">
+        <pt-icon name="barcode" />Catálogo
+      </button>
       <button aria-label="Tiendas en línea" [attr.aria-pressed]="page === 'shops'" (click)="page = 'shops'">
         <pt-icon name="store" /><span>Tiendas<span class="full-name"> en línea</span></span>
       </button>
@@ -50,7 +53,11 @@
   <p role="status">Cargando resumen…</p>
   } @error {
   <p role="alert">No se pudo abrir el resumen. Recarga la página.</p>
-  } } @else if (page === 'website' && membership.superAdmin) {
+  } } @else if (page === 'catalog' && membership.superAdmin) {
+    @defer (on immediate) { <point-catalog-admin [request]="api" /> }
+    @loading { <p role="status">Cargando el catálogo…</p> }
+    @error { <p role="alert">No se pudo abrir el catálogo. Recarga la página.</p> }
+  } @else if (page === 'website' && membership.superAdmin) {
     @defer (on immediate) { <point-website [request]="api" /> }
     @error { <p role="alert">No se pudo abrir Web. Recarga la página.</p> }
   } @else if (page === 'support') { @defer (on immediate) {

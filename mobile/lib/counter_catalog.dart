@@ -9,6 +9,7 @@ import 'categories.dart';
 import 'global_catalog.dart';
 import 'counter_common.dart';
 import 'point_sheet.dart';
+import 'product_name.dart';
 import 'store.dart';
 import 'team.dart';
 import 'theme.dart';
@@ -69,7 +70,8 @@ Future<RecordMap?> quickProduct(
     }
     return before;
   }
-  var name = '', price = '', stock = '1', unit = 'pza', cost = '';
+  var name = ProductName('');
+  var price = '', stock = '1', unit = 'pza', cost = '';
   String? suggestedCategory;
   int selection = 0;
   var shareCatalog = false;
@@ -81,12 +83,14 @@ Future<RecordMap?> quickProduct(
     builder: (ctx, refresh) {
       final product = <String, dynamic>{if (unit != 'pza') 'unit': unit};
       final category =
-          suggestedCategory ?? categories.suggestion(name) ?? uncategorized;
+          suggestedCategory ??
+          categories.suggestion(name.name) ??
+          uncategorized;
       final value = counterMoney(price),
           qty = parseQty(product, stock),
           purchase = counterMoney(cost);
       final valid =
-          name.trim().isNotEmpty &&
+          name.valid &&
           value != null &&
           value > 0 &&
           qty != null &&
@@ -119,7 +123,7 @@ Future<RecordMap?> quickProduct(
               }
               refresh(() {
                 selection++;
-                name = item.name;
+                name = ProductName(item.name);
                 shareCatalog = false;
                 suggestedCategory = item.category;
               });
@@ -128,17 +132,14 @@ Future<RecordMap?> quickProduct(
           ),
         if (sell) Text('El ticket actual se conserva.', style: ctx.note),
         counterGap,
-        TextFormField(
+        ProductNameFields(
           key: ValueKey(selection),
-          initialValue: name,
-          maxLength: 100,
-          autofocus: true,
-          textInputAction: TextInputAction.next,
-          decoration: const InputDecoration(labelText: 'Nombre del producto'),
+          product: name,
+          quick: true,
           onChanged: (v) => refresh(() {
+            if (name.name != v.name) suggestedCategory = null;
             name = v;
             shareCatalog = false;
-            suggestedCategory = null;
           }),
         ),
         counterGap,
@@ -185,7 +186,7 @@ Future<RecordMap?> quickProduct(
               ? () => Navigator.pop(ctx, <String, dynamic>{
                   ...product,
                   'code': code,
-                  'name': name.trim(),
+                  'name': name.value,
                   'price': value,
                   'stock': qty,
                   'min': 0,

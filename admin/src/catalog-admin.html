@@ -1,0 +1,228 @@
+<header class="between">
+  <div>
+    <h1 tabindex="-1" #heading>Catálogo global</h1>
+    <p>Revisa los aportes de los negocios sin modificar sus inventarios.</p>
+  </div>
+  <button class="btn" [disabled]="busy()" (click)="load()">Actualizar</button>
+</header>
+<section class="panel" aria-label="Productos compartidos" [attr.aria-busy]="busy()">
+  <div class="filters" role="group" aria-label="Estado del producto">
+    @for (option of filters; track option.key) {
+    <button
+      [attr.aria-label]="option.label"
+      [attr.aria-pressed]="filter.key===option.key"
+      [disabled]="busy()"
+      (click)="load(option,0,query)"
+    >
+      {{option.label}} @if (report(); as data) { <span>{{number(data.counts[option.key])}}</span> }
+    </button>
+    }
+  </div>
+  <form role="search" (ngSubmit)="load(filter,0,search)">
+    <label class="search">
+      <pt-icon name="search" />
+      <input
+        type="search"
+        name="query"
+        [(ngModel)]="search"
+        maxlength="100"
+        [disabled]="busy()"
+        autocomplete="off"
+        placeholder="Nombre o código"
+        [attr.aria-label]="'Buscar en '+ filter.label"
+      />
+    </label>
+    <button class="btn" [disabled]="busy()">Buscar</button>
+    @if(query){<button class="link" type="button" [disabled]="busy()" (click)="load(filter,0,'')">
+      Limpiar</button
+    >}
+  </form>
+  <div role="status" aria-live="polite" [class.notice]="busy() || !!notice()">
+    {{busy() ? 'Consultando catálogo…' : notice()}}
+  </div>
+  @if(error()){
+  <p role="alert" class="failure">{{error()}}</p>
+  } @if(report(); as data) { @if (data.items.length) {
+  <table [class.loading]="busy()">
+    <thead>
+      <tr>
+        <th>Producto</th>
+        <th>Código de barras</th>
+        <th>Negocios</th>
+        <th>Revisión</th>
+        <th aria-label="Acciones"></th>
+      </tr>
+    </thead>
+    <tbody>
+      @for(row of data.items;track row.gtin) {
+      <tr>
+        <th scope="row"><strong>{{row.name}}</strong><span>{{row.category}}</span></th>
+        <td class="barcode">{{row.code}}</td>
+        <td class="businesses">
+          {{number(row.businesses)}} <span>{{row.businesses===1?'negocio':'negocios'}}</span>
+        </td>
+        <td class="state">
+          <span [attr.data-status]="row.status">{{description(row)}}</span> @if(row.decision &&
+          row.status==='pending'){<small>Falta otro negocio</small>}
+        </td>
+        <td class="action">
+          <button
+            class="link"
+            [attr.aria-label]="'Revisar '+row.code"
+            [disabled]="busy()"
+            (click)="open(row)"
+          >
+            Revisar<pt-icon name="chevron-right" />
+          </button>
+        </td>
+      </tr>
+      }
+    </tbody>
+  </table>
+  <footer class="between">
+    <span role="status"
+      >{{number(page*pageSize+1)}}–{{number(page*pageSize+data.items.length)}} de
+      {{number(data.total)}}</span
+    >
+    @if(page || data.total>pageSize) {
+    <div class="row">
+      <button class="btn" [disabled]="busy() || page===0" (click)="load(filter,page-1)">Anterior</button>
+      <button
+        class="btn"
+        [disabled]="busy() || (page+1)*pageSize>=data.total"
+        (click)="load(filter,page+1)"
+      >
+        Siguiente
+      </button>
+    </div>
+    }
+  </footer>
+  } @else if(!busy()) {
+  <div class="empty" role="status">
+    <pt-icon [name]="query?'search':'package-open'" />
+    <h2>{{query?'Sin resultados en '+filter.label:filter.empty}}</h2>
+    <p>{{query?'Prueba con otro nombre o código, o cambia de sección.':filter.hint}}</p>
+  </div>
+  } }
+</section>
+
+<dialog #review aria-labelledby="review-title" (cancel)="$event.preventDefault();close()">
+  @if (current; as item){
+  <div class="between title">
+    <h2 id="review-title" tabindex="-1">
+      {{confirmed ? (confirmed.action==='reject'?'Confirmar rechazo':'Confirmar aprobación') : 'Revisar
+      producto'}}
+    </h2>
+    <button class="icon-btn" aria-label="Cerrar" [disabled]="sending()" (click)="close()">
+      <pt-icon name="x" />
+    </button>
+  </div>
+  <div class="identity">
+    <pt-icon name="barcode" /><strong>{{item.code}}</strong> · {{item.businesses}}
+    {{item.businesses===1?'negocio':'negocios'}}
+  </div>
+  @if(confirmed;as choice){
+  <div class="proof">
+    <strong>{{choice.label.name}}</strong>
+    <p>{{choice.label.category}}</p>
+    @if(reason.trim()){
+    <p>Motivo · {{reason.trim()}}</p>
+    }
+  </div>
+  @if(choice.action==='reject'){
+  <p>
+    Este código quedará fuera del catálogo, incluso si llegan más aportes. Podrás volver a aprobarlo en
+    Rechazados.
+  </p>
+  } @else if(item.businesses<2) {
+  <p>
+    La ficha quedará aprobada y seguirá en Pendientes hasta que coincida otro negocio. Todavía no
+    aparecerá en Caja.
+  </p>
+  } @else {
+  <p>Esta ficha aparecerá en las próximas búsquedas del catálogo para todos los negocios conectados.</p>
+  }
+  <p>Los productos guardados en cada inventario conservarán sus datos.</p>
+  <div class="actions">
+    <button class="btn" [disabled]="sending()" (click)="back()">Volver</button>
+    <button
+      class="btn primary"
+      [class.destructive]="choice.action==='reject'"
+      [disabled]="sending()"
+      (click)="submit()"
+    >
+      {{sending()?'Guardando…':'Confirmar'}}
+    </button>
+  </div>
+  } @else { @if(item.decision; as decision){
+  <p class="last">
+    {{decisions[decision.action]}} · {{stamp(decision.at)}}@if(decision.reason){<br />{{decision.reason}}}
+  </p>
+  }
+  <fieldset>
+    <legend>
+      {{item.variants.length>1?'Elige una propuesta o corrige la ficha':'Propuesta recibida'}}
+    </legend>
+    @for (v of item.variants; track $index) {
+    <label class="variant">
+      <input
+        type="radio"
+        name="variant"
+        [value]="$index"
+        [checked]="selected===v"
+        (change)="choose(v)"
+      />
+      <span><strong>{{v.name}}</strong><small>{{v.category}}</small></span>
+      <small>{{number(v.businesses)}} {{v.businesses===1?'negocio':'negocios'}}</small>
+    </label>
+    }
+  </fieldset>
+  @if(truncated(item)){
+  <p>Se muestran las 20 propuestas más frecuentes.</p>
+  }
+  <div class="fields">
+    <label
+      >Nombre<input
+        name="name"
+        autocomplete="off"
+        [(ngModel)]="name"
+        (blur)="split()"
+        maxlength="100"
+        required
+    /></label>
+    <label
+      >Presentación<input
+        name="presentation"
+        [(ngModel)]="presentation"
+        placeholder="Ej. 500 ml"
+        maxlength="40"
+        autocomplete="off"
+    /></label>
+    <label
+      >Categoría<input
+        name="category"
+        [(ngModel)]="category"
+        autocomplete="off"
+        maxlength="100"
+        required
+    /></label>
+    <label
+      >Motivo de la decisión<input
+        name="reason"
+        [(ngModel)]="reason"
+        maxlength="300"
+        placeholder="Obligatorio para rechazar"
+        autocomplete="off"
+    /></label>
+  </div>
+  @if(item.businesses<2){
+  <p>Para publicar hace falta un segundo negocio que coincida.</p>
+  } @if (problem()) {
+  <p role="alert">{{problem()}}</p>
+  }
+  <div class="actions">
+    @if(item.status!=='rejected'){<button class="btn reject" (click)="prepare(true)">Rechazar</button>}
+    <button class="btn primary" (click)="prepare()">{{selected?'Aprobar':'Corregir y aprobar'}}</button>
+  </div>
+  } }
+</dialog>

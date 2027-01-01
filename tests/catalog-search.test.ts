@@ -3,6 +3,7 @@ import { commercialCode, communityRows, mayShare, packSize } from '../src/app/ca
 import { generateBarcode } from '../src/app/barcode-generator';
 import { initial } from '../src/app/model';
 import { preparePos } from '../src/app/pos-commands';
+import { ProductEntry } from '../src/app/product-entry';
 
 // Synthetic GTINs keep these tests independent from any product database.
 function gtin(body: string) {
@@ -11,6 +12,41 @@ function gtin(body: string) {
 }
 const code = gtin('750123456789');
 const item = { name: 'Bebida de prueba 500 ml', code, category: 'Bebidas' };
+
+test('Separar al salir o al guardar da una sola presentación y conserva el resto del producto', () => {
+  const entry = new ProductEntry();
+  const draft = { ...item, name: 'Bebida de prueba 500ml' };
+  expect(entry.save(draft)).toBe(item.name);
+  expect(draft).toEqual({ ...item, name: 'Bebida de prueba' });
+  expect(entry.presentation).toBe('500 ml');
+  draft.name = 'Bebida de prueba 0,5 L';
+  entry.split(draft);
+  expect(draft.name).toBe('Bebida de prueba');
+  expect(entry.save(draft)).toBe(item.name);
+  draft.name = 'Bebida de prueba 600 ml';
+  entry.split(draft);
+  expect(draft.name).toBe('Bebida de prueba 600 ml');
+  expect(entry.presentation).toBe('500 ml');
+  expect(() => entry.save(draft)).toThrow(/medida/);
+});
+
+test('Editar el precio conserva el texto literal. Otra alta comienza sin presentación', () => {
+  const entry = new ProductEntry();
+  const literal = 'Bebida de prueba  500ML';
+  const draft = { name: literal, price: 10 };
+  entry.begin(draft, true);
+  draft.price = 15;
+  expect(draft.name).toBe('Bebida de prueba');
+  expect(entry.presentation).toBe('500 ml');
+  expect(entry.save(draft)).toBe(literal);
+  entry.presentation = '600ml';
+  expect(entry.save(draft)).toBe('Bebida de prueba 600 ml');
+  entry.begin({ name: '' });
+  expect(entry.presentation).toBe('');
+  expect(entry.save({ name: 'Fruta' })).toBe('Fruta');
+  entry.presentation = '500 ml';
+  expect(() => entry.save({ name: 'X'.repeat(95) })).toThrow(/100/);
+});
 
 test('Solo piezas nuevas con GTIN comercial válido pueden ofrecerse al catálogo', () => {
   for (const body of ['7501234', '12345098765', '750123456789', '1750123456789'])

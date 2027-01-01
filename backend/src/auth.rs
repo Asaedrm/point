@@ -145,6 +145,10 @@ tokio::task_local! {
 }
 
 impl Session {
+    pub(crate) fn verified_admin(&self) -> bool {
+        self.portal == Portal::Admin && !self.enrollment && crate::support::platform(&self.scope)
+    }
+
     // A queued request may outlive a logout or demotion. Check again inside the transaction.
     pub(crate) fn recheck(&self, conn: &Connection) -> Result<(), Error> {
         let branch = (self.portal == Portal::App).then_some(self.scope.branch.as_str());
@@ -249,6 +253,8 @@ async fn authenticate(
             action,
             "/subscription"
                 | "/platform/website"
+                | "/platform/catalog"
+                | "/platform/catalog-review"
                 | "/platform/summary"
                 | "/platform/membership-sales"
                 | "/shops/list"

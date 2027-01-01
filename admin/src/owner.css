@@ -145,7 +145,11 @@ nav button[aria-pressed='true'] {
   color: var(--blue);
   box-shadow: inset 0 -2px currentColor;
 }
-@media (max-width: 1150px) {
+@media (min-width: 1241px) and (max-width: 1420px) {
+  nav {gap: 4px;}
+  nav button {padding-inline: 8px;}
+}
+@media (max-width: 1240px) {
   .platform .masthead {
     padding-block: 8px;
     margin-bottom: 20px;
@@ -191,6 +195,12 @@ nav button[aria-pressed='true'] {
   }
   header .row > button {
     padding: 0;
+  }
+}
+@media (max-width: 440px) {
+  .platform nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 @media (max-width: 360px) {

@@ -20,6 +20,13 @@ test('Los perfiles de CI aíslan CORS, enlaces de tienda, CSP, escritorio y port
       const other = staging ? 'cobrario.com' : 'staging.cobrario.com';
       const api = 'https://api.' + domain;
       for (const file of [
+        'backend/src/catalog_moderation.rs',
+        'backend/src/catalog_moderation.sql',
+        'admin/src/catalog-admin.ts',
+        'admin/src/catalog-admin.html',
+        'admin/src/catalog-admin.css',
+        'src/app/product-label.ts',
+        'src/app/product-entry.ts',
         'backend/src/global_catalog.rs',
         'backend/src/global_catalog.sql',
         'backend/src/permissions.rs',

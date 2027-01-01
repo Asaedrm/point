@@ -1473,6 +1473,19 @@
         }
       </ng-template>
       <form (ngSubmit)="submit()" ngNativeValidate>
+        <ng-template #productFields>
+          <div class="pair">
+            <label>Nombre
+              <input name="name" data-focus required maxlength="100" autocomplete="off"
+                [(ngModel)]="product.name" (ngModelChange)="approveCatalog(false)"
+                (blur)="productEntry.split(product)" />
+            </label>
+            <label>Presentación
+              <input name="presentation" maxlength="40" placeholder="Ej. 500 ml" autocomplete="off"
+                [(ngModel)]="productEntry.presentation" (ngModelChange)="approveCatalog(false)" />
+            </label>
+          </div>
+        </ng-template>
         @switch (modal) {
           @case ('Nueva cotización')
           @case ('Detalle de cotización') {
@@ -1969,7 +1982,7 @@
                   <pt-global-catalog [code]="pendingCode" [request]="searchCommunity" (pick)="suggest($event,pendingCode)" />
                 }
               }
-              <label>Nombre<input name="name" data-focus required maxlength="100" [(ngModel)]="product.name" (ngModelChange)="approveCatalog(false)" autocomplete="off"/></label>
+              <ng-container *ngTemplateOutlet="productFields" />
               <div class="pair">
                 <label>Precio{{perUnit(product)}}<input name="price" type="number" min="0.01" step="0.01" inputmode="decimal" [(ngModel)]="product.price" required/></label>
                 <label>Unidad<select name="unit" [(ngModel)]="product.unit" (ngModelChange)="approveCatalog(false)"><option [ngValue]="undefined">Pieza</option><option value="kg">Kilogramo</option><option value="L">Litro</option></select></label>
@@ -1997,9 +2010,7 @@
                 <pt-global-catalog [code]="product.code.trim()" [request]="searchCommunity" (pick)="suggest($event,product.code.trim())" />
               }
             }
-            <label
-              >Nombre<input name="name" [(ngModel)]="product.name" (ngModelChange)="approveCatalog(false)" data-focus required maxlength="100"
-            /></label>
+            <ng-container *ngTemplateOutlet="productFields" />
             <div class="code-entry">
               <label>Código de barras (opcional)
                 <input name="code" [(ngModel)]="product.code" (ngModelChange)="approveCatalog(false)" maxlength="40" autocomplete="off" placeholder="Sin código" />

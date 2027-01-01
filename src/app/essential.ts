@@ -3,6 +3,7 @@ import { release } from '../connection';
 import { FormsModule } from '@angular/forms';
 import { encryptedBackup, maxBackup, openBackup, sealBackup, validPassword } from './essential-backup';
 import { sameBarcode } from './units';
+import { ProductEntry } from './product-entry';
 
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const storageSlot = 'cobrario.essential.1';
@@ -112,6 +113,7 @@ export class Essential {
   busy = signal(false);
   disabled = false;
   draft = blank();
+  readonly productEntry = new ProductEntry();
   editing = -1;
   query = '';
   cart = new Map<number, number>();
@@ -169,6 +171,7 @@ export class Essential {
     this.editing = i;
     const p = this.data.items[i] || blank();
     this.draft = { ...p, price: p.price / 100, cost: p.cost / 100 };
+    this.productEntry.begin(this.draft, i >= 0);
     this.view = 'item';
     this.notice.set('');
     this.error.set('');
@@ -202,10 +205,16 @@ export class Essential {
     }
   }
   save() {
+    let name: string;
+    try {
+      name = this.productEntry.save(this.draft);
+    } catch (e) {
+      return this.error.set((e as Error).message);
+    }
     const p = {
       ...this.draft,
       code: this.draft.code.trim(),
-      name: this.draft.name.trim(),
+      name,
       price: Math.round(this.draft.price * 100),
       cost: Math.round(this.draft.cost * 100),
     };

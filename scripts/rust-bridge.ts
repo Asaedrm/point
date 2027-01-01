@@ -192,7 +192,10 @@ export function rustBridge(
       return new Response(null, { status: 404 });
     const admin = !!origin && owners.includes(origin);
     const allowed = !pos && buyer.has(action) ? customers : pos && admin ? owners : employees;
+    const catalogAdmin = pos && (action === 'platform/catalog' || action === 'platform/catalog-review');
     const campaigns = [
+      'platform/catalog',
+      'platform/catalog-review',
       'platform/website',
       'platform/summary',
       'platform/membership-sales',
@@ -348,14 +351,20 @@ export function rustBridge(
         if (session && /^[0-9a-f]{64}$/.test(session)) internal.set('X-Point-Session', session);
       }
     }
-    // This lookup is for signed-in merchants. Keep queries out of URLs,
-    // cookies and access logs, and isolate the lookup budget from checkout.
-    if (pos && action === 'global-catalog') {
+    // Only signed-in merchants can search. Moderation also requires the
+    // admin origin and its bound session cookie, enforced above.
+    const catalogLimit = catalogAdmin ? 4096 : pos && action === 'global-catalog' ? 1024 : 0;
+    if (catalogLimit) {
       if (req.method !== 'POST') return json(null, 405);
       if (search) return json(null, 400);
       if (!internal.has('X-Point-Session')) return json(null, 401);
-      if (Number(req.headers.get('Content-Length')) > 1024) return json(null, 413);
-      if (!catalogBudget('ip:' + addr, 120) || !catalogBudget('all', 2400)) return limited();
+      if (Number(req.headers.get('Content-Length')) > catalogLimit) return json(null, 413);
+      if (catalogAdmin) {
+        if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers.get('Content-Type') ?? ''))
+          return json(null, 415);
+        if (req.headers.has('X-Point-Branch') || req.headers.has('X-Point-Session')) return json(null, 403);
+        if (!catalogBudget('admin:' + addr, 90) || !catalogBudget('admin', 360)) return limited();
+      } else if (!catalogBudget('ip:' + addr, 120) || !catalogBudget('all', 2400)) return limited();
     }
     try {
       if (pos && action === 'channels-ml')
@@ -603,11 +612,11 @@ export function rustBridge(
         if (!secret) return json(null, 401);
         handle = data.session;
         body = JSON.stringify({ ...data, session: secret });
-      } else if (pos && action === 'global-catalog') {
+      } else if (catalogLimit) {
         // Some native clients send chunked requests with no Content-Length.
         const reader = req.body?.getReader();
         if (!reader) return json(null, 400);
-        const buffer = new Uint8Array(1024);
+        const buffer = new Uint8Array(catalogLimit);
         let bytes = 0;
         for (;;) {
           const { done, value } = await reader.read();

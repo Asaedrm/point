@@ -8,6 +8,7 @@ import 'essential_register.dart';
 import 'catalog_search.dart' show gtinKey;
 import 'scan_view.dart' show scanCatalogCode;
 import 'growth.dart' show normalizeSearch;
+import 'product_name.dart';
 import 'store.dart' show RecordMap, money;
 import 'theme.dart';
 
@@ -489,6 +490,7 @@ class _ItemEditor extends StatefulWidget {
 
 class _ItemEditorState extends State<_ItemEditor> {
   final fields = <String, TextEditingController>{};
+  late ProductName productName;
   String? error;
   @override
   void initState() {
@@ -496,7 +498,8 @@ class _ItemEditorState extends State<_ItemEditor> {
     final p = widget.index == null
         ? null
         : widget.register.items[widget.index!];
-    for (final k in ['name', 'code', 'category', 'price', 'cost', 'stock']) {
+    productName = ProductName.edit(p?['name'] ?? '');
+    for (final k in ['code', 'category', 'price', 'cost', 'stock']) {
       final v = p?[k];
       fields[k] = TextEditingController(
         text: v == null
@@ -522,8 +525,14 @@ class _ItemEditorState extends State<_ItemEditor> {
   String value(String k) => fields[k]!.text.trim();
 
   void save() {
+    if (!productName.valid) {
+      setState(
+        () => error = productName.error ?? 'Escribe el nombre del producto.',
+      );
+      return;
+    }
     final item = <String, dynamic>{
-      'name': value('name'),
+      'name': productName.value,
       'code': value('code'),
       'category': value('category'),
       'price': counterMoney(value('price')),
@@ -551,8 +560,14 @@ class _ItemEditorState extends State<_ItemEditor> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          ProductNameFields(
+            product: productName,
+            onChanged: (v) => setState(() {
+              productName = v;
+              error = null;
+            }),
+          ),
           for (final e in const {
-            'name': 'Nombre',
             'code': 'Código de barras',
             'category': 'Categoría',
             'price': 'Precio MXN',

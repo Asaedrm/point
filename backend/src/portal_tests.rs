@@ -405,3 +405,6 @@ async fn regenerating_codes_needs_a_new_otp_and_ends_every_session() {
     let setup = admin.request("login", recover, 200).await;
     assert_eq!(setup["enrollmentRequired"], true);
 }
+
+#[path = "catalog_moderation_tests.rs"]
+mod catalog_moderation_tests;

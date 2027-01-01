@@ -106,11 +106,12 @@ void main() {
     expect(find.byTooltip('Escanear código de barras'), findsOneWidget);
     final fields = find.byType(TextField);
     await t.enterText(fields.at(0), 'Leche de prueba');
-    await t.enterText(fields.at(1), sample['code'] as String);
-    await t.enterText(fields.at(2), 'Abarrotes');
-    await t.enterText(fields.at(3), '19');
-    await t.enterText(fields.at(4), '11');
-    await t.enterText(fields.at(5), '3');
+    await t.enterText(fields.at(1), '1.5 litros');
+    await t.enterText(fields.at(2), sample['code'] as String);
+    await t.enterText(fields.at(3), 'Abarrotes');
+    await t.enterText(fields.at(4), '19');
+    await t.enterText(fields.at(5), '11');
+    await t.enterText(fields.at(6), '3');
     await tap('Guardar en inventario');
     await t.tap(find.byTooltip('Agregar pieza'));
     await t.pumpAndSettle();
@@ -118,6 +119,7 @@ void main() {
     await tap('Cobrar ${money(1900)}');
     await tap('Confirmar cobro');
     final restored = await EssentialRegister.read();
+    expect(restored.items.single['name'], 'Leche de prueba 1.5 L');
     expect(restored.items.single['stock'], 2);
     expect(restored.sales.single['total'], 1900);
     expect(api.writes.length, before);

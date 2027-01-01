@@ -113,6 +113,13 @@ export function profile(environment: string, destination: string, workingTree = 
   // A profile built from a partial index can otherwise pass origin checks but
   // omit modules imported by Angular, the gateway or the API.
   const mandatory = [
+    'backend/src/catalog_moderation.rs',
+    'backend/src/catalog_moderation.sql',
+    'admin/src/catalog-admin.ts',
+    'admin/src/catalog-admin.html',
+    'admin/src/catalog-admin.css',
+    'src/app/product-label.ts',
+    'src/app/product-entry.ts',
     'backend/src/global_catalog.rs',
     'backend/src/global_catalog.sql',
     'backend/src/website.rs',

@@ -23,6 +23,13 @@ const admin = { tenant: 'plataforma', login: 'operador', password: random() };
 const agent = { tenant: 'ayuda', login: 'especialista', password: random() };
 const owner = { tenant: 'pan-del-barrio', login: 'propietaria', password: random() };
 const other = { tenant: 'la-huerta', login: 'propietario', password: random() };
+// Synthetic, check-digit-valid GTINs. No catalog file or external data source.
+const catalog = {
+  pending: '7509111210016',
+  conflict: '7509111210023',
+  published: '7509111210030',
+  corrected: { name: 'Refresco de lima 600 ml', category: 'Refrescos' },
+};
 let api: Awaited<ReturnType<typeof startApi>> | undefined;
 const teardown: (() => void)[] = [];
 try {
@@ -44,6 +51,39 @@ try {
     });
     assert.equal(response.status, 200, 'Alta temporal');
     const { scope, session } = await response.json();
+    if (account === owner || account === other) {
+      const contribute = async (code: string, name: string, category: string) => {
+        const response = await fetch(
+          'http://127.0.0.1:' + api!.env.POINT_API_PORT + '/v1/pos/products',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + api!.env.POINT_API_TOKEN,
+              'Content-Type': 'application/json',
+              'X-Point-Session': session,
+            },
+            body: JSON.stringify({
+              code,
+              name,
+              category,
+              shareCatalog: true,
+              requestId: crypto.randomUUID(),
+              price: account === owner ? 2300 : 2490,
+              cost: 1750,
+              stock: 9,
+            }),
+          },
+        );
+        assert.equal(response.status, 200, 'Alta consentida del negocio temporal');
+      };
+      if (account === owner) await contribute(catalog.pending, 'Néctar de pera 330 ml', 'Bebidas');
+      await contribute(
+        catalog.conflict,
+        account === owner ? 'Refresco de limón 500 ml' : 'Refresco de limón 600 ml',
+        'Bebidas',
+      );
+      await contribute(catalog.published, 'Café tostado 250 g', 'Abarrotes');
+    }
     if (account === other) {
       const url = 'http://127.0.0.1:' + api.env.POINT_API_PORT + '/v1/pos/subscription/';
       const headers = {
@@ -96,6 +136,24 @@ try {
   assert.equal(subscription.superAdmin, true);
   assert.equal(subscription.sandbox, false);
   assert.equal(subscription.couponAdmin, false);
+  for (const [status, code] of Object.entries({
+    pending: catalog.pending,
+    conflict: catalog.conflict,
+    published: catalog.published,
+  })) {
+    const response = await fetch(root + 'platform/catalog', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ status, query: code, page: 0 }),
+    });
+    assert.equal(response.status, 200);
+    const { items, total } = await response.json();
+    assert.equal(total, 1);
+    assert.equal(items[0].code, code);
+    assert.equal(items[0].status, status);
+    assert.equal(items[0].businesses, status === 'pending' ? 1 : 2);
+    assert.equal(items[0].variants.length, status === 'conflict' ? 2 : 1);
+  }
   const report = await fetch(root + 'platform/membership-sales', { headers: auth });
   assert.equal(report.status, 200);
   const amounts = await report.json();
@@ -187,7 +245,7 @@ try {
   releasePointOrigins.splice(0, releasePointOrigins.length, appOrigin);
   const args = { admin, agent, owner, other, wallet, adminOrigin, appOrigin, walletOrigin, apiOrigin };
   const processTest = Bun.spawn(['node', 'tests/superadmin-ui.cjs'], {
-    stdin: new Blob([JSON.stringify({ ...args, recoveryCode: recoveryCodes[0] })]),
+    stdin: new Blob([JSON.stringify({ ...args, catalog, recoveryCode: recoveryCodes[0] })]),
     stdout: 'pipe',
     stderr: 'inherit',
   });
@@ -196,6 +254,37 @@ try {
   // New secret passed privately via pipe, never written to logs.
   const renewed = JSON.parse(result);
   assert(renewed.secret && renewed.secret !== secret);
+  // Read the resulting suggestions through a normal shop session on the same
+  // loopback server. An admin decision never edits that shop's inventory.
+  const shopHeaders = new Headers({
+    Authorization: 'Bearer ' + env.POINT_API_TOKEN,
+    'Content-Type': 'application/json',
+  });
+  const shopPost = (action: string, data: object) =>
+    fetch('http://127.0.0.1:' + env.POINT_API_PORT + '/v1/pos/' + action, {
+      method: 'POST',
+      headers: shopHeaders,
+      body: JSON.stringify(data),
+    });
+  const shopLogin = await shopPost('login', owner);
+  assert.equal(shopLogin.status, 200);
+  shopHeaders.set('X-Point-Session', (await shopLogin.json()).session);
+  assert.equal(
+    (await shopPost('platform/catalog', { status: 'pending', query: '', page: 0 })).status,
+    403,
+  );
+  const suggestions = async (query: string) => {
+    const response = await shopPost('global-catalog', { query });
+    assert.equal(response.status, 200);
+    return (await response.json()).products;
+  };
+  assert.deepEqual(await suggestions(catalog.pending), [], 'Un solo negocio no basta para publicar');
+  assert.deepEqual(await suggestions(catalog.published), [], 'La ficha rechazada dejó de publicarse');
+  assert.deepEqual(await suggestions(catalog.conflict), [
+    { code: catalog.conflict, ...catalog.corrected },
+  ]);
+  assert.equal((await shopPost('logout', {})).status, 200);
+  console.log('OK · Catálogo global, discrepancias, correcciones y publicación con dos negocios.');
   console.log('OK · Aislamiento de portales, segundo factor, recuperación, resumen y revocación.');
   const cross = Bun.spawn(['node', 'deploy/staging/verify-support.cjs', '--local'], {
     stdin: new Blob([JSON.stringify({ ...args, secret: renewed.secret })]),

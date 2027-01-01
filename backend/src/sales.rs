@@ -48,6 +48,7 @@ pub fn routes() -> Router<Database> {
     let mut app = lan::routes()
         .merge(providers::routes())
         .merge(channels::routes())
+        .merge(global_catalog::moderation::routes())
         .route("/revalidate", post(counter::revalidate))
         .route("/drawer", post(counter::drawer));
     let writes: &[(&'static str, Action)] = &[

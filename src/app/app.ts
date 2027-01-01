@@ -14,6 +14,7 @@ import { type ContinuityAction, reserveBlock, reserveFolio, visibleExpiry } from
 import { Thermal } from './thermal';
 import { GlobalCatalog } from './global-catalog';
 import { commercialCode, mayShare, type Suggestion } from './catalog-search';
+import { ProductEntry } from './product-entry';
 import { CatalogLoader } from './catalog-loader';
 import { type CounterList } from './counter-catalog';
 import { cashProof,drawerEligible,type CounterAction,type Proof,type CashMove } from './counter-model';
@@ -581,6 +582,7 @@ export class App {
       return;
     }
     this.product = { ...blank(), code, stock: 1, min: 0 };
+    this.productEntry.begin(this.product);
     this.pendingCode = code;
     this.open(restock ? 'Alta solicitada' : 'Código sin registrar');
     this.cd.markForCheck();
@@ -1621,6 +1623,7 @@ export class App {
   private savedSnapshot = '';
   sharing = false;
   product = blank();
+  readonly productEntry = new ProductEntry();
   mode = 'Entrada';
   qty = 1;
   reason = '';
@@ -3706,7 +3709,7 @@ export class App {
     }
   }
   // An approval applies to the exact fields shown in one create dialog.
-  private catalogApproval?: Suggestion & { draft: Product };
+  private catalogApproval?: Suggestion & { draft: Product; presentation: string };
   readonly commercialCode = commercialCode;
   get canContribute() {
     return this.pos?.connected && this.has('prices') && mayShare(this.product);
@@ -3714,13 +3717,17 @@ export class App {
   get approvedCatalogItem() {
     const consent = this.catalogApproval;
     return !!consent && consent.draft === this.product && consent.name === this.product.name &&
+      consent.presentation === this.productEntry.presentation &&
       consent.category === this.product.category && consent.code === this.product.code;
   }
   approveCatalog(checked: boolean) {
     const draft = this.product;
     this.catalogApproval = checked && this.canContribute
-      ? { draft, name: draft.name, code: draft.code, category: draft.category }
+      ? { draft, name: draft.name, presentation: this.productEntry.presentation, code: draft.code, category: draft.category }
       : undefined;
+    // A checkbox changes immediately in the browser. Commit the binding now
+    // so a second input before the next frame also clears its visual state.
+    if (checked) this.cd.detectChanges();
   }
   readonly searchCommunity = async (query: string) => {
     const pos = this.pos, shop = this.shop, draft = this.product;
@@ -3748,6 +3755,7 @@ export class App {
     this.error = '';
     this.catalogApproval = undefined;
     Object.assign(this.product, { name: p.name, code: scanned || p.code, category: p.category });
+    this.productEntry.begin(this.product);
   }
   edit(p?: Product) {
     if (!this.has('prices')) return;
@@ -3760,6 +3768,7 @@ export class App {
           min: fromBase(p, p.min),
         }
       : blank();
+    this.productEntry.begin(this.product, !!p);
     this.open(p ? 'Editar producto' : 'Nuevo producto');
   }
   adjust(p: Product) {
@@ -3794,10 +3803,9 @@ export class App {
   private saveProduct() {
     const share = this.canContribute && this.approvedCatalogItem;
     const p = { ...this.product };
-    p.name = p.name.trim();
+    p.name = this.productEntry.save(this.product);
     p.category = resolveCategory(p.category, this.categories);
     p.code = p.code.trim();
-    if (!p.name) throw Error('Escribe el nombre del producto.');
     if (p.id && this.find(p.id).unit !== p.unit) throw Error('La unidad de venta no se puede cambiar.');
     if (
       p.id &&

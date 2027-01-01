@@ -1351,10 +1351,7 @@ async fn global_catalog_requires_consent_independent_agreement_and_prices_permis
         another["category"] = json!(category);
         merchant.pos("products", another, 200).await;
     }
-    assert_eq!(
-        c.pos("global-catalog", find("agua"), 200).await,
-        json!({"products":[{"name":"Agua 350 ml","code":"75004699","category":"Otros"}]})
-    );
+    assert_eq!(c.pos("global-catalog", find("agua"), 200).await, empty);
     // A commercial edit preserves consent. A contradictory presentation hides
     // the proposal until that contribution is withdrawn.
     a.pos("products",json!({"id":saved["id"],"version":saved["version"],"price":2990,"requestId":"catalog-price"}),200).await;
