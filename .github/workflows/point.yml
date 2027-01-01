@@ -150,7 +150,7 @@ jobs:
   native:
     name: Tauri y firmas
     if: github.event_name != 'push' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging'
-    runs-on: macos-15
+    runs-on: ${{ github.ref == 'refs/heads/staging' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
