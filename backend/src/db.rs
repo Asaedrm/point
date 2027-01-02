@@ -662,6 +662,8 @@ pub fn backup(source: &Path, target: &Path) -> Result<(), Box<dyn std::error::Er
             // was consumed. Keep only the confirmed authenticator and require
             // users to generate fresh recovery credentials after a restore.
             for table in [
+                "admin_delivery",
+                "admin_destination",
                 "counter_confirmations",
                 "staff_admin_sessions",
                 "admin_recovery_codes",
@@ -826,6 +828,7 @@ fn migrate(path: &Path, fresh: bool) -> DbResult<Connection> {
     crate::support::recover_assignments(&tx)?;
     tx.execute_batch(include_str!("lan.sql"))?;
     tx.execute_batch(include_str!("push.sql"))?;
+    tx.execute_batch(include_str!("admin_alerts.sql"))?;
     if backfill {
         tx.execute_batch(
                 "INSERT INTO inventory_slots

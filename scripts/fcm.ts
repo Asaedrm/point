@@ -7,6 +7,7 @@ import { SignJWT } from 'jose';
 const oauth = 'https://oauth2.googleapis.com/token';
 const scope = 'https://www.googleapis.com/auth/firebase.messaging';
 const messages = {
+  blocked: 'Hay un bloqueo de soporte. Abre Admin para revisar los casos pendientes.',
   order: 'Nuevo pedido en tu tienda. Abre Caja para prepararlo.',
   stock: 'Un producto llegó al mínimo. Revisa el inventario.',
   cut: 'Se registró un corte de caja. Revisa el cierre.',
@@ -70,7 +71,12 @@ export function firebase(env: Env, send: Transport = fetch) {
       android: app(env.POINT_FCM_ANDROID, project, 'android'),
       ios: app(env.POINT_FCM_IOS, project, 'ios'),
     };
-    if (!clients.web && !clients.android && !clients.ios) return null;
+    const admin = {
+      android: app(env.POINT_FCM_ADMIN_ANDROID, project, 'android'),
+      ios: app(env.POINT_FCM_ADMIN_IOS, project, 'ios'),
+      web: undefined,
+    };
+    if (!clients.web && !clients.android && !clients.ios && !admin.android && !admin.ios) return null;
     let access = '';
     let until = 0;
     const request = (url: string, body: string | URLSearchParams, authorization?: string) =>
@@ -120,9 +126,10 @@ export function firebase(env: Env, send: Transport = fetch) {
       return Promise.all(
         jobs.map(async ({ id, attempt, kind, fid, platform }) => {
           const receipt = { id, attempt, fid };
-          if (!clients[platform] || !Object.hasOwn(messages, kind))
+          const operator = kind === 'blocked';
+          if (!(operator ? admin : clients)[platform] || !Object.hasOwn(messages, kind))
             return { ...receipt, outcome: 'discard' };
-          const notification = { title: 'Cobrario', body: messages[kind] };
+          const notification = { title: operator ? 'Cobrario Admin' : 'Cobrario', body: messages[kind] };
           const message = {
             fid,
             notification,
@@ -168,7 +175,7 @@ export function firebase(env: Env, send: Transport = fetch) {
         }),
       );
     }
-    return { clients, deliver };
+    return { clients, admin, deliver };
   } catch {
     // JSON parse errors can include fragments of secrets.
     throw Error('Configuración FCM inválida. Revisa la cuenta de servicio y las apps de Firebase.');
@@ -209,5 +216,5 @@ export function pushWorker(port: number, secret: string, shutdown?: AbortSignal)
     if (!shutdown?.aborted) setTimeout(work, delay).unref();
   }
   setTimeout(work, 1000).unref();
-  return provider.clients;
+  return { ...provider.clients, admin: provider.admin };
 }

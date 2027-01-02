@@ -408,3 +408,178 @@ async fn regenerating_codes_needs_a_new_otp_and_ends_every_session() {
 
 #[path = "catalog_moderation_tests.rs"]
 mod catalog_moderation_tests;
+
+#[tokio::test]
+async fn admin_alerts_require_totp_aggregate_and_throttle_across_channels() {
+    let (dir, db, admin) = setup().await;
+    let path = "platform/alerts";
+    let device = "platform/alerts-device";
+    let fid = "a".repeat(22);
+    let enable = json!({"action":"enable","platform":"android","fid":fid});
+    let setup = admin.session(&admin.request("login", credentials(), 200).await);
+    setup.request(path, Value::Null, 403).await;
+    setup.request(device, enable.clone(), 403).await;
+    let key = setup.begin().await;
+    setup.finish(&key).await;
+    let mut proof = credentials();
+    proof["otp"] = json!(code(&key, now_ms() / 30_000 + 1));
+    let owner = admin.session(&admin.request("login", proof, 200).await);
+    let app = admin.as_portal("app");
+    let signup = json!({"tenant":"alerts-shop","login":"prueba","password":PASS,"name":"Negocio","branchName":"Sucursal"});
+    let merchant = app.session(&app.request("register", signup, 200).await);
+    merchant.request(path, Value::Null, 403).await;
+    merchant.request(device, enable.clone(), 403).await;
+    owner
+        .request(
+            device,
+            json!({"action":"enable","platform":"web","fid":fid}),
+            400,
+        )
+        .await;
+    owner.request(device, enable.clone(), 200).await;
+    merchant
+        .request(
+            "products",
+            json!({"code":"036000291452","name":"Producto privado","category":"Varios",
+        "price":500,"stock":5,"cost":30,"shareCatalog":true,"requestId":uuid::Uuid::new_v4()}),
+            200,
+        )
+        .await;
+    db.write.run(|c| {
+        c.execute_batch("INSERT INTO site_metrics VALUES(unixepoch()/86400,x'','install',1);
+        UPDATE site_metrics SET hits=hits+1;
+        INSERT INTO trial_activations VALUES('shop','id','admin','Pro',NULL,0,1,0,1);
+        INSERT INTO support_cases VALUES('one','shop','b','stock','Caso privado','normal','open',1,0,0);")?;
+        Ok(())
+    }).await.unwrap();
+    let claim = "/v1/push/claim";
+    assert_eq!(admin.request(claim, json!({}), 200).await, json!([]));
+    db.write.run(|c| {
+        c.execute_batch("INSERT INTO support_cases VALUES('two','shop','b','stock','Caso privado','blocked','open',1,unixepoch()*1000,0);")?;
+        Ok(())
+    }).await.unwrap();
+    let data = owner.request(path, Value::Null, 200).await;
+    assert!(!data.to_string().contains(&fid));
+    assert!(!data.to_string().contains("privado"));
+    let row = |kind: &str| {
+        data["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == kind)
+            .unwrap()
+    };
+    for kind in ["business", "inventory", "support", "blocked", "trialPro"] {
+        assert_eq!(row(kind)["total"], 1);
+    }
+    assert_eq!(row("install")["total"], 2);
+    let jobs = admin.request(claim, json!({}), 200).await;
+    assert_eq!(jobs.as_array().unwrap().len(), 1);
+    assert_eq!(jobs[0]["kind"], "blocked");
+    assert_eq!(jobs[0]["fid"], fid);
+    assert!(jobs[0]["id"].as_i64().unwrap() < 0);
+    admin
+        .request(
+            "/v1/push/finish",
+            json!([{"id":jobs[0]["id"],"attempt":1,"fid":fid,"outcome":"accepted"}]),
+            200,
+        )
+        .await;
+    db.write.run(|c| {
+        c.execute_batch("INSERT INTO wallet_accounts(phone,code,name,pin_hash) VALUES('0123456789','ABCDEF','Cliente','test');
+        INSERT INTO wallet_support_cases VALUES('w'||lower(hex(randomblob(16))),last_insert_rowid(),'stock','Caso privado','blocked','open',1,unixepoch()*1000,0);")?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(admin.request(claim, json!({}), 200).await, json!([]));
+    owner
+        .request(
+            "platform/alerts-read",
+            json!([{"day":row("blocked")["day"],"kind":"blocked","total":1}]),
+            200,
+        )
+        .await;
+    let after = owner.request(path, Value::Null, 200).await;
+    let blocked = after["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["kind"] == "blocked")
+        .unwrap();
+    assert_eq!(after["blocked"], 2);
+    assert_eq!(blocked["total"], 2);
+    assert_eq!(blocked["seen"], 1);
+    // After the cooldown, a new event can be retried. Delivery receipts
+    // for a replaced phone must never revoke the new registration.
+    db.write.run(|c| {
+        c.execute_batch("UPDATE admin_destination SET next_alert=0;
+            INSERT INTO support_cases VALUES('three','shop','b','stock','Ayuda','blocked','open',1,unixepoch()*1000,0);")?;
+        Ok(())
+    }).await.unwrap();
+    let next = admin.request(claim, json!({}), 200).await;
+    let id = next[0]["id"].clone();
+    assert_ne!(id, jobs[0]["id"]);
+    admin
+        .request(
+            "/v1/push/finish",
+            json!([{
+                "id":id, "attempt":1, "fid":fid, "outcome":"retry", "retryAfter":300
+            }]),
+            200,
+        )
+        .await;
+    assert_eq!(admin.request(claim, json!({}), 200).await, json!([]));
+    db.write
+        .run(|c| {
+            c.execute("UPDATE admin_delivery SET due=0", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let retried = admin.request(claim, json!({}), 200).await;
+    assert_eq!(retried[0]["attempt"], 2);
+    let target = dir.path().join("copy.sqlite");
+    crate::db::backup(&dir.path().join("portals.sqlite"), &target).unwrap();
+    let copy = Connection::open(target).unwrap();
+    assert!(
+        !copy
+            .prepare("SELECT 1 FROM admin_destination UNION ALL SELECT 1 FROM admin_delivery")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    owner
+        .request(
+            device,
+            json!({
+                "action":"enable", "platform":"ios", "fid":"b".repeat(22)
+            }),
+            200,
+        )
+        .await;
+    admin
+        .request(
+            "/v1/push/finish",
+            json!([{
+                "id":id,"attempt":2,"fid":fid,"outcome":"invalid"
+            }]),
+            200,
+        )
+        .await;
+    assert_eq!(
+        owner.request(path, Value::Null, 200).await["destination"]["platform"],
+        "ios"
+    );
+    owner
+        .request(device, json!({"action":"disable"}), 200)
+        .await;
+    assert!(owner.request(path, Value::Null, 200).await["destination"].is_null());
+    owner.request(device, enable, 200).await;
+    db.write
+        .run(|c| {
+            auth::revoke_access(c, "platform", "admin")?;
+            assert!(!c.prepare("SELECT 1 FROM admin_destination")?.exists([])?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}

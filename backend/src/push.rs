@@ -153,8 +153,10 @@ fn batch(c: &Connection, now: i64) -> Result<Vec<Value>, Error> {
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut claimed = vec![];
-    for (id, session, kind, attempts, created, fid, platform) in jobs {
+    let mut claimed: Vec<_> = crate::admin_alerts::claim(c, now)?.into_iter().collect();
+    for (id, session, kind, attempts, created, fid, platform) in
+        jobs.into_iter().take(12 - claimed.len())
+    {
         let scope = match auth::lookup(c, session, None) {
             Ok(s) if s.role == "owner" => s,
             Ok(_) | Err(Error::Unauthorized | Error::Forbidden) => {
@@ -197,7 +199,7 @@ pub async fn claim(State(db): State<Database>) -> Output {
         .read
         .run(move |c| {
             Ok(
-                c.prepare_cached("SELECT 1 FROM push_queue WHERE due<=? LIMIT 1")?
+                c.prepare_cached("SELECT 1 FROM push_queue WHERE due<=?1 UNION ALL SELECT 1 FROM admin_delivery WHERE due<=?1 LIMIT 1")?
                     .exists([now])?,
             )
         })
@@ -235,6 +237,29 @@ pub async fn finish(State(db): State<Database>, Json(results): Json<Vec<ResultIt
     db.write
         .run(move |c| {
             for r in results {
+                if r.id < 0 {
+                    let id = r.id.checked_neg().ok_or(Error::Invalid)?;
+                    if !c
+                        .prepare_cached(
+                            "SELECT 1 FROM admin_delivery q JOIN admin_destination d
+                        ON q.destination=d.id WHERE q.id=? AND q.attempts=? AND d.fid=?",
+                        )?
+                        .exists(params![id, r.attempt, r.fid])?
+                    {
+                        continue;
+                    }
+                    match r.outcome {
+                        Outcome::Invalid => c.execute("DELETE FROM admin_destination", [])?,
+                        Outcome::Accepted | Outcome::Discard => {
+                            c.execute("DELETE FROM admin_delivery", [])?
+                        }
+                        Outcome::Retry => c.execute(
+                            "UPDATE admin_delivery SET due=max(due,?)",
+                            [now_ms() + r.retry_after.clamp(0, 1800) * 1000],
+                        )?,
+                    };
+                    continue;
+                }
                 match r.outcome {
                     Outcome::Invalid => {
                         // A delayed provider error cannot invalidate a rotated FID.

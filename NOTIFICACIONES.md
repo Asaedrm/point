@@ -1,5 +1,7 @@
 # Avisos de Caja en staging
 
+Para el titular de la plataforma, consulta [Cobrario Admin móvil](admin_mobile/README.md). Su bandeja y sus avisos de bloqueos de soporte tienen inscripción y límites propios.
+
 **Resultado del piloto.** La Veracruzana, con Plus vigente, recibió un aviso real de Firebase Cloud Messaging en una sesión temporal de Chrome. El segundo ensayo confirmó la notificación en 1 167 ms. El pedido se canceló, las existencias volvieron a 34 unidades y se retiró la inscripción temporal de avisos. Queda pendiente comprobar la entrega en Android físico y en iOS con APNs.
 
 ## Quién recibe avisos

@@ -123,3 +123,29 @@ test('web push displays allowlisted content and ignores remote links', async () 
   await finish;
   expect(url).toBe('/');
 });
+
+test('Admin sends only fixed support text to enabled native apps, independently of Caja', async () => {
+  const sent: any[] = [];
+  const provider = firebase(
+    {
+      POINT_FCM_SERVICE_ACCOUNT: env.POINT_FCM_SERVICE_ACCOUNT,
+      POINT_FCM_ADMIN_ANDROID: env.POINT_FCM_ANDROID,
+    },
+    async (url, init) => {
+      if (url.includes('oauth2')) return Response.json({ access_token: 'mock', expires_in: 3600 });
+      sent.push(JSON.parse(String(init.body)).message);
+      return Response.json({ name: 'ok' });
+    },
+  )!;
+  const blocked = { ...job, id: -1, platform: 'android', kind: 'blocked' } as const;
+  const result = await provider.deliver([
+    blocked,
+    { ...blocked, platform: 'web' },
+    { ...blocked, platform: 'ios' },
+    { ...job, platform: 'android' },
+  ]);
+  expect(result.map((r) => r.outcome)).toEqual(['accepted', 'discard', 'discard', 'discard']);
+  expect(sent).toHaveLength(1);
+  expect(sent[0].data).toEqual({ kind: 'blocked', delivery: '-1' });
+  expect(sent[0].notification.title).toBe('Cobrario Admin');
+});

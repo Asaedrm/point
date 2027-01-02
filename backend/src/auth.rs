@@ -257,6 +257,9 @@ async fn authenticate(
                 | "/platform/catalog-review"
                 | "/platform/catalog-preview"
                 | "/platform/summary"
+                | "/platform/alerts"
+                | "/platform/alerts-read"
+                | "/platform/alerts-device"
                 | "/platform/membership-sales"
                 | "/shops/list"
                 | "/shops/manage"
@@ -440,6 +443,10 @@ async fn device_session(
 
 pub(crate) fn revoke_access(conn: &Connection, tenant: &str, user: &str) -> Result<(), Error> {
     conn.execute(
+        "DELETE FROM admin_destination WHERE tenant=? AND user_id=?",
+        [tenant, user],
+    )?;
+    conn.execute(
         "DELETE FROM staff_devices WHERE tenant=? AND user_id=?",
         [tenant, user],
     )?;
@@ -519,6 +526,7 @@ pub(crate) async fn create(
         if let Some(contact) = contact {
             contact.bind(conn, &format!("pos/{}",scope.tenant), &scope.user)?;
         }
+        conn.execute("INSERT INTO admin_event VALUES('business')", [])?;
         scope.audit(conn,"branch.create",&scope.branch)?;
         issue(conn,scope)
     }).await

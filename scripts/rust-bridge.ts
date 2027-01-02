@@ -192,12 +192,14 @@ export function rustBridge(
       return new Response(null, { status: 404 });
     const admin = !!origin && owners.includes(origin);
     const allowed = !pos && buyer.has(action) ? customers : pos && admin ? owners : employees;
+    const alertActions = ['platform/alerts', 'platform/alerts-read', 'platform/alerts-device'];
     const catalogActions = ['platform/catalog', 'platform/catalog-review', 'platform/catalog-preview'];
     const catalogAdmin = pos && catalogActions.includes(action);
     const campaigns = [
       ...catalogActions,
       'platform/website',
       'platform/summary',
+      ...alertActions,
       'platform/membership-sales',
       'shops/list',
       'shops/manage',
@@ -351,6 +353,19 @@ export function rustBridge(
         if (session && /^[0-9a-f]{64}$/.test(session)) internal.set('X-Point-Session', session);
       }
     }
+    if (pos && alertActions.includes(action)) {
+      if (search) return json(null, 400);
+      if (!internal.has('X-Point-Session')) return json(null, 401);
+      if (req.headers.has('X-Point-Branch') || req.headers.has('X-Point-Session')) return json(null, 403);
+      if (req.method !== (action === 'platform/alerts' ? 'GET' : 'POST')) return json(null, 405);
+      if (req.method === 'POST') {
+        const limit = action === 'platform/alerts-device' ? 512 : 32768;
+        if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers.get('Content-Type') ?? ''))
+          return json(null, 415);
+        const size = Number(req.headers.get('Content-Length'));
+        if (!size || size > limit) return json(null, 413);
+      }
+    }
     // Only signed-in merchants can search. Moderation also requires the
     // admin origin and its bound session cookie, enforced above.
     const catalogLimit = catalogAdmin ? 4096 : pos && action === 'global-catalog' ? 1024 : 0;
@@ -499,6 +514,15 @@ export function rustBridge(
       }
       let loginResponse: Response | undefined;
       let authBody: string | undefined;
+      if (pos && action === 'platform/alerts-device') {
+        if (req.method !== 'POST') return json(null, 405);
+        const data = await req.json().catch(() => null);
+        if (data?.action === 'enable') {
+          if (data.platform !== 'ios' && data.platform !== 'android') return json(null, 400);
+          if (!push?.admin[data.platform as 'ios' | 'android']) return json(null, 503);
+        } else if (data?.action !== 'disable') return json(null, 400);
+        authBody = JSON.stringify(data);
+      }
       if (pos && action === 'push/enable') {
         if (req.method !== 'POST') return json(null, 405);
         const data = await req.json().catch(() => null);
@@ -660,6 +684,8 @@ export function rustBridge(
           { headers: { ...headers, 'Set-Cookie': walletCookie(alias, data.session) } },
         );
       }
+      if (response.ok && pos && action === 'platform/alerts')
+        return json({ ...(await response.json()), clients: push?.admin ?? {} });
       if (response.ok && pos && action === 'push') {
         const clients = mobile
           ? { android: push?.android, ios: push?.ios }

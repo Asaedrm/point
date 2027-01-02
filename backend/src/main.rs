@@ -1,3 +1,4 @@
+mod admin_alerts;
 mod auth;
 mod business;
 mod catalog;
@@ -200,6 +201,7 @@ fn app(db: Database, token: &str) -> Router {
         .merge(snapshot::routes())
         .merge(inventory::routes())
         .merge(push::routes())
+        .merge(admin_alerts::routes())
         .merge(membership::routes())
         .merge(support::routes())
         .merge(sales::routes())
