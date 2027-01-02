@@ -1,6 +1,6 @@
 # Cobrario Admin móvil
 
-App Flutter para Android e iOS, independiente de Caja. Usa la [cuenta privada de Admin](../ACCESO.md#primer-ingreso-del-titular) y su autenticador. Configura o recupera el segundo factor en Admin web. La sesión de una hora se mantiene en memoria. Al cerrar sesión o reiniciar la app tendrás que identificarte de nuevo para consultar información.
+App Flutter para Android e iOS, independiente de Caja. Usa la [cuenta privada de Admin](../ACCESO.md#primer-ingreso-del-titular) y su autenticador. Configura o recupera el segundo factor en Admin web. En el móvil, introduce la plataforma, el usuario y la contraseña y pulsa «Continuar». Tras validar esos datos, la segunda pantalla pide el código del autenticador. Dispones de dos minutos para completar la verificación. La sesión de una hora se mantiene en memoria. Al cerrar sesión o reiniciar la app tendrás que identificarte de nuevo para consultar información.
 
 [Ver la bandeja con datos de ejemplo](actividad-ejemplo.png)
 

@@ -69,7 +69,11 @@ class AdminApi {
         .join()
         .timeout(const Duration(seconds: 10));
     if (response.statusCode != 200) throw Failure(response.statusCode);
+    final data = jsonDecode(raw) as Data;
     if (path == 'login') {
+      // The first password check returns only a challenge, without a cookie.
+      _session = null;
+      if (data['twoFactorRequired'] == true) return data;
       _session = response.cookies.singleWhere(
         (c) =>
             c.name == 'point_admin_$_binding' &&
@@ -78,7 +82,7 @@ class AdminApi {
             RegExp(r'^[a-f0-9]{64}$').hasMatch(c.value),
       );
     }
-    return jsonDecode(raw) as Data;
+    return data;
   }
 
   void close() {

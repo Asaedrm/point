@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 class FakeApi implements AdminApi {
   bool admin = true, enabled = false, read = false, configured = true;
+  bool enrollment = false, badPassword = false;
+  final attempts = <Data>[];
+  int logouts = 0, profiles = 0;
   Data? reply;
   final now = DateTime.now().millisecondsSinceEpoch;
   @override
@@ -13,12 +16,22 @@ class FakeApi implements AdminApi {
   Future<Data> call(String path, [Object? body]) async {
     switch (path) {
       case 'login':
+        final credentials = body as Data;
+        attempts.add(credentials);
+        if (badPassword) throw const Failure(401);
+        if (!enrollment) {
+          if (!credentials.containsKey('otp')) {
+            return {'twoFactorRequired': true};
+          }
+          if (credentials['otp'] != '123456') throw const Failure(401);
+        }
         return {
           'expires': now + 3600000,
           'scope': {'role': 'owner'},
-          'enrollmentRequired': false,
+          'enrollmentRequired': enrollment,
         };
       case 'me':
+        profiles++;
         return {'twoFactor': true, 'superAdmin': admin};
       case 'platform/alerts':
         return {
@@ -68,17 +81,14 @@ class FakeApi implements AdminApi {
         return {
           'case': {'subject': 'Caso de prueba', 'state': 'open', 'version': 1},
           'messages': [
-            {
-              'sender': 'wallet',
-              'at': now,
-              'message': 'Mi ticket no aparece',
-            },
+            {'sender': 'wallet', 'at': now, 'message': 'Mi ticket no aparece'},
           ],
         };
       case 'support/reply':
         reply = body as Data;
         return {};
       case 'logout':
+        logouts++;
         return {};
       default:
         throw StateError(path);
@@ -100,7 +110,11 @@ class FakePush extends Push {
   }
 }
 
-Future<void> signIn(WidgetTester tester, FakeApi api, FakePush push) async {
+Future<void> credentials(
+  WidgetTester tester,
+  FakeApi api,
+  FakePush push,
+) async {
   tester.view.physicalSize = const Size(375, 812);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -109,11 +123,24 @@ Future<void> signIn(WidgetTester tester, FakeApi api, FakePush push) async {
     AdminApp(apiFactory: () => api, pushFactory: () => push),
   );
   await tester.pumpAndSettle();
-  const fields = ['plataforma', 'titular', 'contraseña', '123456'];
+  expect(find.text('Código del autenticador'), findsNothing);
+  expect(find.byType(TextField), findsNWidgets(3));
+  const fields = ['plataforma', 'titular', 'contraseña'];
   for (int i = 0; i < fields.length; i++) {
     await tester.enterText(find.byType(TextField).at(i), fields[i]);
   }
+  await tap(tester, 'Continuar');
+  expect(api.attempts.single.containsKey('otp'), isFalse);
+}
+
+Future<void> signIn(WidgetTester tester, FakeApi api, FakePush push) async {
+  await credentials(tester, api, push);
+  expect(find.text('Código del autenticador'), findsOneWidget);
+  expect(find.byType(TextField), findsOneWidget);
+  expect(api.profiles, 0);
+  await tester.enterText(find.byType(TextField), '123456');
   await tap(tester, 'Entrar a Admin');
+  expect(api.attempts.last, {...api.attempts.first, 'otp': '123456'});
 }
 
 Future<void> tap(WidgetTester tester, String text) async {
@@ -125,11 +152,82 @@ Future<void> tap(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets('Una contraseña incorrecta no abre la verificación', (
+    tester,
+  ) async {
+    final api = FakeApi()..badPassword = true;
+    await credentials(tester, api, FakePush());
+    expect(find.textContaining('Revisa tu identificador'), findsOneWidget);
+    expect(find.text('Código del autenticador'), findsNothing);
+    expect(api.profiles, 0);
+  });
+  testWidgets(
+    'El primer acceso explica el alta web y cierra la sesión limitada',
+    (tester) async {
+      final api = FakeApi()..enrollment = true;
+      await credentials(tester, api, FakePush());
+      expect(
+        find.textContaining('Primero configura el autenticador'),
+        findsOneWidget,
+      );
+      expect(find.text('Código del autenticador'), findsNothing);
+      expect(api.profiles, 0);
+      expect(api.logouts, 1);
+    },
+  );
+  testWidgets('El segundo paso permite reintentar sin mostrar la contraseña', (
+    tester,
+  ) async {
+    final api = FakeApi();
+    await credentials(tester, api, FakePush());
+    expect(find.text('Contraseña'), findsNothing);
+    await tester.enterText(find.byType(TextField), '123');
+    await tap(tester, 'Entrar a Admin');
+    expect(api.attempts, hasLength(1));
+    await tester.enterText(find.byType(TextField), '000000');
+    await tap(tester, 'Entrar a Admin');
+    expect(find.textContaining('Código incorrecto'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+    );
+    expect(api.profiles, 0);
+    await tester.enterText(find.byType(TextField), '123456');
+    await tap(tester, 'Entrar a Admin');
+    expect(find.text('Actividad'), findsOneWidget);
+    expect(api.profiles, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('Al volver del autenticador se borra la contraseña', (
+    tester,
+  ) async {
+    final api = FakeApi();
+    await credentials(tester, api, FakePush());
+    await tap(tester, 'Volver al inicio de sesión');
+    expect(find.text('Código del autenticador'), findsNothing);
+    expect(
+      tester.widget<TextField>(find.byType(TextField).last).controller!.text,
+      isEmpty,
+    );
+    expect(api.profiles, 0);
+  });
+  testWidgets('La verificación caduca después de dos minutos', (tester) async {
+    await credentials(tester, FakeApi(), FakePush());
+    await tester.pump(const Duration(minutes: 2));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('El tiempo de verificación terminó'),
+      findsOneWidget,
+    );
+    expect(find.text('Código del autenticador'), findsNothing);
+  });
   testWidgets('Rechaza perfiles sin acceso y no solicita permisos', (
     tester,
   ) async {
     final push = FakePush();
-    await signIn(tester, FakeApi()..admin = false, push);
+    final api = FakeApi()..admin = false;
+    await signIn(tester, api, push);
+    expect(api.logouts, 1);
     expect(find.text('Actividad'), findsNothing);
     expect(find.textContaining('Revisa tu cuenta'), findsOneWidget);
     expect(push.calls, 0);

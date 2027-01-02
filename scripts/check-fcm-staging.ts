@@ -24,15 +24,20 @@ const transport = async (url: string, init: RequestInit) => {
 const fcm = firebase(
   {
     POINT_FCM_ANDROID: process.env.POINT_FCM_ANDROID,
+    POINT_FCM_ADMIN_ANDROID: process.env.POINT_FCM_ADMIN_ANDROID,
     POINT_FCM_WEB: process.env.POINT_FCM_WEB,
     POINT_FCM_SERVICE_FILE: file,
   },
   transport,
 );
 if (!fcm) throw Error('Faltan clientes de staging.');
-for (const platform of ['web', 'android'] as const) {
-  if (!fcm.clients[platform]) continue;
-  const [r] = await fcm.deliver([{ id: 1, attempt: 1, kind: 'order', platform, fid: 'test' }]);
-  console.log(platform, r.outcome);
+for (const [platform, kind] of [
+  ['web', 'order'],
+  ['android', 'order'],
+  ['android', 'blocked'],
+] as const) {
+  if (!(kind === 'blocked' ? fcm.admin : fcm.clients)[platform]) continue;
+  const [r] = await fcm.deliver([{ id: 1, attempt: 1, kind, platform, fid: 'test' }]);
+  console.log(platform, kind, r.outcome);
   if (r.outcome !== 'accepted') process.exitCode = 1;
 }
